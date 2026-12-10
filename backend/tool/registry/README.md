@@ -115,8 +115,9 @@ flowchart TB
   telemetry 会话 ID）对应的项目根 → 进程默认根。后台/并行会话因此不会借用视图
   会话的项目根（工作区污染回归见 `router_session_root_test.go`）。
 - **前台工具调用的终止（停止按钮）**：同步 `bash` 的 run 挂在回合 ctx 上，
-  点停止 = 取消该 ctx。它与后台作业共用**同一份**进程树装配——`newProcessTreeCommand`
-  （`router.go:570`）+ `startWithProcessTree`（`router.go:584`）= `security.ProcessTree` +
+  点停止 = 取消该 ctx。它与后台作业共用**同一份**进程树装配（现由
+  [`backend/limit/sandbox`](../../limit/sandbox/README.md) 的 native 执行提供方实施：
+  `newProcessTreeCommand` + `startWithProcessTree`）= `security.ProcessTree` +
   `ConfigureProcessTree` + `cmd.Cancel = tree.Terminate()` + `WaitDelay`，两条链只传各自的
   `runCtx`（装配回归见 `process_tree_assembly_test.go`）。所以停止（以及 `timeout` 到点）
   终止的是**整棵树**：只杀直接 shell 时，它派生的孙进程会继续
@@ -251,7 +252,8 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
 
 - `job_contract.go`：`JobTool` 契约 + `jobManager`（四个管理动作的唯一实现；批量入口
   `FetchMany`/`StatusMany` 也在这里，单条与批量共用 `fetchOne`/`polledPayload`）。
-- `job_tools.go`：`job_*` / `bash_bg` / `read_batch` 三个工具面与 schema/描述。
+- `job_tools.go`：`job_*` / `bash_bg` 两个工具面与 schema/描述。
+- `read_batch_tools.go`：`read_batch` 工具面（inline 读作业派发、schema/描述与受理回执解码）。
 - `scoped_names.go`：**项目作用域工具名单（唯一一份）**（P21-31 归位）——六个名字常量
   （`ReadFileToolName` / `GrepSearchToolName` / `GlobToolName` / `WriteFileToolName` /
   `EditFileToolName` / `BashToolName`）+ `ProjectScopedToolName(name) bool`。名单有两个消费面：
@@ -299,7 +301,7 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
   退化成按 PID 杀，`Degraded()` 说得清——此时不得主张"整棵进程树已终止"。两条链读的是
   **同一个判据**（`backend/limit/gate/process_tree_windows.go` 的 `Degraded()`：Job 没建成 **或** 进程没挂进去），
   只是读数通道不同——后台链折进探针的 `Degraded` 栏与观察行（`async_probe.go:64`/`:127`），
-  同步链发一条 `bash.process.degraded` 诊断（`router.go:714`，回归见
+  同步链发一条 `bash.process.degraded` 诊断（`router.go` 的 `noteProcessTreeDegraded`，回归见
   `process_tree_degraded_reading_test.go`）：同一件事不许一条链说得出口、另一条链瞒下。
 - `cappedLogWriter`：输出在 1MiB 处截断，超上限只丢字节、**仍向子进程报告已消费**
   （报短写会让命令自己异常退出，那是把基础设施限制伪装成命令失败）。
@@ -615,6 +617,15 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 
 - `func TestEnvironmentIsInjectedByAdapterNotExposedAsToolArgument(t *testing.T)`
 
+### glob_match.go
+
+- `func matchGlobPattern(pattern, path string) bool` — matchGlobPattern 是 glob 模式匹配（正斜杠语义，路径统一 ToSlash 后
+- `func globMatch(pattern, path string) bool` — globMatch 递归匹配按 "/" 切分的 glob 模式与路径：
+- `func globSegmentMatch(pattern, segment string) bool` — globSegmentMatch 匹配单段（无分隔符；* 任意、? 单字符、字面）。
+- `func beforeFirstSegment(value string) string`
+- `func afterFirstSegment(value string) string`
+- `func allStars(value string) bool`
+
 ### glob_match_test.go
 
 - `func TestMatchGlobPatternRecursive(t *testing.T)` — TestMatchGlobPatternRecursive 验证 glob 匹配器：** 递归、正斜杠语义、
@@ -678,6 +689,9 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func (r *Router) scopedBashBg(ctx context.Context, argsJSON string) (string, error)` — scopedBashBg 派发一条后台命令：解析 workdir → Add → 返回受理回执。
 - `func bashBgSchema() map[string]interface` — bashBgSchema 是 bash_bg 的入参 schema（description 必填：它就是行标题）。
 - `func bashBgDescription() string` — bashBgDescription 说明"派发即结束"：回执不含输出，取回与终止各走哪个 op。
+
+### read_batch_tools.go
+
 - `func (t *inlineReadTool) Add(ctx context.Context, spec JobSpec) ([]byte, error)` — Add 派发一批读作业。
 - `func (t *inlineReadTool) Status(ctx context.Context, handle JobHandle) ([]byte, error)` — Status / Fetch / Kill / Done 委派给 jobManager（与 bash_bg 同一份实现）。
 - `func (t *inlineReadTool) Fetch(ctx context.Context, handle JobHandle) ([]byte, error)`
@@ -891,12 +905,6 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func (r *Router) scopedGlob(ctx context.Context, argsJSON string) (string, error)`
 - `func (r *Router) walkTimeout() time.Duration` — walkTimeout 返回 glob/grep 目录遍历超时（limits.walk_timeout，默认 30s；
 - `func walkContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc)` — walkContext 构造遍历上下文：超时 >0 时包 WithTimeout；0 = 不限制
-- `func matchGlobPattern(pattern, path string) bool` — matchGlobPattern 是 glob 模式匹配（正斜杠语义，路径统一 ToSlash 后
-- `func globMatch(pattern, path string) bool` — globMatch 递归匹配按 "/" 切分的 glob 模式与路径：
-- `func globSegmentMatch(pattern, segment string) bool` — globSegmentMatch 匹配单段（无分隔符；* 任意、? 单字符、字面）。
-- `func beforeFirstSegment(value string) string`
-- `func afterFirstSegment(value string) string`
-- `func allStars(value string) bool`
 - `func (r *Router) scopedWriteFile(ctx context.Context, argsJSON string) (string, error)`
 - `func (r *Router) scopedEditFile(ctx context.Context, argsJSON string) (string, error)`
 - `func (r *Router) scopedBash(ctx context.Context, argsJSON string) (output string, returnedErr error)`

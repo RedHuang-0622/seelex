@@ -81,6 +81,7 @@ sequenceDiagram
 | `agent_node.go` | `Deps`、`AgentNode`、`Run`/`mergeBack`、`withWorktreeUnmergedNotice`/`withWorktreeMergeBlockedNotice`、`SceneScopeFor`（经 `CurrentSceneScope` 窄回调解析）、`NodeSubagentCharter`、`MatchNodeSkills`、`WithNodePromptBlocks` |
 | `input.go` | `SeelexNodeInput` / `NodeBudgetInput` 节点输入负载 |
 | `coordinator.go` | `SessionPort`/`TreePort`/`TaskPort` 接口、`Coordinator`（含阶段日志与语义结果委托） |
+| `assembler.go` | 节点请求装配器（语义边界从 `coordinator.go` 拆出）：`Coordinator.Assembler`、`ScopeAssembler`、`splitSystemBlocks`/`splitNodeSystemBlocks` |
 
 ## 核心实现
 
@@ -152,6 +153,13 @@ go build ./...
 - `func NodeSubagentCharter(input SeelexNodeInput, budget NodeBudgetInfo, evidence *snapshot.ContextSnapshot) string` — NodeSubagentCharter 渲染子代理章程（Claude Code 风格结构化提示词：
 - `func MatchNodeSkills(input string, skills []skill.Skill) []skill.Skill` — MatchNodeSkills 按节点目标匹配 skill：skill 名称（含分词：code-impl →
 
+### assembler.go
+
+- `func (c *Coordinator) Assembler() seelectx.RequestAssembler` — Assembler 返回节点子代理会话的 RequestAssembler：把 AgentNode 注入 ctx 的
+- `func (a ScopeAssembler) Assemble(ctx context.Context, request seelectx.AssemblyRequest) (seelectx.AssembledRequest, error)` — Assemble 实现 seelectx.RequestAssembler。
+- `func splitSystemBlocks(blocks []seelectx.PromptBlock) (systemBlocks, rest []seelectx.PromptBlock)` — splitSystemBlocks 把 system 块拆到最前（provider/缓存前缀约定），其余
+- `func splitNodeSystemBlocks(blocks []seelectx.PromptBlock) (systemBlocks, rest []seelectx.PromptBlock)` — splitNodeSystemBlocks 把静态子代理系统章程（node-charter-system）拆到
+
 ### coordinator.go
 
 - `func NewCoordinator(deps CoordinatorDeps) *Coordinator` — NewCoordinator 构造节点协调器。
@@ -175,13 +183,10 @@ go build ./...
 - `func (c *Coordinator) GoalSkillActive() bool` — GoalSkillActive 读取 Runtime 持有的不可变可见性投影。
 - `func (c *Coordinator) PromptBlocks(input SeelexNodeInput) []seelectx.PromptBlock` — PromptBlocks 构建节点级 PromptBlock：子代理章程（Claude Code 风格结构化
 - `func (c *Coordinator) resumeNote(nodeID string) string` — resumeNote 读取节点中断恢复说明（未接线/非恢复轮次 → 空串）。
-- `func (c *Coordinator) Assembler() seelectx.RequestAssembler` — Assembler 返回节点子代理会话的 RequestAssembler：把 AgentNode 注入 ctx 的
 - `func (c *Coordinator) skillBlocks(input SeelexNodeInput) []seelectx.PromptBlock` — skillBlocks 构建子代理 skill 块：
 - `func (c *Coordinator) MarkStarted(nodeID string)` — MarkStarted 节点首次组装请求（真正开始执行，SSE 流开启）→ queued 转
 - `func (c *Coordinator) NoteProgress(nodeID string, messageCount int)` — NoteProgress 上报节点本轮装配的工作历史条数（调用点在节点自己的请求
 - `func (c *Coordinator) inheritedBlocks() []seelectx.PromptBlock` — inheritedBlocks 返回子代理会话继承的主代理稳定上下文块：
-- `func (a ScopeAssembler) Assemble(ctx context.Context, request seelectx.AssemblyRequest) (seelectx.AssembledRequest, error)` — Assemble 实现 seelectx.RequestAssembler。
-- `func splitSystemBlocks(blocks []seelectx.PromptBlock) (systemBlocks, rest []seelectx.PromptBlock)` — splitSystemBlocks 把 system 块拆到最前（provider/缓存前缀约定），其余
 - `func stringPtr(value string) *string` — stringPtr 返回字符串指针（PromptBlock 内容载体）。
 
 ### coordinator_tool_protocol_test.go

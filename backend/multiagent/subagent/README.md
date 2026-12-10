@@ -68,7 +68,8 @@ sequenceDiagram
 |---|---|
 | `subagent_sessions.go` | 会话注册表 actor（运行期记录落盘 + 结束结论回传主会话 + 记录删除） |
 | `subagent_stage_test.go` | 第一视角阶段日志与语义结果队列单元测试 |
-| `subagent_tree.go` | fork 子代理树注册表与只读投影（运行中上下文走无锁计数，不读子会话） |
+| `subagent_tree.go` | fork 子代理树注册表（节点/子链/生命周期终态/恢复，运行中上下文走无锁计数，不读子会话） |
+| `subagent_tree_projection.go` | 子代理树只读投影（两阶段浅快照 + DTO 组装、紧凑上下文、主代理合成根状态） |
 | `subagent_tree_lock_test.go` | 投影锁序与长流阻塞回归测试（2026-09-07 死锁 + 2026-09-10 长流热点） |
 | `subagent_sessions_stream_test.go` | 注册表观测面不被运行中节点阻塞的回归测试（2026-09-10 长流热点） |
 | `subagent_context.go` | 父证据合并 + merge-back mailbox actor |
@@ -290,6 +291,13 @@ go build ./...
 - `func TestSubagentSessionsPersistBeforeRegisterSkipsUntilIdentityReady(t *testing.T)` — TestSubagentSessionsPersistBeforeRegisterSkipsUntilIdentityReady 验证 fork 派发序
 - `func TestSubagentSessionsPersistFailedOutcome(t *testing.T)` — TestSubagentSessionsPersistFailedOutcome 验证失败节点同样收敛：
 
+### subagent_role_test.go
+
+- `func TestRegisterForkProjectsProfileAsNodeRole(t *testing.T)` — 角色名（Agent Profile id）必须从 fork 注册一路带到树投影：GUI 用 Role 当
+- `func TestEnsureNodeRoleFillsMissingRoleOnly(t *testing.T)` — 跨进程派发路径不经 RegisterFork 时没有 spec.Profile 可言：调用方拿到 profile
+- `func projectedNode(tree *SubagentTree, id string) (dto.SubAgentTreeNode, bool)`
+- `func projectedRole(t *testing.T, tree *SubagentTree, id string) string`
+
 ### subagent_sessions.go
 
 - `func SubagentUnitRecordLink(record storeworkunit.Record) storeworkunit.Record` — SubagentUnitRecordLink 是记录写入链上**子代理那一层**的一环：给还没有身份的记录写上
@@ -364,6 +372,7 @@ go build ./...
 
 - `func NewSubagentTree(trace provider.TraceSource) *SubagentTree` — NewSubagentTree 构造子代理树（trace 可为 nil，运行中实时导出降级为无
 - `func (s *SubagentTree) RegisterFork(mainSessionID, parentID string, specs []fork.SubagentSpec)` — RegisterFork 记录一次 subagents_dispatch：parentID 下挂 N 个子代理节点
+- `func (s *SubagentTree) EnsureNode(mainSessionID, parentID, nodeID, goal, sessionID string)` — EnsureNode 确保跨进程派发的子代理节点已登记进树（幂等）。
 - `func (s *SubagentTree) notify()` — notify 在锁外投递生命周期信号到 channel（CSP：application 消费者刷新
 - `func (s *SubagentTree) Events() <-chan struct` — Events 返回生命周期信号 channel（CSP 消费者；幂等刷新）。
 - `func (s *SubagentTree) NoteSession(nodeID string, sess *frameworksession.Session)` — NoteSession 挂载运行中子会话（registerNodeSession 调用；幂等）。
@@ -371,6 +380,7 @@ go build ./...
 - `func (s *SubagentTree) NoteSnapshot(nodeID string, snap *snapshot.ContextSnapshot)` — NoteSnapshot 挂载结束导出的上下文快照（unregisterNodeSession 调用；
 - `func (s *SubagentTree) NoteMessageCount(nodeID string, count int)` — NoteMessageCount 记录节点上报的工作历史条数（节点在请求装配路径调用，
 - `func (s *SubagentTree) CompleteSubagentNode(nodeID, summary string, runErr error)` — CompleteSubagentNode 写入节点终态（AgentNode.Run 结束路径调用）：
+- `func terminalStatusForError(runErr error) SubAgentNodeStatus`
 - `func (s *SubagentTree) pruneDoneBeyondCapLocked()` — pruneDoneBeyondCapLocked 保留最近 subagentTreeRetainDone 个 done 节点
 - `func (s *SubagentTree) removeNodeLocked(nodeID string)` — removeNodeLocked 从注册表移除节点（调用方持锁）：删除节点记录与其子
 - `func (s *SubagentTree) Clear() error` — Clear 清空整棵树（GUI"清空"入口：一次移除全部节点，含失败节点与
@@ -379,11 +389,6 @@ go build ./...
 - `func (r *subagentNodeRecord) isLive() bool` — isLive 报告节点是否仍由**本进程**承载（记录只是过期快照、真实状态在本进程
 - `func containsString(values []string, value string) bool`
 - `func (s *SubagentTree) SummaryFor(nodeID string) string` — SummaryFor 返回节点最后一次完成的输出摘要（复用判定：子代理跑完但外层
-- `func (s *SubagentTree) Projection() []SubAgentTreeNode` — Projection 返回子代理树的只读投影（根 = 主代理；含全部层级子节点）。
-- `func (s *SubagentTree) projection() []SubAgentTreeNode` — projection 组装树投影：主代理为合成根；孤儿节点（父已不在注册表）归到
-- `func (s *SubagentTree) projectNode(id string, records map[string]*treeProjectionNode, seen map[string]bool) SubAgentTreeNode` — projectNode 用阶段 1 的浅快照递归组装 DTO（无锁；实时导出在锁外执行）。
-- `func compactSubAgentContext(snap *snapshot.ContextSnapshot) *SubAgentNodeContext` — compactSubAgentContext 把完整上下文快照压成树投影的紧凑 DTO
-- `func subagentMainStatus(children []SubAgentTreeNode) SubAgentNodeStatus` — subagentMainStatus 汇总主代理合成根状态（递归）：任一子代理
 
 ### subagent_tree_lock_test.go
 
@@ -397,6 +402,18 @@ go build ./...
 - `func TestProjectionDoesNotBlockOnLiveSessionStream(t *testing.T)` — TestProjectionDoesNotBlockOnLiveSessionStream 是 2026-09-10 报告 §4.4 长流
 - `func findTreeNode(nodes []SubAgentTreeNode, id string) *SubAgentTreeNode`
 - `func TestProjectionCarriesNodeReportedMessageCount(t *testing.T)` — TestProjectionCarriesNodeReportedMessageCount 覆盖 2026-09-10 长流修复后的
+
+### subagent_tree_projection.go
+
+- `func (s *SubagentTree) Projection() []SubAgentTreeNode` — Projection 返回子代理树的只读投影（根 = 主代理；含全部层级子节点）。
+- `func (s *SubagentTree) projection() []SubAgentTreeNode` — projection 组装树投影：主代理为合成根；孤儿节点（父已不在注册表）归到
+- `func (s *SubagentTree) projectNode(id string, records map[string]*treeProjectionNode, seen map[string]bool) SubAgentTreeNode` — projectNode 用阶段 1 的浅快照递归组装 DTO（无锁；实时导出在锁外执行）。
+- `func compactSubAgentContext(snap *snapshot.ContextSnapshot) *SubAgentNodeContext` — compactSubAgentContext 把完整上下文快照压成树投影的紧凑 DTO
+- `func subagentMainStatus(children []SubAgentTreeNode) SubAgentNodeStatus` — subagentMainStatus 汇总主代理合成根状态（递归）：任一子代理
+
+### subagent_tree_role.go
+
+- `func (s *SubagentTree) EnsureNodeRole(nodeID, role string)` — EnsureNodeRole 给跨进程派发的节点补角色名（幂等、只填空不覆盖）。
 
 ### tool_events.go
 

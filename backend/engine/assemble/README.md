@@ -168,13 +168,16 @@ assistant 消息字节。
 | `runtime_node.go` | 子代理树与节点只读面的宿主转发面（M5-R11-node 从 `ports.go` 原样搬来，含 `NodeWorktreeInfo` 别名）：14 个 `Runtime` 公开方法，逐行读 `Runtime` 自己持有的域组件 |
 | `runtime_task.go` | task 台账域的薄转发面（M5-R11-task-forwarder 从 `ports.go` 原样搬来）：`ledger()` + 台账/清单/批次 20 个方法 + `SetSessionWorkspace` + `RegisterTaskTerminalTools` |
 | `runtime_subagent.go` | 子代理执行装配与委托（子代理策略、fork 作业面、node Deps 闭包；Plan 执行器已退役） |
+| `runtime_subagent_dispatch.go` | 跨进程子代理派发入口（`DispatchSubagentUnit`：组装 spawn 请求 → 等子进程退出 → 回读结论 → 收口树/任务面） |
+| `runtime_subsession_spawner.go` | 起子进程端口在执行面的落点（注入点、委派判定、等子退出、把子写结论原样折回父回合） |
 | `runtime_context.go` | 上下文**接线**（Assembler/Controller/Compressor/窗口/stack/project/memory/归档）：组件工厂 + 五个判据的一行转发（判据在域包 [`wiring.go`](../../../kernel/context/README.md)：分片预算 / 摘要器理由 / 读尾预算 / 真空区补压 / 记忆块选取） |
 | `runtime_account.go` | 账号路由委托（account.Manager：选中账号/provider/限额/选择器）；**每账号上下文窗口**的取值面：`ContextWindowFor`、`SetAccountWindow`（界面「设置 → 账号」改一格，改后立刻生效）、`AccountWindows`（拷贝，诊断/对账用）——三条判据（入口过滤 / 改一格清一格 / **优先级**：账号级覆盖 > `limits.context_window` 全局 > 账号档自报值）在 P21-8 下沉到 [`backend/engine/account.WindowOverlay`](../../engine/account/README.md)，本文件只剩三个薄转发 + `account.WindowDeps` 注入。覆盖层的落盘在数据根 `runtime-limits.json`（宿主侧 [`backend/limit/overlay`](../../limit/overlay/README.md)），**不写回** `seelex.yaml` 与账号档。**路由事实注册表**（承接路由 / unpinned 去重 / 读即清）在 P21-3 下沉到 [`backend/engine/account.ServedRouteRegistry`](../../engine/account/README.md)，本文件只留 `observeRoutingNotice` / `TakeServedRoute` 两个转发。**账号的两条界面链路**也挂在这里：`RegisterAccount`（手动添加账号的热注册：先进 P2C 池、再进 `account.Manager`——顺序不能反，池注册失败时管理器不该先认下这条账号，否则列表里会出现一条永远承不了流的假条目）与 `AccountBalance`（按账号名取 `AccountSpec` 后交给 `account.QueryBalance`；未知名字报错，**不**回退到"当前选中账号"，那会让用户看到另一个账号的钱） |
 | `request_log.go` | LLM 请求记录中间件（`SEELEX_REQUEST_LOG` 门控，默认关闭）：包装 Completer/StreamCompleter，把每次真实请求的 role + 内容 hash + 工具调用名按顺序写 JSONL（不落正文/参数原文），供 headless 冒烟做“请求顺序 ↔ 存储内容”匹配 |
 | `runtime_deps.go` | 启动期装配结构 `RuntimeDeps` + `ApplyDeps`（一次性注入；装配点不散装单字段 setter） |
 | `events_unified.go` | 统一事件库的**宿主转发面**（P21-6：B 类 llm/tool 脱敏摘要 `SummaryLog`、统一查询 `UnifiedEventReader`、话题映射与过滤判据都在 [`backend/engine/obs`](../../engine/obs/README.md) 的 `unified_events.go`）：本文件只留同身份别名 + `NewSummaryLog()` 一行 + `Runtime.UnifiedEvents` / `Runtime.UnifiedEventsRange` 两个薄转发，宿主读数只有 `HistoryRouter` 与 tracer 查询闭包两格 |
 
-| `runtime_tools.go` | 工具注册表装配（RegistryState/内联工具/权限门）、RegisterBuiltins、可见性策略装配、Deps 闭包工厂 |
+| `runtime_tools.go` | 工具注册表装配（RegistryState/内联工具）、RegisterBuiltins、可见性策略装配、Deps 闭包工厂 |
+| `runtime_permission.go` | 权限门控的宿主面（`SetPermissionConfig`、全权/权限模式/桌面开关的进程级与会话级设置） |
 | `runtime_computer.go` | computer use 工具族装配：`SEELEX_COMPUTER_USE` 门控 + 平台判定 + DPI 感知 + 注册（脚本面见 `../backend/tool/computer/tools*.go`） |
 | `runtime_role_prompt.go` | 员工提示词的**装配读面**（P21-15：优化那一半的判据在域包 [`kernel/prompt`](../../../kernel/prompt/README.md)）：`SetRolePromptProvider`/`rolePromptFor`（ADVISOR 回合取已登记提示词，未登记回退内置；装配根在 `main.go` 注入——宿主状态，不搬）+ `OptimizeRolePrompt` 一行转发（把 completer 接成“一次无工具回合”与模型名两格读数） |
 | ~~`runtime_goal_tl.go`~~（已删除） | 已随 TL/ADVISOR 删除（2026-10-17），不再有 evaluator 装配面 |
@@ -1057,6 +1060,17 @@ content never enters engine history, the visible conversation, or storage.
 - `func (r *Runtime) NodeSemanticResult(nodeID string) *model.NodeSemanticResult` — NodeSemanticResult 返回 node 的预定义语义结果（只读；对象结构由 seelex
 - `func (r *Runtime) DrainSubagentSemanticResults() []*model.NodeSemanticResult` — DrainSubagentSemanticResults 取空子代理语义结果队列（消息队列消费面：
 
+### runtime_permission.go
+
+- `func (r *Runtime) SetPermissionConfig(cfg toolspermission.PermissionConfig, handler toolspermission.ApprovalHandler)` — SetPermissionConfig 安装权限门控：Mode + Groups + Subjects + Rules + ApprovalHandler。
+- `func (r *Runtime) FullAccess() bool` — FullAccess 报告进程级是否处于全权模式（装配/诊断面）。
+- `func (r *Runtime) SetFullAccess(on bool)` — SetFullAccess 设置进程级全权模式。
+- `func (r *Runtime) SetFullAccessFor(sessionID string, on bool)` — SetFullAccessFor 按会话设置全权模式（G4 归属面）：执行门的全权短路按
+- `func (r *Runtime) FullAccessFor(sessionID string) bool` — FullAccessFor 返回指定会话生效的全权模式（探针/诊断面；与 middleware
+- `func (r *Runtime) PermissionProfile() string` — PermissionProfile 返回进程级默认权限模式（装配/诊断面）。
+- `func (r *Runtime) SetPermissionProfileFor(sessionID, profile string) error` — SetPermissionProfileFor 按会话设置权限模式（G4 归属面）：执行门按工具调度 ctx
+- `func (r *Runtime) SetAllowDesktopFor(sessionID string, allow bool)` — SetAllowDesktopFor 按会话设置「允许操作电脑」开关（默认 false）。它不是第五个
+
 ### runtime_plugin.go
 
 - `func (r *Runtime) DefinePlugin(name, description string, include, exclude []string) error` — DefinePlugin 定义或替换一个插件的可见性快照。
@@ -1346,6 +1360,15 @@ content never enters engine history, the visible conversation, or storage.
 
 - `func TestSubagentRouteConcurrencyNarrowsThePolicy(t *testing.T)` — TestSubagentRouteConcurrencyNarrowsThePolicy 钉住 limits.concurrency.subagent：
 
+### runtime_subagent_dispatch.go
+
+- `func computeProfileHash(item dto.SubagentDispatchItem) string` — computeProfileHash 为派发快照计算确定性摘要（M2 D11；若调用方已给 hash 则原样透传）。
+- `func (r *Runtime) DispatchSubagentUnit(ctx context.Context, item dto.SubagentDispatchItem) (string, error)` — DispatchSubagentUnit 是 M2 统一的跨进程子代理执行入口（单一路径，强制走 SubsessionSpawner）：
+- `func (r *Runtime) ensureDispatchedSubagentNode(ctx context.Context, mainSessionID, subID, goal, role string)` — ensureDispatchedSubagentNode 确保跨进程派发的子代理已在 SubagentTree 中登记。
+- `func (r *Runtime) markDispatchedSubagentRunning(subID string)` — markDispatchedSubagentRunning 在子进程成功 Spawn 后把树与任务状态推进为 running。
+- `func (r *Runtime) completeDispatchedSubagent(subID, summary string, runErr error)` — completeDispatchedSubagent 把跨进程子代理的终态（done/failed/interrupted）收口到树与任务面。
+- `func (r *Runtime) allocateSubagentOutputPath(ctx context.Context, subID string) string` — allocateSubagentOutputPath 给一条 subagent 派发分配正文落点（空 = 产品面未装配）。
+
 ### runtime_subagent_recovery.go
 
 `ScheduleSubagentAnchors` 支持**诊断开关** `SEELEX_SYNC_WORKTREE_ON_ATTACH=1`：把视图挂载的团队现场认领强制回同步路径（等价旧行为），只用于墙钟对照（串行 vs 并行，见 `test/session_switch_wallclock_bench_test.go` 与 [docs/test/2026-11-17-cold-switch-wallclock.md](../../../docs/test/2026-11-17-cold-switch-wallclock.md)）；生产默认不设。
@@ -1413,6 +1436,25 @@ content never enters engine history, the visible conversation, or storage.
 - `func TestSubagentCreatesOwnSession(t *testing.T)` — TestSubagentCreatesOwnSession（UC7）：plan 节点 = 独立 SubagentSession——
 - `func TestSubagentReclaimAndMergeBack(t *testing.T)` — TestSubagentReclaimAndMergeBack（UC8）：子代理结束经 Unregister 回收
 - `func TestRuntimeShutdownConcurrentWithSubagentSessions(t *testing.T)` — TestRuntimeShutdownConcurrentWithSubagentSessions（R5 子代理面）：注册多个
+
+### runtime_subsession_spawner.go
+
+- `func (r *Runtime) SetSubsessionSpawner(spawner workunit.SubsessionSpawner)` — SetSubsessionSpawner 注入**起子进程端口**（nil = 撤下 = 回到父进程内执行）。
+- `func (r *Runtime) WithSubsessionSpawner(spawner workunit.SubsessionSpawner) *Runtime` — WithSubsessionSpawner 是 SetSubsessionSpawner 的链式形态（装配点读起来像一句配置）。
+- `func (r *Runtime) currentSubsessionSpawner() workunit.SubsessionSpawner` — currentSubsessionSpawner 取当前装配的端口（nil = 未装配）。
+- `func (r *Runtime) delegateWorkerRound(ctx context.Context, request teamwork.WorkerRequest, mainSessionID string, sink jobs.Sink) (bool, error)` — delegateWorkerRound 是 `RunWorker` 入口上那条**要不要委派**的判断（本文件自述的第二件事）。
+- `func (r *Runtime) writeWorkerFailureOutput(request teamwork.WorkerRequest, err error)` — writeWorkerFailureOutput 是"这一轮失败"的正文落点，进程内与委派两条路**共用一处**。
+- `func (r *Runtime) runDelegatedWorker(ctx context.Context, spawner workunit.SubsessionSpawner, request teamwork.WorkerRequest, mainSessionID string, sink jobs.Sink) error` — runDelegatedWorker 是委派分支的**执行面**：委派 → 拿到子进程写的那份结果 →
+- `func (r *Runtime) delegateWorkerSubsession(ctx context.Context, spawner workunit.SubsessionSpawner, request teamwork.WorkerRequest, mainSessionID string) (workerSubsessionResult, error)` — delegateWorkerSubsession 把这一轮 teammate 作业**委派给子进程**（spawner != nil 的那条分支）。
+- `func (f *subsessionFailure) Error() string` — Error 把这一轮的失败面写清：状态词、退出码、子写的失败原文（没有就用父侧那句判据）。
+- `func (f *subsessionFailure) SubAgentStatus() dto.SubAgentNodeStatus` — SubAgentStatus 把子进程记录的非成功状态映射到子代理树终态（interrupted 保留，其余为 failed）。
+- `func settleWorkerSubsessionResult(result workerSubsessionResult) error` — settleWorkerSubsessionResult 是"子那条记录算不算这一轮成功"的**唯一判据**。
+- `func readSubsessionResult(spawner workunit.SubsessionSpawner, subID string) (workerSubsessionResult, error)` — readSubsessionResult 从端口读回子会话的结论。
+- `func waitSubsessionExit(ctx context.Context, process workunit.SubsessionProcess) workunit.SubsessionExit` — ctx 结束时先 Kill 再等：只 Kill 不 Wait 会留一个僵尸（那正是"父退出留孤儿"的前半段），
+- `func workerSubsessionSpawnRequest(request teamwork.WorkerRequest, mainSessionID string) workunit.SubsessionSpawnRequest` — workerSubsessionSpawnRequest 把一次派活的载荷翻成"起一个子进程"的请求。
+- `func subsessionTurnID(subID string) string` — subsessionTurnID 派生子进程那一轮的回合号：一个子进程只跑一轮，所以是 `<sub>-turn-1`。
+- `func subsessionIDFor(role, itemID string) string` — subsessionIDFor 派生子会话的稳定标识：Work Item 口径 = `<role>-<itemID>`（既有约定，
+- `func readSubsessionOutput(path string) (string, bool)` — readSubsessionOutput 读回子进程写下的一份正文；空路径 / 读不到 / 空文件 = false
 
 ### runtime_task.go
 
@@ -1750,7 +1792,6 @@ content never enters engine history, the visible conversation, or storage.
 
 - `func (a mcpRegistryAdapter) Unregister(name string) error`
 - `func (a mcpRegistryAdapter) Register(provider frameworktools.ToolProvider) error`
-- `func (r *Runtime) SetPermissionConfig(cfg toolspermission.PermissionConfig, handler toolspermission.ApprovalHandler)` — SetPermissionConfig 安装权限门控：保存配置快照与审批处理器（判定只读 Mode，规则表层已在 S3b 删除）。
 - `func (r *Runtime) ToolPermissionGroups() map[string]string` — ToolPermissionGroups 返回「工具名 → 权限组」目录读数（contract
   的 toolPermissionGroupsSource 能力面，经 ToolPermissionGroupsFor 取值）：
 - `func (r *Runtime) bashDiagnosticMiddleware() frameworktools.Middleware` — bashDiagnosticMiddleware marks entry to and exit from the framework tool
@@ -1764,16 +1805,10 @@ content never enters engine history, the visible conversation, or storage.
 - `func (r *Runtime) scopedToolsDeps() toolreg.Deps` — scopedToolsDeps 把 Runtime 能力面注入 tools 域（Deps 全部为闭包）。
 - `func (r *Runtime) taskToolsDeps() task.Deps` — taskToolsDeps 把 Runtime 能力面注入 task 工具族（Deps 全部为闭包）。
 - `func (r *Runtime) AllTools() []Tool`
-- `func (r *Runtime) FullAccess() bool`
 - `func (r *Runtime) RegisterBuiltins()`
 - `func (r *Runtime) RegisterTool( name, description string, inputSchema map[string]interface{}, handler func(context.Context, string) (string, error), )`
 - `func (r *Runtime) ToolMetas() map[string]frameworktools.ToolMeta` — ToolMetas 返回**已装配内联工具面**每个工具的簇属声明（名字 → ToolMeta）。
 - `func (r *Runtime) UndeclaredTools() []string` — UndeclaredTools 返回**没有簇属声明**的工具名（K-0 判据：seelex 自己的静态工具面
-- `func (r *Runtime) SetFullAccess(on bool)`
-- `func (r *Runtime) SetFullAccessFor(sessionID string, on bool)` — SetFullAccessFor 按会话设置全权模式（G4 归属面）：执行门的全权短路按
-- `func (r *Runtime) FullAccessFor(sessionID string) bool` — FullAccessFor 返回指定会话生效的全权模式（探针/诊断面；与 middleware
-- `func (r *Runtime) PermissionTier() string` — PermissionTier 返回进程级默认权限档位（装配/诊断面）。
-- `func (r *Runtime) SetPermissionTierFor(sessionID, tier string) error` — SetPermissionTierFor 按会话设置权限档位（G4 归属面）：执行门按工具调度 ctx
 - `func (r *Runtime) VisibleTools(ctx context.Context) []Tool`
 
 ### runtime_tools_test.go
