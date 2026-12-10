@@ -11,7 +11,6 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
-	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -204,10 +203,10 @@ func handleSessionList(ctx context.Context, s *Server, _ *connState, frame contr
 	// 这里**不写** LastActiveAt：session.list 是轮询口，摸新活动时间会让空闲会话
 	// 永远不被 LRU 淘汰（D13/§4.5 第 5 条，判据 2 测的就是这条）。
 	// 先 enrich（补齐实时 busy_reasons，避免正在跑首回合的新会话被误判为空草稿），
-	// 再经 sessionunit 唯一判据裁剪多余空草稿（含已唤醒但 LastSeq==0 的空会话），
+	// 再经 apphub 唯一判据裁剪多余空草稿（含已唤醒但 LastSeq==0 的空会话），
 	// 并优先保留已被前端显式 attach 的空草稿。
 	entries = s.enrich(entries)
-	entries = sessionunit.VisibleCatalogEntries(entries, s.attachedSessionIDs(ctx))
+	entries = apphub.VisibleCatalogEntries(entries, s.attachedSessionIDs(ctx))
 	// 状态事实是目录行的**最后一道读时投影**：可见行裁剪之后再算，避免为被隐藏的
 	// 空草稿读账本。事实不写回索引（与 Busy/Pin 理由同一范式）。
 	entries = s.enrichStatusFacts(entries)
@@ -241,17 +240,17 @@ func (s *Server) pruneEmptyDrafts(ctx context.Context, now time.Time) {
 	}
 	var drafts []contracthub.SessionEntry
 	// 与 session.list 同一道修补：有 lane 水位的行不是空草稿，不得删行/解绑
-	// （判据唯一在 sessionunit.IsPrunableEmptyDraft，这里只补事实）。
+	// （判据唯一在 apphub.IsPrunableEmptyDraft，这里只补事实）。
 	for _, entry := range s.enrich(s.repairDraftWatermarks(ctx, rootSessionEntries(entries))) {
 		_, _, bound := s.hostConn(entry.SessionID)
-		if sessionunit.IsPrunableEmptyDraft(entry, bound) {
+		if apphub.IsPrunableEmptyDraft(entry, bound) {
 			drafts = append(drafts, entry)
 		}
 	}
 	if len(drafts) == 0 {
 		return
 	}
-	sort.Slice(drafts, func(i, j int) bool { return sessionunit.EntryNewer(drafts[i], drafts[j]) })
+	sort.Slice(drafts, func(i, j int) bool { return apphub.EntryNewer(drafts[i], drafts[j]) })
 	cutoff := now.Add(-emptyDraftMaxAge)
 	for i, draft := range drafts {
 		ts := draft.LastActiveAt

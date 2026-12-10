@@ -40,6 +40,23 @@ import (
 // 「单文件 >500 行且职责混合」的判据约束，不因本预算放宽而放松。
 // 回收里程碑：装配层继续下沉时本预算必须随之下调——归零命令：
 // go test ./application/ -run TestApplicationArchitectureBudget。
+//
+// 2026-12-09 显式登记（ServiceMethodCount 5→6，方法集 +SessionInputIndex）：
+// 该方法是 session.input_index（v32 分屏导航读面）的 Service 入口，装配实现在
+// assembly/service_assembler_session_query.go；登记即“显式更新预算”，不是放宽——
+// 其它方法一个不动，后续删除该方法时必须同步删掉 testdata/service_methods.txt
+// 的对应行并下调 ServiceMethodCount。
+//
+// 2026-12-11 例外登记（assembly_production_file_limit 52→53，
+// assembly_production_line_limit 7000→7128，assembly_component_field_limit 66→67，
+// assembly_test_line_limit / assembly_all_test_line_limit 93→150）：
+// 会话状态点（未读 / 模型原因失败）的 F4 后端把注入面与投影集中到
+// assembly/service_session_status.go（新增 1 个生产文件、当前实测 7128 行），
+// 并由 serviceComponents 新增 sessionStatus 一字段；同批新增的
+// service_session_status_test.go 把装配层测试实测推到 150 行。
+// 预算按实测值顶格登记、无余量。
+// 回收里程碑：该投影下沉进 viewstate/sessionstatus 领域包后，本预算必须随之下调——
+// 归零命令：go test ./application/ -run TestApplicationArchitectureBudget。
 type applicationBudget struct {
 	ServiceMethodCount                  int      `json:"service_method_count"`
 	AssemblyInternalDependencyLimit     int      `json:"assembly_internal_dependency_limit"`

@@ -73,7 +73,7 @@ hello 上报的 PID。`board.shutdown(wait=true)` 的全局顺序固定为在线
 `session.create` 只落索引行（`LastSeq=0`、`Title=""`），本进程生命周期内没有第二处
 回写索引行的 `LastSeq`——唯一写入点是冷启动 reindex（`application/hub/reindex.go`）。
 于是"本进程新建并聊了很多"的会话索引行永远停零：`session.list` 经
-`sessionunit.VisibleCatalogEntries` 把它当多余空草稿隐藏，`pruneEmptyDrafts` 在
+`apphub.VisibleCatalogEntries` 把它当多余空草稿隐藏，`pruneEmptyDrafts` 在
 超龄/超上限时删行并解绑工作区；盘上数据仍在，GUI 重开后侧栏却再也看不到它。
 
 修补口径（`repairDraftWatermarks`）：
@@ -82,8 +82,8 @@ hello 上报的 PID。`board.shutdown(wait=true)` 的全局顺序固定为在线
   盘上事实的两条来源：冷启动 reindex 用 `SeedSeq` 把盘上 `last_seq` 灌进 lane；会话
   跑回合时 sessiond **先落盘再 publish**（`boot/sessiondapp` 的 `emitFact`）。因此
   "lane 有水位"⇒"盘上有 durable 行"；它不冒充精确行数，只把 0 抬成非零。
-- **判据复用** `sessionunit.IsCatalogEmptyDraft`：只有会被隐藏/回收的行才修补，
-  "什么是空草稿"仍然只有一处。
+- **判据复用** `apphub.IsCatalogEmptyDraft`（唯一实现 `application/hub/session_catalog.go`）：
+  只有会被隐藏/回收的行才修补，"什么是空草稿"仍然只有一处。
 - **只抬不降**且**不动活动时间**（`session.list` 是轮询口，摸 `LastActiveAt` 会让
   空闲会话永远躲过 LRU，D13）；修补结果写回 `SessionIndex`（内存索引，不新开文件）。
 - **有界**：单次目录/回收过程最多回写 `maxDraftWatermarkRepairsPerPass`（64）行；

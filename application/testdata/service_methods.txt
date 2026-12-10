@@ -1,5 +1,6 @@
 ApplySettingsDelta
 ApplySettingsSnapshot
 RunHostTurn
+SessionInputIndex
 SettingsSnapshot
 StopTurnFor

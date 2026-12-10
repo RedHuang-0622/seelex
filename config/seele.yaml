@@ -122,3 +122,12 @@ permission:
       patterns:
         ["rm -rf /*", "rm -fr /*", "rm -rf ~*", "dd if=* of=*", "mkfs*", ":(){ :|:& };:", "shutdown*", "reboot*"]
       action: deny
+
+# 子代理授权段（读取点：boot/sessiondapp/permission.go 的 LoadSubagentWorktree）。
+# worktree.enabled=false（出厂）时，派发入参出现 worktree 一律显式拒绝
+# （E_WORKTREE_NOT_PERMITTED），不静默退回主工作区；true 时才真建 worktree
+# 并把子代理 cwd 绑进去。retain_days=0 → 出厂保留天数。
+subagents:
+  worktree:
+    enabled: false
+    retain_days: 7

@@ -3,7 +3,7 @@ package server
 import (
 	"context"
 
-	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit"
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -15,7 +15,7 @@ import (
 //   - 本进程生命周期内**没有第二处**回写索引行的 LastSeq——唯一写入点是冷启动
 //     reindex（application/hub/reindex.go），它只在装配期跑一次；
 //   - 于是"本进程新建 + 聊了很多"的会话，索引行永远停零。`session.list` 经
-//     `sessionunit.VisibleCatalogEntries` 把它当"多余空草稿"隐藏，
+//     `apphub.VisibleCatalogEntries` 把它当"多余空草稿"隐藏，
 //     `pruneEmptyDrafts` 在超龄/超上限时删行并解绑工作区——盘上数据还在，侧栏
 //     却再也看不到它。
 //
@@ -41,7 +41,8 @@ const maxDraftWatermarkRepairsPerPass = 64
 // repairDraftWatermarks 对 entries 里"看上去是空草稿、但 lane 已有水位"的行做一次
 // 有界惰性修补，并把修补结果写回 SessionIndex（内存索引，不新开持久化文件）。
 //
-// 判据复用 sessionunit.IsCatalogEmptyDraft（"什么是空草稿"只此一处）：只有真正
+// 判据复用 apphub.IsCatalogEmptyDraft（"什么是空草稿"只此一处，实现在
+// application/hub/session_catalog.go）：只有真正
 // 会被隐藏/回收的行才需要修补。entries 必须是调用方拿到的新切片（List 返回副本），
 // 这里就地替换元素并把修补后的行返回。
 func (s *Server) repairDraftWatermarks(ctx context.Context, entries []contracthub.SessionEntry) []contracthub.SessionEntry {
@@ -53,7 +54,7 @@ func (s *Server) repairDraftWatermarks(ctx context.Context, entries []contracthu
 		if repaired >= maxDraftWatermarkRepairsPerPass {
 			break
 		}
-		if !sessionunit.IsCatalogEmptyDraft(entry) {
+		if !apphub.IsCatalogEmptyDraft(entry) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {

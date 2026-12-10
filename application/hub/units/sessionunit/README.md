@@ -9,7 +9,7 @@
 |---|---|
 | `residency.go` | 驻留表与驱逐判据：按最近活动与容量上限决定"下一个该下场的是谁"，以及"它还忙不忙所以不能下场" |
 | `busy_facts.go` | 忙闲事实的取用：把一个会话"有没有在跑回合 / 有没有在飞的子代理 / 有没有未回执的交互"折成一条可判断的事实 |
-| `draft_catalog.go` | 会话目录空草稿去重与回收判据：`IsCatalogEmptyDraft` / `VisibleCatalogEntries`（侧栏至多 1 条空草稿，优先保留已 attach 草稿，不因活宿主漏判）与 `IsPrunableEmptyDraft` |
+| `draft_catalog.go` | 会话目录空草稿判据的兼容转发面：`IsCatalogEmptyDraft` / `VisibleCatalogEntries` / `IsPrunableEmptyDraft` / `EntryNewer`；唯一实现已下沉到 `application/hub/session_catalog.go`（传输层只能 import 根包） |
 | `boundary_test.go` | 边界门禁：本 unit 只许依赖契约层与自己的领域类型，不许反向 import 板的路由/传输 |
 | `doc.go` | 包级文档（放这里是为了让包注释与目录 README 指向同一份口径） |
 
