@@ -804,18 +804,22 @@ func (c *Coordinator) SessionViewBrowsingHistoryLocked(sessionID string) bool {
 
 // IsToolMessage reports whether a projected message represents a tool turn
 // (tool call, tool result, or tool-only message without dialogue text).
+//
+// 兼容转发：唯一实现在 `contract/protocol.IsToolTurnMessage`。判据下沉到契约层
+// 是因为 GUI 的窗口事实（driverWindowFacts）也要按同一口径数可见消息，而前端
+// 不许 import application 包（e2e TestFrontendDirectImportsStayInsideFacade）。
+// 本包刻意**不再持有第二份实现**：同一判据出现两处就是缺陷（AGENTS.md §8）。
 func IsToolMessage(message model.Message) bool {
-	if message.Role == "tool" || message.Role == "tool_result" {
-		return true
-	}
-	return message.Tool != nil && strings.TrimSpace(message.Content) == "" && strings.TrimSpace(message.ReasoningContent) == ""
+	return model.IsToolTurnMessage(message)
 }
 
 // IsDialogueMessage reports whether a message counts as a dialogue turn in
 // conversation window accounting (user and assistant dialogue turns, excluding
 // system bootstrap rows and tool turns).
+//
+// 兼容转发：唯一实现在 `contract/protocol.IsDialogueMessage`。
 func IsDialogueMessage(message model.Message) bool {
-	return message.Role != "system" && !IsToolMessage(message)
+	return model.IsDialogueMessage(message)
 }
 
 // NonSystemRows returns all non-system rows in order.
@@ -832,14 +836,12 @@ func NonSystemRows(messages []model.Message) []model.Message {
 
 // DurableConversationCount 返回参与历史游标的对话消息数（system 引导消息
 // 与 tool/tool_result 工具消息不占对话窗口与游标计数）。
+//
+// 兼容转发：唯一实现在 `contract/protocol.DurableConversationCount`（2026-12-10
+// 下沉）。本包装件仍在，只是为了让既有调用方（assembly / conversation / session）
+// 不必同批改 import；判据本身只有一份。
 func DurableConversationCount(messages []model.Message) int {
-	count := 0
-	for _, message := range messages {
-		if IsDialogueMessage(message) {
-			count++
-		}
-	}
-	return count
+	return model.DurableConversationCount(messages)
 }
 
 // endBrowsingForNewTurn 结束回看：把可见窗口原地重置为「以即将追加的新消息为尾」。

@@ -117,12 +117,22 @@ func TestStoreDDDM9RoleWorkUnitOwnershipGate(t *testing.T) {
 	)
 	assertNoRootImport("store/role/draft.go", draft)
 
-	// 4) store/role：permission 落盘 owner。
+	// 4) store/role：permission（角色默认账号）落盘 owner。
+	//
+	// `func normalizedRoleVector(` 这条标记在权限 v2 S3c（2026-11-22，cf50330c）随
+	// "角色级权限向量"整条删除：判定唯一收敛到 `defaultpolicy.Judge`，向量不再有
+	// 任何消费者（见 store/role/permission.go 文件头）。旧标记因此从那天起就是
+	// **指着已删符号的陈旧断言**——不能用"恢复一个死函数声明"来喂它，那会把刚删掉
+	// 的第二份权限判据重新种回去（AGENTS.md §8）。这里改为钉当前 owner 面：两个
+	// 公开读写入口、读/写文件的私有实现与原子写；判据只收紧不放松。
 	permission := read("store", "role", "permission.go")
 	assertContains("store/role/permission.go", permission,
 		`rolePermissionFileName  = "role-permissions.json"`,
 		"storeroot.WriteAtomic",
-		"func normalizedRoleVector(",
+		"func (store *PermissionStore) RoleAccount(",
+		"func (store *PermissionStore) SetRoleAccount(",
+		"func readPermissionFile(",
+		"func writePermissionFile(",
 		"RolePermissionRecord",
 	)
 	assertNoRootImport("store/role/permission.go", permission)

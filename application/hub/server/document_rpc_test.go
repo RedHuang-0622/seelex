@@ -5,7 +5,18 @@ package server
 //  1. 三个方法名进了分发表与 hello.implemented（S0 契约要求 handler 落地后才可广告）；
 //  2. 每格只做「解码 → Validate → host.invoke → 解码回执」，unit 方法名逐字对应，
 //     不做任何本地业务判定（落盘 owner 在 sessiond）；
-//  3. 非法参数在板上就被拒（坏格式的帧不会落到宿主），错误码是 BAD_FRAME。
+//  3. **真坏参数**（缺 session_id / 缺文件名 / 空文件 / kind 不是 document）在板上
+//     就被拒，错误码是 BAD_FRAME；**格式本身不是拒绝理由**——文档附件批次
+//     （3ee969be）有意删除了扩展名白名单，`dto.DocumentFormatOf` 对任何文件都返回
+//     一个展示身份（认不出的落到 DocumentFormatOther），只按大小分软线/硬线
+//     （见 contract/dto/composer_document.go 与 contract/hub/document.go 的 Validate）。
+//
+// 为什么旧的 `TestDocumentAttachRejectsBadParamsOnBoard` 失效：它要求 `payload.bin`
+// 回 BAD_FRAME，等于把"我没列出的扩展名"当成"不能收"——这正是该批次要废除的判据
+// （AGENTS.md §8：同一判据只许有一份实现；格式身份降级为徽标/落盘归一，不参与收不收）。
+// 继续断言它就是与产品语义相反：板子会把 `.bin` 照常转给宿主，实测回 HOST_UNREACHABLE。
+// 因此本文件改为钉"只有真坏参数被拒 + 任意扩展名都能过校验"，硬线（100 MiB 收、
+// +1 拒）下沉到 contract/hub 用例，避免同一判据在两层各写一遍。
 
 import (
 	"testing"
@@ -97,27 +108,54 @@ func TestDocumentRoutesReachUnitHandlers(t *testing.T) {
 	}
 }
 
-func TestDocumentAttachRejectsBadParamsOnBoard(t *testing.T) {
+func TestDocumentAttachNoFormatWhitelist(t *testing.T) {
+	h := newHarness(t)
+	const sessionID = "s-p4-documents-no-whitelist"
+	mustPut(t, h.index, contracthub.SessionEntry{SessionID: sessionID, State: contracthub.SessionStateDormant})
+	driver := h.dialAndHello()
+
+	// 任意扩展名（含认不出的 .bin 与无扩展名）都必须**过校验落到宿主**：
+	// 这条板没有装配 HostLauncher，所以回执是 HOST_UNREACHABLE——那正是"已过
+	// Validate、已走到 host.invoke"的证据（与 test_util 里其它无宿主用例同一口径）。
+	// 若哪天格式白名单又长回来，这里会先拿到 BAD_FRAME 而红。
+	for _, name := range []string{"payload.bin", "说明.md", "Makefile"} {
+		reply := driver.request(contracthub.MethodMediaAttachDocument, contracthub.MediaAttachDocumentParams{
+			SessionID: sessionID, UploadID: "u-" + name, Name: name, MimeType: "application/octet-stream",
+			Kind: dto.ComposerDocumentKind, Data: []byte("x"),
+		})
+		if !reply.Failed() || reply.Error.Code != contracthub.ErrCodeHostUnreachable {
+			t.Fatalf("%s 被板子挡在校验层 = %+v，期望 HOST_UNREACHABLE（格式不是拒绝理由，"+
+				"只会在 host.invoke 之前因真坏参数回 BAD_FRAME）", name, reply)
+		}
+	}
+}
+
+// TestDocumentAttachRejectsRealBadParamsOnBoard 钉真坏参数的板级拒绝面。
+//
+// 这里只放**真坏参数**：缺 session_id / 缺文件名 / 空文件 / kind 不是 document。
+// 它们都在 `MediaAttachDocumentParams.Validate` 里，同一份判据的权威用例在
+// contract/hub（大小硬线与扩展名无关也由那边钉），本用例只证明板上确实执行了它
+// （坏帧不会落到宿主）。
+func TestDocumentAttachRejectsRealBadParamsOnBoard(t *testing.T) {
 	h := newHarness(t)
 	const sessionID = "s-p4-documents-reject"
 	mustPut(t, h.index, contracthub.SessionEntry{SessionID: sessionID, State: contracthub.SessionStateDormant})
 	driver := h.dialAndHello()
 
-	// 不认的格式：必须在板上失败（BAD_FRAME），而不是把一帧垃圾转给宿主再让宿主猜。
-	reply := driver.request(contracthub.MethodMediaAttachDocument, contracthub.MediaAttachDocumentParams{
-		SessionID: sessionID, UploadID: "u", Name: "payload.bin", MimeType: "application/octet-stream",
-		Kind: dto.ComposerDocumentKind, Data: []byte("x"),
-	})
-	if !reply.Failed() || reply.Error.Code != LocalCodeBadFrame {
-		t.Fatalf("未知格式的帧 = %+v，期望 BAD_FRAME 拒绝", reply)
-	}
-
-	// 文档当成图片传（kind 不对）：同样在板上拒绝。
-	reply = driver.request(contracthub.MethodMediaAttachDocument, contracthub.MediaAttachDocumentParams{
+	valid := contracthub.MediaAttachDocumentParams{
 		SessionID: sessionID, UploadID: "u", Name: "a.docx", MimeType: docxMIME,
-		Kind: "image", Data: []byte("x"),
-	})
-	if !reply.Failed() || reply.Error.Code != LocalCodeBadFrame {
-		t.Fatalf("kind 不符的帧 = %+v，期望 BAD_FRAME 拒绝", reply)
+		Kind: dto.ComposerDocumentKind, Data: []byte("x"),
+	}
+	cases := map[string]contracthub.MediaAttachDocumentParams{
+		"缺 session_id": func() contracthub.MediaAttachDocumentParams { p := valid; p.SessionID = ""; return p }(),
+		"缺文件名":         func() contracthub.MediaAttachDocumentParams { p := valid; p.Name = ""; return p }(),
+		"空文件":          func() contracthub.MediaAttachDocumentParams { p := valid; p.Data = nil; return p }(),
+		"kind 不是文档":    func() contracthub.MediaAttachDocumentParams { p := valid; p.Kind = "image"; return p }(),
+	}
+	for label, params := range cases {
+		reply := driver.request(contracthub.MethodMediaAttachDocument, params)
+		if !reply.Failed() || reply.Error.Code != LocalCodeBadFrame {
+			t.Fatalf("%s 的帧 = %+v，期望 BAD_FRAME 拒绝（坏参数不许落到宿主）", label, reply)
+		}
 	}
 }

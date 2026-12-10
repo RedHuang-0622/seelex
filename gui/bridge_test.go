@@ -2249,9 +2249,29 @@ func TestEmbeddedFrontendExists(t *testing.T) {
 	if got := strings.Count(string(script), `invoke("AgentTeamRoleSnapshot"`); got != 2 {
 		t.Fatalf("AgentTeamRoleSnapshot 只许剩 open + refresh 两处调用点，实际 %d 处", got)
 	}
-	// 右侧「状态」子页的信息也条目化（键值表格行，不是自由网格）。
-	if !strings.Contains(string(script), `class="status-table"`) {
-		t.Fatal("项目状态必须渲染成键值表格行")
+	// 右侧「状态」子页的信息也条目化（指标行，不是自由网格）。
+	//
+	// 旧判据要求 `class="status-table"`（老键值表格）。该表格已被遥测卡替换
+	// （telemetry-panel.js 的 renderStatusTelemetryPanel 注释写明 "replacing the
+	// legacy key-value table"），所以 status-table 在 HEAD 与工作区都是 0 处——
+	// 旧断言断言的是一个已退场的结构，继续照旧写就是空壳。这里改为钉**当前权威
+	// 结构**：状态页经 renderStatusTelemetryPanel 渲染，条目化承载者是
+	// `data-tp-kpi` 指标格与 `tp-mem-row` 内存行；老键值表格不得回归。
+	if !strings.Contains(string(script), "renderStatusTelemetryPanel(") {
+		t.Fatal("「状态」子页必须经 renderStatusTelemetryPanel 渲染（遥测卡唯一渲染件）")
+	}
+	telemetryPanel, err := embeddedFrontend.ReadFile("frontend/dist/telemetry-panel.js")
+	if err != nil {
+		t.Fatalf("状态面板渲染件必须存在：%v", err)
+	}
+	telemetrySource := string(telemetryPanel)
+	for _, want := range []string{"export function renderStatusTelemetryPanel", "data-tp-kpi=", "tp-mem-row"} {
+		if !strings.Contains(telemetrySource, want) {
+			t.Fatalf("项目状态必须渲染成条目化指标行（telemetry-panel.js 缺 %q）", want)
+		}
+	}
+	if strings.Contains(telemetrySource, `class="status-table"`) || strings.Contains(string(script), `class="status-table"`) {
+		t.Fatal(`旧键值表格 class="status-table" 已由遥测卡替换，不得回归`)
 	}
 }
 

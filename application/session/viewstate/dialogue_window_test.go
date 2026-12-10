@@ -11,6 +11,32 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/state"
 )
 
+// TestDurableConversationCountMatchesProtocol 钉住"同一判据只有一份实现"：
+// 本包的对话游标计数与契约层对**同一份输入**必须给出同一个数。
+//
+// 2026-12-10 前两份实现已漂移：`contract/protocol` 只排除 system，本包还排除
+// tool/tool_result 工具轮——GUI 的 offset+visible==total 等价式据此会与宿主计数
+// 对不上。现在本包转发到 `protocol.DurableConversationCount`，这条用例把
+// "viewstate 不许再长出自己的判据"钉住（AGENTS.md §8 跨实现一致性用例）。
+func TestDurableConversationCountMatchesProtocol(t *testing.T) {
+	rows := []protocol.Message{
+		{Role: "system", Content: "bootstrap"},
+		{Role: "user", Content: "q1"},
+		{Role: "assistant", Content: "a1"},
+		{Role: "tool", Content: "tool output"},
+		{Role: "assistant", Tool: &protocol.ToolCall{ID: "call-1", Name: "read"}},
+		{Role: "tool_result", Content: "result"},
+		{Role: "user", Content: "q2"},
+	}
+	got, want := DurableConversationCount(rows), protocol.DurableConversationCount(rows)
+	if got != want {
+		t.Fatalf("viewstate.DurableConversationCount = %d，protocol = %d：判据出现第二份实现", got, want)
+	}
+	if want != 3 {
+		t.Fatalf("protocol.DurableConversationCount = %d，want 3（system 引导行与工具轮不占游标）", want)
+	}
+}
+
 func TestDialogueOnlyWindowAccountingPreservesTurnsAcross150ToolCalls(t *testing.T) {
 	messages := []protocol.Message{
 		{ID: "sys-1", Role: "system", Content: "bootstrap"},

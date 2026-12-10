@@ -21,7 +21,7 @@
 | `context.go` | Task checkpoint、transcript 与 active skill 投影。 |
 | `fork.go` | 会话 fork 请求与血缘 DTO。 |
 | `event_units.go` | 完整协议轮次切分、Event 段落边界与 fork cut 的唯一实现。 |
-| `conversation_window.go` | Durable 行计数与头/尾有界窗口的唯一实现。 |
+| `conversation_window.go` | 对话游标计数与工具轮判据（`IsToolTurnMessage` / `IsDialogueMessage` / `DurableConversationCount`，system 引导行与工具轮都不占游标）、头/尾有界窗口的唯一实现。 |
 | `session_input_index.go` | 会话输入索引只读形状。 |
 | `toolcall_status_record.go` | 工具调用存档词到契约枚举的唯一转换点。 |
 | `visible_output.go` | 流式可见正文的 think 块过滤（状态型 helper 的唯一实现）。 |
@@ -89,6 +89,8 @@ go test ./contract -run 'TestBM00' -count=1
 
 ### conversation_window.go
 
+- `func IsToolTurnMessage(message Message) bool` — IsToolTurnMessage reports whether a projected message represents a tool turn
+- `func IsDialogueMessage(message Message) bool` — IsDialogueMessage reports whether a message counts as a dialogue turn in
 - `func DurableConversationCount(messages []Message) int` — DurableConversationCount returns the number of visible rows that participate
 - `func BoundConversationTail(messages []Message, window int) []Message` — BoundConversationTail keeps the tail window with system and durable rows
 - `func BoundConversationHead(messages []Message, window int) []Message` — BoundConversationHead keeps the head window with system and durable rows
@@ -96,6 +98,7 @@ go test ./contract -run 'TestBM00' -count=1
 ### conversation_window_test.go
 
 - `func TestConversationWindowKeepsSystemAndDurableRowsSeparately(t *testing.T)`
+- `func TestDurableConversationCountExcludesToolTurns(t *testing.T)`
 
 ### event_units.go
 

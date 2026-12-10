@@ -64,8 +64,11 @@ core、conversation、policy、admin 与 cold/session 组件直接消费本包�
 BM-003 已完成：Application 注入 `func() dto.ViewLimits`，
 本包不依赖 `kernel/limit`。
 
-`DurableConversationCount`、`BoundConversationTail`、`BoundConversationHead`
-的窗口算法已下沉 `contract/protocol`；本包只保留同身份兼容转发。
+`DurableConversationCount` 的判据已下沉 `contract/protocol`：本包的 `IsToolMessage` /
+`IsDialogueMessage` / `DurableConversationCount` 都是对契约层实现的兼容转发（2026-12-10
+起 GUI 也直接调用同一份实现，本包不再是这条判据的 owner）。`BoundConversationTail` /
+`BoundConversationHead` 仍是本包的**对话轮**窗口算法：契约层的同名函数按 durable 行
+（非 system）计数，两者语义不同，不是同一判据的两份实现。
 
 ## 数据流图
 
@@ -160,7 +163,9 @@ system 引导消息、投影应用不覆盖 Plan/Account 指针；新增 `Snapsh
 - `func (c *Coordinator) NextMessageSeqForLocked(sessionID string) uint64` — NextMessageSeqForLocked 返回指定会话的下一条消息序号并推进（分页加载 ID
 - `func viewWindowTailAligned(view *session.View) bool` — viewWindowTailAligned 报告可见窗口是否贴尾（窗口末尾即 durable 末尾）。
 - `func (c *Coordinator) SessionViewBrowsingHistoryLocked(sessionID string) bool` — SessionViewBrowsingHistoryLocked 报告指定会话是否处于「回看更早历史」状态
-- `func DurableConversationCount(messages []model.Message) int` — DurableConversationCount 返回参与历史游标的可见消息数（system 引导消息
+- `func IsToolMessage(message model.Message) bool` — 兼容转发到 `contract/protocol.IsToolTurnMessage`（唯一实现）。
+- `func IsDialogueMessage(message model.Message) bool` — 兼容转发到 `contract/protocol.IsDialogueMessage`（唯一实现）。
+- `func DurableConversationCount(messages []model.Message) int` — 兼容转发到 `contract/protocol.DurableConversationCount`（唯一实现）。
 - `func endBrowsingForNewTurn(view *session.View)` — endBrowsingForNewTurn 结束回看：把可见窗口原地重置为「以即将追加的新消息为尾」。
 - `func (c *Coordinator) boundViewTailLocked(view *session.View)`
 - `func durableConversationCount(messages []model.Message) int`

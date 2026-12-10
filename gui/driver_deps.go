@@ -81,7 +81,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/application/session/viewstate"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/boardview"
@@ -783,11 +782,12 @@ func projectDriverSnapshot(snapshot port.Snapshot, view *boardview.Cache) protoc
 //     还有多少行，total = offset + 窗口行数；has_more 取板子的回执事实
 //     （`hasMoreRows`）——正常回执里它等价于 offset>0，夹具里两者矛盾时以板为准。
 //
-// 可见消息判据复用 `viewstate.DurableConversationCount`（与后端 viewstate 同源：
-// 排除 system 引导行与工具回合行），不在驱动侧再写一份。
+// 可见消息判据复用 `contract/protocol.DurableConversationCount`（唯一实现；
+// viewstate 的同一函数是它的兼容转发），排除 system 引导行与工具回合行，
+// 不在驱动侧再写一份（2026-12-10 下沉：前端不许 import application 包）。
 func driverWindowFacts(rows []port.Row, messages []protocol.Message, viewTotal int, hasMoreRows bool) (offset, total int, hasMore bool) {
 	if viewTotal > 0 {
-		visible := view_state.DurableConversationCount(messages)
+		visible := protocol.DurableConversationCount(messages)
 		total = viewTotal
 		if visible > total {
 			// 窗口里已有比宿主计数更多的可见行（宿主视图滞后）：以窗口为准，

@@ -4,12 +4,18 @@
 
 会话生命周期与切换成本：链路基准与切换剖面。
 
-覆盖：`session_*.go`；未归属文件由覆盖自检拦下。
+覆盖：`session_*.go` 与 `conversation_load_bench_test.go`（会话加载链路基准，
+2026-12-10 从 `store/` 迁入：store 的 I6 测试边界禁止测试文件向上 import，而这条
+基准要跑投影与输入索引）；未归属文件由覆盖自检拦下。
 
 ## 文件与函数索引
 
 > 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。
 > 刷新方式：`python scripts/gen_core_readme_index.py`。
+
+### conversation_load_bench_test.go
+
+- `func BenchmarkConversationLoad(b *testing.B)` — 会话加载链路的可复现基准：800 行事件的真实 JSONL 写/读 + 会话投影 + 全量用户输入索引（用法与基线见 `docs/test/conversation-load-pprof`）。
 
 ### session_chain_bench_test.go
 

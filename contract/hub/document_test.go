@@ -180,6 +180,7 @@ func TestMediaAttachDocumentAcceptsMarkdownAndCode(t *testing.T) {
 		{"app.tsx", "text/plain"},
 		{"server.rs", ""},
 		{"Makefile", ""},
+		{"payload.bin", "application/octet-stream"},
 		{"payload.exe", "application/octet-stream"},
 		{"旧表格.xls", "application/vnd.ms-excel"},
 	} {

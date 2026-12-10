@@ -503,6 +503,23 @@ var frontendDirectImportAllowList = map[string][]string{
 		// split 快照投影使用 contract/protocol 真身，窗口缓存复用 driver/boardview。
 		"github.com/RedHuang-0622/seelex/contract/protocol",
 		"github.com/RedHuang-0622/seelex/driver/boardview",
+		// 以下是**既有债务**（2026-12-10 F1 按"先登记、带收缩里程碑"处理，
+		// 不等于认可这类边）：它们在本轮之前就已存在，此前清单没有兜住；一律只减不增。
+		// 新增 import 仍然会红——这张表不提供宽限。
+		//
+		// ① contract/hub：`bridge_dots.go` / `bridge_telemetry.go` / `driver_stubs.go`
+		// 的 Wails 方法直接返回 hub 线协议回执形状（DotListResult /
+		// TelemetryStatusResult / DotCancelDispatchResult…）。它本身是契约层（纯形状），
+		// 不是实现包，但前端"只认 driver/port + 门面"的口径下仍是越层边。
+		// **收缩里程碑**：把这些回执形状声明到 `driver/port`（或由门面再导出），
+		// gui 改认端口后删本条；届时同批跑本用例确认没有别的 hub 引用。
+		"github.com/RedHuang-0622/seelex/contract/hub",
+		// ② kernel/session：`driver_deps.go` 的 projectDurableRows 复用唯一投影
+		// `ProjectConversationEvents`（一条 tool_call 事件 1→N 展开成 assistant 正文/
+		// 思考 + K 条带 Arguments 的工具行）。自己再写一份就是第二份投影判据
+		// （AGENTS.md §8），所以本轮不复制。**收缩里程碑**：该投影经 `driver/port`
+		// 或 Application 门面暴露后改认端口，import 随之删除；迁移完成前只许减。
+		"github.com/RedHuang-0622/seelex/kernel/session",
 	},
 	"./headless": {
 		"github.com/RedHuang-0622/seelex/application",

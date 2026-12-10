@@ -1,5 +1,5 @@
 {
-    "count":  180,
+    "count":  181,
     "schema_version":  1,
     "milestone":  "sessiond-binary-boundary",
     "packages":  [
@@ -179,6 +179,7 @@
                      "github.com/RedHuang-0622/seelex/store/root",
                      "github.com/RedHuang-0622/seelex/store/schedule",
                      "github.com/RedHuang-0622/seelex/store/session",
+                     "github.com/RedHuang-0622/seelex/store/sessionstatus",
                      "github.com/RedHuang-0622/seelex/store/task",
                      "github.com/RedHuang-0622/seelex/store/teamwork",
                      "github.com/RedHuang-0622/seelex/store/workspace",

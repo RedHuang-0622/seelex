@@ -2,7 +2,9 @@
 
 ## 数据集
 
-- 基准：`store.BenchmarkConversationLoad`（`store/conversation_load_bench_test.go`）
+- 基准：`test.BenchmarkConversationLoad`（`test/conversation_load_bench_test.go`；
+  2026-12-10 从 `store/` 整条搬进 `test/`——store 的 I6 测试边界禁止向上 import，
+  而这条基准要跑投影与输入索引，详见文件头注释）
 - 规模：800 条事件行 / 8 个 message 分片 / 1/23 为用户输入（约 35 条）
 - 每次迭代：`LoadEventRangeWorkspace(1,0)`（全量）→ `ProjectConversationEvents` →
   `residency.BuildInputIndex`（全量用户输入索引）
@@ -30,10 +32,10 @@ BenchmarkConversationLoad-8   50   14.15 ms/op   3.33 MB/op   4837 allocs/op
 复现：
 
 ```text
-go test ./store -run '^$' -bench BenchmarkConversationLoad -benchtime=50x -count=1 \
+go test ./test -run '^$' -bench BenchmarkConversationLoad -benchtime=50x -count=1 \
   -cpuprofile=cpu.pprof -blockprofile=block.pprof -trace=conversation-load.trace
 go tool trace -pprof=syscall conversation-load.trace > syscall.pprof
-go tool pprof -http=127.0.0.1:6063 ./store.test.exe cpu.pprof     # 打开 /ui/flamegraph
+go tool pprof -http=127.0.0.1:6063 ./test.test.exe cpu.pprof     # 打开 /ui/flamegraph
 ```
 
 ## 结论：谁在吃 IO
