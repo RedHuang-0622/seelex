@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -740,6 +741,10 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	var rawTokens int
 	allContextTokens := 0
 	directTruth := false
+	// truthTruncated 报告这次选窗是否真的丢掉了已定稿的协议单元（而不是仅仅
+	// 跳过了头部那些成不了单元的内部行）。只有它为真时才允许"冷 L1 未命中"
+	// 触发强制折叠——见下方 fold 判据与 transcriptWindowTruncated。
+	truthTruncated := false
 	if l1Hit {
 		fullContext = append([]contract.EngineMessage(nil), contextL1.Messages...)
 		rawTokens = contextL1.Tokens + c.requestTailTokens(currentInput, tools)
@@ -762,6 +767,12 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 			accumulated, budget.Budget, 0, c.transcriptUnitTokens,
 		)
 		directTruth = windowStart == 0
+		// 选窗返回的 windowStart 是**原始事件下标**，不是"truth 被截断"的判据：
+		// 窗口之前可能有成不了协议单元的事件（未定稿的孤立 user 行、工具集哨兵等
+		// 内部行），跳过它们不影响一条已定稿轮次。用 windowStart>0 代替"装不下"，
+		// 会在"根本没有可折叠单元"和"首轮只有哨兵"时误触发下面的强制折叠，
+		// 让 prefix_key 的 compact_seq/memory_epoch 无故推进（L1 每轮失效）。
+		truthTruncated = windowStart > 0 && c.transcriptWindowTruncated(accumulated[:windowStart])
 		if directTruth {
 			fullContext = task_context.TranscriptEventMessages(accumulated)
 		}
@@ -821,16 +832,20 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	if streamInput < 0 {
 		streamInput = 0
 	}
-	// 压缩判据（三条，命中任一条即压缩）：
+	// 压缩判据（四条，命中任一条即压缩）：
 	//	① 自动路径的唯一阈值：rawTokens ≥ budget.HardThreshold（2026-09-30 起取消
 	//	   软线提前量：压缩会改写请求前缀，provider 的前缀缓存整段作废，折回来的
 	//	   余量不值得付这份代价——只有真的逼近上限才折一次）；
-	//	② 硬阈值：all_context ≥ window.force_compact_tokens（必须压，不等比例）；
-	//	③ 显式路径：options.forceCompact（/compact、compact_context）——用户/模型
+	//	② 冷 L1 且 truth 真被截断：L1 快路径不可复用时，若这条 truth 的已定稿
+	//	   轮次确实装不下（不是"头部有非单元事件"），直接把越线历史折成有界帧，
+	//	   而不是悄悄丢掉最旧的轮次等硬阈值。判据是 truthTruncated，不是
+	//	   windowStart>0——后者把所有非单元事件都算成截断；
+	//	③ 硬阈值：all_context ≥ window.force_compact_tokens（必须压，不等比例）；
+	//	④ 显式路径：options.forceCompact（/compact、compact_context）——用户/模型
 	//	   明确要求现在就压缩时**不设阈值前提**（"还没到线"不是拒绝理由）。
 	// 触发线与阀门同口径：只有**对话流**逼近硬线才折。用全量请求当触发线，固定
 	// 装配会把线顶过去（新口径下硬线是"可用空间 × 98%"，量全量等于每轮都越线）。
-	fold := valve(rawTokens) >= budget.HardThreshold || (!l1Hit && !directTruth) || hardCompact || options.forceCompact
+	fold := valve(rawTokens) >= budget.HardThreshold || (!l1Hit && truthTruncated) || hardCompact || options.forceCompact
 	// ── 幂等/有效性校验（自动路径压缩）────────────────────────────────────
 	//
 	// 压缩只裁 transcript 一侧，装配又把**整条请求**收口到保留窗口决策的落点上
@@ -1667,6 +1682,27 @@ func (c *Coordinator) tryFitExecutionHistory(
 // 重新估算时会“膨胀”回阈值以上，造成每回合重压。
 func (c *Coordinator) transcriptUnitTokens(unit []model.TranscriptEvent) int {
 	return c.tasks.CountRequestTokens("", task_context.TranscriptEventMessages(unit), "", nil)
+}
+
+// transcriptWindowTruncated 回答"被保留窗口丢掉的头部里，是否真有已定稿的
+// 协议单元"。它是"truth 装不下"的唯一判据（与选窗共用同一个函数，不另写
+// 一套单元识别）。
+//
+// head 是 TranscriptTailWindowBy 报告的窗口起点之前那段原始事件。把头单独
+// 交给同一个选窗函数（预算不设限）：
+//   - 选出任何单元 → 这些单元被窗口丢掉了，是**真截断**；
+//   - 选不出单元 → 头部只是成不了协议行的内部事件（孤立 user 行、工具集
+//     哨兵、技能材料等），跳过它们是既有装配口径，不是装不下。
+//
+// 为什么不能直接用 windowStart>0：start 是原始事件下标，一个前导哨兵就会
+// 让它大于 0。把它当截断会在"根本没有可折叠单元"时强制压缩，推进
+// compact_seq/memory_epoch，令 prefix_key 每轮变化、L1 永远失效。
+func (c *Coordinator) transcriptWindowTruncated(head []model.TranscriptEvent) bool {
+	if len(head) == 0 {
+		return false
+	}
+	history, _ := task_context.TranscriptTailWindowBy(head, math.MaxInt/2, 0, c.transcriptUnitTokens)
+	return len(history) > 0
 }
 
 // compressExecutionHistory 是自主压缩兜底：正常有界窗口装不下全量预算时，
