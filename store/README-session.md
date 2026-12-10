@@ -72,7 +72,9 @@
 - `func (router *Router) RecoverPendingMessageTailWorkspace(projectID, sessionID string) (PendingTailReport, bool, error)` — RecoverPendingMessageTailWorkspace 显式恢复草稿尾部（L2）：基座一致时
 - `func (router *Router) DiscardPendingMessageTailWorkspace(projectID, sessionID string) (PendingTailReport, bool, error)` — DiscardPendingMessageTailWorkspace 显式清理草稿尾部（等价于提交路径的
 - `func (router *Router) QueueEnqueueWorkspace(projectID, sessionID, requestID, content string) error` — QueueEnqueueWorkspace 把一条排队输入镜像落盘（durable queue 写入侧；
-- `func (router *Router) QueueMarkConsumedWorkspace(projectID, sessionID, turnID string) error` — QueueMarkConsumedWorkspace 把 lifecycle 队列中全部待发送项标记为被 turnID
+- `func (router *Router) QueueMarkConsumedWorkspace(projectID, sessionID, turnID string, clientMsgIDs []string) error` — QueueMarkConsumedWorkspace 只把本轮实际提升的条目（clientMsgIDs）标记为被 turnID
+- `func QueueRemoveWorkspace(router *Router, projectID, sessionID string, clientMsgIDs []string) error` — QueueRemoveWorkspace 把被撤回的条目从 durable 队列镜像中删除（撤回落盘；非 v8 无操作）。
+- `func QueueReorderWorkspace(router *Router, projectID, sessionID string, orderedClientMsgIDs []string) error` — QueueReorderWorkspace 按新的排队顺序重排 durable 队列镜像（换序落盘；非 v8 无操作）。
 - `func (router *Router) QueueConfirmConsumedWorkspace(projectID, sessionID, turnID string) error` — QueueConfirmConsumedWorkspace 该轮 message 已发布 → 消费项出队。
 - `func (router *Router) QueueFailConsumedWorkspace(projectID, sessionID, turnID string) error` — QueueFailConsumedWorkspace 该轮未发布（失败）→ 消费项内容回草稿并出队。
 - `func (router *Router) QueueItemsWorkspace(projectID, sessionID string) ([]QueueItem, bool, error)` — QueueItemsWorkspace 读 lifecycle 队列投影（UI/诊断）。

@@ -40,10 +40,18 @@ func (s *queueRecordingSessions) QueueEnqueueWorkspace(_, _, _, content string, 
 	return nil
 }
 
-func (s *queueRecordingSessions) QueueMarkConsumedWorkspace(_, _, turnID string) error {
+func (s *queueRecordingSessions) QueueMarkConsumedWorkspace(_, _, turnID string, _ []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.marked = append(s.marked, turnID)
+	return nil
+}
+
+func (s *queueRecordingSessions) QueueRemoveWorkspace(_, _ string, _ []string) error {
+	return nil
+}
+
+func (s *queueRecordingSessions) QueueReorderWorkspace(_, _ string, _ []string) error {
 	return nil
 }
 

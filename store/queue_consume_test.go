@@ -58,7 +58,7 @@ func TestQueueEnqueuePersistsClientMsgIDsAndRecoverCarriesThem(t *testing.T) {
 		t.Fatalf("落盘行身份丢失：%+v", items)
 	}
 
-	if err := store.queueMarkConsumed(key, "turn-1"); err != nil {
+	if err := store.queueMarkConsumed(key, "turn-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	report, err := store.queueRecoverItems(key)
@@ -86,7 +86,7 @@ func TestQueueConsumeConfirmClearsBatch(t *testing.T) {
 	mustEnqueue(t, store, key, "r1", "第一问")
 	mustEnqueue(t, store, key, "r2", "第二问")
 
-	if err := store.queueMarkConsumed(key, "turn-1"); err != nil {
+	if err := store.queueMarkConsumed(key, "turn-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	marked := queueSnapshot(t, store, key)
@@ -99,7 +99,7 @@ func TestQueueConsumeConfirmClearsBatch(t *testing.T) {
 		}
 	}
 	// 标记后的项**不再**被第二次标记接管（未确认轮不得被偷）。
-	if err := store.queueMarkConsumed(key, "turn-2"); err != nil {
+	if err := store.queueMarkConsumed(key, "turn-2", nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range queueSnapshot(t, store, key) {
@@ -128,7 +128,7 @@ func TestQueueConsumeFailReturnsContentToDraft(t *testing.T) {
 	store, key := queueFixture(t)
 	mustEnqueue(t, store, key, "r1", "第一问")
 	mustEnqueue(t, store, key, "r2", "第二问")
-	if err := store.queueMarkConsumed(key, "turn-1"); err != nil {
+	if err := store.queueMarkConsumed(key, "turn-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.queueFailConsumed(key, "turn-1"); err != nil {
@@ -159,7 +159,7 @@ func TestQueueRecoverResendsUnpublishedConsumedBatch(t *testing.T) {
 	store, key := queueFixture(t)
 	mustEnqueue(t, store, key, "r1", "第一问")
 	mustEnqueue(t, store, key, "r2", "第二问")
-	if err := store.queueMarkConsumed(key, "turn-1"); err != nil {
+	if err := store.queueMarkConsumed(key, "turn-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	report, err := store.queueRecoverItems(key)
@@ -188,7 +188,7 @@ func TestQueueRecoverDropsConsumedBatchWhenTurnPublished(t *testing.T) {
 	store, key := queueFixture(t)
 	mustEnqueue(t, store, key, "r1", "第一问")
 	mustEnqueue(t, store, key, "r2", "第二问")
-	if err := store.queueMarkConsumed(key, "turn-1"); err != nil {
+	if err := store.queueMarkConsumed(key, "turn-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	publishTurnRow(t, store, key, "turn-1")
@@ -234,11 +234,11 @@ func TestQueueRecoverKeepsUnconsumedItems(t *testing.T) {
 func TestQueueRecoverSeparatesTurns(t *testing.T) {
 	store, key := queueFixture(t)
 	mustEnqueue(t, store, key, "r1", "第一轮输入")
-	if err := store.queueMarkConsumed(key, "turn-1"); err != nil {
+	if err := store.queueMarkConsumed(key, "turn-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	mustEnqueue(t, store, key, "r2", "第二轮输入")
-	if err := store.queueMarkConsumed(key, "turn-2"); err != nil {
+	if err := store.queueMarkConsumed(key, "turn-2", nil); err != nil {
 		t.Fatal(err)
 	}
 	items := queueSnapshot(t, store, key)
@@ -268,7 +268,7 @@ func TestQueueRecoverSeparatesTurns(t *testing.T) {
 func TestQueueRecoverItemsMatchesLegacyQueueRecover(t *testing.T) {
 	store, key := queueFixture(t)
 	mustEnqueue(t, store, key, "r1", "第一问")
-	if err := store.queueMarkConsumed(key, "turn-1"); err != nil {
+	if err := store.queueMarkConsumed(key, "turn-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	resent, err := store.queueRecover(key)
@@ -287,5 +287,73 @@ func TestQueueRecoverItemsMatchesLegacyQueueRecover(t *testing.T) {
 	}
 	if len(report.Pending) != 1 {
 		t.Fatalf("pending = %d, want 1", len(report.Pending))
+	}
+}
+
+// TestQueueRemoveItemsKeepsWithdrawnOutOfRecovery 撤回必须落盘：从 durable
+// 镜像删掉后，重启恢复不得把撤回项当"已发送未确认"重发（issue §1.4）。
+func TestQueueRemoveItemsKeepsWithdrawnOutOfRecovery(t *testing.T) {
+	store, key := queueFixture(t)
+	if err := store.queueEnqueue(key, "", "保留", []string{"keep"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.queueEnqueue(key, "", "撤回", []string{"drop"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := queueRemoveItems(store, key, []string{"drop"}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := store.queueRecoverItems(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Pending) != 1 || report.Pending[0].Content != "保留" {
+		t.Fatalf("撤回项仍在 durable 队列：%+v", report.Pending)
+	}
+	for _, item := range report.Resent {
+		if item.Content == "撤回" {
+			t.Fatalf("撤回项被重启恢复重发：%+v", report.Resent)
+		}
+	}
+}
+
+// TestQueueReorderItemsPersistsOrder 换序必须落盘：恢复按新顺序重建（issue §1.5）。
+func TestQueueReorderItemsPersistsOrder(t *testing.T) {
+	store, key := queueFixture(t)
+	_ = store.queueEnqueue(key, "", "A", []string{"a"})
+	_ = store.queueEnqueue(key, "", "B", []string{"b"})
+	_ = store.queueEnqueue(key, "", "C", []string{"c"})
+	if err := queueReorderItems(store, key, []string{"c", "a", "b"}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := store.queueRecoverItems(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(report.Pending))
+	for _, item := range report.Pending {
+		got = append(got, item.Content)
+	}
+	if len(got) != 3 || got[0] != "C" || got[1] != "A" || got[2] != "B" {
+		t.Fatalf("durable 顺序 = %v, want [C A B]", got)
+	}
+}
+
+// TestQueueMarkConsumedOnlyMarksPromotedIDs 提升窗口里才入队的新输入不得被
+// 本轮标记接管（否则随确认出队 = 丢输入）。
+func TestQueueMarkConsumedOnlyMarksPromotedIDs(t *testing.T) {
+	store, key := queueFixture(t)
+	_ = store.queueEnqueue(key, "", "本轮", []string{"promoted"})
+	_ = store.queueEnqueue(key, "", "下一轮", []string{"later"})
+	if err := store.queueMarkConsumed(key, "turn-1", []string{"promoted"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range queueSnapshot(t, store, key) {
+		if item.Content == "本轮" && item.TurnID != "turn-1" {
+			t.Fatalf("本轮项未被标记：%+v", item)
+		}
+		if item.Content == "下一轮" && item.TurnID != "" {
+			t.Fatalf("下一轮项被本轮误标：%+v", item)
+		}
 	}
 }

@@ -9,7 +9,10 @@ import (
 // TurnTailDeps supplies post-lock completion callbacks.
 type TurnTailDeps struct {
 	RebindWorkspaceWhenIdle func()
-	MarkPromotedConsumed    func(location session_runtime.Location, sessionID, requestID string) error
+	// MarkPromotedConsumed 把本轮实际提升的条目集合（promotedIDs）标记为该轮
+	// 消费。用身份集合而非"全部 queued"：提升窗口里新入队或已被撤回的条目
+	// 不属于本轮，误标会让它们随确认出队而丢失。
+	MarkPromotedConsumed    func(location session_runtime.Location, sessionID, requestID string, promotedIDs []string) error
 	Publish                 func(publication Publication)
 	StartNext               func(ctx context.Context, sessionID, requestID string, request Request)
 	ReconcileSessionRelease func()
@@ -43,7 +46,7 @@ func (application *TurnTailApplication) Complete(location session_runtime.Locati
 		)
 	}
 	if publication.Promotion.Promoted && publication.Promotion.RequestID != "" {
-		if err := application.deps.MarkPromotedConsumed(location, publication.SessionID, publication.Promotion.RequestID); err != nil &&
+		if err := application.deps.MarkPromotedConsumed(location, publication.SessionID, publication.Promotion.RequestID, publication.Promotion.Request.ClientMsgIDs); err != nil &&
 			application.deps.Debug != nil {
 			application.deps.Debug(
 				"durable queue mark consumed session=%s turn=%s err=%v",

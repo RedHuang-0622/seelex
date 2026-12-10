@@ -188,11 +188,38 @@ func (router *Router) QueueEnqueueWorkspace(projectID, sessionID, requestID, con
 	return err
 }
 
-// QueueMarkConsumedWorkspace 把 lifecycle 队列中全部待发送项标记为被 turnID
-// 这一轮消费（提升批次时调用；非 v8 无操作）。
-func (router *Router) QueueMarkConsumedWorkspace(projectID, sessionID, turnID string) error {
+// QueueMarkConsumedWorkspace 把本轮实际提升的条目（clientMsgIDs）标记为被
+// turnID 这一轮消费（提升批次时调用；clientMsgIDs 为空退化为全部待发项；非
+// v8 无操作）。
+func (router *Router) QueueMarkConsumedWorkspace(projectID, sessionID, turnID string, clientMsgIDs []string) error {
 	ok, err := router.withJSONRepositoryAt(projectID, func(repository *jsonRepository, projectID string) error {
-		_, inner := repository.queueMarkConsumedWorkspace(Key{ProjectID: projectID, SessionID: sessionID}, turnID)
+		_, inner := repository.queueMarkConsumedWorkspace(Key{ProjectID: projectID, SessionID: sessionID}, turnID, clientMsgIDs)
+		return inner
+	})
+	if !ok {
+		return err
+	}
+	return err
+}
+
+// QueueRemoveWorkspace 把被撤回的条目从 durable 队列镜像中删除（撤回落盘；
+// 非 v8 无操作）。自由函数而非 Router 方法：上帝类型只许收缩（plan §10.2）。
+func QueueRemoveWorkspace(router *Router, projectID, sessionID string, clientMsgIDs []string) error {
+	ok, err := router.withJSONRepositoryAt(projectID, func(repository *jsonRepository, projectID string) error {
+		_, inner := queueRemoveInWorkspace(repository, Key{ProjectID: projectID, SessionID: sessionID}, clientMsgIDs)
+		return inner
+	})
+	if !ok {
+		return err
+	}
+	return err
+}
+
+// QueueReorderWorkspace 按新的排队顺序重排 durable 队列镜像（换序落盘；
+// 非 v8 无操作）。自由函数而非 Router 方法：上帝类型只许收缩（plan §10.2）。
+func QueueReorderWorkspace(router *Router, projectID, sessionID string, orderedClientMsgIDs []string) error {
+	ok, err := router.withJSONRepositoryAt(projectID, func(repository *jsonRepository, projectID string) error {
+		_, inner := queueReorderInWorkspace(repository, Key{ProjectID: projectID, SessionID: sessionID}, orderedClientMsgIDs)
 		return inner
 	})
 	if !ok {

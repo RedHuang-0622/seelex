@@ -54,12 +54,16 @@ type QueueDeps struct {
 	PublishSnapshot  func(revision uint64, sessionID string)
 	PublishChatState func(sessionID string)
 	DurableEnqueue   func(sessionID, input string, clientMsgIDs []string) error
-	Debug            func(format string, args ...any)
-	NewRequest       func(input string, layers []prompt.PromptLayer) Request
-	SessionUnit      func(sessionID string) QueueUnit
-	TurnState        QueueProjectionPort
-	Requests         QueueRequestPort
-	DrainingError    error
+	// DurableRecall / DurableReorder 把队列编辑同步落盘。内存队列仍是权威，
+	// durable 只是崩溃兜底：写失败不回滚内存，只记诊断。
+	DurableRecall  func(sessionID string, clientMsgIDs []string) error
+	DurableReorder func(sessionID string, orderedClientMsgIDs []string) error
+	Debug          func(format string, args ...any)
+	NewRequest     func(input string, layers []prompt.PromptLayer) Request
+	SessionUnit    func(sessionID string) QueueUnit
+	TurnState      QueueProjectionPort
+	Requests       QueueRequestPort
+	DrainingError  error
 }
 
 // QueueApplication owns queue edit orchestration.
@@ -91,7 +95,10 @@ func (application *QueueApplication) ReorderQueuedInput(sessionID string, from, 
 		application.deps.ViewMu.Unlock()
 		return switching.ReorderIndexError(from, to)
 	}
+	// 顺序在锁内取：内存队列是权威，durable 镜像按同一顺序落盘。
+	ordered := orderedClientMsgIDs(unit.PendingRequests())
 	application.applyEditLocked(resolvedID, unit)
+	application.mirrorReorder(resolvedID, ordered)
 	return nil
 }
 
@@ -115,7 +122,9 @@ func (application *QueueApplication) RecallQueuedInput(sessionID string, index i
 		application.deps.ViewMu.Unlock()
 		return "", switching.RecallIndexError(index)
 	}
+	recalledIDs := append([]string(nil), request.ClientMsgIDs...)
 	application.applyEditLocked(resolvedID, unit)
+	application.mirrorRecall(resolvedID, recalledIDs)
 	return request.DisplayInput, nil
 }
 
@@ -310,4 +319,48 @@ func (application *QueueApplication) applyEditLocked(sessionID string, unit Queu
 	application.deps.ViewMu.Unlock()
 	application.deps.PublishSnapshot(revision, sessionID)
 	application.deps.PublishChatState(sessionID)
+}
+
+// orderedClientMsgIDs 从内存队列导出 durable 重排所需的身份顺序。任一条目
+// 缺少提交身份时返回 nil：无法可靠表达整段顺序，就不做部分重排（读端保持
+// 现状，胜于把队列搬乱）。
+func orderedClientMsgIDs(requests []sessioncase.QueuedRequest) []string {
+	if len(requests) == 0 {
+		return nil
+	}
+	ordered := make([]string, 0, len(requests))
+	for _, request := range requests {
+		id := ""
+		for _, candidate := range request.ClientMsgIDs {
+			if candidate != "" {
+				id = candidate
+				break
+			}
+		}
+		if id == "" {
+			return nil
+		}
+		ordered = append(ordered, id)
+	}
+	return ordered
+}
+
+// mirrorRecall 把撤回同步到 durable 镜像；失败只记诊断（内存权威，durable 兜底）。
+func (application *QueueApplication) mirrorRecall(sessionID string, clientMsgIDs []string) {
+	if application == nil || application.deps.DurableRecall == nil || len(clientMsgIDs) == 0 {
+		return
+	}
+	if err := application.deps.DurableRecall(sessionID, clientMsgIDs); err != nil && application.deps.Debug != nil {
+		application.deps.Debug("durable queue recall session=%s err=%v", sessionID, err)
+	}
+}
+
+// mirrorReorder 把换序同步到 durable 镜像；失败只记诊断（内存权威，durable 兜底）。
+func (application *QueueApplication) mirrorReorder(sessionID string, orderedClientMsgIDs []string) {
+	if application == nil || application.deps.DurableReorder == nil || len(orderedClientMsgIDs) == 0 {
+		return
+	}
+	if err := application.deps.DurableReorder(sessionID, orderedClientMsgIDs); err != nil && application.deps.Debug != nil {
+		application.deps.Debug("durable queue reorder session=%s err=%v", sessionID, err)
+	}
 }

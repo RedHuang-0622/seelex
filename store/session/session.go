@@ -459,6 +459,118 @@ func EnqueueWithIDs(state LifecycleState, requestID, content string, clientMsgID
 	return state, true
 }
 
+// RemoveQueued removes queued rows whose submission identities intersect
+// clientMsgIDs. It is the durable half of "撤回"：in-memory removal alone would
+// let restart recovery resurrect a withdrawn input. Rows without a matching
+// identity are left untouched, so legacy items (no client_msg_ids) degrade to
+// today's behaviour instead of being guessed away.
+func RemoveQueued(state LifecycleState, clientMsgIDs []string) (LifecycleState, bool) {
+	wanted := make(map[string]struct{}, len(clientMsgIDs))
+	for _, id := range clientMsgIDs {
+		if id != "" {
+			wanted[id] = struct{}{}
+		}
+	}
+	if len(wanted) == 0 {
+		return state, false
+	}
+	kept := make([]QueueRow, 0, len(state.Queue))
+	changed := false
+	for _, item := range state.Queue {
+		if queueRowMatches(item, wanted) {
+			changed = true
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if !changed {
+		return state, false
+	}
+	if len(kept) == 0 {
+		kept = nil
+	}
+	state.Queue = kept
+	return state, true
+}
+
+// ReorderQueued permutes the queued rows so their order follows
+// orderedClientMsgIDs (the durable half of 拖拽换序). Only rows that can be
+// identified are moved; if the identified set does not exactly cover the
+// supplied order, it is a no-op so a partial identity match can never scramble
+// the queue. Unidentified/conusmed rows keep their physical slots.
+func ReorderQueued(state LifecycleState, orderedClientMsgIDs []string) (LifecycleState, bool) {
+	if len(state.Queue) < 2 || len(orderedClientMsgIDs) == 0 {
+		return state, false
+	}
+	position := make(map[string]int, len(orderedClientMsgIDs))
+	for index, id := range orderedClientMsgIDs {
+		if id == "" {
+			continue
+		}
+		if _, seen := position[id]; !seen {
+			position[id] = index
+		}
+	}
+	if len(position) != len(orderedClientMsgIDs) {
+		return state, false // 有重复或空身份：口径不明确，不动。
+	}
+	slots := make([]int, 0, len(state.Queue))
+	movable := make([]QueueRow, 0, len(state.Queue))
+	seen := make(map[int]struct{}, len(position))
+	for index, item := range state.Queue {
+		key, ok := queueRowKey(item)
+		if !ok {
+			continue
+		}
+		order, ok := position[key]
+		if !ok {
+			continue
+		}
+		if _, duplicate := seen[order]; duplicate {
+			return state, false
+		}
+		seen[order] = struct{}{}
+		slots = append(slots, index)
+		movable = append(movable, item)
+	}
+	if len(movable) != len(orderedClientMsgIDs) {
+		return state, false // 身份集与顺序表不一致：保留现状而非部分重排。
+	}
+	ordered := make([]QueueRow, len(movable))
+	for _, item := range movable {
+		key, _ := queueRowKey(item)
+		ordered[position[key]] = item
+	}
+	changed := false
+	for offset, slot := range slots {
+		if state.Queue[slot].ItemID != ordered[offset].ItemID {
+			changed = true
+		}
+		state.Queue[slot] = ordered[offset]
+	}
+	return state, changed
+}
+
+// queueRowKey returns the first submission identity of a queued row.
+func queueRowKey(item QueueRow) (string, bool) {
+	for _, id := range item.ClientMsgIDs {
+		if id != "" {
+			return id, true
+		}
+	}
+	return "", false
+}
+
+// queueRowMatches reports whether any of a row's identities is wanted.
+func queueRowMatches(item QueueRow, wanted map[string]struct{}) bool {
+	for _, id := range item.ClientMsgIDs {
+		if _, ok := wanted[id]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // SaveDraft installs a normal unsent draft.
 func SaveDraft(state LifecycleState, sessionID, content string, now time.Time) LifecycleState {
 	state.Draft = &DraftItem{SessionID: sessionID, Content: content, State: "未发送", SavedAt: now}

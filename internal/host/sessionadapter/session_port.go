@@ -513,12 +513,28 @@ func (port SessionPort) QueueEnqueueWorkspace(projectID, sessionID, requestID, c
 }
 
 // QueueMarkConsumedWorkspace 实现 durable queue 的「消费凭据」写入侧：
-// 提升批次为下一轮时，把队列中全部待发送项标记为该轮消费。
-func (port SessionPort) QueueMarkConsumedWorkspace(projectID, sessionID, turnID string) error {
+// 提升批次为下一轮时，把本轮实际提升的条目（clientMsgIDs）标记为该轮消费。
+func (port SessionPort) QueueMarkConsumedWorkspace(projectID, sessionID, turnID string, clientMsgIDs []string) error {
 	if port.Manager == nil || port.Manager.Router() == nil {
 		return nil
 	}
-	return port.Manager.Router().QueueMarkConsumedWorkspace(projectID, sessionID, turnID)
+	return port.Manager.Router().QueueMarkConsumedWorkspace(projectID, sessionID, turnID, clientMsgIDs)
+}
+
+// QueueRemoveWorkspace 把撤回的条目从 durable 队列镜像删除（撤回落盘）。
+func (port SessionPort) QueueRemoveWorkspace(projectID, sessionID string, clientMsgIDs []string) error {
+	if port.Manager == nil || port.Manager.Router() == nil {
+		return nil
+	}
+	return store.QueueRemoveWorkspace(port.Manager.Router(), projectID, sessionID, clientMsgIDs)
+}
+
+// QueueReorderWorkspace 按新的排队顺序重排 durable 队列镜像（换序落盘）。
+func (port SessionPort) QueueReorderWorkspace(projectID, sessionID string, orderedClientMsgIDs []string) error {
+	if port.Manager == nil || port.Manager.Router() == nil {
+		return nil
+	}
+	return store.QueueReorderWorkspace(port.Manager.Router(), projectID, sessionID, orderedClientMsgIDs)
 }
 
 // QueueConfirmConsumedWorkspace 该轮 message 已发布 → 消费项出队。

@@ -16,8 +16,13 @@ import (
 type SessionQueuePort interface {
 	// QueueEnqueueWorkspace 把排队输入（连同提交身份）镜像落盘（先队列后草稿）。
 	QueueEnqueueWorkspace(projectID, sessionID, requestID, content string, clientMsgIDs []string) error
-	// QueueMarkConsumedWorkspace 提升批次时把全部待发项标记为该轮消费。
-	QueueMarkConsumedWorkspace(projectID, sessionID, turnID string) error
+	// QueueMarkConsumedWorkspace 提升批次时把本轮实际提升的条目（clientMsgIDs）
+	// 标记为该轮消费；clientMsgIDs 为空退化为全部待发项。
+	QueueMarkConsumedWorkspace(projectID, sessionID, turnID string, clientMsgIDs []string) error
+	// QueueRemoveWorkspace 把被撤回的条目从 durable 镜像删除（撤回落盘）。
+	QueueRemoveWorkspace(projectID, sessionID string, clientMsgIDs []string) error
+	// QueueReorderWorkspace 按新的排队顺序重排 durable 镜像（换序落盘）。
+	QueueReorderWorkspace(projectID, sessionID string, orderedClientMsgIDs []string) error
 	// QueueConfirmConsumedWorkspace 该轮已发布 → 消费项出队。
 	QueueConfirmConsumedWorkspace(projectID, sessionID, turnID string) error
 	// QueueFailConsumedWorkspace 该轮未发布 → 消费项内容回草稿。
@@ -48,13 +53,32 @@ func (c *Coordinator) QueueEnqueueInput(location Location, sessionID, content st
 	return port.QueueEnqueueWorkspace(location.WorkspaceID, sessionID, "", content, clientMsgIDs)
 }
 
-// QueueMarkConsumedInput 提升批次为下一轮时标记消费。
-func (c *Coordinator) QueueMarkConsumedInput(location Location, sessionID, turnID string) error {
+// QueueMarkConsumedInput 提升批次为下一轮时标记消费：只标记本轮实际提升的
+// 条目（promotedIDs），避免把提升窗口里新入队或已被撤回的条目误标为本轮已发。
+func (c *Coordinator) QueueMarkConsumedInput(location Location, sessionID, turnID string, promotedIDs []string) error {
 	port, ok := c.queuePort()
 	if !ok || turnID == "" {
 		return nil
 	}
-	return port.QueueMarkConsumedWorkspace(location.WorkspaceID, sessionID, turnID)
+	return port.QueueMarkConsumedWorkspace(location.WorkspaceID, sessionID, turnID, promotedIDs)
+}
+
+// QueueRemoveInput 把被撤回的条目从 durable 队列镜像删除（撤回必须落盘）。
+func (c *Coordinator) QueueRemoveInput(location Location, sessionID string, clientMsgIDs []string) error {
+	port, ok := c.queuePort()
+	if !ok || len(clientMsgIDs) == 0 {
+		return nil
+	}
+	return port.QueueRemoveWorkspace(location.WorkspaceID, sessionID, clientMsgIDs)
+}
+
+// QueueReorderInput 按新的排队顺序重排 durable 队列镜像（换序必须落盘）。
+func (c *Coordinator) QueueReorderInput(location Location, sessionID string, orderedClientMsgIDs []string) error {
+	port, ok := c.queuePort()
+	if !ok || len(orderedClientMsgIDs) == 0 {
+		return nil
+	}
+	return port.QueueReorderWorkspace(location.WorkspaceID, sessionID, orderedClientMsgIDs)
 }
 
 // QueueConfirmConsumedInput 该轮快照已发布 → 消费项出队。

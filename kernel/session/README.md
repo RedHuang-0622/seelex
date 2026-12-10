@@ -355,7 +355,9 @@ context 的 `forked_from` 原始 JSON，重启后仍能恢复血缘；store 不�
 
 - `func (c *Coordinator) queuePort() (SessionQueuePort, bool)` — queuePort 解析存储侧队列能力（未装配时 ok=false）。
 - `func (c *Coordinator) QueueEnqueueInput(location Location, sessionID, content string) error` — QueueEnqueueInput 把一条排队输入镜像到 durable queue（失败不回滚内存队列：
-- `func (c *Coordinator) QueueMarkConsumedInput(location Location, sessionID, turnID string) error` — QueueMarkConsumedInput 提升批次为下一轮时标记消费。
+- `func (c *Coordinator) QueueMarkConsumedInput(location Location, sessionID, turnID string, promotedIDs []string) error` — QueueMarkConsumedInput 提升批次为下一轮时标记消费：只标记本轮实际提升的条目（promotedIDs）。
+- `func (c *Coordinator) QueueRemoveInput(location Location, sessionID string, clientMsgIDs []string) error` — QueueRemoveInput 把被撤回的条目从 durable 队列镜像删除（撤回必须落盘）。
+- `func (c *Coordinator) QueueReorderInput(location Location, sessionID string, orderedClientMsgIDs []string) error` — QueueReorderInput 按新的排队顺序重排 durable 队列镜像（换序必须落盘）。
 - `func (c *Coordinator) QueueConfirmConsumedInput(location Location, sessionID, turnID string) error` — QueueConfirmConsumedInput 该轮快照已发布 → 消费项出队。
 - `func (c *Coordinator) QueueFailConsumedInput(location Location, sessionID, turnID string) error` — QueueFailConsumedInput 该轮未发布（失败）→ 消费项内容回草稿。
 - `func (c *Coordinator) QueueRecoverInputs(location Location, sessionID string) ([]dto.QueueItem, bool, error)` — QueueRecoverInputs 重启恢复生命周期的待发项：返回"已发送未确认需重发"的

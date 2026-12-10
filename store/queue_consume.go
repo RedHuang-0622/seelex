@@ -6,6 +6,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
 // lifecycle 队列的「消费凭据」协议（durable queue 写入侧接线，L4 层）。
@@ -32,6 +33,23 @@ import (
 //
 // 未消费项（consumed_by 为空）在任何路径下都保持原样：恢复不得误判用户还没
 // 发出的输入为"已发送"。
+
+// queueMatchesConsumed reports whether a queued row belongs to the promoted
+// batch identified by clientMsgIDs. Empty clientMsgIDs keeps the legacy
+// "this whole turn" behaviour for callers that carry no submission identity.
+func queueMatchesConsumed(item queueItem, clientMsgIDs []string) bool {
+	if len(clientMsgIDs) == 0 {
+		return true
+	}
+	for _, id := range item.ClientMsgIDs {
+		for _, want := range clientMsgIDs {
+			if id != "" && id == want {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // QueueItem is the shared durable queue projection.
 type QueueItem = dto.QueueItem
@@ -64,10 +82,11 @@ func queueItemsView(items []queueItem) []QueueItem {
 	return views
 }
 
-// queueMarkConsumed 把当前全部待发送项标记为被 turnID 这一轮消费（提升批次
-// 时调用）。已消费项（consumed_by 非空）保持原样——它们属于更早的未确认轮，
-// 由恢复路径处理，不得被本轮"接管"。
-func (store *storeEngine) queueMarkConsumed(key Key, turnID string) error {
+// queueMarkConsumed 只把**本轮实际提升的条目集合**标记为被 turnID 消费
+// （clientMsgIDs 为空时退化为"全部 queued 项"，兼容无提交身份的调用方）。
+// 判据是提交身份而不是条目状态：提升之后才入队的新输入、以及已被撤回的条目
+// 都不属于本轮，绝不能被本轮"接管"后随确认出队而丢失。
+func (store *storeEngine) queueMarkConsumed(key Key, turnID string, clientMsgIDs []string) error {
 	if turnID == "" {
 		return errors.New("session storage: queue consume requires a turn id")
 	}
@@ -83,6 +102,9 @@ func (store *storeEngine) queueMarkConsumed(key Key, turnID string) error {
 		if item.State != queueQueued || item.ConsumedBy != "" {
 			continue
 		}
+		if !queueMatchesConsumed(item, clientMsgIDs) {
+			continue
+		}
 		item.State = queueSent
 		item.ConsumedBy = turnID
 		item.SendCount++
@@ -94,6 +116,39 @@ func (store *storeEngine) queueMarkConsumed(key Key, turnID string) error {
 	}
 	// 草稿与队列的原子迁移（README「先队列后草稿」）：提升即清草稿。
 	state.Draft = nil
+	return store.publishLifecycleLocked(key, "lc-"+storeroot.RandomID(), state)
+}
+
+// queueRemoveItems 把被撤回的条目从 durable 镜像中删除（撤回的服务端镜像部分）。
+// 撤回必须落盘，否则重启恢复会把它当"已发送未确认"重新放回队列。以自由函数
+// 挂在根包（而非 storeEngine 方法）上：上帝类型只许收缩（plan §10.2）。
+func queueRemoveItems(store *storeEngine, key Key, clientMsgIDs []string) error {
+	store.mu(key, moduleLifecycle).Lock()
+	defer store.mu(key, moduleLifecycle).Unlock()
+	state, err := store.readLifecycleStateLocked(key)
+	if err != nil {
+		return err
+	}
+	state, changed := storesession.RemoveQueued(state, clientMsgIDs)
+	if !changed {
+		return nil
+	}
+	return store.publishLifecycleLocked(key, "lc-"+storeroot.RandomID(), state)
+}
+
+// queueReorderItems 把 durable 镜像按新的排队顺序重排（换序的服务端镜像部分）。
+// 不落盘的话，本轮失败退回与重启恢复都会按入队顺序重建，用户换过的顺序回弹。
+func queueReorderItems(store *storeEngine, key Key, orderedClientMsgIDs []string) error {
+	store.mu(key, moduleLifecycle).Lock()
+	defer store.mu(key, moduleLifecycle).Unlock()
+	state, err := store.readLifecycleStateLocked(key)
+	if err != nil {
+		return err
+	}
+	state, changed := storesession.ReorderQueued(state, orderedClientMsgIDs)
+	if !changed {
+		return nil
+	}
 	return store.publishLifecycleLocked(key, "lc-"+storeroot.RandomID(), state)
 }
 
@@ -215,11 +270,33 @@ func (repository *jsonRepository) queueEnqueueWorkspace(key Key, requestID, cont
 	return true, nil
 }
 
-func (repository *jsonRepository) queueMarkConsumedWorkspace(key Key, turnID string) (bool, error) {
+func (repository *jsonRepository) queueMarkConsumedWorkspace(key Key, turnID string, clientMsgIDs []string) (bool, error) {
 	if !repository.active(key) {
 		return false, nil
 	}
-	if err := repository.layout.queueMarkConsumed(key, turnID); err != nil {
+	if err := repository.layout.queueMarkConsumed(key, turnID, clientMsgIDs); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+// queueRemoveInWorkspace 把撤回的条目从 durable 镜像删除（布局门控）。
+func queueRemoveInWorkspace(repository *jsonRepository, key Key, clientMsgIDs []string) (bool, error) {
+	if !repository.active(key) {
+		return false, nil
+	}
+	if err := queueRemoveItems(repository.layout, key, clientMsgIDs); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+// queueReorderInWorkspace 把 durable 镜像按新顺序重排（布局门控）。
+func queueReorderInWorkspace(repository *jsonRepository, key Key, orderedClientMsgIDs []string) (bool, error) {
+	if !repository.active(key) {
+		return false, nil
+	}
+	if err := queueReorderItems(repository.layout, key, orderedClientMsgIDs); err != nil {
 		return true, err
 	}
 	return true, nil

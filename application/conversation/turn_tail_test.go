@@ -14,7 +14,7 @@ func TestConversationTurnTailCompletesWithoutPromotion(t *testing.T) {
 	var calls []string
 	tail := applicationconversation.NewTurnTail(applicationconversation.TurnTailDeps{
 		RebindWorkspaceWhenIdle: func() { calls = append(calls, "rebind") },
-		MarkPromotedConsumed: func(session_runtime.Location, string, string) error {
+		MarkPromotedConsumed: func(session_runtime.Location, string, string, []string) error {
 			t.Fatal("无队列提升时不得标记 consumed")
 			return nil
 		},
@@ -41,7 +41,7 @@ func TestConversationTurnTailSettlesAndStartsPromotedBatch(t *testing.T) {
 	var calls []string
 	tail := applicationconversation.NewTurnTail(applicationconversation.TurnTailDeps{
 		RebindWorkspaceWhenIdle: func() { calls = append(calls, "rebind") },
-		MarkPromotedConsumed: func(_ session_runtime.Location, sessionID, requestID string) error {
+		MarkPromotedConsumed: func(_ session_runtime.Location, sessionID, requestID string, _ []string) error {
 			calls = append(calls, "mark:"+sessionID+":"+requestID)
 			return errors.New("mark failed")
 		},
@@ -83,7 +83,7 @@ func TestConversationTurnTailOnTurnBoundaryRunsBetweenPublishAndStartNext(t *tes
 	var calls []string
 	tail := applicationconversation.NewTurnTail(applicationconversation.TurnTailDeps{
 		RebindWorkspaceWhenIdle: func() { calls = append(calls, "rebind") },
-		MarkPromotedConsumed: func(session_runtime.Location, string, string) error {
+		MarkPromotedConsumed: func(session_runtime.Location, string, string, []string) error {
 			return nil
 		},
 		Publish: func(applicationconversation.Publication) { calls = append(calls, "publish") },

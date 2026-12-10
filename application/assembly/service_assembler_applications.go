@@ -203,6 +203,12 @@ func (service *Service) assembleConversationQueueApplication() {
 		DurableEnqueue: func(sessionID, input string, clientMsgIDs []string) error {
 			return service.components.sessions.QueueEnqueueInput(service.components.sessions.LocateSession(sessionID), sessionID, input, clientMsgIDs)
 		},
+		DurableRecall: func(sessionID string, clientMsgIDs []string) error {
+			return service.components.sessions.QueueRemoveInput(service.components.sessions.LocateSession(sessionID), sessionID, clientMsgIDs)
+		},
+		DurableReorder: func(sessionID string, orderedClientMsgIDs []string) error {
+			return service.components.sessions.QueueReorderInput(service.components.sessions.LocateSession(sessionID), sessionID, orderedClientMsgIDs)
+		},
 		Debug:      runChatDebug,
 		NewRequest: service.components.conversationTurnState.NewRequest,
 		SessionUnit: func(sessionID string) applicationconversation.QueueUnit {

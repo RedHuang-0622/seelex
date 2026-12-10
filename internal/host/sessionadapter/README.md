@@ -94,7 +94,9 @@ go build ./...
 - `func (port SessionPort) AssembleWireHistoryWorkspace(projectID, sessionID string, budget, k int) ([]contract.EngineMessage, bool, error)` — AssembleWireHistoryWorkspace 实现 session_runtime.SessionWireAssemblerPort：
 - `func (port SessionPort) LifecycleRecoverWorkspace(projectID, sessionID string) (int, bool, error)` — LifecycleRecoverWorkspace 实现 session_runtime.SessionLifecycleRecoverPort。
 - `func (port SessionPort) QueueEnqueueWorkspace(projectID, sessionID, requestID, content string, clientMsgIDs []string) error` — QueueEnqueueWorkspace 把一条排队输入（连同提交身份）镜像落盘（durable
-- `func (port SessionPort) QueueMarkConsumedWorkspace(projectID, sessionID, turnID string) error` — QueueMarkConsumedWorkspace 实现 durable queue 的「消费凭据」写入侧：
+- `func (port SessionPort) QueueMarkConsumedWorkspace(projectID, sessionID, turnID string, clientMsgIDs []string) error` — QueueMarkConsumedWorkspace 实现 durable queue 的「消费凭据」写入侧：
+- `func (port SessionPort) QueueRemoveWorkspace(projectID, sessionID string, clientMsgIDs []string) error` — QueueRemoveWorkspace 把撤回的条目从 durable 队列镜像删除（撤回落盘）。
+- `func (port SessionPort) QueueReorderWorkspace(projectID, sessionID string, orderedClientMsgIDs []string) error` — QueueReorderWorkspace 按新的排队顺序重排 durable 队列镜像（换序落盘）。
 - `func (port SessionPort) QueueConfirmConsumedWorkspace(projectID, sessionID, turnID string) error` — QueueConfirmConsumedWorkspace 该轮 message 已发布 → 消费项出队。
 - `func (port SessionPort) QueueFailConsumedWorkspace(projectID, sessionID, turnID string) error` — QueueFailConsumedWorkspace 该轮未发布（失败）→ 消费项内容回草稿并出队。
 - `func (port SessionPort) QueueItemsWorkspace(projectID, sessionID string) ([]dto.QueueItem, bool, error)` — QueueItemsWorkspace 读 lifecycle 队列投影。

@@ -93,6 +93,8 @@ go test ./store/session ./store -run 'Pending|Draft|Event|Message' -count=1
 - `func NextQueueSeq(items []QueueRow) uint64` — NextQueueSeq returns the next stable queue sequence.
 - `func NewQueueRow(state LifecycleState, requestID, content string, now time.Time) QueueRow` — NewQueueRow creates one queued row with deterministic identity.
 - `func Enqueue(state LifecycleState, requestID, content string, now time.Time) (LifecycleState, bool)` — Enqueue appends one item unless the same requestID is already queued.
+- `func RemoveQueued(state LifecycleState, clientMsgIDs []string) (LifecycleState, bool)` — RemoveQueued removes queued rows whose submission identities intersect clientMsgIDs.
+- `func ReorderQueued(state LifecycleState, orderedClientMsgIDs []string) (LifecycleState, bool)` — ReorderQueued permutes the queued rows so their order follows orderedClientMsgIDs.
 - `func SaveDraft(state LifecycleState, sessionID, content string, now time.Time) LifecycleState` — SaveDraft installs a normal unsent draft.
 - `func MoveDraftToQueue(state LifecycleState, sessionID, content string, now time.Time) LifecycleState` — MoveDraftToQueue atomically clears draft and appends the queued copy.
 - `func DirectSendState(state LifecycleState, content string, now time.Time) (LifecycleState, bool)` — DirectSendState clears draft and appends only when an older queue item exists.
