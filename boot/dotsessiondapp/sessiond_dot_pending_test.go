@@ -1,4 +1,4 @@
-package main
+package dotsessiondapp
 
 import (
 	"github.com/RedHuang-0622/seelex/boot/sessiondapp"

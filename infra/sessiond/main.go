@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
+	"github.com/RedHuang-0622/seelex/boot/sessiondworkerapp"
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/internal/buildinfo"
 	"github.com/RedHuang-0622/seelex/internal/pprofhook"
@@ -77,34 +77,29 @@ func main() {
 	}
 
 	app, err := sessiondapp.RunSessiond(sessiondapp.SessiondOptions{
-		Version:          buildinfo.Version,
-		Role:             *role,
-		ParentUPID:       *parentUPID,
-		Kind:             *kind,
-		Persistence:      *persistence,
-		RoleName:         *roleName,
-		Plugins:          plugins,
-		SystemPromptFile: *systemPromptFile,
-		SystemPrompt:     *systemPrompt,
-		ToolsPolicy:      *toolsPolicy,
-		PermissionGroups: groups,
-		ModelPolicy:      *modelPolicy,
-		SpecPath:         *specPath,
-		StorePath:        *storePath,
-		SessionID:        *sessionID,
-		WorkspaceID:      *workspaceID,
-		PipePath:         *pipePath,
-		StateDir:         *stateDir,
-		StartedAt:        startedAt,
-		IdleSuspend:      idleSuspendPolicy,
-		ExtraToolRegistrars: []func(*assemble.Runtime, string, shared.RoleAssembly){
-			registerComputerTools,
-			registerWebSearchTool,
-			registerScheduledTaskTools,
-			registerAgentProfileTools,
-		},
-		Out:    os.Stdout,
-		ErrOut: os.Stderr,
+		Version:             buildinfo.Version,
+		Role:                *role,
+		ParentUPID:          *parentUPID,
+		Kind:                *kind,
+		Persistence:         *persistence,
+		RoleName:            *roleName,
+		Plugins:             plugins,
+		SystemPromptFile:    *systemPromptFile,
+		SystemPrompt:        *systemPrompt,
+		ToolsPolicy:         *toolsPolicy,
+		PermissionGroups:    groups,
+		ModelPolicy:         *modelPolicy,
+		SpecPath:            *specPath,
+		StorePath:           *storePath,
+		SessionID:           *sessionID,
+		WorkspaceID:         *workspaceID,
+		PipePath:            *pipePath,
+		StateDir:            *stateDir,
+		StartedAt:           startedAt,
+		IdleSuspend:         idleSuspendPolicy,
+		ExtraToolRegistrars: sessiondworkerapp.Registrars(),
+		Out:                 os.Stdout,
+		ErrOut:              os.Stderr,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "seelex-sessiond: %v\n", err)

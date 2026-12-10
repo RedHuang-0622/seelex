@@ -1,4 +1,4 @@
-package main
+package sessiondworkerapp
 
 import (
 	"os"
@@ -17,8 +17,8 @@ import (
 )
 
 // registerWebSearchTool 为 WorkerAgent / 工程会话宿主注册 web_search（Q3：Dot 剔除，WorkerAgent 保留）。
-// 该能力于 M4-2 从 boot/sessiondapp 下沉到工程入口，使 dot-sessiond 闭包完全不含
-// backend/tool/search 与 backend/tool/websearch。
+// 该能力于 M4-2 从 boot/sessiondapp 下沉到工程入口（2026-12-11 归位本包），使 dot-sessiond
+// 闭包完全不含 backend/tool/search 与 backend/tool/websearch。
 func registerWebSearchTool(r *assemble.Runtime, _ string, table shared.RoleAssembly) {
 	if r == nil || !table.RegisterProductTools {
 		return

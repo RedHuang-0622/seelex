@@ -66,12 +66,26 @@ seelex/
 ├── infra/
 │   ├── hub/main.go             → seelex-hub
 │   ├── sessiond/main.go        → seelex-sessiond（--role=session|subsession）
+│   ├── dot-sessiond/main.go    → seelex-dot-sessiond（--role=dot-session）
 │   └── cli/main.go             → seelex（可选）
-├── boot/                       装配根（已有；本轮只加 hub/sessiond 的装配函数）
+├── boot/
+│   ├── sessiondapp/            会话宿主共享内核（SessiondOptions / RunSessiond）
+│   ├── sessiondworkerapp/      seelex-sessiond 专属工具装配（Registrars）
+│   ├── dotsessiondapp/         seelex-dot-sessiond 专属装配（Run + Dot hooks）
+│   ├── hubapp/ supervisorapp/ frontendapp/  其它产物的组合根
+│   └── shared/                 角色/拓扑等共享词表
 ├── application/ kernel/ backend/ contract/ store/   ← 业务仍在这里
-├── gui/ tui/ console/ headless/ ← 驱动（本轮逐步瘦身成"纯客户端"）
-└── scripts/                    构建脚本（新增 4 产物）
+├── gui/ tui/ console/ headless/ ← 驱动（逐步瘦身成"纯客户端"）
+└── scripts/                    构建脚本（四产物 + Dot 第五产物）
 ```
+
+**单二进制组合根落位（2026-12-11）**：产品专属实现住 `boot/<product>app`，`infra/*/main.go`
+只留解析/装配/Run。该约定来自 GUI 瘦身先例（`boot/supervisorapp` + `infra/gui`），
+2026-12-11 推广到两个 sessiond 变体：Dot 专属工具/人设/归并/摘要刷新 → `boot/dotsessiondapp`，
+工程会话专属工具 → `boot/sessiondworkerapp`。历史教训：M6-2（`57c8fdb1`）曾把 Dot 代码
+搬进 `infra/dot-sessiond` 以裁剪闭包，结果 infra 长出业务与超限文件；正确落位是"产品专属
+boot 包"，不是"infra 包变大"。新增这类包时，`e2e/sessiond_binary_boundary_test.go` 的
+三条闭包上限可以按**结构性 +1** 上调并在测试注释写明理由，但不得为了掩盖业务回流而上调。
 
 **三条铁律**
 

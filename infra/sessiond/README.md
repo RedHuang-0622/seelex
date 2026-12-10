@@ -1,6 +1,6 @@
 ## 生态位
 
-`infra/sessiond` 是 Seelex 会话宿主（`seelex-sessiond`）的**产物入口**：一会话一进程；`--role=subsession` 时复用同一二进制承载唯一执行单元 `subagent`（`--persistence=ephemeral|bound`，兼容一版旧 `--kind=teammate` 并由 `boot/sessiondapp` 归一为 `--kind=subagent --persistence=bound` + 告警）。它只解析参数、交给装配根 `boot/sessiondapp/sessiond.go`（`-tags pprof` 构建时经 `internal/pprofhook.Start()` 在装配前开 Go 采样端口，启动段全程可采样）（`sessiondapp.SessiondOptions` / `sessiondapp.RunSessiond`）、跑起来。调用方是控制板（板为该会话拉起宿主）与验收用例（`test/sessiond_process_test.go` 起真进程）。
+`infra/sessiond` 是 Seelex 会话宿主（`seelex-sessiond`）的**产物入口**：一会话一进程；`--role=subsession` 时复用同一二进制承载唯一执行单元 `subagent`（`--persistence=ephemeral|bound`，兼容一版旧 `--kind=teammate` 并由 `boot/sessiondapp` 归一为 `--kind=subagent --persistence=bound` + 告警）。它只解析参数、交给装配根 `boot/sessiondapp/sessiond.go`（`-tags pprof` 构建时经 `internal/pprofhook.Start()` 在装配前开 Go 采样端口，启动段全程可采样）（`sessiondapp.SessiondOptions` / `sessiondapp.RunSessiond`）、跑起来。工程会话专属工具面（computer use / web_search / 定时任务 / Agent Profile）由**单二进制组合根** [`boot/sessiondworkerapp`](../../boot/sessiondworkerapp/) 的 `Registrars()` 注入，本入口不 import `backend/engine/assemble`。调用方是控制板（板为该会话拉起宿主）与验收用例（`test/sessiond_process_test.go` 起真进程）。
 
 ## 职责
 
@@ -18,7 +18,12 @@
 
 | 文件 | 职责 |
 |---|---|
-| `main.go` | 全部内容：flag 定义、`listFlag`、`sessiondapp.RunSessiond` → `Serve` / `Shutdown`、`--version` / `--health` 分支、退出码、`usage` 文案 |
+| `main.go` | 全部内容：flag 定义、`listFlag`、`sessiondapp.RunSessiond` → `Serve` / `Shutdown`、`--version` / `--health` 分支、退出码、`usage` 文案；工程专属工具注册表经 `sessiondworkerapp.Registrars()` 一行注入 |
+
+工程会话专属工具实现（computer use / `web_search` / 定时任务 / Agent Profile）住在
+单二进制组合根 [`boot/sessiondworkerapp`](../../boot/sessiondworkerapp/)：2026-12-11
+从本入口归位，infra 因此不再 import `backend/engine/assemble`（单文件上限 200 行的
+`test/infra_imports_test.go` 同时要求本文件保持薄）。
 
 ## 数据流
 
@@ -31,8 +36,12 @@ argv ─> flag.Parse ─> sessiondapp.SessiondOptions ─> sessiondapp.RunSessio
 
 ## 依赖方向
 
-允许：标准库、`boot/sessiondapp`、`internal/buildinfo`。
+允许：标准库、`boot/sessiondapp`、`boot/sessiondworkerapp`（`Registrars()`）、`boot/shared`、`internal/buildinfo`、`internal/pprofhook`。
 禁止：业务实现包（同上）与 `contract/hub`。协议版本的唯一声明点是 `contract/hub/version.go`，由 `sessiondapp` 间接透出。
+
+单二进制产品组合根的落位约定：**工程会话专属的工具/装配实现住
+`boot/sessiondworkerapp`，infra 只留薄 main**（同型先例 `boot/supervisorapp` +
+`infra/gui`；见 [`docs/arch/infra-binaries-and-entries.md`](../../docs/arch/infra-binaries-and-entries.md) §0/§2）。
 
 ## 并发与错误语义
 
@@ -43,7 +52,7 @@ argv ─> flag.Parse ─> sessiondapp.SessiondOptions ─> sessiondapp.RunSessio
 
 ## 扩展方式
 
-新增装配参数：加到 flag、写进 `sessiondapp.SessiondOptions`、判定写在 `boot/sessiondapp`；若它同时要进 `--spec` 打包形式，改该包的 spec 结构，入口不动。单文件上限 200 行（[`test/infra_imports_test.go`](../../test/infra_imports_test.go)），接近上限就说明该拆装配或改由 `boot/sessiondapp` 承担。
+新增装配参数：加到 flag、写进 `sessiondapp.SessiondOptions`、判定写在 `boot/sessiondapp`；若它同时要进 `--spec` 打包形式，改该包的 spec 结构，入口不动。新增工程会话专属工具：实现放 `boot/sessiondworkerapp` 并加入其 `Registrars()` 固定顺序，不回到 infra。单文件上限 200 行（[`test/infra_imports_test.go`](../../test/infra_imports_test.go)），接近上限就说明该拆装配或改由 `boot/sessiondapp` / `boot/sessiondworkerapp` 承担。
 
 ## Review 指南
 

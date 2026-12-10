@@ -728,3 +728,41 @@ go test ./e2e/ -run TestFacadeDependencyClosureRatchet -count=1 -v
 - 若 Q4 决定补注册 D1 的工具面，则属于**能力面新增**，必须在 release notes 中显式说明
   「此前生产环境缺失 read_tool_result / memory_* 等工具，现补齐」，并核对
   `config/seele.yaml` 与 `backend/limit/policy` 的既有分封（已存在，预期无需改）。
+
+### 6.4 状态记录（2026-12-11 追加，不改写历史里程碑）
+
+本节是**追加记录**，不改写 §6 之前的里程碑表与红测复跑表。M6-2（`57c8fdb1`）的裁剪目标
+（sessiond 闭包丢掉 `store/dot` / `store/chatsession` / `backend/tool/dotchat`）已达成，
+其里程碑状态保持"完成"；下面记录的是该批**落位方式**与 infra 铁律的冲突及修正。
+
+**冲突事实**：M6-2 把 Dot 专属实现（工具/人设/静默归并/摘要刷新）搬进
+`infra/dot-sessiond`，同时把工程会话专属工具（computer / websearch / schedule /
+agentprofile）留在 `infra/sessiond`。这违反
+[`docs/arch/infra-binaries-and-entries.md`](../../arch/infra-binaries-and-entries.md) §0/§2
+"infra 只做解析/装配/Run"，三条 infra 门禁因此转红：
+
+- `TestInfraImportsStayOutOfBusinessLayers`：两个 infra 包直接 import
+  `kernel/`、`store/`、`backend/`；
+- `TestInfraFilesStayThin`：`infra/dot-sessiond/sessiond_dot_tools.go`（447 行）等
+  超 200 行上限；
+- `TestInfraDoesNotImportContractHub`：多个 infra 文件直接 import `contract/hub`。
+
+**修正（2026-12-11，L 批）**：按同型先例（`boot/supervisorapp` + `infra/gui`）引入两个
+**单二进制专用组合根**，做反向归位：
+
+- `infra/dot-sessiond` 的 9 个生产文件 + 8 个测试 → `boot/dotsessiondapp`，新增
+  `run.go`（`Options` / `Run` / `Usage`）把 `DotMasterHook` / `DotDigestRefresher`
+  作为 `Run` 的一部分接好；`infra/dot-sessiond/main.go` 压到 80 行薄壳。
+- `infra/sessiond` 的 `computer_tools.go` / `worker_tools.go` + 测试 →
+  `boot/sessiondworkerapp`，导出 `Registrars()`；`infra/sessiond/main.go` 不再 import
+  `backend/engine/assemble`，保持 ≤200 行。
+- 行为零变化：Dot 工具白名单、人设切换、静默归并、摘要刷新与工具注册顺序逐字不变，
+  原有测试断言原样搬运。
+
+**闭包棘轮（路径 A，结构性 +1）**：`e2e/sessiond_binary_boundary_test.go` 的三条上限
+180→182 / 176→177 / 174→175，`e2e/testdata/sessiond_binary_closure_allowlist.json`
+登记 `boot/dotsessiondapp`（dot-sessiond 专属）与 `boot/sessiondworkerapp`
+（sessiond 专属）。实测闭包：sessiond 177、dot-sessiond 175，与棘轮一致。理由：新增的是
+两个**单二进制专用组合根包**，每个二进制各 +1，属结构性变化；不是为了让门禁转绿而放宽
+上限。infra 薄层恢复后，后续若组合根与 `boot/sessiondapp` 共享面继续合并/收敛，应随包
+合并再下调这三条上限（测试注释与 allowlist 一并收缩）。

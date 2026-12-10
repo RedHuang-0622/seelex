@@ -1,4 +1,4 @@
-package main
+package dotsessiondapp
 
 import (
 	"context"
@@ -19,8 +19,8 @@ func refreshDotOwnershipDigestsHook(ctx context.Context, sessions dream.SessionS
 	return RefreshDotOwnershipDigests(ctx, sessions, qc, storedot.New(), dataRoot, dotID, target)
 }
 
-// RefreshDotOwnershipDigests 是 Dream 周期尾的主观摘要刷新链（M6 下沉到 infra/dot-sessiond，
-// 使非 dot 入口不再链接 store/dot）。
+// RefreshDotOwnershipDigests 是 Dream 周期尾的主观摘要刷新链（M6 先下沉出共享内核，
+// 2026-12-11 归位 boot/dotsessiondapp；非 dot 入口因此不再链接 store/dot）。
 func RefreshDotOwnershipDigests(ctx context.Context, sessions dream.SessionSource, qc sessiondapp.DotDigestChat, dotStore *storedot.Store, dataRoot, dotID string, target dream.Target) error {
 	if qc == nil || dotStore == nil {
 		return errors.New("dream: 主观摘要刷新缺少对话面或所有权存储")

@@ -37,17 +37,22 @@ const (
 	sessiondBinary      = "./infra/sessiond"
 	dotSessiondBinary   = "./infra/dot-sessiond"
 	sessiondAssemblyPkg = "./boot/sessiondapp"
-	// sessiondClosureMax 是两个二进制 Seelex 依赖并集的上限（2026-12-06 实测并集 180）；
-	// M4/M6 角色拆分后单入口闭包已严格收缩：sessiond=176（基线 179），dot-sessiond=174（基线 179）。
-	// 三条上限只许收缩，不许上调。
+	// sessiondClosureMax 是两个二进制 Seelex 依赖并集的上限。
 	//
-	// 2026-12-10 状态点批次 486be70c 曾把 `store/sessionstatus` 登记进闭包（+1）。
-	// 2026-12-11 F4 已走完删除里程碑：状态事实账本改由 hub 唯一装配（sessiond 只
-	// 上报观察），`store/sessionstatus` 不再被两个二进制触达——allowlist 条目已删，
-	// 三条上限降回 180 / 176 / 174。再往 sessiond 里塞账本会被这条门禁直接点名。
-	sessiondClosureMax          = 180
-	sessiondBinaryClosureMax    = 176
-	dotSessiondBinaryClosureMax = 174
+	// 演进账（只许收缩，不许为了转绿放宽）：
+	//   - 2026-12-06 角色拆分后实测 180 / 176 / 174（并集 / sessiond / dot-sessiond）；
+	//   - 2026-12-10 状态点批次 486be70c 曾把 `store/sessionstatus` 登记进闭包（+1）；
+	//   - 2026-12-11 F4 走完删除里程碑（状态事实账本归 hub 唯一装配），条目与上限已降回
+	//     180 / 176 / 174；
+	//   - 2026-12-11 本批（Dot/工程工具归位）新增两个**单二进制专用组合根包**
+	//     `boot/dotsessiondapp`（dot-sessiond 专属，并集 +1）与 `boot/sessiondworkerapp`
+	//     （sessiond 专属，并集 +1）。这是**结构性 +1**：Dot/工程专属实现从 infra 薄层
+	//     搬进对应产品的 boot 组合根，infra 才能回到"只解析/装配/Run"；不是为让某条
+	//     门禁转绿而放宽上限。后续若两个单二进制组合根与 `boot/sessiondapp` 共享面继续
+	//     合并/收敛，应随包合并再下调这三条上限。
+	sessiondClosureMax          = 182
+	sessiondBinaryClosureMax    = 177
+	dotSessiondBinaryClosureMax = 175
 )
 
 // sessiondTestOnlyPackages 是**只许出现在测试编译单元里**的包（2026-12-04 实测：

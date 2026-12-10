@@ -1,11 +1,11 @@
-package main
+package dotsessiondapp
 
 import (
 	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	storedot "github.com/RedHuang-0622/seelex/store/dot"
 )
 
-// dotMasterHook 是 infra/dot-sessiond 注入到共享内核的 Dot 专属能力面（M6）：
+// dotMasterHook 是本包（Dot 单二进制组合根）注入到共享内核的 Dot 专属能力面（M6）：
 // 注册 14 把 Dot 管家工具，并包上同室多 Dot 人设切换层与群聊静默期归并层。
 func dotMasterHook(ctx sessiondapp.DotMasterContext) sessiondapp.TurnRunner {
 	registerDotTools(ctx)

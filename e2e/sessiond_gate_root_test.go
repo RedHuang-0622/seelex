@@ -16,8 +16,9 @@ import (
 // 三条判据：
 //
 //  1. 内核不得出现**未登记**的生产子包（当前为零：角色差异收敛在 boot/shared 的
-//     装配表里，零新包——闭包门禁 `count=180` = `sessiondClosureMax=180`，新增包必红
-//     且禁止上调上限）。真要新增子包时：先在本文件登记目录名与理由，同时在
+//     装配表里，零新包——闭包门禁 `count=182` = `sessiondClosureMax=182`，新增包必红
+//     且禁止为转绿上调上限；Dot/工程专属实现的单二进制组合根在 `boot/dotsessiondapp`
+//     与 `boot/sessiondworkerapp`，不是内核子包）。真要新增子包时：先在本文件登记目录名与理由，同时在
 //     `e2e/testdata/sessiond_binary_closure_allowlist.json` 登记并说明理由，
 //     **不得**上调 `sessiondClosureMax`。
 //  2. 扫描根覆盖工具链认到的全部生产文件：目录里的非测试 .go 文件集合必须与

@@ -1,4 +1,4 @@
-package main
+package dotsessiondapp
 
 import (
 	"bytes"
@@ -24,7 +24,7 @@ import (
 // 运行方式（显式传入真实账号配置文件路径，测试中只做不透明复制、绝不打印配置内容）：
 //
 //	$env:SEELEX_DOT_LIVE_ACCOUNTS='G:\Program\go\seelex\config\accounts.yaml'
-//	go test ./boot/sessiondapp -run TestDotMasteragentRealAPIE2E -count=1 -v -timeout=3m
+//	go test ./boot/dotsessiondapp -run TestDotMasteragentRealAPIE2E -count=1 -v -timeout=3m
 //
 // 验证五件事：
 //  1. 绑定 software-engineering 身份包后，Dot 仍能看到并真实调用 dot_roster / dot_task_board / dot_dispatch_workers；

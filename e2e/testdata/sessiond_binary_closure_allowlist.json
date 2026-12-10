@@ -1,5 +1,5 @@
 {
-    "count":  180,
+    "count":  182,
     "schema_version":  1,
     "milestone":  "sessiond-binary-boundary",
     "packages":  [
@@ -103,8 +103,10 @@
                      "github.com/RedHuang-0622/seelex/backend/tool/websearch",
                      "github.com/RedHuang-0622/seelex/backend/tool/worktree",
                      "github.com/RedHuang-0622/seelex/backend/workunit",
+                     "github.com/RedHuang-0622/seelex/boot/dotsessiondapp",
                      "github.com/RedHuang-0622/seelex/boot/hostspec",
                      "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+                     "github.com/RedHuang-0622/seelex/boot/sessiondworkerapp",
                      "github.com/RedHuang-0622/seelex/boot/shared",
                      "github.com/RedHuang-0622/seelex/contract",
                      "github.com/RedHuang-0622/seelex/contract/dto",

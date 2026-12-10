@@ -37,11 +37,8 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 | `sessiond_inflight.go` | 在途回合标记与恢复读数。 |
 | `subsession_*.go` | 子进程装配、身份、进度、回读与收尸。 |
 | `sessiond_teammate.go` / `sessiond_spec.go` | teammate/master spec 与装配收窄。spec 形状的唯一事实源在 `boot/hostspec`（零依赖叶子，hub 的 launcher 共读）；本文件留同身份 alias + 一层转发（删除里程碑见 `sessiond_spec.go` 头注）。 |
-| `sessiond_dot_tools.go` | Dot master 专属工具面（v26）：`im_send`（dot.send 事件，application.event 隧道唯一出口）与 `media_parse`（媒体 ref 读回；只在 `wiring.IsMaster()` 时装配——面即身份）。v30 D8：`dotStewardToolWhitelist`（纯管家白名单）与 `applyDotStewardToolWhitelist`（`--role=dot-session` 装配点对注册表物理拔手——白名单外工具定义级移除，Dot 本体零代码读写/终端工具）。 |
-| `sessiond_dot_pending.go` | v30 D4 群聊静默期归并层：`pendingMergeTurnRunner` 在 Dot 回合开始时首步 Drain `pending_context.jsonl` 并拼进回合输入（随回合落正式分片）；Drain 幂等 |
-| `sessiond_dot_persona.go` | v30 M2 尾巴 同室多 Dot 人设切换层：`dotPersonaTurnRunner` 按仲裁随输入送达的有序 `WakeDots` 逐 Dot 串行切人设跑子回合（`composeDotStewardPrompt` 唯一合成 + `dotchat.ProjectEventsForDot` 逐棒重投影，经 `Runtime.PrepareMainSessionHistory` arm 进引擎下一次请求装配——投影零落盘、压缩帧结构性保真）；某棒 im_send 外发的结构化 @ 经接力收集器排进后续棒（S06/S07 协商接力，`maxDotRelayLegs` 封顶），协商内容经静默缓冲逐棒归并。无 `WakeDots` 投递逐字直通 |
-| `sessiond_dot_roster.go` | v30 M2 尾巴 DotRoster 公共职责名录工具（`dot_roster`）：只读名录（ID/名/职责边界）走**工具结果**通道（零注入门禁只豁免工具结果）；无私有记忆/任务进度（知己直读、知人必问） |
-| `sessiond_dot_dispatch.go` | v30 M3 任务派发工具面（`dot_task_board` / `dot_dispatch_workers` / `dot_cancel_dispatch` / `dot_resume_worker`）：全部经 `stewardBoardLink`（与 dot_summon 共用的懒拨号上行，Kind=dot-steward）走板 `dot.dispatch.*` RPC；派发的 K 锚点 = ctx 渠道上下文的聊天会话 + 本回合提交身份（`TurnClientMsgIDsFromContext`，人类指令消息的真实锚——锚点缺位诚实拒绝）；`dot_resume_worker` 的 `consent_message_id` 由板侧 `VerifyHumanMessageExists` 实证（防模型自批） |
+| `dot_steward_contract.go` | 共享内核交给 Dot 单二进制组合根的**最小契约**：`DotMasterContext` / `DotMasterHook` / `DotDigestRefresher`，以及纯管家工具白名单唯一事实源 `dotStewardToolWhitelist` / `ApplyDotStewardToolWhitelist`（`--role=dot-session` 装配点物理拔手，Dot 本体零代码读写/终端工具）。 |
+| [`boot/dotsessiondapp`](../dotsessiondapp/) | Dot 专属实现（2026-12-11 从 infra 归位）：Dot 工具面（im_send/media_parse/dot_*）、同室多 Dot 人设切换、群聊静默归并、Dream 摘要刷新；`Run` 把 `DotMasterHook` / `DotDigestRefresher` 接进本内核。本内核只留契约与装配点，不 import `store/dot`。 |
 | `dream_wiring.go` | Dream 巩固协调器装配与 `/dream` 命令面。v30 D2：`--scope=dot` 放行——落点 `dots/<dot_id>/`（记忆 dots_memory/、巩固状态 dream/），dotID 唯一来源是执行 ctx 的 Dot 对话标记；候选面收敛到该 Dot 自己的对话分片。 |
 | `sessiond_record.go` / `sessiond_reads.go` / `sessiond_rows.go` | 会话记录、只读面和行投影。 |
 | `session_status_ports.go` | 展示状态事实（未读 / 模型原因失败）的**上报面**（F4）：sessiond 只把 ChatState 观察（`session.status`）与打开/删除动作上报给板；账本判据与落盘归 hub（`boot/hubapp` 是唯一装配点）。`ModelFailureKind` 仍在这里合并 provider/账号两份失败词表（应用层不 import backend）。 |
@@ -161,7 +158,7 @@ infra/sessiond argv
   -> attach subsessions + heartbeat
   -> Serve: host.deliver -> TurnRunner -> message store / task-state / host.event.publish
        （Dot master 装配：pendingMerge → dotPersona → MasterTurnRunner → EngineTurnRunner；
-         dotPersona 按 WakeDots 逐棒切人设 + 重投影 + 协商接力，见 sessiond_dot_persona.go）
+         dotPersona 按 WakeDots 逐棒切人设 + 重投影 + 协商接力，见 ../dotsessiondapp/）
   -> Shutdown: drained -> deregister -> close
 ```
 
