@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	storelayout "github.com/RedHuang-0622/seelex/store/internal/layout"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
@@ -144,12 +145,26 @@ func (s *Store) PublishMediaIndex(scope storelayout.Scope) error {
 	return s.publishMediaIndexLocked(scope)
 }
 
+// mediaItemMaxBytesFor 是「媒体种类 → 单件上限」的唯一换算点。
+//
+// 文档另一档的理由：输入框文档按 DeepSeek 官网的文档单文件上限（100 MiB）收，
+// 图片等既有媒体仍按 MediaMaxItemBytes（8 MiB）；图片自身还有 5 MiB 的摄入上限，
+// 因此放松文档这一档不会让图片面多收一张大图。
+func (s *Store) mediaItemMaxBytesFor(kind string) int {
+	if kind == dto.ComposerDocumentKind {
+		return s.settings.MediaDocumentMaxItemBytes
+	}
+	return s.settings.MediaMaxItemBytes
+}
+
 func (s *Store) writeMediaLocked(scope storelayout.Scope, item MediaItem) (MediaRef, error) {
 	if strings.TrimSpace(item.Name) == "" || strings.TrimSpace(item.MimeType) == "" || len(item.Data) == 0 {
 		return MediaRef{}, ErrMediaInvalid
 	}
-	if s.settings.MediaMaxItemBytes > 0 && len(item.Data) > s.settings.MediaMaxItemBytes {
-		return MediaRef{}, fmt.Errorf("%w: %d > %d", ErrMediaTooLarge, len(item.Data), s.settings.MediaMaxItemBytes)
+	// 媒体单件上限按种类选**一档**：文档（输入框附件）走官网 100 MiB 档，图片等
+	// 仍按 MediaMaxItemBytes 收口。切换只在这里发生，判据由 item.Kind 决定。
+	if maxBytes := s.mediaItemMaxBytesFor(item.Kind); maxBytes > 0 && len(item.Data) > maxBytes {
+		return MediaRef{}, fmt.Errorf("%w: %d > %d", ErrMediaTooLarge, len(item.Data), maxBytes)
 	}
 	if s.settings.MediaMaxLongSide > 0 && item.Width > 0 && item.Height > 0 {
 		if longest := max(item.Width, item.Height); longest > s.settings.MediaMaxLongSide {

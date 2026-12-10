@@ -1,4 +1,4 @@
-# media（会话媒体与随图）
+﻿# media（会话媒体与随图）
 
 ## 生态位
 
@@ -7,7 +7,7 @@
 `backend/engine/assemble`（`Runtime` 持有并在拓扑序里包装 Completer）与 computer use
 工具族（`backend/tool/computer` 经 `Deps.StoreMedia` / `Deps.AttachImage` 调它）；
 GUI 的输入框图片附件（拖拽 / 粘贴）经 `gui.Bridge` → `Runtime.ComposerMedia()` 也用它
-（`AttachUserImage` / `MediaFilePath`）。输入框文档附件（xlsx / docx / pptx / pdf / csv / txt）
+（`AttachUserImage` / `MediaFilePath`）。输入框文档附件（**任意文件**：md / 代码 / office / pdf / 文本…，2026-12-11 起不按格式拒绝）
 走同一份宿主端口与归属解析，但**不进随图队列**（`AttachUserDocument` / `ResolveUserDocuments` /
 `ReadUserDocument`，2026-12-03）。
 
@@ -27,7 +27,7 @@ GUI 的输入框图片附件（拖拽 / 粘贴）经 `gui.Bridge` → `Runtime.C
   `ReadUserImage` / `MediaFilePath`
   （GUI 拖拽 / 粘贴的唯一落点 + 发出去之后的展示面，2026-10-30）；
   ⑤ 用户输入框附上来的文档——`AttachUserDocument` / `ResolveUserDocuments` /
-  `ReadUserDocument`（与图片同分区、同归属解析；格式与上限只消费
+  `ReadUserDocument`（与图片同分区、同归属解析；身份与两条大小线只消费
   `dto.DocumentFormatOf`，不挂随图队列，2026-12-03）。
 - **不做**：不决定包装挂在链的哪一层（那是装配器的拓扑判断）；不判断"该不该给模型看图"
   （授权在权限门）；不落非媒体数据；不缓存字节（字节在会话媒体分区，队列只存附件投影）；
@@ -46,7 +46,7 @@ GUI 的输入框图片附件（拖拽 / 粘贴）经 `gui.Bridge` → `Runtime.C
 | `ResolveUserImages` | 提交一条带图消息时，把输入框交上来的 ref 列表解析成**展示元数据**（`dto.ComposerImage`：ref/name/mime/bytes/尺寸），随这次输入写进用户消息行。判据只有一条：ref 必须在**该会话自己**的媒体分区里；有一条不存在就整条失败（消息里少一张图比"标了图打不开"更难被发现）。只读 meta 文件，不读图本体 |
 | `EnsureUserImages` | split 的 `turn.on` 到达 sessiond 时，解析 refs 并幂等恢复本进程待随图队列：宿主在看图与发送之间被淘汰后，队列会丢而磁盘字节仍在；缺失 ref 以 ref-only 形式重新入队，`Wrapper` 再经 `LoadMedia` 读回字节。已有同 ref 不重复挂载 |
 | `ReadUserImage` | 按 (会话, ref) 读回一张已落盘图片的**字节**（base64 + MIME），给对话区的缩略图用——渲染层拿不到路径，只能经宿主读。只读、归属解析与写入面同一份 |
-| `AttachUserDocument` | 用户从输入框附上来的文档：`dto.DocumentFormatOf` 判格式与上限（失败包装 `dto.ErrDocumentFormatUnsupported`），校验会话 / `kind=="document"` / 非空 / 不超限后经同一处 `storeMedia` 落进该会话媒体分区。**不进随图队列**（文档进解析任务）；落盘扩展名按判出的格式归一 |
+| `AttachUserDocument` | 用户从输入框附上来的文档：**不按格式拒绝**（`dto.DocumentFormatOf` 只取身份与两条线，永不失败），校验会话 / `kind=="document"` / 非空 / 不超**硬线**（100 MiB）后经同一处 `storeMedia` 落进该会话媒体分区；超过软线（32 MiB）照收，只把 `SizeNotice` 写进结果。**不进随图队列**（文档进解析任务）；落盘扩展名只在身份有规范扩展名时归一（md / 代码 / 其它保留原扩展名） |
 | `ResolveUserDocuments` | 提交带文档消息时把 ref 列表解析成 `dto.ComposerDocument` 展示元数据：只认本会话分区、顺序保留、按 ref 去重；有一个不存在就整条失败。只读 meta，不读文档本体 |
 | `ReadUserDocument` | 按 (会话, ref) 读回已落盘文档的**字节**（`dto.ComposerDocumentData`），供预览 / 解析任务消费；只读通道，归属解析与写入面同一份 |
 | `ProjectIDFor` | 归属三级解析：会话绑定 → `model.SceneScope.WorkspaceID` → 默认项目 `""`。刻意不读 Router 的活跃写作用域、不用主会话兜底（并行子代理执行期间视图可能已切走） |
@@ -71,7 +71,7 @@ split 提交（turn.on）
   └─ ComposerImageData(sessionID, ref) → SessionMedia.ReadUserImage → 渲染层缩略图（data URL）
 输入框文档附件（frontend composer → gui.Bridge）
   └─ AttachComposerDocument(sessionID, upload_id, …) → SessionMedia.AttachUserDocument
-       └─ dto.DocumentFormatOf 判格式/上限 → storeMedia(显式会话)（不进随图队列）
+       └─ dto.DocumentFormatOf 取身份+两条线（不拒格式）→ 硬线 100 MiB → storeMedia(显式会话)（不进随图队列）
   └─ SubmitToSession(…, refs) → SessionMedia.ResolveUserDocuments → 用户消息的文档元数据
   └─ ComposerDocumentData(sessionID, ref) → SessionMedia.ReadUserDocument → 预览 / 解析任务字节
 装配器（assemble.NewRuntime，拓扑序第 3.1 步）
@@ -99,7 +99,7 @@ ref-only 附件，避免“用户行有图、模型请求却没图”的第二�
   [`backend/tool/computer`](../../computer/README.md)（只取 `MediaAsset` / `StoredMedia` / `PendingImage` 三个形状）、
   `contract/dto`（`ComposerImageRequest` / `ComposerImage` / `ComposerImageData` 与
   `ComposerDocumentRequest` / `ComposerDocument` / `ComposerDocumentData` 六个形状，
-  以及 `DocumentFormatOf` 这一条格式判据）、
+  以及 `DocumentFormatOf` / `DocumentFormatSpec` 这一条身份与大小线判据）、
   `internal/model`、`internal/telemetry`、`store/artifact` 的形状类型。
 - 禁止：`application/*`（上层）、`backend/engine/assemble`（装配器反过来 import 本包；
   宿主关系只能经 `Host` 端口表达），以及任何"再包一层会话状态"的重复实现。
@@ -144,9 +144,9 @@ go test ./backend/engine/assemble/... ./backend/tool/computer/... -count=1
 原图位置）、`TestAttachUserImageRejectsUnsupportedInput`（非图片/空内容/缺会话/白名单外一律显式失败
 且不落盘）、`TestMediaFilePathRejectsMissingFacts`（点开原图的失败面）、
 `TestAttachUserDocumentStoresIntoSessionPartition`（文档落盘：分区隔离 + 扩展名归一 + 不进随图
-队列）、`TestAttachUserDocumentRejectsUnsupportedInput`（非文档 / 扩展名与 MIME 矛盾 / 空内容 /
-缺会话 / kind 不对 / 缺 MIME 显式失败且不落盘）、`TestAttachUserDocumentRejectsBytesOverFormatLimit`
-（表格 32 MiB 档在落盘前拒绝）、`TestResolveUserDocumentsBuildsMessageMetadata`（文档元数据顺序、
+队列）、`TestAttachUserDocumentRejectsUnsupportedInput`（空内容 /
+缺会话 / kind 不对 显式失败且不落盘；缺 MIME 与陌生扩展名**必须收下**）、`TestAttachUserDocumentAcceptsMarkdownAndCode`（md / 代码 / 陌生扩展名全部收下）、`TestAttachUserDocumentSizeLines`
+（硬线 100 MiB 在落盘前拒绝、软线 32 MiB 只带提示）、`TestResolveUserDocumentsBuildsMessageMetadata`（文档元数据顺序、
 去重与跨会话拒绝）、`TestReadUserDocumentReturnsBytes`（文档读回字节与失败面）。
 
 ## 文件与函数索引
@@ -178,7 +178,7 @@ go test ./backend/engine/assemble/... ./backend/tool/computer/... -count=1
 
 | 函数 | 签名 | 摘要 |
 |---|---|---|
-| `AttachUserDocument` | `func (m *SessionMedia) AttachUserDocument(ctx context.Context, request dto.ComposerDocumentRequest) (dto.ComposerDocument, error)` | 把输入框文档落进该会话媒体分区（格式/上限由 `dto.DocumentFormatOf` 判） |
+| `AttachUserDocument` | `func (m *SessionMedia) AttachUserDocument(ctx context.Context, request dto.ComposerDocumentRequest) (dto.ComposerDocument, error)` | 把输入框文档落进该会话媒体分区（身份与两条大小线由 `dto.DocumentFormatOf` 判，不按格式拒绝） |
 | `ResolveUserDocuments` | `func (m *SessionMedia) ResolveUserDocuments(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerDocument, error)` | 把提交的文档 ref 解析为消息展示元数据（本会话分区、顺序保留、整条失败） |
 | `ReadUserDocument` | `func (m *SessionMedia) ReadUserDocument(ctx context.Context, sessionID, ref string) (dto.ComposerDocumentData, error)` | 按会话和 ref 读回文档字节（预览 / 解析任务用） |
 
@@ -207,8 +207,8 @@ go test ./backend/engine/assemble/... ./backend/tool/computer/... -count=1
 | 测试 | 钉住什么 |
 |---|---|
 | `TestAttachUserDocumentStoresIntoSessionPartition` | 文档落在该会话分区、ref 不跨会话、扩展名按格式归一、不进随图队列 |
-| `TestAttachUserDocumentRejectsUnsupportedInput` | 非文档 / 扩展名与 MIME 矛盾 / 空内容 / 缺会话 / kind 不对 / 缺 MIME 一律显式失败且不落盘 |
-| `TestAttachUserDocumentRejectsBytesOverFormatLimit` | 表格 32 MiB 档超限在落盘前拒绝，不留资产 |
+| `TestAttachUserDocumentRejectsUnsupportedInput` | 空内容 / 缺会话 / kind 不对 一律显式失败且不落盘；缺 MIME、陌生扩展名必须收下 |
+| `TestAttachUserDocumentSizeLines` | 硬线 100 MiB 超限在落盘前拒绝、不留资产；软线 32 MiB 只带 `SizeNotice` |
 | `TestResolveUserDocumentsBuildsMessageMetadata` | 文档元数据顺序保留、按 ref 去重、跨会话/未知 ref 整条失败 |
 | `TestReadUserDocumentReturnsBytes` | 读回原字节与 MIME；跨会话 / 缺会话 / 缺 ref 显式失败 |
 | `TestNilMediaDocumentSurfaceIsInert` | 零值 `*SessionMedia` 的文档面显式报错，不 panic |

@@ -1,6 +1,7 @@
 package media
 
-// 输入框文档附件（xlsx / docx / pptx / pdf / csv / txt）的落盘、解析与读回。
+// 输入框文档附件（md / 代码 / xlsx / docx / pptx / pdf / csv / txt / 任意文件）的
+// 落盘、解析与读回。
 //
 // 测试策略与 user_image_test.go 一致：用真实存储（临时目录）+ stubHost 测，
 // 因为「真的落进该会话媒体分区、跨会话读不到」是存储侧事实，假存储测不出来。
@@ -10,7 +11,6 @@ package media
 import (
 	"bytes"
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -85,24 +85,12 @@ func TestAttachUserDocumentStoresIntoSessionPartition(t *testing.T) {
 func TestAttachUserDocumentRejectsUnsupportedInput(t *testing.T) {
 	media, stores := userImageFixture(t)
 	cases := []struct {
-		name      string
-		request   dto.ComposerDocumentRequest
-		want      string
-		formatErr bool
+		name    string
+		request dto.ComposerDocumentRequest
+		want    string
 	}{
 		{
-			name:      "非文档扩展名",
-			request:   documentRequest("sess-a", "run.exe", "application/octet-stream", []byte("MZ")),
-			want:      "不支持的文档格式",
-			formatErr: true,
-		},
-		{
-			name:      "扩展名与 MIME 矛盾",
-			request:   documentRequest("sess-a", "report.pdf", xlsxMIME, []byte("pdf-bytes")),
-			want:      "不一致",
-			formatErr: true,
-		},
-		{
+			// 2026-12-11 口径：陌生扩展名不再拒绝，照常落盘（这里只钉"空内容"这一条）。
 			name:    "空内容",
 			request: documentRequest("sess-a", "report.pdf", pdfMIME, nil),
 			want:    "文档内容为空",
@@ -120,11 +108,6 @@ func TestAttachUserDocumentRejectsUnsupportedInput(t *testing.T) {
 			},
 			want: "文档种类",
 		},
-		{
-			name:    "缺 MIME",
-			request: documentRequest("sess-a", "report.pdf", "  ", []byte("pdf-bytes")),
-			want:    "MIME",
-		},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -134,9 +117,6 @@ func TestAttachUserDocumentRejectsUnsupportedInput(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), testCase.want) {
 				t.Fatalf("错误 = %v, want 含 %q", err, testCase.want)
-			}
-			if testCase.formatErr && !errors.Is(err, dto.ErrDocumentFormatUnsupported) {
-				t.Fatalf("格式错误必须包装 ErrDocumentFormatUnsupported: %v", err)
 			}
 		})
 	}
@@ -148,19 +128,75 @@ func TestAttachUserDocumentRejectsUnsupportedInput(t *testing.T) {
 	}
 }
 
-// TestAttachUserDocumentRejectsBytesOverFormatLimit 钉住格式上限的拒绝面：
-// 表格/纯文本 32 MiB 一档（用小上限构造），超限在落盘前就失败，不留资产。
-func TestAttachUserDocumentRejectsBytesOverFormatLimit(t *testing.T) {
+// TestAttachUserDocumentAcceptsMarkdownAndCode 是本轮缺陷的落盘侧回归判据：
+// md / 代码 / 陌生扩展名 / 缺 MIME 都必须能落盘（旧实现会回
+// "composer: 不支持的文档格式：dto: unsupported document format"），且落盘名
+// 要保留有意义的扩展名（`.md` 不许变成 `.other`，`main.go` 不许变成 `main.code`）。
+func TestAttachUserDocumentAcceptsMarkdownAndCode(t *testing.T) {
+	media, _ := userImageFixture(t)
+	cases := []struct {
+		name     string
+		fileName string
+		mime     string
+		wantName string
+		wantMime string
+	}{
+		{"md 无 MIME", "子代理-生命周期与派发.md", "", "子代理-生命周期与派发.md", "text/markdown"},
+		{"md 带 MIME", "说明.md", "text/markdown", "说明.md", "text/markdown"},
+		{"go 代码", "main.go", "", "main.go", "text/plain"},
+		{"tsx 代码", "app.tsx", "text/plain", "app.tsx", "text/plain"},
+		{"陌生扩展名", "payload.exe", "application/octet-stream", "payload.exe", "application/octet-stream"},
+		{"无扩展名", "Makefile", "", "Makefile.txt", "text/plain"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			document, err := media.AttachUserDocument(context.Background(),
+				// 内容带上文件名：媒体分区是内容寻址的，同字节会被去重成同一份资产
+				// （那是正确行为，这里不该用它来测落盘名）。
+				documentRequest("sess-a", testCase.fileName, testCase.mime, []byte("# 内容 "+testCase.fileName)))
+			if err != nil {
+				t.Fatalf("必须照收：%v", err)
+			}
+			if document.Name != testCase.wantName {
+				t.Fatalf("落盘名 = %q, want %q", document.Name, testCase.wantName)
+			}
+			if document.MimeType != testCase.wantMime {
+				t.Fatalf("MIME = %q, want %q", document.MimeType, testCase.wantMime)
+			}
+			if document.SizeNotice != "" {
+				t.Fatalf("小文件不该有软线提示：%q", document.SizeNotice)
+			}
+		})
+	}
+}
+
+// TestAttachUserDocumentSizeLines 钉住大小口径：超过软线照收但带提示，超过硬线
+// 才拒（且拒绝发生在落盘前，不留资产）。
+func TestAttachUserDocumentSizeLines(t *testing.T) {
 	media, stores := userImageFixture(t)
-	oversized := make([]byte, dto.ComposerDocumentSpreadsheetMaxBytes+1)
-	_, err := media.AttachUserDocument(context.Background(), documentRequest("sess-a", "big.xlsx", xlsxMIME, oversized))
-	if err == nil || !strings.Contains(err.Error(), "上限") {
+	// 软线 +1：照收，带提示。
+	soft := make([]byte, dto.ComposerDocumentSoftLimitBytes+1)
+	document, err := media.AttachUserDocument(context.Background(),
+		documentRequest("sess-a", "big.md", "text/markdown", soft))
+	if err != nil {
+		t.Fatalf("超过软线不该拒绝：%v", err)
+	}
+	if document.SizeNotice == "" || !strings.Contains(document.SizeNotice, "软线") {
+		t.Fatalf("超过软线必须带提示，实际 %q", document.SizeNotice)
+	}
+	// 硬线 +1：拒绝。
+	oversized := make([]byte, dto.ComposerDocumentMaxBytes+1)
+	if _, err := media.AttachUserDocument(context.Background(),
+		documentRequest("sess-a", "huge.md", "text/markdown", oversized)); err == nil {
+		t.Fatal("超过硬线必须拒绝")
+	} else if !strings.Contains(err.Error(), "上限") {
 		t.Fatalf("超限错误 = %v", err)
 	}
+	// 只该留下那份被收下的文件。
 	if items, listErr := stores.Media.ListMedia(context.Background(), "proj-a", "sess-a"); listErr != nil {
 		t.Fatal(listErr)
-	} else if len(items) != 0 {
-		t.Fatalf("超限请求不该留下媒体资产: %+v", items)
+	} else if len(items) != 1 {
+		t.Fatalf("只该有一份落盘资产，实际 %d", len(items))
 	}
 }
 

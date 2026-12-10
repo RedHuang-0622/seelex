@@ -10,6 +10,7 @@ const {
   ATTACHMENT_ACCEPT,
   DOCUMENT_ACCEPT,
   DOCUMENT_MAX_BYTES,
+  DOCUMENT_SOFT_LIMIT_BYTES,
   DOCUMENT_SUMMARY,
   SUPPORTED_ATTACHMENT_SUMMARY,
   COMPOSER_DROP_DEDUPE_WINDOW_MS,
@@ -38,6 +39,7 @@ const {
   documentMime,
   documentIsDocument,
   documentReject,
+  documentSizeNotice,
   documentName,
   documentFiles,
   documentFileKey,
@@ -119,7 +121,7 @@ test("attachmentImageMime 空 MIME 时按扩展名兜底（大小写不敏感）
   assert.equal(attachmentImageMime({ name: "", type: "image/webp" }), "image/webp");
 });
 
-test("attachmentResolve 判图片 / 文档 / 不支持，魔数是最后一道兜底", () => {
+test("attachmentResolve 判图片 / 文档，魔数是图片的最后一道兜底", () => {
   // 微信给的空 MIME + 中文扩展名。
   assert.deepEqual(attachmentResolve({ name: "微信图片.jpg", type: "" }), { kind: "image", mime: "image/jpeg" });
   // 连扩展名都没有：只能看文件头。
@@ -128,10 +130,13 @@ test("attachmentResolve 判图片 / 文档 / 不支持，魔数是最后一道�
   // 文档仍走扩展名兜底。
   assert.deepEqual(attachmentResolve({ name: "预算.xlsx", type: "" }), { kind: "document", mime: XLSX });
   assert.deepEqual(attachmentResolve({ name: "manual.pdf", type: "" }), { kind: "document", mime: PDF });
-  // 认不出就是空种类：调用方必须给明确提示，不许静默吞。
-  assert.deepEqual(attachmentResolve({ name: "setup.exe", type: "application/octet-stream" }, NOT_IMAGE), { kind: "", mime: "" });
-  // 2026-12：文档入口与原生拖拽同一范围后，txt/csv 也算文档。
+  // 2026-12-11：**不再有"不支持"这一格**。陌生扩展名也归文档链，只是没有类型标签。
+  assert.deepEqual(attachmentResolve({ name: "setup.exe", type: "application/octet-stream" }, NOT_IMAGE), { kind: "document", mime: "" });
   assert.deepEqual(attachmentResolve({ name: "notes.txt", type: "text/plain" }), { kind: "document", mime: "text/plain" });
+  // md 与代码文件必须能认（它们曾经被"支持 xlsx/docx/…"那句白名单挡在门外）。
+  assert.deepEqual(attachmentResolve({ name: "子代理-生命周期与派发.md", type: "" }), { kind: "document", mime: "text/markdown" });
+  assert.deepEqual(attachmentResolve({ name: "main.go", type: "" }), { kind: "document", mime: "text/plain" });
+  // 没有载荷（null）不认领，避免空对象被当成一份"文档"。
   assert.deepEqual(attachmentResolve(null), { kind: "", mime: "" });
 });
 
@@ -360,50 +365,65 @@ test("documentMime 认四种文档 MIME，空 MIME / octet-stream 按扩展名�
   assert.equal(documentMime({ type: null, name: "report.DOCX" }), DOCX);
   assert.equal(documentMime({ type: "application/octet-stream", name: "deck.pptx" }), PPTX);
   assert.equal(documentMime({ type: "", name: "manual.pdf" }), PDF);
-  // 不认识的类型返回空串（不是文档），扩展名大小写不敏感。
+  // 不认识的类型**不是**"不是文档"：它只是没有类型标签（落盘名保留原扩展名）。
   assert.equal(documentMime({ type: "", name: "setup.exe" }), "");
   // csv / txt 与原生拖拽同一范围；application/csv 归一到规范 MIME。
   assert.equal(documentMime({ type: "text/plain", name: "notes.txt" }), "text/plain");
   assert.equal(documentMime({ type: "", name: "table.CSV" }), "text/csv");
   assert.equal(documentMime({ type: "application/csv", name: "table.csv" }), "text/csv");
+  // md 与代码文件：扩展名兜底（官网纯文本档的一员）。
+  assert.equal(documentMime({ type: "", name: "说明.md" }), "text/markdown");
+  assert.equal(documentMime({ type: "text/x-markdown", name: "a.markdown" }), "text/markdown");
+  assert.equal(documentMime({ type: "", name: "main.go" }), "text/plain");
   assert.equal(documentMime(null), "");
 });
 
-test("documentIsDocument 只认文档，图片与可执行文件都不算", () => {
+test("documentIsDocument 恒为 true：任何文件都走文档链（不按扩展名拦）", () => {
   assert.equal(documentIsDocument({ type: PDF, name: "a.pdf" }), true);
   assert.equal(documentIsDocument({ type: "", name: "a.xlsx" }), true);
-  assert.equal(documentIsDocument({ type: "image/png", name: "a.png" }), false);
-  assert.equal(documentIsDocument({ type: "", name: "a.exe" }), false);
-  assert.equal(documentIsDocument({ type: "", name: "" }), false);
+  assert.equal(documentIsDocument({ type: "image/png", name: "a.png" }), true);
+  assert.equal(documentIsDocument({ type: "", name: "a.exe" }), true);
+  assert.equal(documentIsDocument({ type: "", name: "" }), true);
 });
 
-test("documentReject 先判类型、再判空文件与 32 MiB 上限", () => {
+test("documentReject 只判空文件与硬线 100 MiB（扩展名不参与）", () => {
   assert.equal(documentReject({ type: PDF, name: "a.pdf", size: 1024 }), "");
-  assert.match(documentReject({ type: "", name: "a.exe", size: 1024 }), /只支持 xlsx/);
-  // 超大且类型不对：先说类型，因为那才是根因。
-  assert.match(documentReject({ type: "", name: "a.exe", size: DOCUMENT_MAX_BYTES + 1 }), /只支持 xlsx/);
-  assert.match(documentReject({ type: PDF, name: "a.pdf", size: DOCUMENT_MAX_BYTES + 1 }), /32 MB 上限/);
-  assert.equal(documentReject({ type: PDF, name: "a.pdf", size: DOCUMENT_MAX_BYTES }), "", "正好 32 MiB 仍收");
+  // 陌生扩展名照收（旧实现在这里回"只支持 xlsx/…"）。
+  assert.equal(documentReject({ type: "", name: "a.exe", size: 1024 }), "");
+  assert.equal(documentReject({ type: "", name: "说明.md", size: 1024 }), "");
+  // 硬线是唯一的按大小拒绝，边界恰好等于上限仍收。
+  assert.match(documentReject({ type: PDF, name: "a.pdf", size: DOCUMENT_MAX_BYTES + 1 }), /100 MB 上限/);
+  assert.equal(documentReject({ type: PDF, name: "a.pdf", size: DOCUMENT_MAX_BYTES }), "", "正好 100 MiB 仍收");
   assert.match(documentReject({ type: PDF, name: "empty.pdf", size: 0 }), /空文件/);
   // size 缺失不阻塞：真实字节由后端把关。
   assert.equal(documentReject({ type: PDF, name: "a.pdf" }), "");
 });
 
-test("文件入口与原生拖拽同一范围、同一 32 MiB 上限", () => {
-  // 范围：csv / txt 现在与拖拽一样可附。
-  assert.equal(documentReject({ type: "text/csv", name: "a.csv" }), "");
-  assert.equal(documentReject({ type: "", name: "a.csv" }), "");
-  assert.equal(documentReject({ type: "text/plain", name: "a.txt" }), "");
-  // 上限：两条入口一致卡 32 MiB（纯文本/表格不会因为换成 csv 而放宽）。
+test("软线 32 MiB 只提示不拒绝（验收第 2 条：限制以大小为主、软线生效）", () => {
+  const big = { type: "text/markdown", name: "大说明.md", size: DOCUMENT_SOFT_LIMIT_BYTES + 1 };
+  // 软线内：没有提示。
+  assert.equal(documentSizeNotice({ type: "text/markdown", name: "小说明.md", size: DOCUMENT_SOFT_LIMIT_BYTES }), "");
+  // 超过软线：有提示，但**仍然收下**（documentReject 为空串）。
+  const notice = documentSizeNotice(big);
+  assert.match(notice, /超过软线 32 MB/);
+  assert.match(notice, /已照常附上/);
+  assert.match(notice, /大说明\.md/);
+  assert.equal(documentReject(big), "", "软线不得参与拒绝");
+});
+
+test("上传入口接受所有文件（*），两条入口同一条硬线", () => {
+  // 入口不再按格式过滤：`*` 是"所有文件"，md / 代码文件因此能被选到。
+  assert.equal(DOCUMENT_ACCEPT, "*");
+  assert.equal(ATTACHMENT_ACCEPT, "*");
+  // 上限：两条入口同一条硬线（100 MiB），与 Go 侧 dto.ComposerDocumentMaxBytes 同值。
+  assert.equal(DOCUMENT_MAX_BYTES, 100 << 20);
+  assert.equal(DOCUMENT_SOFT_LIMIT_BYTES, 32 << 20);
   assert.equal(documentReject({ type: "text/plain", name: "a.txt", size: DOCUMENT_MAX_BYTES }), "");
-  assert.match(documentReject({ type: "text/plain", name: "a.txt", size: DOCUMENT_MAX_BYTES + 1 }), /32 MB 上限/);
-  // 选择器的扩展名白名单 = 图片 + 文档（与拖拽接受面一致）。
-  assert.match(DOCUMENT_ACCEPT, /\.csv/);
-  assert.match(DOCUMENT_ACCEPT, /\.txt/);
-  assert.match(ATTACHMENT_ACCEPT, /\.png/);
-  assert.match(ATTACHMENT_ACCEPT, /\.pdf/);
-  assert.match(ATTACHMENT_ACCEPT, /\.csv/);
-  assert.match(DOCUMENT_SUMMARY, /csv \/ txt/);
+  assert.match(documentReject({ type: "text/plain", name: "a.txt", size: DOCUMENT_MAX_BYTES + 1 }), /100 MB 上限/);
+  // 文案不再宣告"只支持六种"，而是说清"所有文件 + 软线/上限"。
+  assert.match(DOCUMENT_SUMMARY, /任意文件/);
+  assert.match(DOCUMENT_SUMMARY, /32 MiB/);
+  assert.match(DOCUMENT_SUMMARY, /100 MiB/);
 });
 
 test("documentName 把扩展名按 MIME 归一，没有名字时用 document- 时间戳兜底", () => {
@@ -421,10 +441,12 @@ test("documentFiles 与 attachmentFiles 各认领各的，混合载荷不互相�
   const png = { name: "a.png", type: "image/png" };
   const xlsx = { name: "b.xlsx", type: "" };
   const exe = { name: "c.exe", type: "" };
+  const md = { name: "说明.md", type: "" };
   const pdf = { name: "d.pdf", type: PDF };
-  assert.deepEqual(documentFiles([png, xlsx, exe, pdf]), [xlsx, pdf]);
-  assert.deepEqual(attachmentFiles([png, xlsx, exe, pdf]), [png]);
-  assert.deepEqual(unsupportedAttachmentFiles([png, xlsx, exe, pdf]), [exe]);
+  // 2026-12-11：图片以外的**一切**都归文档链（含陌生扩展名），因此没有"不支持"那一档。
+  assert.deepEqual(documentFiles([png, xlsx, exe, md, pdf]), [xlsx, exe, md, pdf]);
+  assert.deepEqual(attachmentFiles([png, xlsx, exe, md, pdf]), [png]);
+  assert.deepEqual(unsupportedAttachmentFiles([png, xlsx, exe, md, pdf]), []);
   assert.deepEqual(unsupportedAttachmentFiles(null), []);
   assert.deepEqual(documentFiles(null), []);
 });
@@ -467,10 +489,15 @@ test("documentSizeLabel / documentKindLabel 给 chip 提供可读文字", () => 
   assert.equal(documentKindLabel(DOCX), "DOCX");
   assert.equal(documentKindLabel(PPTX), "PPTX");
   assert.equal(documentKindLabel(PDF), "PDF");
-  // csv / txt 与拖拽同一范围后有自己的徽标；真正未知的 MIME 仍回落 DOC。
   assert.equal(documentKindLabel("text/csv"), "CSV");
+  assert.equal(documentKindLabel("text/markdown"), "MD");
   assert.equal(documentKindLabel("text/plain"), "TXT");
-  assert.equal(documentKindLabel("application/octet-stream"), "DOC");
+  // 认不出的类型退到**原扩展名大写**（md / 代码文件不该显示成"未知文档"），
+  // 连扩展名都没有才落到 FILE。
+  assert.equal(documentKindLabel("application/octet-stream", "setup.exe"), "EXE");
+  assert.equal(documentKindLabel("text/plain", "main.go"), "GO");
+  assert.equal(documentKindLabel("", "说明.md"), "MD");
+  assert.equal(documentKindLabel("application/octet-stream"), "FILE");
 });
 
 test("documentChipHTML 画类型 + 名称 + 大小 + 移除按钮，属性都转义", () => {
@@ -496,9 +523,14 @@ test("documentStripHTML 画整条，空列表整块收起", () => {
   assert.equal(html.match(/data-document=/g).length, 2);
 });
 
-test("不支持提示必须同时列出图片与文档白名单", () => {
+test("附件面文案不再宣告白名单，而是说清「所有文件 + 软线/硬线」", () => {
+  // 旧文案是一句"只支持图片与六种文档"，用户拖一份 md 进来会读到它——那正是本轮
+  // 要拆掉的误导。现在必须说清：图片有自己的一档，其它文件一律收下。
   assert.match(SUPPORTED_ATTACHMENT_SUMMARY, /png \/ jpeg \/ webp \/ gif \/ bmp/);
-  assert.match(SUPPORTED_ATTACHMENT_SUMMARY, /xlsx \/ docx \/ pptx \/ pdf \/ csv \/ txt/);
+  assert.match(SUPPORTED_ATTACHMENT_SUMMARY, /按文档附件收下/);
+  assert.match(SUPPORTED_ATTACHMENT_SUMMARY, /32 MiB/);
+  assert.match(SUPPORTED_ATTACHMENT_SUMMARY, /100 MiB/);
+  assert.doesNotMatch(SUPPORTED_ATTACHMENT_SUMMARY, /^只支持/);
 });
 
 test("app.js 接线：drop/paste/选择先读快照再上传，骨架 chip 原地换真 chip", async () => {

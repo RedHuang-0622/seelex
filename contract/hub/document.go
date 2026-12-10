@@ -11,9 +11,9 @@ import (
 // docs/2026-12-03-document-io/contract-freeze.md）。
 //
 // 与 workspace_write.go 的 media.attach/resolve/read 的关系：分片机制逐格相同
-// （upload_id / offset / finish，单帧 512 KiB），但结构与上限独立——文档
-// 上限按格式分层（文档 100 MiB、表格/纯文本 32 MiB），且既有图片契约的
-// MediaAttachParams 形状一格未动（AGENTS.md §8：不为新能力改写旧 wire）。
+// （upload_id / offset / finish，单帧 512 KiB），但结构与上限独立——文档上限
+// 按**大小**分两条线（软线 32 MiB 只提示、硬线 100 MiB 才拒），与扩展名无关；
+// 既有图片契约的 MediaAttachParams 形状一格未动（AGENTS.md §8：不为新能力改写旧 wire）。
 //
 // 本文件只定义形状与 Validate；落盘、拼接、解析任务由 S1/S5 在宿主侧实现。
 
@@ -27,15 +27,18 @@ type MediaAttachDocumentParams struct {
 	Offset    int    `json:"offset"`
 	Finish    bool   `json:"finish,omitempty"`
 	Name      string `json:"name"`
-	MimeType  string `json:"mime_type"`
+	// MimeType 是上报 MIME；**可以为空**（落到 dto.DocumentMIMETypeOf 的兜底），
+	// 因为"能收哪些文件"已经不再按格式判，缺 MIME 不该成为拒绝理由。
+	MimeType string `json:"mime_type"`
 	// Kind 固定为 dto.ComposerDocumentKind；其它值显式拒绝，避免文档与
 	// 图片在同一个 transfer 名下混写。
 	Kind string `json:"kind"`
 	Data []byte `json:"data"`
 }
 
-// Validate 校验文档分片：必填、非负 offset、固定 Kind、单帧上限与按格式
-// 分层的总上限。格式不认得时返回 dto.ErrDocumentFormatUnsupported。
+// Validate 校验文档分片：必填、非负 offset、固定 Kind、单帧上限与**按大小**的
+// 硬线。这里不再有"格式不受支持"的分支：任何扩展名（含 md / 代码文件）都能过，
+// 只有超过 dto.ComposerDocumentMaxBytes 才拒。
 func (p MediaAttachDocumentParams) Validate() error {
 	if strings.TrimSpace(p.SessionID) == "" {
 		return fmt.Errorf("hub: media.attach_document requires session_id")
@@ -46,9 +49,6 @@ func (p MediaAttachDocumentParams) Validate() error {
 	if strings.TrimSpace(p.Name) == "" {
 		return fmt.Errorf("hub: media.attach_document requires name")
 	}
-	if strings.TrimSpace(p.MimeType) == "" {
-		return fmt.Errorf("hub: media.attach_document requires mime_type")
-	}
 	if len(p.Data) == 0 {
 		return fmt.Errorf("hub: media.attach_document requires data")
 	}
@@ -58,17 +58,14 @@ func (p MediaAttachDocumentParams) Validate() error {
 	if p.Kind != dto.ComposerDocumentKind {
 		return fmt.Errorf("hub: media.attach_document requires kind=%q", dto.ComposerDocumentKind)
 	}
-	spec, err := dto.DocumentFormatOf(p.Name, p.MimeType)
-	if err != nil {
-		return fmt.Errorf("hub: media.attach_document: %w", err)
-	}
+	spec := dto.DocumentFormatOf(p.Name, p.MimeType)
 	if len(p.Data) > dto.ComposerDocumentChunkBytes {
 		return fmt.Errorf("hub: media.attach_document chunk %d exceeds %d bytes",
 			len(p.Data), dto.ComposerDocumentChunkBytes)
 	}
-	if p.Offset+len(p.Data) > spec.MaxBytes {
-		return fmt.Errorf("hub: media.attach_document exceeds %s limit %d bytes",
-			spec.Format, spec.MaxBytes)
+	if spec.TooLarge(p.Offset + len(p.Data)) {
+		return fmt.Errorf("hub: media.attach_document exceeds %d byte limit (file too large)",
+			spec.MaxBytes)
 	}
 	return nil
 }

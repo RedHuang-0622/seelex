@@ -6,7 +6,8 @@ package sessiondapp
 // 总量上限都由 uploadChunkAccumulator（sessiond_media_upload.go）唯一实现。
 // 本文件只声明文档的四处差异：
 //   - 错误文案前缀 `media.attach_document`；
-//   - 上限按 dto.DocumentFormatOf 给出的格式档（xlsx/csv/txt 32 MiB，其余 100 MiB）；
+//   - 上限是 dto.DocumentFormatOf 给出的**两条大小线**（软线 32 MiB 只提示、
+//     硬线 100 MiB 才拦），与扩展名无关：md / 代码文件与 docx 走同一条线；
 //   - "元数据不变"按 Name/MimeType/Kind 判（图片还带宽高）；
 //   - finish 后调 AttachUserDocument，回执包成 MediaAttachDocumentResult。
 
@@ -35,12 +36,9 @@ func (b *documentUploadBuffer) Stage(ctx context.Context, params contracthub.Med
 	if err := params.Validate(); err != nil {
 		return contracthub.MediaAttachDocumentResult{}, err
 	}
-	// Validate 已判过格式；这里再取一次 spec 只为拿该格式的上限——换算点仍然
-	// 只有 dto.documentFormatSpec 一处，不在这里复制"格式 → 上限"表。
-	spec, err := dto.DocumentFormatOf(params.Name, params.MimeType)
-	if err != nil {
-		return contracthub.MediaAttachDocumentResult{}, err
-	}
+	// Validate 已判过大小线；这里再取一次 spec 只为拿硬线——换算点仍然只有
+	// dto.documentFormatSpec 一处，不在这里复制"大小 → 上限"表。
+	spec := dto.DocumentFormatOf(params.Name, params.MimeType)
 	outcome, err := b.chunks.Append(uploadChunkKey(params.SessionID, params.UploadID), uploadChunkFrame{
 		label:       "media.attach_document",
 		subject:     string(spec.Format),

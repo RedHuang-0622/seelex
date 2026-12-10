@@ -1,13 +1,15 @@
-// composer-attachments.js — 输入框附件（图片 + 文档）的纯逻辑。
+// composer-attachments.js — 输入框附件（图片 + 任意文件）的纯逻辑。
 //
 // 只做五件事，DOM 与 Bridge 全留在 app.js：
-//   1) **收不收**：图片 / 文档各自的白名单、单份字节上限、图片能挂几张（判据只有
-//      这一份）。图片与文档是**两条链路**（图片传字节让模型直接看，文档传字节交给
-//      文档解析工具），但"收不收"的判据形状刻意保持一致；
-//   2) **认不认**：MIME 为空/非图片时按扩展名 + 文件头魔数兜底（微信 / 资源管理器
-//      拖出来的文件常常没有 MIME），认不出就返回空种类，由调用方明确提示；
-//   3) **叫什么**：把 File 的名字 + MIME 规整成落盘名（扩展名必须与 MIME 一致——
-//      扩展名是"用系统默认查看器打开"时系统挑程序的唯一线索）；
+//   1) **收不收**：图片仍有自己的白名单与数量上限（图片是"模型直接看"的随图通道）；
+//      **其余任何文件都归文档链**，判据只有两条大小线——软线 32 MiB 只提示、
+//      硬线 100 MiB 才拒。扩展名不是判据（2026-12-11：md 与代码文件曾被"支持
+//      xlsx/docx/pptx/pdf/csv/txt"这句白名单挡在门外，那正是本轮修的缺陷）；
+//   2) **认不认**：图片按 MIME → 扩展名 → 文件头魔数认（微信 / 资源管理器拖出来的
+//      文件常常没有 MIME）；文档按 MIME → 扩展名给一个**类型标签**，认不出也不是
+//      拒绝，只是没有徽标可画；
+//   3) **叫什么**：把 File 的名字 + MIME 规整成落盘名（只有规范扩展名唯一的类型才
+//      改写扩展名，`main.go` 不会变成 `main.txt`）；
 //   4) **怎么排**：去重（同一张图粘贴两次不该让模型看两遍；同一份文档重复拖入也不该
 //      重复上传）、追加、移除；
 //   5) **怎么画**：图片缩略图 chip（不打开的预览：图留在输入框里，点开才交给系统默认
@@ -15,9 +17,9 @@
 //      完成前占位的骨架 chip（与真 chip 同一外框，只是内容换成 shimmer 骨架）。
 //
 // 与 file-drop.js / file-reference.js 的分工：那两条链传的是**工作区相对路径文本**，
-// 由 agent 自己去读文件；这里传的是**图片字节**，由模型直接看（后端把字节落进
-// 会话媒体分区并挂进下一次请求随图）。两个入口都长在 composer 上，绝不互相替代：
-// 图片退化成一条路径 = 把"识别"换成"猜"。
+// 由 agent 自己去读文件；这里传的是**字节**，由模型直接看（图片）或交给文档解析
+// （其它文件）。两个入口都长在 composer 上，绝不互相替代：图片退化成一条路径 =
+// 把"识别"换成"猜"。
 
 // ATTACHMENT_MIME_TYPES 是接受的图片类型（白名单，不是 `image/*` 全放）。
 //
@@ -63,45 +65,73 @@ const IMAGE_EXTENSION_MIMES = {
   ".bmp": "image/bmp"
 };
 
-// DOCUMENT_MIME_TYPES 是接受的文档类型。
+// DOCUMENT_MIME_TYPES 是**已知文档 MIME**（只做归一与徽标，不再是白名单）。
 //
-// 与原生拖拽同一范围（`contract/dto.DocumentFormatOf` 的六种）：xlsx / docx /
-// pptx / pdf / csv / txt。与图片白名单同一套纪律：列白名单，不用 `application/*`
-// 全放。浏览器对某些类型（尤其从资源管理器拖进来的）会给空 MIME，因此**扩展名
-// 兜底**由 documentMime 统一做，调用方不再各自判断。
+// 2026-12-11 口径：附件链**不按格式拒绝**任何文件。md、代码文件、以及任何没被
+// 列过的扩展名都走文档链；这里的两张表只回答"这份文件的类型标签是什么、落盘名
+// 要不要归一扩展名"，不回答"收不收"。收不收由大小线决定（软线 32 MiB 提示 /
+// 硬线 100 MiB 拒绝），与 `contract/dto/composer_document.go` 同源。
 export const DOCUMENT_MIME_TYPES = [
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   "application/pdf",
   "text/csv",
-  "text/plain"
+  "text/plain",
+  "text/markdown"
 ];
 
-// DOCUMENT_MAX_BYTES 是单份文档的上传上限（32 MiB），**两条入口共用**：
-// 文件选择器（base64 字节通道）与原生拖拽（Go 侧 composerDocumentHardLimit）。
-// 领域侧文档上限是 100 MiB，但输入框这条链统一按 32 MiB 收口——同一份文件
-// 不该因为换了种拖法就一边能进、一边被拒。
-export const DOCUMENT_MAX_BYTES = 32 << 20;
+// DOCUMENT_SOFT_LIMIT_BYTES 是**软线**（32 MiB）：超过它只提示，照常上传。
+//
+// 与 DeepSeek 官网的纯文本/表格/电子书单文件上限同值（md 与代码文件正落在这一档），
+// 与 Go 侧 `dto.ComposerDocumentSoftLimitBytes` 同值。
+export const DOCUMENT_SOFT_LIMIT_BYTES = 32 << 20;
 
-// DOCUMENT_MIME_EXTENSIONS / DOCUMENT_EXTENSION_MIMES 是同一份映射的两个方向。
-// 落盘名用前者（扩展名按 MIME 归一），空 MIME 兜底用后者（按扩展名认类型）。
+// DOCUMENT_MAX_BYTES 是**硬线**（100 MiB）：唯一的按大小拒绝，两条入口共用
+// （文件选择器的 base64 字节通道与原生拖拽的 Go 侧 composerDocumentHardLimit，
+// 后者现在就是 `dto.ComposerDocumentMaxBytes`）。与官网文档单文件上限同值。
+export const DOCUMENT_MAX_BYTES = 100 << 20;
+
+// DOCUMENT_MIME_EXTENSIONS 是"归一扩展名"的那一族 MIME → 扩展名。
+//
+// 只放**规范扩展名唯一**的类型：xlsx/docx/pptx/pdf/csv。text/plain 与
+// text/markdown 刻意不在表里——同一个 MIME 覆盖 txt / md / 代码 / 无扩展名文件，
+// 拿它去改写扩展名会把 `main.go` 改成 `main.txt`（落盘名就骗人了）。
 const DOCUMENT_MIME_EXTENSIONS = {
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
   "application/pdf": ".pdf",
-  "text/csv": ".csv",
-  "text/plain": ".txt"
+  "text/csv": ".csv"
 };
+
+// DOCUMENT_EXTENSION_MIMES 是"扩展名 → MIME"兜底表（浏览器从资源管理器拖拽常给
+// 空 MIME 或 application/octet-stream）。md 与常见代码扩展名都在这里。
 const DOCUMENT_EXTENSION_MIMES = {
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   ".pdf": "application/pdf",
   ".csv": "text/csv",
-  ".txt": "text/plain"
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".markdown": "text/markdown",
+  ".mdx": "text/markdown"
 };
+
+// DOCUMENT_CODE_EXTENSIONS 是"按纯文本处理"的代码/配置扩展名集合。
+//
+// 官网把 txt / md / csv / json / 代码文件都归在纯文本档（32 MiB、文本内容 8 MiB），
+// 因此这里不区分语言，只用来给一个 `text/plain` 的类型标签（徽标与 MIME 提示）。
+const DOCUMENT_CODE_EXTENSIONS = new Set([
+  ".go", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".py", ".rb", ".php", ".java",
+  ".kt", ".kts", ".scala", ".groovy", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh",
+  ".cs", ".rs", ".swift", ".dart", ".lua", ".pl", ".r", ".jl", ".ex", ".exs", ".erl",
+  ".hs", ".clj", ".vue", ".svelte", ".sql", ".sh", ".bash", ".zsh", ".ps1", ".bat",
+  ".cmd", ".json", ".jsonc", ".jsonl", ".ndjson", ".yaml", ".yml", ".toml", ".ini",
+  ".cfg", ".conf", ".env", ".xml", ".html", ".htm", ".css", ".scss", ".less",
+  ".graphql", ".proto", ".tex", ".diff", ".patch"
+]);
 
 // DOCUMENT_MIME_LABELS 只服务 chip 上的类型徽标（短、可读，不是 MIME 全文）。
 const DOCUMENT_MIME_LABELS = {
@@ -110,24 +140,26 @@ const DOCUMENT_MIME_LABELS = {
   "application/vnd.openxmlformats-officedocument.presentationml.presentation": "PPTX",
   "application/pdf": "PDF",
   "text/csv": "CSV",
-  "text/plain": "TXT"
+  "text/markdown": "MD"
 };
 
-// DOCUMENT_ACCEPT 直接给文件选择器用（扩展名列表，WebView2 与浏览器都认）。
-export const DOCUMENT_ACCEPT = Object.keys(DOCUMENT_EXTENSION_MIMES).join(",");
+// DOCUMENT_ACCEPT / ATTACHMENT_ACCEPT 都是 `*`：上传入口**接受所有文件**。
+//
+// 旧实现给的是"图片扩展名 + 六种文档扩展名"的列表，结果 md 与代码文件在文件
+// 选择框里根本选不到（更别说上传）。接受面与判据同口径：入口放行一切，收不收
+// 只看大小线。
+export const DOCUMENT_ACCEPT = "*";
 
-// ATTACHMENT_ACCEPT 是文件选择框的完整接受面：图片 + 文档，与拖拽一致。
-// 选择器只做"默认过滤"，真正收不收仍由 attachmentReject / documentReject 判。
-export const ATTACHMENT_ACCEPT = Object.keys(IMAGE_EXTENSION_MIMES)
-  .concat(Object.keys(DOCUMENT_EXTENSION_MIMES))
-  .join(",");
+// ATTACHMENT_ACCEPT 是文件选择框的完整接受面：所有文件，与拖拽一致。
+export const ATTACHMENT_ACCEPT = "*";
 
-// DOCUMENT_SUMMARY 是文档白名单的唯一文案（提示、拒绝原因共用）。
-export const DOCUMENT_SUMMARY = "xlsx / docx / pptx / pdf / csv / txt";
+// DOCUMENT_SUMMARY 是文档链的**唯一**文案（提示、软线说明共用）。
+export const DOCUMENT_SUMMARY = `任意文件（md / 代码 / office / pdf / 文本…；软线 ${Math.round(DOCUMENT_SOFT_LIMIT_BYTES / (1 << 20))} MiB、单个文件上限 ${Math.round(DOCUMENT_MAX_BYTES / (1 << 20))} MiB）`;
 
-// SUPPORTED_ATTACHMENT_SUMMARY 是"不支持"提示的统一文案：必须同时列出图片与文档，
-// 否则用户只看得到一半白名单（拖进一个 .exe 时最容易误以为是前端坏了）。
-export const SUPPORTED_ATTACHMENT_SUMMARY = `只支持图片（png / jpeg / webp / gif / bmp）与文档（${DOCUMENT_SUMMARY}）`;
+// SUPPORTED_ATTACHMENT_SUMMARY 是"附件面能收什么"的统一文案：图片走图片通道，
+// 其余一律按文档附件收下。它不再是一句"只支持……"的白名单宣告——那正是本轮要
+// 拆掉的误导（用户拖一份 md 进来却读到"只支持 xlsx/docx/pptx/pdf/csv/txt"）。
+export const SUPPORTED_ATTACHMENT_SUMMARY = `图片（png / jpeg / webp / gif / bmp，单张 5 MiB）与其它所有文件（按文档附件收下，${DOCUMENT_SUMMARY}）`;
 
 // attachmentMime 归一 MIME：小写、去参数（`image/png;charset=x`）、`image/jpg`
 // 归到 `image/jpeg`（浏览器与剪贴板两种写法都存在过）。
@@ -185,10 +217,12 @@ export function attachmentImageMimeOf(file, bytes = null) {
   return attachmentImageMime(file) || sniffImageMime(bytes);
 }
 
-// attachmentKindOf 判定一条载荷走哪条链："image" / "document" / ""（不支持）。
-// 判据顺序固定：图片（MIME → 扩展名 → 魔数）优先，其次文档；两条链的白名单各自
-// 独立，这里只做"谁认领"，不复制各自的类型表。
+// attachmentKindOf 判定一条载荷走哪条链："image" / "document"。
+// 判据顺序固定：图片（MIME → 扩展名 → 魔数）优先，其余一律 document——
+// 文档链没有扩展名判据（2026-12-11），因此这里不会再返回空种类。
 export function attachmentKindOf(file, bytes = null) {
+  // 没有载荷（null / undefined）不认领：空对象不该被当成一份"文档"上传。
+  if (!file) return "";
   if (attachmentImageMimeOf(file, bytes)) return "image";
   if (documentIsDocument(file)) return "document";
   return "";
@@ -249,45 +283,84 @@ export function attachmentFiles(source) {
   return fileList(source).filter(file => attachmentKindOf(file) === "image");
 }
 
-// documentMime 归一一份文档的类型：先信 MIME 白名单，MIME 缺失或不是白名单里的
-// 文档类型时**按扩展名兜底**（浏览器从资源管理器拖拽常给空 MIME 或
-// application/octet-stream）。无法识别时返回空串——调用方据此判"不是文档"。
+// documentMime 归一一份文件的类型标签：先认已知 MIME，再按扩展名兜底
+// （浏览器从资源管理器拖拽常给空 MIME 或 application/octet-stream）。
+//
+// **返回空串不代表"不是文档"**：2026-12-11 起任何文件都走文档链，空串只表示
+// "没有可用的类型标签"（落盘名保留原扩展名，MIME 交给 Go 侧兜底）。
 export function documentMime(file) {
   const mime = attachmentMime(file?.type);
   // application/csv 是 text/csv 的别名：归一到规范 MIME，避免同一份 csv 有
   // 两个身份（chip 徽标、落盘扩展名与去重键都会跟着漂）。
   if (mime === "application/csv") return "text/csv";
+  if (mime === "text/x-markdown") return "text/markdown";
   if (DOCUMENT_MIME_TYPES.includes(mime)) return mime;
   const extension = fileExtension(file?.name);
-  return DOCUMENT_EXTENSION_MIMES[extension] || "";
+  if (DOCUMENT_EXTENSION_MIMES[extension]) return DOCUMENT_EXTENSION_MIMES[extension];
+  // 代码 / 配置扩展名按官网纯文本档处理（只有类型标签用途，不参与收不收）。
+  if (DOCUMENT_CODE_EXTENSIONS.has(extension)) return "text/plain";
+  return "";
 }
 
-// documentIsDocument 判定一份文件是否走文档链路（扩展名兜底也在这里，调用方
-// 不再自己拼 MIME 表）。
-export function documentIsDocument(file) {
-  return documentMime(file) !== "";
+// documentIsDocument 恒为 true：**任何文件都能走文档链**。
+//
+// 保留这个函数是为了让调用点读到"这份载荷归文档链"的语义（而不是让每个调用方
+// 自己写 `kind !== "image"`）。扩展名不再是判据——md / 代码 / .exe 都照收。
+export function documentIsDocument() {
+  return true;
 }
 
-// documentReject 判定"这份文档收不收"，返回拒绝原因（收下时返回空串）。
-// 判据顺序与图片一致：先类型、再大小。空文件在这里就挡掉——后端解析空文档必然
-// 失败，前端先给一句能看懂的话，不留一次注定失败的往返。
+// documentReject 判定"这份文件收不收"，返回拒绝原因（收下时返回空串）。
+//
+// 判据只剩**大小与空文件**：
+//   - 空文件：后端解析空文档必然失败，前端先给一句能看懂的话；
+//   - 硬线（100 MiB）：与 Go 侧同一个数，超过才拒。
+// 扩展名不参与判定，软线（32 MiB）也不参与——那是 documentSizeNotice 的事。
 export function documentReject(file) {
-  if (!documentIsDocument(file)) return `只支持 ${DOCUMENT_SUMMARY} 文档`;
   const size = Number(file?.size);
   if (!Number.isFinite(size)) return "";
   if (size <= 0) return "空文件无法上传";
   if (size > DOCUMENT_MAX_BYTES) {
-    return `文档超过 ${Math.round(DOCUMENT_MAX_BYTES / (1 << 20))} MB 上限`;
+    return `文件超过 ${Math.round(DOCUMENT_MAX_BYTES / (1 << 20))} MB 上限`;
   }
   return "";
 }
 
-// documentName 给出提交给后端的落盘名（扩展名按 MIME 归一，空 MIME 时按扩展名
-// 兜底出的 MIME 归一）。没有名字时用 `document-<时间戳>`。
+// documentSizeNotice 给出**软线提示**（未超过软线时返回空串）。
+//
+// 它和 documentReject 的分工是本轮的核心口径：软线只提示、照常上传；硬线才拒。
+// 文案里的数字与 Go 侧 `dto.DocumentFormatSpec.SizeNotice` 同源（32 MiB 软线、
+// 官网纯文本档 32 MiB / 文本内容 8 MiB）。
+export function documentSizeNotice(file) {
+  const size = Number(file?.size);
+  if (!Number.isFinite(size) || size <= DOCUMENT_SOFT_LIMIT_BYTES) return "";
+  const megabytes = (size / (1 << 20)).toFixed(1);
+  return `「${String(file?.name ?? "").trim() || "文件"}」${megabytes} MB 超过软线 ${Math.round(DOCUMENT_SOFT_LIMIT_BYTES / (1 << 20))} MB，已照常附上；模型侧可能截断或拒收`;
+}
+
+// documentName 给出提交给后端的落盘名。
+//
+// 只有**规范扩展名唯一**的类型才改写扩展名（xlsx/docx/pptx/pdf/csv），其余保留
+// 原扩展名：把 `main.go` 写成 `main.txt`、把 `.exe` 写成 `.bin` 会让"用默认程序
+// 打开"失去唯一线索。完全没有扩展名时按类型补一个（text/plain → .txt）。
 export function documentName(file, now = Date.now()) {
   const mime = documentMime(file);
-  const extension = DOCUMENT_MIME_EXTENSIONS[mime] || "";
+  const normalized = DOCUMENT_MIME_EXTENSIONS[mime] || "";
+  const original = fileExtension(file?.name);
+  const extension = normalized || original || documentMimeSuffix(mime);
   return attachmentComposedName(file, extension, "document", now);
+}
+
+// documentMimeSuffix 给"没有扩展名"的文件补一个类型后缀（拿不准时留空）。
+function documentMimeSuffix(mime) {
+  switch (mime) {
+    case "text/markdown":
+      return ".md";
+    case "text/plain":
+      return ".txt";
+    default:
+      return "";
+  }
 }
 
 // documentFiles 从一次 drop / paste 的载荷里挑出**文档文件**（保持原顺序）。
@@ -526,9 +599,19 @@ export function documentRemove(list, ref) {
   return current.filter(item => item?.ref !== target);
 }
 
-// documentKindLabel 给出 chip 上的类型徽标（XLSX / DOCX / PPTX / PDF）。
-export function documentKindLabel(mime) {
-  return DOCUMENT_MIME_LABELS[attachmentMime(mime)] || "DOC";
+// documentKindLabel 给出 chip 上的类型徽标（XLSX / DOCX / PPTX / PDF / CSV / MD）。
+//
+// 认不出的类型退到**原扩展名大写**（`.go` → GO、`.exe` → EXE），再退到 "FILE"：
+// 徽标是"这份文件大概是什么"的提示，不该因为不在老名单里就一律显示 DOC
+// （那会让 md / 代码文件看起来像"未知文档"）。
+export function documentKindLabel(mime, name = "") {
+  const label = DOCUMENT_MIME_LABELS[attachmentMime(mime)];
+  if (label) return label;
+  const extension = fileExtension(name).replace(/^\./, "");
+  if (extension) return extension.toUpperCase().slice(0, 4);
+  const normalized = attachmentMime(mime);
+  if (normalized === "text/plain") return "TXT";
+  return "FILE";
 }
 
 // documentSizeLabel 把字节数写成人类可读的大小（chip 上只显示这一档精度）。
@@ -548,7 +631,7 @@ export function documentChipHTML(item) {
   const ref = String(item?.ref ?? "");
   if (ref === "") return "";
   const name = String(item?.name ?? "") || "文档";
-  const label = documentKindLabel(item?.mime_type);
+  const label = documentKindLabel(item?.mime_type, name);
   const size = documentSizeLabel(item?.bytes);
   return `<figure class="composer-attachment is-document" data-document="${escapeAttr(ref)}">`
     + `<span class="composer-attachment-doc-icon" aria-hidden="true">${escapeAttr(label)}</span>`

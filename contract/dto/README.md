@@ -159,9 +159,11 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 ### composer_document.go
 
 - `func DocumentMIMETypeOf(format DocumentFormat) string` — DocumentMIMETypeOf 返回一种文档格式的**规范 MIME**（未知格式返回空串）。
-- `func DocumentFormatOf(name, mimeType string) (DocumentFormatSpec, error)` — DocumentFormatOf 按文件名与 MIME 判格式，并返回该格式的摄入上限。
+- `func DocumentExtensionOf(format DocumentFormat) string` — DocumentExtensionOf 返回一种文档身份的规范扩展名（`other` / 认不出时返回空串，落盘保留原名）。
+- `func DocumentFormatOf(name, mimeType string) DocumentFormatSpec` — DocumentFormatOf 按文件名与 MIME 判**身份**并给出两条大小线；**永不失败、不按格式拒绝**（2026-12-11：md / 代码 / 任意扩展名都收下，认不出落 `other`）。
+- `func (s DocumentFormatSpec) SizeNotice(size int) string` — 软线（32 MiB）提示的唯一文案，未超线返回空串。
+- `func (s DocumentFormatSpec) TooLarge(size int) bool` — 硬线（100 MiB）判定，是唯一的按大小拒绝。
 - `func normalizeDocumentMIME(mimeType string) string` — normalizeDocumentMIME 去掉 MIME 参数（charset 等）与大小写差异。
-- `func documentFormatSpec(format DocumentFormat) DocumentFormatSpec` — documentFormatSpec 是"格式 → 上限"的唯一换算点。
 
 ### composer_document_test.go
 

@@ -50,7 +50,9 @@ func TestPlanForInlineDecision(t *testing.T) {
 		{"PDF 不给内联", doc("spec.pdf", "application/pdf", []byte("%PDF-1.4 xx")), false, "不是可直接内联的文本类型", false},
 		{"docx 不给内联", doc("spec.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", []byte("PK\x03\x04")), false, "不是可直接内联的文本类型", false},
 		{"文本类型但含二进制字节", doc("broken.txt", "text/plain", []byte{0xff, 0xfe, 0x00, 0x01}), false, "非 UTF-8", false},
-		{"只有 URL", types.FilePart{Kind: types.FileKindDocument, Name: "spec.pdf", MimeType: "application/pdf", URL: "https://example.com/spec.pdf"}, false, "只有 URL", false},
+		// 有确切地址：上下文只记这个地址（条目 3 的口径），因此它是"有内联内容"的。
+		{"只有 URL", types.FilePart{Kind: types.FileKindDocument, Name: "spec.pdf", MimeType: "application/pdf", URL: "https://example.com/spec.pdf"}, true, "只有地址", false},
+		{"只有 file_id", types.FilePart{Kind: types.FileKindDocument, Name: "spec.pdf", MimeType: "application/pdf", FileID: "file-api-abc"}, true, "只有 file_id", false},
 		{"没有内容", doc("empty.txt", "text/plain", nil), false, "没有内容", false},
 		{"超过内联上限", doc("big.txt", "text/plain", []byte(strings.Repeat("a", Limit+1))), false, "超过内联上限", false},
 		{"图片不走内联", types.FilePart{Kind: types.FileKindImage, Name: "a.png", MimeType: "image/png", Data: []byte("x")}, false, "", true},

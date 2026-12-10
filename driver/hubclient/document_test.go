@@ -145,23 +145,41 @@ func TestAttachUserDocumentForChunksAndReturnsDocument(t *testing.T) {
 	}
 }
 
-func TestAttachUserDocumentForRejectsOversizedSpreadsheetLocally(t *testing.T) {
+func TestAttachUserDocumentForRejectsOversizedDocumentLocally(t *testing.T) {
 	client, hub := newDocumentRig(t)
 
-	// xlsx 上限 32 MiB：本地先拒，不把 32 MiB+ 先传上去。
-	data := make([]byte, dto.ComposerDocumentSpreadsheetMaxBytes+1)
+	// 硬线 100 MiB：本地先拒，不把近百 MiB 先传上去。
+	data := make([]byte, dto.ComposerDocumentMaxBytes+1)
 	_, err := client.AttachUserDocumentFor(context.Background(), dto.ComposerDocumentRequest{
-		SessionID: "sess-doc", Name: "大表.xlsx",
-		MimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		SessionID: "sess-doc", Name: "大文档.md",
+		MimeType: "text/markdown",
 		Kind:     dto.ComposerDocumentKind, Data: data,
 	})
 	if err == nil {
-		t.Fatal("超过表格上限的文档必须显式失败")
+		t.Fatal("超过硬线的文档必须显式失败")
 	}
 	select {
 	case params := <-hub.chunks:
 		t.Fatalf("超限文档不该上线，收到 %+v", params)
 	default:
+	}
+}
+
+// TestAttachUserDocumentForAcceptsMarkdownAndCode 钉住本轮缺陷：md / 代码文件在
+// 驱动侧也不许被格式挡掉（旧实现会回 "dto: unsupported document format"）。
+func TestAttachUserDocumentForAcceptsMarkdownAndCode(t *testing.T) {
+	for _, tc := range []struct{ name, mime string }{
+		{"子代理-生命周期与派发.md", ""},
+		{"main.go", ""},
+		{"payload.exe", "application/octet-stream"},
+	} {
+		client, _ := newDocumentRig(t)
+		if _, err := client.AttachUserDocumentFor(context.Background(), dto.ComposerDocumentRequest{
+			SessionID: "sess-doc", Name: tc.name, MimeType: tc.mime,
+			Kind: dto.ComposerDocumentKind, Data: []byte("# 内容"),
+		}); err != nil {
+			t.Fatalf("%q (%q) 必须能上传：%v", tc.name, tc.mime, err)
+		}
 	}
 }
 

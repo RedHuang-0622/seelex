@@ -1,8 +1,9 @@
 # 文档上传 / 解析契约冻结（S0）
 
 创建：2026-12-03
-状态：**契约已冻结，实现未开始**（本文是 S1/S5 并行实现的唯一契约事实源）
-范围：用户把 xlsx / docx / pptx / pdf（可选 csv / txt）上传进会话、异步解析状态投影、按 ref 读回字节。
+修订：**2026-12-11（§1.1 / §1.2 口径反转：不按格式拒绝，改成软件线 32 MiB + 硬线 100 MiB）**
+状态：**契约已冻结**；S1 实现已落地（`contract/dto` → `contract/hub` → `media` → `driver/hubclient` → `gui`）
+范围：用户把**任意文件**上传进会话（md / 代码 / office / pdf / 文本…）、异步解析状态投影、按 ref 读回字节。
 上位设计：[plan.md](plan.md) §1.6 / §2.4 / M3。
 
 > 本文只冻结**跨层形状**。会话媒体分区落盘、分片拼接、解析任务与 GUI 文档卡均由
@@ -28,21 +29,27 @@
 const ComposerDocumentKind = "document"
 
 const (
-    ComposerDocumentMaxBytes            = 100 << 20 // docx / pptx / pdf
-    ComposerDocumentSpreadsheetMaxBytes = 32 << 20  // xlsx / csv / txt
+    ComposerDocumentSoftLimitBytes      = 32 << 20  // 软线：只提示
+    ComposerDocumentMaxBytes            = 100 << 20 // 硬线：唯一按大小的拒绝
+    ComposerDocumentTextContentMaxBytes = 8 << 20   // 官网"单请求文档文字合计"（文案依据）
     ComposerDocumentChunkBytes          = 512 << 10 // 单帧 hub.invoke 载荷
 )
 
-var ErrDocumentFormatUnsupported = errors.New("dto: unsupported document format")
-
-type DocumentFormat string // xlsx / docx / pptx / pdf / csv / txt
+// DocumentFormat 只是**展示 / MIME 归一**身份，不参与"收不收"。
+type DocumentFormat string // xlsx / docx / pptx / pdf / csv / txt / md / code / other
 
 type DocumentFormatSpec struct {
-    Format   DocumentFormat
-    MaxBytes int
+    Format    DocumentFormat
+    SoftBytes int
+    MaxBytes  int
 }
 
-func DocumentFormatOf(name, mimeType string) (DocumentFormatSpec, error)
+func (s DocumentFormatSpec) SizeNotice(size int) string // 软线文案（未超线返回 ""）
+func (s DocumentFormatSpec) TooLarge(size int) bool    // 硬线判定
+
+func DocumentFormatOf(name, mimeType string) DocumentFormatSpec // 永不失败
+func DocumentMIMETypeOf(format DocumentFormat) string           // 身份 → 规范 MIME
+func DocumentExtensionOf(format DocumentFormat) string          // 身份 → 规范扩展名
 
 type ComposerDocumentRequest struct {
     SessionID string `json:"session_id"`
@@ -58,6 +65,7 @@ type ComposerDocument struct {
     MimeType string `json:"mime_type"`
     Bytes    int    `json:"bytes"`
     Kind     string `json:"kind"`
+    SizeNotice string `json:"size_notice,omitempty"` // 超过软线时的提示（不阻断）
 }
 
 type ComposerDocumentData struct {
@@ -67,21 +75,49 @@ type ComposerDocumentData struct {
 }
 ```
 
-### 1.1 格式判据与错误语义（唯一判据）
+### 1.1 格式判据与错误语义（唯一判据，2026-12-11 修订）
 
-`DocumentFormatOf` 是"能收哪些格式、各自多大"的**唯一**判据：
+**旧口径（已废弃）**：只认 `xlsx / docx / pptx / pdf / csv / txt`，其余一律
+`ErrDocumentFormatUnsupported`，上限按格式分成 32 MiB / 100 MiB 两档。
 
-1. 扩展名优先；扩展名缺席时用 MIME；
-2. 扩展名与 MIME 都存在但指向不同格式 → 显式错误（改名伪装不接收）；
-3. MIME 参数（`; charset=...`）与大小写先归一；
-4. 只认 `xlsx / docx / pptx / pdf / csv / txt`；`xls / doc / ppt / exe` 等一律拒绝；
-5. 失败必须 `errors.Is(err, dto.ErrDocumentFormatUnsupported)`，不得静默降级。
+**现口径：`DocumentFormatOf` 永不因格式失败，收不收只看大小。**
 
-上限换算只在 `documentFormatSpec` 一处：docx/pptx/pdf=100 MiB；xlsx/csv/txt=32 MiB。
+1. 任何文件都返回一个 `DocumentFormatSpec`：扩展名优先、MIME 兜底、认不出落 `other`；
+2. 扩展名与 MIME 矛盾时**不再报错**，按扩展名（用户看得见的那一层）定身份；
+3. 身份只用于：chip 徽标、落盘扩展名归一、规范 MIME、解析器选择；
+4. 两条线唯一：`SoftBytes = 32 MiB`（`SizeNotice` 提示、照常收下）、
+   `MaxBytes = 100 MiB`（`TooLarge` 是**唯一**的按大小拒绝）；
+5. `ErrDocumentFormatUnsupported` 已删除——仓库里不再有"格式不受支持"这个错误值；
+6. 消费方（`contract/hub`、媒体域、桥面、前端）不得再写第二张"能收哪些格式"的表（AGENTS §8）。
 
-**迁移义务**：`backend/tool/io/document.FormatOf` 目前也按扩展名判格式。S1 必须让它
-委托 `dto.DocumentFormatOf`（或删掉扩展名白名单、只保留路径判定的薄封装），
-否则仓库里会出现第二份"什么格式能读"的判据（AGENTS §8）。
+为什么反转：用户拖入一份 `子代理-生命周期与派发.md`，旧实现回"只支持
+xlsx/docx/pptx/pdf/csv/txt"。而 DeepSeek 官网把 **txt / md / csv / json / 代码文件**
+明确归在"纯文本"档（32 MiB、文本内容 8 MiB）——拒绝它们不是能力边界，是本地把
+"我没列出来的名字"当成了"不能读"。
+
+### 1.2 官网口径核对（api-docs.deepseek.com，2026-12-11 复核）
+
+| 类别 | 官网口径 | 本仓落点 |
+|---|---|---|
+| 纯文本（txt/**md**/csv/json/**代码文件**等）、表格（XLSX/XLS）、电子书（EPUB/MOBI） | 原文件 **32 MiB**、文本内容 8 MiB、不计费 | `SoftLimitBytes = 32 MiB`（软线，只提示） |
+| PDF / Word / PowerPoint | 单文件 **100 MiB**、1000 页、上传 120 秒 | `MaxBytes = 100 MiB`（硬线） |
+| 图片 JPEG/PNG/GIF/WebP | Files API 单图 64 MiB；内联 base64/URL 32 MiB | 输入框图片仍走自建的 5 MiB 档（`ComposerImageMaxBytes`，成本与往返考虑，非官网限制） |
+| 单请求 | 最多引用 20 个文档；文档文字合计 8 MiB；文件名 ≤512 字节 | `ComposerDocumentTextContentMaxBytes`（文案依据，不据此拒收） |
+
+两条线的取舍：软线取官网最窄一档（32 MiB）——越过它大概率在模型侧被截断，
+值得提示；硬线取官网最宽一档（100 MiB）——越过它连上传都不该开始。
+"值得提示"与"本地该拦"是两件事，别混成一条判据。
+
+### 1.3 地址与内容的记账口径（验收第 3 条）
+
+附件在上下文里的记法只有两条，**有确切地址就只记地址**：
+
+1. 有 `url` / `file_id` 等确切地址 → 上下文只记**该地址**（`<attachment url="…"/>`），
+   内容等异步读取完成后再记；中间信息（嗅探 MIME、分片、重试、临时路径）只进 Notes；
+2. 只有本地字节、没有任何地址 → 内联内容（受 `ComposerDocumentTextContentMaxBytes`
+   一档约束）。
+
+实现落点：`backend/tool/io/attachment/inline.go`（`InlineParts` / `InlinePart`）。
 
 ## 2. 冻结的解析状态 DTO（M3）
 
@@ -143,12 +179,12 @@ type MediaAttachDocumentResult struct {
 
 | # | 判据 | 失败 |
 |---|---|---|
-| 1 | `session_id / upload_id / name / mime_type / data` 必填 | 点名缺失字段 |
+| 1 | `session_id / upload_id / name / data` 必填（`mime_type` **可空**，2026-12-11 起由宿主按名兜底） | 点名缺失字段 |
 | 2 | `offset >= 0` | 点名 `offset` |
 | 3 | `kind == "document"` | 点名 `kind` |
-| 4 | `dto.DocumentFormatOf(name, mime_type)` 成功 | 包装 `ErrDocumentFormatUnsupported` |
+| 4 | **不判格式**；`dto.DocumentFormatOf(name, mime_type)` 只用来取两条线 | —（永不因格式失败） |
 | 5 | `len(data) <= 512 KiB` | 点名 `chunk` |
-| 6 | `offset + len(data) <= 该格式上限` | 点名 `limit` |
+| 6 | `offset + len(data) <= dto.ComposerDocumentMaxBytes`（硬线 100 MiB） | 点名 `limit` |
 
 回执语义：非 Finish 帧 `Document == nil`（JSON 不落键）；Finish 帧必须带已落盘的
 `ComposerDocument`。宿主侧同一 `upload_id` 的后续帧必须校验 `name/mime_type/kind`
@@ -202,12 +238,20 @@ go build ./...
 契约侧判据：[`contract/hub/document_test.go`](../../contract/hub/document_test.go) 覆盖
 
 1. 分片超限拒绝；
-2. xlsx 32 MiB / 文档 100 MiB 上限（边界恰好等于上限放行）；
-3. 未知格式与扩展名/MIME 不一致拒绝；
+2. 硬线 100 MiB 边界（恰好等于上限放行、+1 拒绝），且**不再有"格式上限"这一档**；
+3. 任意扩展名 / md / 代码文件 / 空 MIME 一律收下；扩展名与 MIME 矛盾按扩展名定身份、不报错；
 4. `ComposerDocument` / `ComposerDocumentRequest` / `MediaAttachDocumentResult` /
    `DocumentIngestView` / `ComposerDocumentData` 的 JSON 往返与 omitempty；
 5. 状态词表与事件 kind；
 6. 三个方法名的方向与白名单。
+
+2026-12-11 追加的验证面：
+
+```text
+go test ./contract/... ./backend/tool/io/media/ ./backend/tool/io/attachment/ \
+        ./driver/hubclient/ ./gui/ ./boot/sessiondapp/ -count=1
+node --test gui/frontend/dist        # 1487 个前端用例
+```
 
 ## 6. 已知偏差与待裁决（交付时必须回看）
 
@@ -228,3 +272,20 @@ go build ./...
    `python scripts/gen_core_readme_index.py` 并提交生成结果。
 5. **handler / 客户端未实现**：本轮不碰 `application/`、`boot/`、`gui/`、`driver/`；
    三个方法目前只在契约白名单里，`hello.implemented` 不应包含它们。
+
+### 6.1 2026-12-11 修订后新增的已知偏差
+
+6. **"不按格式拒绝"已落到 five 层，全部有回归判据**：`contract/dto`（判据本体）、
+   `contract/hub`（`Validate` 不再判格式、`mime_type` 可空）、`backend/tool/io/media`
+   （MIME 兜底、`Code/Other` 保留原扩展名）、`driver/hubclient`（本地硬线 + 软线透出）、
+   `gui`（拖放 + 选择器接受所有文件）、前端（`accept="*"`、`documentReject` 只判空与硬线）。
+   任一层重新长出"格式白名单"，对应包的测试会先红。
+7. **媒体存储的隐藏 8 MiB 单件上限已拆档**：`store/root` 的 `MediaMaxItemBytes`（8 MiB）
+   原本对**所有**媒体生效，任何 >8 MiB 的文档都会在落盘时失败（与 dto 的 100 MiB 硬线
+   直接冲突）。现增 `MediaDocumentMaxItemBytes = 100 MiB`，图片仍是 8 MiB 档；
+   换算点唯一在 `store/artifact.mediaItemMaxBytesFor`。
+8. **`gui` 两条既有失败与本轮无关**（stash 掉本轮改动后同样失败，已实测）：
+   `TestGUIDraftFirstTurnEventsArriveLive`（`driver_draft_first_turn_live_test.go:448`，
+   宿主装配计数为 0）、`TestEmbeddedFrontendExists`（`bridge_test.go:2254`，
+   `class="status-table"` 在 `app.js` 里已不存在）。两者都在本轮改动面之外，
+   未在本轮修复——交付时按"既有失败"登记，不要算成本轮回归。

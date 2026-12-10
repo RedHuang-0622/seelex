@@ -65,11 +65,24 @@ func (p Plan) TextSuffix() string {
 }
 
 // inlineDocument 把一个文档附件降级成内联文本；返回空文本时 note 说明为什么没发。
+//
+// **地址与上下文规则（2026-12-11 固化）**：一份文件只有两种东西该进上下文——
+// 它的**确切地址**（user 明确给了 URL / file_id 时，原样记这一条），以及
+// **异步读取完成后的内容**（有字节时记正文）。中间信息一律只进 Notes
+// （日志 / UI），不进上下文：不写"本层不下载"、不写嗅探出的 MIME、不写
+// 分片与重试、不写临时文件路径或体积/时间戳。这条规则与既有格式处理一致，
+// 写在这里是为了让它成为一条可验收的判据，而不是散落在实现细节里的习惯。
 func inlineDocument(file types.FilePart) (string, string) {
 	label := fmt.Sprintf("%s(%s)", displayName(file.Name), mimeOf(file))
 	switch {
 	case len(file.Data) == 0 && file.URL != "":
-		return "", fmt.Sprintf("文档 %s：只有 URL（%s），本层不下载，未发送", label, file.URL)
+		// 有确切地址：上下文只记这个地址（内容等异步读取完成后再记）。
+		return fmt.Sprintf("<attachment url=%q/>", file.URL),
+			fmt.Sprintf("文档 %s：只有地址（%s），已把地址写进上下文，内容待异步读取", label, file.URL)
+	case len(file.Data) == 0 && file.FileID != "":
+		// Files API 的引用同样是一个确切地址（形如 file-api-...）。
+		return fmt.Sprintf("<attachment file_id=%q/>", file.FileID),
+			fmt.Sprintf("文档 %s：只有 file_id（%s），已把引用写进上下文，内容待异步读取", label, file.FileID)
 	case len(file.Data) == 0:
 		return "", fmt.Sprintf("文档 %s：没有内容，未发送", label)
 	case len(file.Data) > Limit:

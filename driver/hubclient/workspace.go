@@ -220,14 +220,12 @@ func (c *Client) ReadUserImageFor(ctx context.Context, sessionID, ref string) (d
 // AttachUserDocumentFor 把输入框里的文档按 ComposerDocumentChunkBytes 分片送上板
 // （`media.attach_document`），finish 帧取回已落盘的 ComposerDocument。
 //
-// 上限在本地先判一次（dto.DocumentFormatOf 的格式档）：超限文档不该先传满
-// 32 MiB 再被宿主拒。分片循环与图片共用 eachUploadChunk，不另写一份簿记。
+// 大小在本地先判一次（dto.DocumentFormatOf 的硬线）：超限文档不该先传满 100 MiB
+// 再被宿主拒。格式不是拒绝理由——md / 代码 / 任意扩展名都照传。分片循环与图片共用
+// eachUploadChunk，不另写一份簿记。
 func (c *Client) AttachUserDocumentFor(ctx context.Context, request dto.ComposerDocumentRequest) (dto.ComposerDocument, error) {
-	spec, err := dto.DocumentFormatOf(request.Name, request.MimeType)
-	if err != nil {
-		return dto.ComposerDocument{}, fmt.Errorf("media.attach_document: %w", err)
-	}
-	if len(request.Data) == 0 || len(request.Data) > spec.MaxBytes {
+	spec := dto.DocumentFormatOf(request.Name, request.MimeType)
+	if len(request.Data) == 0 || spec.TooLarge(len(request.Data)) {
 		return dto.ComposerDocument{}, fmt.Errorf(
 			"media.attach_document: document size %d outside 1..%d", len(request.Data), spec.MaxBytes,
 		)

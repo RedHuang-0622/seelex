@@ -64,14 +64,14 @@ func TestBridgeAttachComposerDocumentRejectsEmptyAndOversized(t *testing.T) {
 	if _, err := bridge.AttachComposerDocument("sess-doc", "a.docx", "x", "%%%"); err == nil {
 		t.Fatal("坏 base64 必须报错")
 	}
-	// 32 MiB 传输上限：先按编码长度挡掉，免得把超限 payload 先解出来再拒绝。
+	// 传输上限：先按编码长度挡掉，免得把超限 payload 先解出来再拒绝（硬线 100 MiB）。
 	oversized := make([]byte, composerDocumentHardLimit+1)
 	if _, err := bridge.AttachComposerDocument(
 		"sess-doc", "a.pdf", "application/pdf",
 		base64.StdEncoding.EncodeToString(oversized),
 	); err == nil {
-		t.Fatal("超过 32 MiB 的文档必须报错")
-	} else if !strings.Contains(err.Error(), "过大") || !strings.Contains(err.Error(), "33554432") {
+		t.Fatal("超过硬线的文档必须报错")
+	} else if !strings.Contains(err.Error(), "过大") || !strings.Contains(err.Error(), "上限") {
 		t.Fatalf("超限错误文案必须点名上限: %v", err)
 	}
 	if len(composer.attachedDocuments) != 0 {

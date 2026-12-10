@@ -122,10 +122,10 @@ sequenceDiagram
 | `frontend/dist/icon-registry.js` / `icon-settings.js` | 前端唯一图标语义名注册表（内置默认 + 离线 Google Material Symbols + 三档优先级降级）与设置面控制器。 |
 | `dialogs_gui.go` / `dialogs_stub.go` | 平台目录选择适配。 |
 | `composer_media.go` | 输入框图片附件的桥面：`AttachComposerImage`（base64 解码 → 媒体域落盘 + 随图入队）、`ComposerImageData`（按 ref 读回缩略图字节）、`OpenComposerImage`（定位原图交给系统默认查看器）。提交时 `SubmitToSession` 的第三个参数把 ref 解析成展示元数据写进用户消息（见「输入框图片附件」§）。 |
-| `composer_drop.go` / `composer_picker_gui.go` / `composer_picker_stub.go` | 输入框的路径通道：`InspectComposerPath` / `AttachComposerPath`（拖放）与 `PickComposerFiles`（原生多选对话框）共用同一套校验、文档格式判据（`dto.DocumentFormatOf`）与 32 MiB 输入框上限；路径不回渲染层（见「输入框原生拖放与文档附件」§）。 |
+| `composer_drop.go` / `composer_picker_gui.go` / `composer_picker_stub.go` | 输入框的路径通道：`InspectComposerPath` / `AttachComposerPath`（拖放）与 `PickComposerFiles`（原生多选对话框）共用同一套校验与**两条大小线**（`dto.DocumentFormatOf` 只取身份、不按格式拒绝；软线 32 MiB 提示、硬线 100 MiB 拒绝），文件选择框的过滤条件是「所有文件」；路径不回渲染层（见「输入框原生拖放与文档附件」§）。 |
 | `openfile_gui.go` / `openfile_windows.go` / `openfile_unix.go` / `openfile_stub.go` | 「用系统默认程序打开原图」的平台分支（rundll32 / open / xdg-open）；无 GUI 构建显式报不支持。 |
 | `shutdown.go` | 等待任一会话（含后台）运行完成的 graceful close；超时取消全部 running sid 并等待收尾。 |
-| `fork_live_probe_test.go` | 真实 API headless fork 探针（env 门控，opt-in；顶层 Submit → fork_subagents 链路 1/10/100 并发对照）。 |
+| `fork_live_probe_test.go` | 真实 API headless fork 探针（env 门控，opt-in；顶层 Submit → subagents_dispatch 链路 1/10/100 并发对照）。 |
 | `role_live_probe_test.go` | R2/R4 真实 API headless 冒烟（env 门控）：真实 Submit 物化主会话 → `role.*` 建 TL/写 draft/sync/floor/角色 wire → `schedule.*` → goroutine/mutex/block pprof 现场。 |
 | `team_board_wiring_test.go` | 团队看板必须在嵌入前端里真的接起来（**保留面**）。`headless_team.go`（`team.*` RPC）与 `team_live_probe_test.go` / `team_work*_live_probe_test.go` / `goal_team_wiring_live_probe_test.go`（`team.*` 真 API 冒烟）**已删除**（2026-10-12 J-1a 随 Agent Team 用户面退场，整份删除）。 |
 | `session_fork_live_probe_test.go` | **会话分叉**（`ForkSessionLatest`）真实 API 冒烟（env 门控）：A→B→C 分叉后制造"A 在途收尾 × C 运行"的并发窗口，断言 C 自身各轮俱在、继承前缀可见、且无 A 在途内容污染。 |
@@ -212,17 +212,20 @@ HTML5 drop 在 WebView2 里拿不到某些来源的字节（微信、资源管�
   「微信等应用给的是虚拟文件，请先另存为本地文件」。诊断统一打在
   `console.warn("[composer-drop]", stage, {types, files, items, uriList})`，不静默。
 - **路径校验**（`composer_drop.go`）：只接受绝对路径、普通文件；拒绝目录、符号链接、
-  空文件与超上限；图片按扩展名白名单 + 文件头嗅探双重判定（桥面不信任渲染层）。
+  空文件与超硬线（100 MiB）；图片按扩展名白名单 + 文件头嗅探双重判定（桥面不信任渲染层）。
 - **文件按钮走同一条路径链**：`Bridge.PickComposerFiles`（`composer_picker_gui.go`）
   用原生多选对话框返回绝对路径，前端随后与拖拽完全相同：`InspectComposerPath` →
   `claim` → `AttachComposerPath`。非 Wails 预览没有原生对话框，退回
   `<input type=file>` 的 base64 字节通道（`attachComposerFiles`）。
-- **两条入口同一范围、同一上限**：接受面是图片（png/jpeg/webp/gif/bmp）与六种文档
-  （xlsx/docx/pptx/pdf/csv/txt），文档单份上限两边都固定 32 MiB
-  （前端 `DOCUMENT_MAX_BYTES`，桥面 `composerDocumentHardLimit`）——领域侧的 100 MiB
-  文档上限不穿透输入框，避免同一份文件换种拖法就有两种结论。
+- **两条入口同一接受面**：图片（png/jpeg/webp/gif/bmp）走随图通道；**其余任何文件**
+  （md / 代码 / office / pdf / 文本 / 陌生扩展名）一律走文档链——2026-12-11 起不再有
+  "格式白名单"（用户拖一份 `xxx.md` 进来被"只支持 xlsx/docx/pptx/pdf/csv/txt"挡掉，
+  是本地把"没列出来的名字"当成了"不能读"）。拒绝面只剩一条：硬线 100 MiB
+  （前端 `DOCUMENT_MAX_BYTES` = 桥面 `composerDocumentHardLimit` =
+  `dto.ComposerDocumentMaxBytes`）；超过软线 32 MiB 只提示
+  （`dto.DocumentFormatSpec.SizeNotice`），照常附上。
 - **文档边界不变**：消息里只有 `ref/name/mime_type/bytes` 元数据，字节留在该会话的
-  媒体分区，provider 只拿元数据/引用，不把 docx/xlsx/pptx 内联进消息。文档格式由
+  媒体分区，provider 只拿元数据/引用，不把 docx/xlsx/pptx/md/代码内联进消息。文档身份由
   `contract/dto.DocumentFormatOf` 唯一判定，MIME 由 `dto.DocumentMIMETypeOf` 唯一换算。
 - 子代理弹层仍只走 HTML5 通道（本轮只为主动输入框注入 drop target）。
 
@@ -342,8 +345,15 @@ application 在事件投递端判定，Bridge 不保存 `currentSessionID` 副�
 时一律走 `session.attach`——书签 `(watermark, hostEpoch)` 记在
 `DriverView.bookmarks`（source_seq 坐标，与 `sessionCursors` 的推送 seq 是两条
 坐标轴），基线经既有 `ApplySnapshot` 安装，补读行经 boardview B12 `ExtendTail`
-接进窗口尾部，`resync=full` 时整份重装（含丢掉已翻旧页）。旧 `session.snapshot`
+按 `Seq` 归位（早于基线的并入更早段、晚于基线的接在尾部），`resync=full` 时整份
+重装（含丢掉已翻旧页）。书签只推进到**已交付给窗口**的行：补读页
+`HasMore=true` 时停在 `NextAfterSeq`，不跳到水位。旧 `session.snapshot`
 路径只保留给无 Attacher 的替身（删除里程碑见设计文档兼容台账）。
+
+历史窗口坐标（A）：`projectDriverSnapshot` 产出的 `history_offset` /
+`total_messages` / `has_more_history` 由 `driverWindowFacts` 一处产出，三者同一
+坐标系——宿主视图给出可见总数时全用可见消息空间（`offset+visible==total`），
+视图缺席时全用行空间；不再把 `rows[0].Seq-1`（行号）与可见消息总数混用。
 
 后台同步（B4，`session_background.go`）：装配处（`split_frontend_gui.go`）对
 `DriverView.StartBackgroundSync(ctx)` 启动每会话书签轮询——每 5s 对 ≤8 个非当前
@@ -522,7 +532,7 @@ headless 上也暴露同名 `SetPermissionProfile` / `SetAllowDesktop` RPC
 
 边界（Review 时最容易被越界的三处）：
 
-1. **不进 Agent 工具面**：`fork_subagents`/工具策略里没有终端，模型无法驱动它；
+1. **不进 Agent 工具面**：`subagents_dispatch`/工具策略里没有终端，模型无法驱动它；
 2. **不进 headless 控制面**：`headless/headless.go` 的 `dispatch` 不分发 `Terminal*`
    （终端是本地交互能力，不是可远程编排的 API）；
 3. **随宿主退出**：`Bridge.Stop()` 调 `closeTerminals()` 杀全部子进程并关 PTY；
@@ -656,7 +666,7 @@ go test ./gui -run TestRealAPIRoleSessionLiveProbe -v -count=1 -timeout 20m
 
 
 `team.*` 真 API 冒烟（`TestRealAPIAgentTeamLiveProbe`）已随 J-1a 退场删除；离线冒烟改走
-`role.*` 与 `fork_subagents` 那两组探针（报告落 `tmp/headless-smoke/reports/`）。
+`role.*` 与 `subagents_dispatch` 那两组探针（报告落 `tmp/headless-smoke/reports/`）。
 
 
 goal 自动装配与**会话分叉**的真机冒烟（默认跳过；同样需要已构建的 headless 目标）：

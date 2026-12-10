@@ -1,14 +1,19 @@
 package media
 
-// 输入框文档附件（xlsx / docx / pptx / pdf / csv / txt）：落盘、解析与读回。
+// 输入框文档附件（md / 代码 / xlsx / docx / pptx / pdf / csv / txt / 任意文件）：
+// 落盘、解析与读回。
 //
 // 为什么与图片同处媒体域、共用 Host：文档和图片一样属于**会话**，落盘位置、归属
-// 解析与错误语义都只能有一份；差别只在「收哪些格式、各自多大」——那条判据已冻结
+// 解析与错误语义都只能有一份；差别只在「收哪些文件、各自多大」——那条判据已冻结
 // 在 contract/dto.DocumentFormatOf，这里只消费、不复写。文档不挂「下一次请求随附」
 // 队列：它进的是解析任务，不是随图通道，因此本文件不碰 imageattach。
 //
+// 口径（2026-12-11）：**不按格式拒绝**。md / 代码文件 / 任何不在老朋友名单里的
+// 文件都照收；只有"空文件"与"超过硬线（100 MiB）"两种拒绝，软线（32 MiB）
+// 只写进 SizeNotice 提示。
+//
 // 与图片面刻意不并的地方：图片按 MIME 白名单归一扩展名（imageName），文档的扩展名
-// 来自 dto 判出的格式（documentName）——两份扩展名来源不同、会各自漂移，合并只会
+// 来自 dto 判出的身份（documentName）——两份扩展名来源不同、会各自漂移，合并只会
 // 在中间再造一张表。
 
 import (
@@ -17,6 +22,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	storeartifact "github.com/RedHuang-0622/seelex/store/artifact"
@@ -25,8 +31,10 @@ import (
 // AttachUserDocument 把用户从输入框附上来的文档落进该会话的媒体分区。
 //
 // 会话由请求显式给出（与 AttachUserImage 同一口径：同一时刻可能有多个会话在跑，
-// 这份文档属于用户正在编辑的那个）。格式与上限只由 dto.DocumentFormatOf 判定；
+// 这份文档属于用户正在编辑的那个）。两条大小线只由 dto.DocumentFormatOf 判定；
 // 落盘仍走 storeMedia 这**唯一**一条写入路径，归属解析与图片面完全相同。
+//
+// 拒绝面只有两条，且都不是格式：空内容、超过硬线。软线只落成 SizeNotice。
 func (m *SessionMedia) AttachUserDocument(ctx context.Context, request dto.ComposerDocumentRequest) (dto.ComposerDocument, error) {
 	sessionID := strings.TrimSpace(request.SessionID)
 	if sessionID == "" {
@@ -37,27 +45,31 @@ func (m *SessionMedia) AttachUserDocument(ctx context.Context, request dto.Compo
 			"composer: 文档种类 %q 不受支持（必须为 %q）", request.Kind, dto.ComposerDocumentKind,
 		)
 	}
-	spec, err := dto.DocumentFormatOf(request.Name, request.MimeType)
-	if err != nil {
-		return dto.ComposerDocument{}, fmt.Errorf("composer: 不支持的文档格式：%w", err)
-	}
-	// 落盘资产必须带 MIME（存储侧要求 name/mime/bytes 三者齐全）。判据允许只用
-	// 扩展名认出格式，但宿主链路本来就要求上报 MIME；缺失时不猜一个——猜错会让
-	// 后续解析按错误类型处理。
-	mimeType := strings.ToLower(strings.TrimSpace(request.MimeType))
-	if mimeType == "" {
-		return dto.ComposerDocument{}, errors.New("composer: 缺少文档 MIME 类型，文档无法落盘")
-	}
+	// 身份只用于展示与扩展名/MIME 归一，**不构成拒绝**：任何扩展名都收。
+	spec := dto.DocumentFormatOf(request.Name, request.MimeType)
 	if len(request.Data) == 0 {
 		return dto.ComposerDocument{}, errors.New("composer: 文档内容为空")
 	}
-	if len(request.Data) > spec.MaxBytes {
+	if spec.TooLarge(len(request.Data)) {
 		return dto.ComposerDocument{}, fmt.Errorf(
-			"composer: 文档 %d bytes 超过 %s 格式上限 %d bytes",
-			len(request.Data), spec.Format, spec.MaxBytes,
+			"composer: 文档 %d bytes 超过单份上限 %d bytes（文件太大）",
+			len(request.Data), spec.MaxBytes,
 		)
 	}
-	name := documentName(request.Name, spec.Format)
+	// 落盘资产必须带 MIME（存储侧要求 name/mime/bytes 三者齐全）。上报 MIME 缺失时
+	// 按身份兜底，而不是拒绝——缺 MIME 只是"没告诉我们类型"，不是"不能读"。
+	format := spec.Format
+	if format == dto.DocumentFormatOther && strings.TrimSpace(request.MimeType) == "" && utf8.Valid(request.Data) {
+		// 既没有已知扩展名、又没报 MIME 的纯文本（Makefile / LICENSE / .gitignore
+		// 这类无扩展名文件）：按**内容**判成文本，而不是给它扣一个 `.bin`。
+		// 官网也是同一条口径（格式由文件实际内容判断）。
+		format = dto.DocumentFormatTXT
+	}
+	mimeType := strings.ToLower(strings.TrimSpace(request.MimeType))
+	if mimeType == "" {
+		mimeType = dto.DocumentMIMETypeOf(format)
+	}
+	name := documentName(request.Name, format)
 	stored, err := m.storeMedia(ctx, sessionID, dto.MediaAsset{
 		Name:     name,
 		MimeType: mimeType,
@@ -71,11 +83,12 @@ func (m *SessionMedia) AttachUserDocument(ctx context.Context, request dto.Compo
 		name = stored.Name
 	}
 	return dto.ComposerDocument{
-		Ref:      stored.Ref,
-		Name:     name,
-		MimeType: mimeType,
-		Bytes:    stored.Bytes,
-		Kind:     dto.ComposerDocumentKind,
+		Ref:        stored.Ref,
+		Name:       name,
+		MimeType:   mimeType,
+		Bytes:      stored.Bytes,
+		Kind:       dto.ComposerDocumentKind,
+		SizeNotice: spec.SizeNotice(stored.Bytes),
 	}, nil
 }
 
@@ -121,6 +134,9 @@ func (m *SessionMedia) ResolveUserDocuments(ctx context.Context, sessionID strin
 			MimeType: item.MimeType,
 			Bytes:    item.Bytes,
 			Kind:     item.Kind,
+			// 软线提示按落盘字节重算：消息行回读时不该因为当初没落盘提示就丢掉
+			// "这份文件偏大"的事实（提示也不参与任何拒绝）。
+			SizeNotice: dto.DocumentFormatOf(item.Name, item.MimeType).SizeNotice(item.Bytes),
 		})
 	}
 	if len(documents) == 0 {
@@ -160,16 +176,41 @@ func (m *SessionMedia) ReadUserDocument(ctx context.Context, sessionID, ref stri
 	}, nil
 }
 
-// documentName 给出落盘名：保留用户给的文件名主干，扩展名按判出的格式归一。
+// documentName 给出落盘名：保留用户给的文件名主干；扩展名按身份归一，
+// 归一不出（Code / Other 一族）时**保留原扩展名**。
 //
 // 与 imageName 形状相似但刻意不合并：图片的扩展名来自 MIME 白名单，文档的扩展名
-// 来自 dto.DocumentFormatOf 的格式身份——两件事的来源与漂移方向都不同。
+// 来自 dto.DocumentFormatOf 的身份——两件事的来源与漂移方向都不同。
+//
+// 为什么 Code/Other 不改写扩展名：把 `main.go` 落成 `main.code`（更糟的是把
+// `.zip` 落成 `.other`）会让"用系统默认程序打开"失去唯一线索，也会让用户看不出
+// 自己传的是哪种文件。只有能给出**更好的**规范名时才改写。
 func documentName(raw string, format dto.DocumentFormat) string {
 	base := filepath.Base(strings.ReplaceAll(raw, "\\", "/"))
-	stem := strings.TrimSuffix(base, filepath.Ext(base))
-	stem = strings.TrimSpace(stem)
+	extension := filepath.Ext(base)
+	stem := strings.TrimSpace(strings.TrimSuffix(base, extension))
 	if stem == "" || stem == "." {
 		stem = "document"
 	}
-	return stem + "." + string(format)
+	if canonical := dto.DocumentExtensionOf(format); canonical != "" {
+		return stem + "." + canonical
+	}
+	extension = strings.ToLower(strings.TrimSpace(extension))
+	if extension == "" || extension == "." {
+		// 没有扩展名：按身份的规范 MIME 后缀兜底，至少让系统知道往哪个程序送。
+		return stem + containerExtensionOf(format)
+	}
+	return stem + extension
+}
+
+// containerExtensionOf 给"没有扩展名"的文件补一个容器后缀（Code/Other 一族用）。
+func containerExtensionOf(format dto.DocumentFormat) string {
+	switch dto.DocumentMIMETypeOf(format) {
+	case "text/plain":
+		return ".txt"
+	case "text/markdown":
+		return ".md"
+	default:
+		return ".bin"
+	}
 }

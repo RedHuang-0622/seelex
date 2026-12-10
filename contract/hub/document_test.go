@@ -2,7 +2,6 @@ package hub_test
 
 import (
 	"encoding/json"
-	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,19 +11,17 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/hub"
 )
 
-// 本文件是「用户把 xlsx/docx/pptx/pdf 上传进会话」这一格的契约侧判据
+// 本文件是「用户把文件上传进会话」这一格的契约侧判据
 // （docs/2026-12-03-document-io/contract-freeze.md）。
 //
-// 它只钉形状、上限与错误语义，不碰媒体分区实现：上传复用图片分片的
+// 它只钉形状、两条大小线与错误语义，不碰媒体分区实现：上传复用图片分片的
 // upload_id/offset/finish 机制，但走**独立**的 DTO 与方法名，既有
 // MediaAttachParams 的形状与图片上限一格未动。
+//
+// 2026-12-11 口径：**格式不是拒绝理由**。md、代码文件、以及任何没被列过的
+// 扩展名都必须能过 Validate；只有「超过硬线 100 MiB」才拒（软线 32 MiB 只提示）。
 
 func documentAttachParams(name, mime string) hub.MediaAttachDocumentParams {
-	if mime == "" {
-		// 协议层 mime_type 必填（与图片分片一致）；扩展名判据的"MIME 缺席"
-		// 分支只在 dto.DocumentFormatOf 的直调用例里覆盖。
-		mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-	}
 	return hub.MediaAttachDocumentParams{
 		SessionID: "s1",
 		UploadID:  "u1",
@@ -36,53 +33,95 @@ func documentAttachParams(name, mime string) hub.MediaAttachDocumentParams {
 	}
 }
 
-// TestDocumentFormatOfRecognizesFormats 钉住格式判据与上限的同源关系：
-// 文档（docx/pptx/pdf）100 MiB，表格/纯文本（xlsx/csv/txt）32 MiB。
+// TestDocumentFormatOfRecognizesFormats 钉住身份与两条大小线的同源关系：
+// 软线一律 32 MiB（提示），硬线一律 100 MiB（拒绝）——身份只改措辞，不改阈值。
 func TestDocumentFormatOfRecognizesFormats(t *testing.T) {
 	cases := []struct {
 		name       string
 		mime       string
 		wantFormat dto.DocumentFormat
-		wantMax    int
 	}{
-		{"预算.xlsx", "", dto.DocumentFormatXLSX, dto.ComposerDocumentSpreadsheetMaxBytes},
-		{"预算.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", dto.DocumentFormatXLSX, dto.ComposerDocumentSpreadsheetMaxBytes},
-		{"方案.docx", "application/octet-stream", dto.DocumentFormatDOCX, dto.ComposerDocumentMaxBytes},
-		{"汇报.pptx", "", dto.DocumentFormatPPTX, dto.ComposerDocumentMaxBytes},
-		{"合同.pdf", "application/pdf", dto.DocumentFormatPDF, dto.ComposerDocumentMaxBytes},
-		{"表格.csv", "", dto.DocumentFormatCSV, dto.ComposerDocumentSpreadsheetMaxBytes},
-		{"说明.txt", "text/plain; charset=utf-8", dto.DocumentFormatTXT, dto.ComposerDocumentSpreadsheetMaxBytes},
+		{"预算.xlsx", "", dto.DocumentFormatXLSX},
+		{"预算.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", dto.DocumentFormatXLSX},
+		{"方案.docx", "application/octet-stream", dto.DocumentFormatDOCX},
+		{"汇报.pptx", "", dto.DocumentFormatPPTX},
+		{"合同.pdf", "application/pdf", dto.DocumentFormatPDF},
+		{"表格.csv", "", dto.DocumentFormatCSV},
+		{"说明.txt", "text/plain; charset=utf-8", dto.DocumentFormatTXT},
+		// md 与代码文件必须被判成「自己那一族」，而不是 Other。
+		{"子代理-生命周期与派发.md", "", dto.DocumentFormatMD},
+		{"README.markdown", "", dto.DocumentFormatMD},
+		{"main.go", "", dto.DocumentFormatCode},
+		{"app.tsx", "text/plain", dto.DocumentFormatCode},
+		{"config.json", "", dto.DocumentFormatCode},
 		// 没有扩展名时按 MIME 判；大小写与参数都要归一。
-		{"upload.bin", "Application/PDF", dto.DocumentFormatPDF, dto.ComposerDocumentMaxBytes},
-		{"上传.bin", "application/vnd.openxmlformats-officedocument.presentationml.presentation", dto.DocumentFormatPPTX, dto.ComposerDocumentMaxBytes},
+		{"upload.bin", "Application/PDF", dto.DocumentFormatPDF},
+		{"上传.bin", "application/vnd.openxmlformats-officedocument.presentationml.presentation", dto.DocumentFormatPPTX},
+		{"粘贴.md", "text/markdown", dto.DocumentFormatMD},
 	}
 	for _, tc := range cases {
-		spec, err := dto.DocumentFormatOf(tc.name, tc.mime)
-		if err != nil {
-			t.Fatalf("DocumentFormatOf(%q, %q) 报错：%v", tc.name, tc.mime, err)
+		spec := dto.DocumentFormatOf(tc.name, tc.mime)
+		if spec.Format != tc.wantFormat {
+			t.Fatalf("DocumentFormatOf(%q, %q) = %+v，期望身份 %s",
+				tc.name, tc.mime, spec, tc.wantFormat)
 		}
-		if spec.Format != tc.wantFormat || spec.MaxBytes != tc.wantMax {
-			t.Fatalf("DocumentFormatOf(%q, %q) = %+v，期望 %s/%d",
-				tc.name, tc.mime, spec, tc.wantFormat, tc.wantMax)
+		if spec.SoftBytes != dto.ComposerDocumentSoftLimitBytes || spec.MaxBytes != dto.ComposerDocumentMaxBytes {
+			t.Fatalf("DocumentFormatOf(%q, %q) 的大小线 = soft %d / max %d，期望 %d / %d",
+				tc.name, tc.mime, spec.SoftBytes, spec.MaxBytes,
+				dto.ComposerDocumentSoftLimitBytes, dto.ComposerDocumentMaxBytes)
 		}
 	}
 }
 
-// TestDocumentFormatOfRejectsUnknownAndMismatch 钉住"不认的显式错误"，
-// 包括扩展名与 MIME 互相矛盾的伪装文件。
-func TestDocumentFormatOfRejectsUnknownAndMismatch(t *testing.T) {
+// TestDocumentFormatOfNeverRejects 是本轮缺陷的回归判据：不认的扩展名、老格式
+// （xls/doc/ppt）、以及扩展名与 MIME 矛盾的伪装文件，一律**落到身份**而不是报错。
+func TestDocumentFormatOfNeverRejects(t *testing.T) {
 	for _, tc := range []struct{ name, mime string }{
 		{"payload.exe", "application/octet-stream"},
-		{"旧表格.xls", "application/vnd.ms-excel"}, // 只认 xlsx，不认 xls
+		{"旧表格.xls", "application/vnd.ms-excel"},
 		{"旧文档.doc", "application/msword"},
-		{"假装.xlsx", "application/pdf"}, // 扩展名与 MIME 不一致
+		{"假装.xlsx", "application/pdf"}, // 扩展名优先，不再以「不一致」拒绝
+		{"无扩展名", ""},
 		{"", ""},
+		{"Makefile", ""},
+		{"奇怪的资产.архив", "application/octet-stream"},
 	} {
-		if spec, err := dto.DocumentFormatOf(tc.name, tc.mime); err == nil {
-			t.Fatalf("DocumentFormatOf(%q, %q) = %+v，期望显式错误", tc.name, tc.mime, spec)
-		} else if !errors.Is(err, dto.ErrDocumentFormatUnsupported) {
-			t.Fatalf("DocumentFormatOf(%q, %q) 错误 = %v，期望 ErrDocumentFormatUnsupported", tc.name, tc.mime, err)
+		spec := dto.DocumentFormatOf(tc.name, tc.mime)
+		if spec.MaxBytes != dto.ComposerDocumentMaxBytes || spec.SoftBytes != dto.ComposerDocumentSoftLimitBytes {
+			t.Fatalf("DocumentFormatOf(%q, %q) = %+v，期望照常给出两条大小线", tc.name, tc.mime, spec)
 		}
+		if spec.Format == "" {
+			t.Fatalf("DocumentFormatOf(%q, %q) 的身份不得为空串", tc.name, tc.mime)
+		}
+	}
+}
+
+// TestDocumentFormatOfMismatchPrefersExtension：改名伪装时以扩展名为准（用户的
+// 手选意图优先），而不是像旧实现那样报「扩展名与 MIME 不一致」。
+func TestDocumentFormatOfMismatchPrefersExtension(t *testing.T) {
+	if spec := dto.DocumentFormatOf("假装.xlsx", "application/pdf"); spec.Format != dto.DocumentFormatXLSX {
+		t.Fatalf("DocumentFormatOf(假装.xlsx, application/pdf) = %s，期望按扩展名取 xlsx", spec.Format)
+	}
+}
+
+// TestDocumentSizeNoticeSoftLine：软线只提示、不拒绝；文案里必须带官网依据。
+func TestDocumentSizeNoticeSoftLine(t *testing.T) {
+	spec := dto.DocumentFormatOf("note.md", "")
+	if notice := spec.SizeNotice(dto.ComposerDocumentSoftLimitBytes); notice != "" {
+		t.Fatalf("恰好等于软线不该提示：%q", notice)
+	}
+	notice := spec.SizeNotice(dto.ComposerDocumentSoftLimitBytes + 1)
+	if notice == "" {
+		t.Fatal("超过软线必须给提示")
+	}
+	if !strings.Contains(notice, "32 MiB") || !strings.Contains(notice, "已照常收下") {
+		t.Fatalf("软线文案应说明阈值与「照常收下」：%q", notice)
+	}
+	if spec.TooLarge(dto.ComposerDocumentSoftLimitBytes + 1) {
+		t.Fatal("超过软线不等于超过硬线：软线不得参与拒绝")
+	}
+	if !spec.TooLarge(dto.ComposerDocumentMaxBytes + 1) {
+		t.Fatal("超过硬线必须判超大")
 	}
 }
 
@@ -96,20 +135,21 @@ func TestMediaAttachDocumentRejectsOversizeChunk(t *testing.T) {
 	}
 }
 
-// TestMediaAttachDocumentFormatLimits：上限按格式分层，边界处恰好等于上限必须放行。
-func TestMediaAttachDocumentFormatLimits(t *testing.T) {
+// TestMediaAttachDocumentSizeLines：硬线对所有身份同值（100 MiB），边界处恰好
+// 等于上限必须放行。软线不参与 Validate（它只提示）。
+func TestMediaAttachDocumentSizeLines(t *testing.T) {
 	cases := []struct {
 		name    string
 		mime    string
-		max     int
 		offset  int
 		dataLen int
 		wantErr bool
 	}{
-		{"预算.xlsx", "", dto.ComposerDocumentSpreadsheetMaxBytes, dto.ComposerDocumentSpreadsheetMaxBytes - 1, 2, true},
-		{"预算.xlsx", "", dto.ComposerDocumentSpreadsheetMaxBytes, dto.ComposerDocumentSpreadsheetMaxBytes - 1, 1, false},
-		{"合同.pdf", "application/pdf", dto.ComposerDocumentMaxBytes, dto.ComposerDocumentMaxBytes - 1, 2, true},
-		{"合同.pdf", "application/pdf", dto.ComposerDocumentMaxBytes, dto.ComposerDocumentMaxBytes - 1, 1, false},
+		{"预算.xlsx", "", dto.ComposerDocumentMaxBytes - 1, 2, true},
+		{"预算.xlsx", "", dto.ComposerDocumentMaxBytes - 1, 1, false},
+		{"合同.pdf", "application/pdf", dto.ComposerDocumentMaxBytes - 1, 1, false},
+		// 超过软线但远低于硬线：必须放行（软线只提示）。
+		{"大一点的说明.md", "", dto.ComposerDocumentSoftLimitBytes, 1, false},
 	}
 	for _, tc := range cases {
 		params := documentAttachParams(tc.name, tc.mime)
@@ -129,18 +169,29 @@ func TestMediaAttachDocumentFormatLimits(t *testing.T) {
 	}
 }
 
-// TestMediaAttachDocumentRejectsUnknownFormat：未知格式在协议层就被判死，
-// 不做"先收下再猜"。
-func TestMediaAttachDocumentRejectsUnknownFormat(t *testing.T) {
-	params := documentAttachParams("payload.exe", "application/octet-stream")
-	if err := params.Validate(); err == nil {
-		t.Fatal("未知格式 Validate = nil，期望显式错误")
-	} else if !errors.Is(err, dto.ErrDocumentFormatUnsupported) {
-		t.Fatalf("未知格式 Validate = %v，期望 ErrDocumentFormatUnsupported", err)
+// TestMediaAttachDocumentAcceptsMarkdownAndCode 是本轮缺陷的协议侧回归判据：
+// md / 代码 / 陌生扩展名 / 缺 MIME 都必须照收（旧实现会回
+// "dto: unsupported document format"）。
+func TestMediaAttachDocumentAcceptsMarkdownAndCode(t *testing.T) {
+	for _, tc := range []struct{ name, mime string }{
+		{"子代理-生命周期与派发.md", ""},
+		{"子代理-生命周期与派发.md", "text/markdown"},
+		{"main.go", ""},
+		{"app.tsx", "text/plain"},
+		{"server.rs", ""},
+		{"Makefile", ""},
+		{"payload.exe", "application/octet-stream"},
+		{"旧表格.xls", "application/vnd.ms-excel"},
+	} {
+		params := documentAttachParams(tc.name, tc.mime)
+		if err := params.Validate(); err != nil {
+			t.Fatalf("%q (%q) Validate = %v，期望照收", tc.name, tc.mime, err)
+		}
 	}
 }
 
 // TestMediaAttachDocumentRequiresFields：必填、非负 offset 与固定 Kind。
+// 注意 mime_type **不在**必填之列：缺 MIME 由 dto.DocumentMIMETypeOf 兜底。
 func TestMediaAttachDocumentRequiresFields(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -150,7 +201,6 @@ func TestMediaAttachDocumentRequiresFields(t *testing.T) {
 		{"session", func(p *hub.MediaAttachDocumentParams) { p.SessionID = "" }, "session_id"},
 		{"upload", func(p *hub.MediaAttachDocumentParams) { p.UploadID = "" }, "upload_id"},
 		{"name", func(p *hub.MediaAttachDocumentParams) { p.Name = "" }, "name"},
-		{"mime", func(p *hub.MediaAttachDocumentParams) { p.MimeType = "" }, "mime_type"},
 		{"data", func(p *hub.MediaAttachDocumentParams) { p.Data = nil }, "data"},
 		{"offset", func(p *hub.MediaAttachDocumentParams) { p.Offset = -1 }, "offset"},
 		{"kind", func(p *hub.MediaAttachDocumentParams) { p.Kind = "image" }, "kind"},
@@ -185,6 +235,20 @@ func TestComposerDocumentJSONRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(back, document) {
 		t.Fatalf("ComposerDocument 往返 = %+v，期望 %+v", back, document)
+	}
+
+	// 软线提示只在超过软线时落键（omitempty）：绝大多数文件不该多出一个空字段。
+	if strings.Contains(string(encoded), `"size_notice"`) {
+		t.Fatalf("未超过软线时 size_notice 不得落键：%s", encoded)
+	}
+	noticed := document
+	noticed.SizeNotice = "文件 40 MiB 超过软线 32 MiB"
+	encodedNotice, err := json.Marshal(noticed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encodedNotice), `"size_notice"`) {
+		t.Fatalf("超过软线时必须带 size_notice：%s", encodedNotice)
 	}
 
 	request := dto.ComposerDocumentRequest{

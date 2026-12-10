@@ -12,6 +12,8 @@ package root
 import (
 	"errors"
 	"fmt"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // NewSettings 返回一个只含指定覆盖项的 Settings（全部零值 = 用默认）。
@@ -48,10 +50,15 @@ type Settings struct {
 	BlobSessionQuotaBytes int `json:"big_tool_result_session_quota_bytes,omitempty"`
 	// 媒体分区（§10）限额：只按字节与像素卡硬限，没有字符软限、永不截断。
 	// 配额与 big_tool_result 独立计账，互不挤占（见 media.go 顶部说明）。
-	MediaMaxItemBytes       int `json:"media_max_item_bytes,omitempty"`
-	MediaSessionQuotaBytes  int `json:"media_session_quota_bytes,omitempty"`
-	MediaMaxItemsPerSession int `json:"media_max_items_per_session,omitempty"`
-	MediaMaxLongSide        int `json:"media_max_long_side,omitempty"`
+	MediaMaxItemBytes int `json:"media_max_item_bytes,omitempty"`
+	// MediaDocumentMaxItemBytes 是**文档**媒体（kind=document）的单件上限，与
+	// MediaMaxItemBytes（图片等）分开：输入框文档按 DeepSeek 官网的文档档
+	// （100 MiB）走，图片仍是 8 MiB 那一档（图片自身还有 5 MiB 摄入上限）。
+	// 合并实现只有一处：artifact.writeMediaLocked 按 item.Kind 选这两档。
+	MediaDocumentMaxItemBytes int `json:"media_document_max_item_bytes,omitempty"`
+	MediaSessionQuotaBytes    int `json:"media_session_quota_bytes,omitempty"`
+	MediaMaxItemsPerSession   int `json:"media_max_items_per_session,omitempty"`
+	MediaMaxLongSide          int `json:"media_max_long_side,omitempty"`
 	// WireBudgetTokens / WireSoftRatio / WireTargetRatio 是 §5.2 的 wire 装配
 	// 预算：软阈值触发压缩、目标阈值决定裁剪到哪。
 	WireBudgetTokens int     `json:"wire_budget_tokens,omitempty"`
@@ -92,13 +99,15 @@ func DefaultSettings() Settings {
 		// 媒体默认值（量级建议，按 4K 截屏的典型体积标定）：
 		// 单件 8 MB 能收原图又挡住异常大件；长边 4096 覆盖 4K 宽屏；
 		// 会话 256 MB ≈ 200 张 1600px 截图（每张 0.5~1.5 MB）。
-		MediaMaxItemBytes:       8 << 20,
-		MediaSessionQuotaBytes:  256 << 20,
-		MediaMaxItemsPerSession: 500,
-		MediaMaxLongSide:        4096,
-		WireBudgetTokens:        200000,
-		WireSoftRatio:           0.75,
-		WireTargetRatio:         0.60,
+		MediaMaxItemBytes: 8 << 20,
+		// 文档单独一档：与 dto.ComposerDocumentMaxBytes 同值（官网文档单文件上限）。
+		MediaDocumentMaxItemBytes: dto.ComposerDocumentMaxBytes,
+		MediaSessionQuotaBytes:    256 << 20,
+		MediaMaxItemsPerSession:   500,
+		MediaMaxLongSide:          4096,
+		WireBudgetTokens:          200000,
+		WireSoftRatio:             0.75,
+		WireTargetRatio:           0.60,
 	}
 }
 
@@ -155,6 +164,9 @@ func MergeSettings(base, override Settings) Settings {
 	if override.MediaMaxItemBytes != 0 {
 		base.MediaMaxItemBytes = override.MediaMaxItemBytes
 	}
+	if override.MediaDocumentMaxItemBytes != 0 {
+		base.MediaDocumentMaxItemBytes = override.MediaDocumentMaxItemBytes
+	}
 	if override.MediaSessionQuotaBytes != 0 {
 		base.MediaSessionQuotaBytes = override.MediaSessionQuotaBytes
 	}
@@ -199,7 +211,11 @@ func ValidateSettings(config Settings) error {
 	if config.MediaMaxItemBytes < 1 || config.MediaMaxItemsPerSession < 1 || config.MediaMaxLongSide < 1 {
 		return errors.New("session storage: media limits must be > 0")
 	}
-	if config.MediaSessionQuotaBytes < config.MediaMaxItemBytes {
+	if config.MediaDocumentMaxItemBytes < 1 {
+		return errors.New("session storage: media document max item bytes must be > 0")
+	}
+	if config.MediaSessionQuotaBytes < config.MediaMaxItemBytes ||
+		config.MediaSessionQuotaBytes < config.MediaDocumentMaxItemBytes {
 		return errors.New("session storage: media session quota must cover media max item bytes")
 	}
 	if config.StaleAfterSeconds < 1 {

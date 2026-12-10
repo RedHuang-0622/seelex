@@ -6,16 +6,20 @@ package gui
 // （微信 / 资源管理器给的临时文件、虚拟文件），而 Wails 的 EnableFileDrop 能拿到
 // 系统 drop 的**绝对路径**。这条桥面只做四件事：
 //
-//  1. 校验路径（绝对路径、普通文件、白名单扩展名；目录 / 符号链接 / 设备一律拒绝）；
+//  1. 校验路径（绝对路径、普通文件；目录 / 符号链接 / 设备一律拒绝）——
+//     **不看扩展名**：md、代码文件与任意扩展名都照收（2026-12-11 口径）；
 //  2. 当场读字节（不等渲染层，路径随时可能失效）；
 //  3. 把字节交给**与 HTML5 完全相同**的媒体面（attachments 的落盘链只有那一份：
 //     图片 AttachUserImage、文档 AttachUserDocument）；
-//  4. 回一份 (kind, ref, name, mime_type, bytes) 给渲染层画 chip。
+//  4. 回一份 (kind, ref, name, mime_type, bytes, size_notice) 给渲染层画 chip。
 //
 // 它刻意不新开落盘通道、不把 docx/xlsx/pptx 字节内联进消息：消息里仍然只有 ref，
 // provider 只拿元数据 / 引用。InspectComposerPath 只读元数据（名字、字节数、mtime、
 // 分类），给前端做 (name,size,mtime) + 200ms 的双通道去重——不在读字节之后才发现
 // 已经上传过一份。
+//
+// 大小口径与领域同一份实现（dto.DocumentFormatSpec）：软线 32 MiB 只提示，
+// 硬线 100 MiB 才拒。桥面不再有自己的 32 MiB 产品上限。
 //
 // 越界判据：这里接受的是用户自己拖进来的本地文件，因此不按项目根围栏（截图来自
 // 桌面 / 下载目录是正常用法）；"越界"指不是绝对路径、或通过符号链接指向别处。
@@ -73,18 +77,22 @@ type ComposerPathInfo struct {
 	ModifiedMs int64  `json:"modified_ms"`
 	Kind       string `json:"kind"`
 	MimeType   string `json:"mime_type"`
+	// SizeNotice 是软线提示（空 = 未超过软线）。超过软线**仍然照收**：
+	// 它不是拒绝理由，只是"模型侧可能截断"的提醒。
+	SizeNotice string `json:"size_notice,omitempty"`
 }
 
 // ComposerPathAttachment 是一条已落盘的原生路径附件凭据。
 type ComposerPathAttachment struct {
-	Kind     string `json:"kind"`
-	Ref      string `json:"ref"`
-	Name     string `json:"name"`
-	MimeType string `json:"mime_type"`
-	Bytes    int    `json:"bytes"`
+	Kind       string `json:"kind"`
+	Ref        string `json:"ref"`
+	Name       string `json:"name"`
+	MimeType   string `json:"mime_type"`
+	Bytes      int    `json:"bytes"`
+	SizeNotice string `json:"size_notice,omitempty"`
 }
 
-// composerPathFile 是校验 / 分类后的内部形状（不导出：字节与上限只在这条链上用）。
+// composerPathFile 是校验 / 分类后的内部形状（不导出：字节与大小线只在这条链上用）。
 type composerPathFile struct {
 	path       string
 	name       string
@@ -93,13 +101,14 @@ type composerPathFile struct {
 	kind       string
 	mimeType   string
 	maxBytes   int64
+	sizeNotice string
 }
 
 // InspectComposerPath 读一次路径元数据：名字、字节数、修改时间（毫秒）与分类。
 //
 // 它是双通道去重的前置步骤：(name,size,mtime) 与 HTML5 File 的
-// (name,size,lastModified) 对齐；目录 / 符号链接 / 非白名单扩展名在这里就报错，
-// 原生回调据此给明确 toast，而不是等 Attach 时才失败。
+// (name,size,lastModified) 对齐；目录 / 符号链接在这里就报错，原生回调据此给明确
+// toast，而不是等 Attach 时才失败。**扩展名不参与拒绝**。
 func (bridge *Bridge) InspectComposerPath(path string) (ComposerPathInfo, error) {
 	file, err := inspectComposerPath(path)
 	if err != nil {
@@ -111,6 +120,7 @@ func (bridge *Bridge) InspectComposerPath(path string) (ComposerPathInfo, error)
 		ModifiedMs: file.modifiedMs,
 		Kind:       file.kind,
 		MimeType:   file.mimeType,
+		SizeNotice: file.sizeNotice,
 	}, nil
 }
 
@@ -166,11 +176,12 @@ func (bridge *Bridge) AttachComposerPath(sessionID, path string) (ComposerPathAt
 			return ComposerPathAttachment{}, fmt.Errorf("附加文件「%s」失败：%w", file.name, err)
 		}
 		return ComposerPathAttachment{
-			Kind:     ComposerPathKindDocument,
-			Ref:      document.Ref,
-			Name:     document.Name,
-			MimeType: document.MimeType,
-			Bytes:    document.Bytes,
+			Kind:       ComposerPathKindDocument,
+			Ref:        document.Ref,
+			Name:       document.Name,
+			MimeType:   document.MimeType,
+			Bytes:      document.Bytes,
+			SizeNotice: document.SizeNotice,
 		}, nil
 	default:
 		return ComposerPathAttachment{}, fmt.Errorf("文件「%s」不是受支持的附件类型", file.name)
@@ -223,27 +234,28 @@ func inspectComposerPath(path string) (composerPathFile, error) {
 		file.mimeType = sniffed
 		file.maxBytes = int64(dto.ComposerImageMaxBytes)
 	} else {
-		// 文档格式只由 dto.DocumentFormatOf 判：嗅探出的 text/plain / zip 不是
-		// 权威 MIME，传进去会把 csv（嗅探成 text/plain）误判成"扩展名与 MIME
-		// 不一致"而拒绝。这里只按文件名判；格式词表来自 dto，字节上限由输入框
-		// 这条链统一收口（composerDocumentHardLimit，与文件选择器一致）。
-		spec, err := dto.DocumentFormatOf(name, "")
-		if err != nil {
-			return composerPathFile{}, fmt.Errorf("不支持的文件格式：%w", err)
-		}
+		// **其余一切都是文档**（2026-12-11 口径）：不再有"白名单之外 = 拒绝"这条
+		// 分支。md、代码文件、以及任何没被列过的扩展名都走这里——拖进一份
+		// `某某.md` 却被"支持 xlsx/docx/pptx/pdf/csv/txt"挡回来，是本轮要修的那个错。
+		//
+		// 身份（dto.DocumentFormatOf）只影响展示与落盘扩展名；大小线来自同一份
+		// spec（软线 32 MiB 提示 / 硬线 100 MiB 拒绝），桥面不再自设 32 MiB 上限。
+		spec := dto.DocumentFormatOf(name, "")
 		mimeType := dto.DocumentMIMETypeOf(spec.Format)
-		if mimeType == "" {
-			return composerPathFile{}, fmt.Errorf("不支持的文档格式：%s", spec.Format)
+		if mimeType == "" || mimeType == "application/octet-stream" {
+			// Unknown 一族留一个真实 MIME：文件头嗅探值比恒定的 octet-stream 有用，
+			// 且它不参与"收不收"（所以 csv 被嗅成 text/plain 也不会误伤）。
+			if sniffed != "" {
+				mimeType = sniffed
+			}
 		}
 		file.kind = ComposerPathKindDocument
 		file.mimeType = mimeType
-		// 与文件选择器同一条产品口径：输入框接受单份文档的上限固定为
-		// composerDocumentHardLimit（32 MiB），不采用 dto 的 100 MiB 域上限——
-		// 否则同一份 docx 会换种拖法就有两种结论。
-		file.maxBytes = int64(composerDocumentHardLimit)
+		file.maxBytes = int64(spec.MaxBytes)
+		file.sizeNotice = spec.SizeNotice(int(info.Size()))
 	}
 	if file.size > file.maxBytes {
-		return composerPathFile{}, fmt.Errorf("「%s」超过 %d 字节上限", name, file.maxBytes)
+		return composerPathFile{}, fmt.Errorf("「%s」超过 %d 字节上限（文件太大）", name, file.maxBytes)
 	}
 	return file, nil
 }

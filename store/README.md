@@ -904,7 +904,7 @@ plan/task/goal 三栈用例经 `forEachStackBackend` 跑 JSON 后端（head 只�
 | 维度 | `big_tool_result`（文本） | `meta/`（媒体） |
 |---|---|---|
 | 软限 | `big_tool_result_soft_limit_chars`（60000）截断正文 | **无软限** |
-| 单件硬限 | `big_tool_result_hard_limit_bytes`（16 MB） | `media_max_item_bytes`（8 MB） |
+| 单件硬限 | `big_tool_result_hard_limit_bytes`（16 MB） | `media_max_item_bytes`（8 MB）；**文档单件另有 100 MiB 档**（`MediaDocumentMaxItemBytes`，2026-12-11） |
 | 像素限制 | 不适用 | `media_max_long_side`（4096），超出须先降采样 |
 | 条目数 | 不适用 | `media_max_items_per_session`（500） |
 | 会话配额 | `big_tool_result_session_quota_bytes`（64 MB） | `media_session_quota_bytes`（256 MB） |
