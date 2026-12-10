@@ -26,7 +26,8 @@
 
 ## 非职责
 
-- 不拨号、不拆双工、不算 `install_id`：这些都是装配层的平台/安装知识，本包只吃 `Link{Read, Write, Close}`。
+- 不决定管道路径、不拆双工、不算 `install_id`：这些都是装配层的平台/安装知识，本包只吃 `Link{Read, Write, Close}`。断链后的**重拨**通过结构注入的窄接口 `Dialer` 交进来（由组合根提供），本包不写死 `\\.\pipe\...`。
+- 断链自愈：底层读/写失败 → 在途调用得到可区分的 `ErrLinkLost`（不是 `ErrClosed`）→ 单个监督者按退避重拨 → 重新 `hello` → 按原 `observer.register` 选项 + 每会话游标重放观察者（见 `reconnect.go`）；没有注入 `Dialer` 时保持"断链即终态"的旧行为。
 - **不 import** `application/*`、`store/*`、`backend/*`（包括 `application/hub/server` 的 Dial）——判据在 [`test/driver_imports_test.go`](../../test/driver_imports_test.go)。
 - 不缓存会话内容、不维护待决项表：两份待决表一定会漂，第二份迟早给出「已经同意过」的错觉。
 - 不判断孤儿审批：是不是孤儿由板子拿盘面事实与活宿主表算，客户端只画 `Basis`。
@@ -36,6 +37,7 @@
 | 文件 | 职责 |
 |---|---|
 | `client.go` | `Options` / `Link` / `Client`：握手、命令-回执配对、读循环、去重、队满丢最新 + `local.gap`、`ListSessions` / `StartTurn` / `StopTurn` / `Observe` / `Ack` / `Close` |
+| `reconnect.go` | 断链自愈：`Dialer` / `ErrLinkLost`、连接状态机（down/connecting/up）、单监督者重拨、观察者重放（每会话游标） |
 | `read.go` | 只读面 `Snapshot` / `History` / `Attach`（v23 原子挂接，v24 增 `noWake` 参数透传 `no_wake`；含补读页→行投影 `rowsOfDurableEvents`） / `Events` / `AnswerInteraction` + `CodeOf(err)` 取线上错误码 |
 | `orphan.go` | `orphan.list` / `orphan.dispose` 的客户端 |
 | `tool_record_reads.go` | tool/reference/role、账户读/选择与 `workspace.read` 的会话路由客户端。 |
@@ -58,14 +60,15 @@
 ```text
 boot.DialDriver: 拨号 + 拆双工 ─> Link ─> hubclient.Dial
   Dial ─> hello ─> readLoop（唯一读者：响应按 id 配对，其余当推送）─> pushes(chan port.Push)
-  驱动操作 ─> call(method, params) ─> 帧 ─> 等回执(id) / 超时 / ErrClosed
+  驱动操作 ─> call(method, params) ─> 帧 ─> 等回执(id) / 超时 / ErrLinkLost（可重拨）/ ErrClosed（终态）
+  读/写失败 ─> markLost：在途调用 ErrLinkLost ─> 单监督者 Dialer.Dial ─> hello ─> observer.register(原选项+每会话游标)
 ```
 
 ## 并发与错误语义
 
-- 一条连接只允许注册一个观察者（`ErrObserverTaken`）；需要多个观察者就开多条连接。
+- 一条连接只允许注册一个观察者（`ErrObserverTaken`）；需要多个观察者就开多条连接。上层据此判断"回执落后时不存在可同步补取的窗口"（`ReplaySince` 注册失败按 `Covered` 降级，不判成丢帧）。
 - 推送队列满时**不阻塞读循环**：读循环一堵，板子那边会因为写超时判「对端不读」而摘订阅（P3 的背压判据）。丢弃条数由 `Dropped()` 暴露。
-- 连接级错误经 `Err()` 暴露，读循环退出后一律非空；`Close` 幂等，先尽力 `observer.unregister`。
+- 断链是**暂时态**：在途调用与断链期间的调用都快速失败为 `ErrLinkLost`（可重试）；推送通道保持打开，重拨成功后继续投递。`ErrClosed` 只表示调用方 `Close` 或协议不符等终态。`Close` 幂等，先尽力 `observer.unregister`。
 
 ## 扩展方式
 
@@ -82,7 +85,7 @@ boot.DialDriver: 拨号 + 拆双工 ─> Link ─> hubclient.Dial
 
 ```text
 go build ./...
-go test ./driver/hubclient/ -count=1            # 含回执预算判定与权限切换驱动段分位计时
+go test ./driver/hubclient/ -count=1            # 含回执预算判定、权限切换驱动段分位计时与断链自愈（reconnect_test.go）
 go test ./test/ -run 'TestDriverPortsOverHubPipe|TestDriverReadPortsOverHubPipe|TestDriverReadsRealStoreOverHub' -count=1
 ```
 
