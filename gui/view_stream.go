@@ -183,7 +183,15 @@ func (stream *frameViewStream) ReplaySince(sinceSeq uint64) protocol.ReplayResul
 	defer cancel()
 	pushes, err := stream.observations.Observe(ctx, options)
 	if err != nil {
-		return protocol.ReplayResult{}
+		// 补取注册失败 ≠ 丢帧。真实传输一条连接只允许一个观察者（hubclient
+		// 本地就拒绝第二次 `observer.register`），主观察者健在时**不存在可同步
+		// 补取的窗口**；事件本来就走这条在途流，回执落后只是延迟。
+		//
+		// 这里返回 Covered=true（0 条）而不是空结果：空结果 = Covered=false，
+		// 会被上层判成"窗口补不齐"并投 resync.required（用户看到每次发消息都
+		// 整页刷新）。真缺口仍由板侧 `gap` 帧表达（pump 直接投 resync.required），
+		// 不靠这条补偿路径猜测。
+		return protocol.ReplayResult{Covered: true}
 	}
 	result := protocol.ReplayResult{Covered: true}
 	for push := range pushes {
@@ -197,6 +205,11 @@ func (stream *frameViewStream) ReplaySince(sinceSeq uint64) protocol.ReplayResul
 			if envelope, ok := eventOfPush(push); ok {
 				result.Events = append(result.Events, envelope)
 			}
+		case port.PushReplay:
+			// 板侧补播是一**批**事件：不展开就等于把"重放观察者"做成了空操作
+			// （重拨/切会话后的补播事件全部丢失）。逐条走 eventOfPush，与实时
+			// 路径同一份投影。
+			result.Events = append(result.Events, replayEventsOf(push)...)
 		}
 		if ctx.Err() != nil {
 			return protocol.ReplayResult{}
@@ -231,6 +244,11 @@ func (stream *frameViewStream) pump(ctx context.Context) {
 			switch push.Method {
 			case port.PushEvent:
 				if envelope, ok := eventOfPush(push); ok {
+					stream.emit(envelope)
+				}
+			case port.PushReplay:
+				// 重连/切会话后的板侧补播：逐条展开，缺了它事件流只恢复了连接。
+				for _, envelope := range replayEventsOf(push) {
 					stream.emit(envelope)
 				}
 			case port.PushBoardEvent:
@@ -292,6 +310,46 @@ func eventOfPush(push port.Push) (protocol.Event, bool) {
 		Kind:            protocol.EventKind(projected.Kind),
 		Payload:         projected.Payload,
 	}, true
+}
+
+// replayEventsOf 把一条 `replay` 帧展开成逐条应用事件。
+//
+// 载荷形状是扇出器的 `ReplayParams`：`events` 是**扁平的** EventParams（kind/
+// payload 在每条上），与实时 `event` 帧的嵌套 HostEventView 不同。这里把每条
+// 还原成 event 帧的形状再交给 `eventOfPush`——投影仍只有那一份，避免 replay
+// 路径长出第二套 payload 解释（application 信封的解包也一样）。
+func replayEventsOf(push port.Push) []protocol.Event {
+	var params struct {
+		SessionID string `json:"session_id"`
+		Events    []struct {
+			SessionID string          `json:"session_id"`
+			Seq       uint64          `json:"seq"`
+			Kind      string          `json:"kind"`
+			Payload   json.RawMessage `json:"payload"`
+		} `json:"events"`
+	}
+	if len(push.Params) == 0 || json.Unmarshal(push.Params, &params) != nil {
+		return nil
+	}
+	events := make([]protocol.Event, 0, len(params.Events))
+	for _, entry := range params.Events {
+		sessionID := entry.SessionID
+		if sessionID == "" {
+			sessionID = params.SessionID
+		}
+		body, err := json.Marshal(struct {
+			Payload port.HostEventView `json:"payload"`
+		}{Payload: port.HostEventView{Kind: entry.Kind, Payload: entry.Payload}})
+		if err != nil {
+			continue
+		}
+		if envelope, ok := eventOfPush(port.Push{
+			Method: port.PushEvent, SessionID: sessionID, Seq: entry.Seq, Params: body,
+		}); ok {
+			events = append(events, envelope)
+		}
+	}
+	return events
 }
 
 // unavailableViewStream 是"事件通道注册失败"时的死流。

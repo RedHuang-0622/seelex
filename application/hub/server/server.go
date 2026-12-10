@@ -568,7 +568,9 @@ func (s *Server) serveConn(conn io.ReadWriteCloser) {
 				return
 			}
 			protocol, fatal := decodeFailure(err)
-			if writeErr := writer.WriteFrame(contracthub.NewErrorFrame("", protocol)); writeErr != nil {
+			errFrame := contracthub.NewErrorFrame("", protocol)
+			if writeErr := writer.WriteFrame(errFrame); writeErr != nil {
+				s.logWriteFailure("reply", "", errFrame, writeErr)
 				return
 			}
 			s.logf("reject frame: %s", protocol.Error())
@@ -585,14 +587,20 @@ func (s *Server) serveConn(conn io.ReadWriteCloser) {
 				continue
 			}
 			// 板不吃回执：收到 result/error 帧说明对端把我们当服务端用混了。
-			_ = writer.WriteFrame(contracthub.NewErrorFrame(frame.ID,
+			errFrame := contracthub.NewErrorFrame(frame.ID,
 				protocolError(LocalCodeBadFrame, "板只接受命令帧（有 method 的帧）",
-					"检查驱动侧的帧构造；回执方向只有 板 → 驱动")))
+					"检查驱动侧的帧构造；回执方向只有 板 → 驱动"))
+			if writeErr := writer.WriteFrame(errFrame); writeErr != nil {
+				s.logWriteFailure("reply", "", errFrame, writeErr)
+				return
+			}
 			continue
 		}
 		result, protocol, fatal := s.dispatch(state, frame)
 		if protocol != nil {
-			if err := writer.WriteFrame(contracthub.NewErrorFrame(frame.ID, protocol)); err != nil {
+			errFrame := contracthub.NewErrorFrame(frame.ID, protocol)
+			if err := writer.WriteFrame(errFrame); err != nil {
+				s.logWriteFailure("reply", frame.Method, errFrame, err)
 				return
 			}
 			if fatal {
@@ -602,12 +610,17 @@ func (s *Server) serveConn(conn io.ReadWriteCloser) {
 		}
 		reply, err := contracthub.NewResultFrame(frame.ID, result)
 		if err != nil {
-			_ = writer.WriteFrame(contracthub.NewErrorFrame(frame.ID,
-				protocolError(LocalCodeBadFrame, err.Error(), "回执编码失败是本进程 bug，请上报")))
+			errFrame := contracthub.NewErrorFrame(frame.ID,
+				protocolError(LocalCodeBadFrame, err.Error(), "回执编码失败是本进程 bug，请上报"))
+			if writeErr := writer.WriteFrame(errFrame); writeErr != nil {
+				s.logWriteFailure("reply", frame.Method, errFrame, writeErr)
+			}
 			return
 		}
 		if err := writer.WriteFrame(reply); err != nil {
-			s.logf("write reply %s: %v", frame.Method, err)
+			// 分类 + method + 字节数：帧超限（回执太大）与对端断开是两种现场事实，
+			// 混成一句会让"该改契约"看起来像"连接坏了"（见 write_failure.go）。
+			s.logWriteFailure("reply", frame.Method, reply, err)
 			return
 		}
 		if closeAfterReply, _ := s.takeCloseAfterReply(state); closeAfterReply {

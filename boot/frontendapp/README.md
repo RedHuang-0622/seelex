@@ -14,12 +14,16 @@ Backend、Store 或 Kernel 实现，不装配进程内引擎。
 
 - `driver_ports.go`：统一端口集合与分级表。
 - `split_driver_ports.go`：关键/边缘端口检查。
-- `tui_dial.go`：前端唯一驱动拨号点。
+- `tui_dial.go`：前端唯一驱动拨号点；首次连接与断链重拨共用同一个 `dialLink`
+  （建连 → 拆双工 → 组装 `hubclient.Link`）。
 - `entry/`：TUI/GUI/headless split 具体启动。
 
 ## 数据流
 
-supervisor 提供 pipe/state-dir → DialDriver → DriverPortsFromClient → entry 折成具体前端依赖。
+supervisor 提供 pipe/state-dir → DialDriver →（唯一 `dialLink`：建连、拆双工、组装 `Link`）
+→ hubclient 握手 → DriverPortsFromClient → entry 折成具体前端依赖。同一个 `dialLink`
+作为 `hubclient.Options.Dialer` 交给驱动客户端：板子拆掉连接后由客户端内唯一监督者
+重拨并重新 hello，调用方看到的暂时态是 `ErrLinkLost`（可重试），不是终态。
 
 ## 依赖方向
 
@@ -28,12 +32,15 @@ supervisor 提供 pipe/state-dir → DialDriver → DriverPortsFromClient → en
 
 ## 并发、安全与扩展
 
-驱动连接只由当前前端持有；断开连接不关会话。新增端口必须同时更新分级表和台账测试。
+驱动连接只由当前前端持有；断开连接不关会话。DialDriver 永远注入非 nil 的
+`Options.Dialer`（首拨与重拨同一实现），因此"连接断开"不再等于"前端进程终态"。
+新增端口必须同时更新分级表和台账测试。
 
 ## 测试与验证
 
 ```text
 go test ./boot/frontendapp ./test -run "TestSplit|TestDriver|TestTUI|TestHeadless" -count=1
+go test ./boot/frontendapp -run TestDialDriverReconnectsAfterBoardClosesLink -count=1
 go test ./test -run TestFrontendHasNoOwnerOrEngineDependencies -count=1
 ```
 

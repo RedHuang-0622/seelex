@@ -59,6 +59,13 @@ type Options struct {
 	PushCap int
 	// Out 是诊断输出（缺省 io.Discard）。
 	Out io.Writer
+	// Dialer 是**重拨能力**（可选）：底层连接断了之后，由单个监督者重新拨一条
+	// 并重放观察者注册（见 reconnect.go）。nil = 断链即终态（旧行为）。
+	// 拨号路径属于装配层的平台知识，本包只持接口。
+	Dialer Dialer
+	// ReconnectBackoff 是首次重拨的退避（缺省 150ms，逐次翻倍到 2s）。
+	// 只影响"多晚再试"，不影响任何判定。
+	ReconnectBackoff time.Duration
 }
 
 // ErrClosed 表示连接已被任一端关闭。
@@ -78,9 +85,17 @@ type Client struct {
 	// writeMu 让 call 与 Respond 不会把两帧的字节交错。
 	writeMu sync.Mutex
 
+	// connMu 保护 reader/writer/link 与连接状态机：重拨会整体换掉这三样，
+	// 读循环按代际（linkGen）判断自己是否还活着（见 reconnect.go）。
+	connMu    sync.Mutex
+	link      Link
+	linkGen   uint64
+	linkState linkState
+	closing   bool
+
 	mu      sync.Mutex
 	nextID  uint64
-	pending map[string]chan contracthub.Frame
+	pending map[string]chan callReply
 
 	pushes chan port.Push
 	done   chan struct{}
@@ -89,7 +104,7 @@ type Client struct {
 	err   error
 
 	// seen 是 (session_id → 已见过的最大推送 seq)：驱动按 D15 自己去重，
-	// 板子允许「至少一次」投递。
+	// 板子允许「至少一次」投递。重拨时它也充当每会话重放游标。
 	seenMu  sync.Mutex
 	seen    map[string]uint64
 	dropped uint64
@@ -101,7 +116,17 @@ type Client struct {
 
 	hub        contracthub.HubUPID
 	observerID string
-	obsMu      sync.Mutex
+	// observerOptions 是注册成功时的原始选项：重拨后按同一份选项 + 每会话游标
+	// 重放注册（字段表只有 observeParams 一处，不复制第二份）。
+	observerOptions *port.ObservationOptions
+	obsMu           sync.Mutex
+
+	// redialMu 保证同一时刻只有一个重拨监督者（不许两个 readLoop/两次 hello）。
+	redialMu   sync.Mutex
+	supervisor bool
+	// dialCtx 只用于重拨拨号：Close 取消它，让尊重 ctx 的 Dialer 立刻退出。
+	dialCtx    context.Context
+	dialCancel context.CancelFunc
 }
 
 // 编译期断言：这个实现就是驱动端口的实现，不是另一套形状。
@@ -123,6 +148,9 @@ var (
 )
 
 // Dial 在已连上的 Link 上完成 hello 握手，交回可用的驱动连接。
+//
+// 若 Options.Dialer 非 nil，底层连接断开后由单个监督者自动重拨并重放观察者
+// （见 reconnect.go）；否则断链即终态（与旧行为一致）。
 func Dial(opts Options) (*Client, error) {
 	if opts.Link.Read == nil || opts.Link.Write == nil {
 		return nil, errors.New("hubclient: Link 缺读或写侧（拆双工由装配层做）")
@@ -139,18 +167,45 @@ func Dial(opts Options) (*Client, error) {
 	if opts.Kind == "" {
 		opts.Kind = "tui"
 	}
+	dialCtx, dialCancel := context.WithCancel(context.Background())
 	client := &Client{
-		opts:    opts,
-		reader:  contracthub.NewFrameReader(opts.Link.Read),
-		writer:  contracthub.NewFrameWriter(opts.Link.Write),
-		pending: make(map[string]chan contracthub.Frame),
-		pushes:  make(chan port.Push, opts.PushCap),
-		done:    make(chan struct{}),
-		seen:    make(map[string]uint64),
+		opts:       opts,
+		reader:     contracthub.NewFrameReader(opts.Link.Read),
+		writer:     contracthub.NewFrameWriter(opts.Link.Write),
+		link:       opts.Link,
+		linkGen:    1,
+		linkState:  linkConnecting,
+		pending:    make(map[string]chan callReply),
+		pushes:     make(chan port.Push, opts.PushCap),
+		done:       make(chan struct{}),
+		seen:       make(map[string]uint64),
+		dialCtx:    dialCtx,
+		dialCancel: dialCancel,
 	}
-	go client.readLoop()
-	if err := client.handshake(); err != nil {
-		_ = client.Close()
+	go client.readLoop(1)
+	if err := client.handshake(1); err != nil {
+		// 初次握手失败不是"断链可自愈"：把连接收干净并把错误原样交给调用方。
+		client.fail(err)
+		dialCancel()
+		if opts.Link.Close != nil {
+			_ = opts.Link.Close()
+		}
+		return nil, err
+	}
+	client.connMu.Lock()
+	up := client.linkGen == 1 && client.linkState == linkConnecting
+	if up {
+		client.linkState = linkUp
+	}
+	client.connMu.Unlock()
+	if !up {
+		// 握手回执刚拿到、连接就被对端收掉：不许把"已经断了"当成可用连接。
+		err := fmt.Errorf("hubclient: 握手完成前连接已断开: %w", ErrLinkLost)
+		client.fail(err)
+		dialCancel()
+		if opts.Link.Close != nil {
+			_ = opts.Link.Close()
+		}
 		return nil, err
 	}
 	return client, nil
@@ -158,7 +213,7 @@ func Dial(opts Options) (*Client, error) {
 
 // handshake 发 hello：**先握手再发任何命令**（板子对没握过手的连接一律按坏帧
 // 拒绝并断链）。
-func (c *Client) handshake() error {
+func (c *Client) handshake(gen uint64) error {
 	params := struct {
 		InstallID   string               `json:"install_id"`
 		DriverID    string               `json:"driver_id,omitempty"`
@@ -171,7 +226,7 @@ func (c *Client) handshake() error {
 	}
 	// 握手没有调用方 ctx（`Dial` 不收它）：这里等的是一次本进程发起的
 	// hello，用 background，超时仍由 `Options.CallTimeout` 兜住。
-	reply, err := c.call(context.Background(), contracthub.MethodHello, params)
+	reply, err := c.callRaw(context.Background(), gen, contracthub.MethodHello, params, 0)
 	if err != nil {
 		return fmt.Errorf("hubclient: hello 失败: %w", err)
 	}
@@ -187,12 +242,18 @@ func (c *Client) handshake() error {
 		return fmt.Errorf("%w: 板子 proto=%d，本驱动 proto=%d",
 			ErrProtoMismatch, welcome.Proto, contracthub.ProtoVersion)
 	}
+	c.connMu.Lock()
 	c.hub = welcome.Hub
+	c.connMu.Unlock()
 	return nil
 }
 
 // Hub 返回握手时板子自报的身份。
-func (c *Client) Hub() contracthub.HubUPID { return c.hub }
+func (c *Client) Hub() contracthub.HubUPID {
+	c.connMu.Lock()
+	defer c.connMu.Unlock()
+	return c.hub
+}
 
 // Dropped 返回因本地队列满而丢掉的推送条数（0 = 流没有本地缺口）。
 func (c *Client) Dropped() uint64 {
@@ -201,7 +262,8 @@ func (c *Client) Dropped() uint64 {
 	return c.dropped
 }
 
-// Err 返回连接级错误（读循环退出后一律非空）。
+// Err 返回当前连接级错误：断链/重拨期间是 ErrLinkLost 包装的现场原因，
+// 重拨成功后清空（nil），被 Close/终态失败之后是非 nil 的终态错误。
 func (c *Client) Err() error {
 	c.errMu.Lock()
 	defer c.errMu.Unlock()
@@ -210,9 +272,7 @@ func (c *Client) Err() error {
 
 func (c *Client) setErr(err error) {
 	c.errMu.Lock()
-	if c.err == nil {
-		c.err = err
-	}
+	c.err = err
 	c.errMu.Unlock()
 }
 
@@ -232,46 +292,12 @@ func (c *Client) call(ctx context.Context, method string, params any) (contracth
 // CallTimeout（15s）——按缺省走必然在唤醒完成前超时（症状：休眠会话删不掉、
 // resume 反复"未唤醒"、对休眠会话发消息 HOST_UNREACHABLE）。
 func (c *Client) callWithTimeout(ctx context.Context, method string, params any, timeout time.Duration) (contracthub.Frame, error) {
-	if ctx == nil {
-		// nil 不是"永不取消"：本地内部调用（握手、注销）不传 ctx，用 Background。
-		ctx = context.Background()
+	state, gen := c.currentLinkState()
+	if state != linkUp {
+		// 断链/重拨期间：快速失败并**明确可重试**（ErrLinkLost），不排队、不伪装成功。
+		return contracthub.Frame{}, fmt.Errorf("%s: %w", method, ErrLinkLost)
 	}
-	if timeout <= 0 {
-		timeout = c.opts.CallTimeout
-	}
-	c.mu.Lock()
-	c.nextID++
-	id := fmt.Sprintf("d%d", c.nextID)
-	waiter := make(chan contracthub.Frame, 1)
-	c.pending[id] = waiter
-	c.mu.Unlock()
-
-	frame, err := contracthub.NewRequestFrame(id, method, params)
-	if err != nil {
-		c.forget(id)
-		return contracthub.Frame{}, err
-	}
-	if err := c.writer.WriteFrame(frame); err != nil {
-		c.forget(id)
-		return contracthub.Frame{}, fmt.Errorf("写 %s 失败: %w", method, err)
-	}
-	select {
-	case reply := <-waiter:
-		if reply.Error != nil {
-			return reply, reply.Error
-		}
-		return reply, nil
-	case <-c.done:
-		return contracthub.Frame{}, ErrClosed
-	case <-ctx.Done():
-		// 先摘掉 pending 再走：留着的话回执照样会投进一个没人收的 channel，
-		// 而 `forget` 之后迟到的回执由 readLoop 丢弃——两种都不会泄漏。
-		c.forget(id)
-		return contracthub.Frame{}, fmt.Errorf("%s 等回执被取消: %w", method, ctx.Err())
-	case <-time.After(timeout):
-		c.forget(id)
-		return contracthub.Frame{}, fmt.Errorf("%s 等回执超时（%s）", method, timeout)
-	}
+	return c.callRaw(ctx, gen, method, params, timeout)
 }
 
 // Respond 回答一条**对端发来的请求**（板 → 宿主的 `host.invoke`）。
@@ -290,12 +316,7 @@ func (c *Client) Respond(id string, result any) error {
 	if err != nil {
 		return fmt.Errorf("hubclient: 回执编码失败: %w", err)
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	if err := c.writer.WriteFrame(frame); err != nil {
-		return fmt.Errorf("hubclient: 写回执失败: %w", err)
-	}
-	return nil
+	return c.writeFrame(frame)
 }
 
 // RespondError 用错误帧回答一条对端请求（拒绝时不编造成功结果）。
@@ -303,12 +324,37 @@ func (c *Client) RespondError(id string, protocol *contracthub.ProtocolError) er
 	if id == "" || protocol == nil {
 		return fmt.Errorf("hubclient: RespondError 需要 id 与错误")
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	if err := c.writer.WriteFrame(contracthub.NewErrorFrame(id, protocol)); err != nil {
-		return fmt.Errorf("hubclient: 写错误回执失败: %w", err)
+	return c.writeFrame(contracthub.NewErrorFrame(id, protocol))
+}
+
+// writeFrame 在**当前连接代际**上写一帧（Respond/RespondError 的唯一写口）。
+//
+// 与 callRaw 同一条判据：写失败（帧超限除外）就是断链，交给 markLost 收尾；
+// 断链期间直接回 ErrLinkLost，不往旧句柄上继续写。
+func (c *Client) writeFrame(frame contracthub.Frame) error {
+	c.connMu.Lock()
+	if c.closing {
+		c.connMu.Unlock()
+		return ErrClosed
 	}
-	return nil
+	if c.linkState != linkUp {
+		c.connMu.Unlock()
+		return ErrLinkLost
+	}
+	writer, gen := c.writer, c.linkGen
+	c.connMu.Unlock()
+
+	c.writeMu.Lock()
+	err := writer.WriteFrame(frame)
+	c.writeMu.Unlock()
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, contracthub.ErrFrameTooLarge) {
+		return fmt.Errorf("hubclient: 写回执失败: %w", err)
+	}
+	c.markLost(gen, err)
+	return fmt.Errorf("hubclient: 写回执失败: %w", err)
 }
 func (c *Client) forget(id string) {
 	c.mu.Lock()
@@ -316,12 +362,18 @@ func (c *Client) forget(id string) {
 	c.mu.Unlock()
 }
 
-// readLoop 是唯一的读者：响应按 id 配对，其余帧一律当推送。
-func (c *Client) readLoop() {
+// readLoop 是**当前代际**的唯一读者：响应按 id 配对，其余帧一律当推送。
+//
+// gen 是这条读循环所属的连接代际：重拨后旧循环晚到的错误不得把新连接判死
+// （markLost 会核对代际）。
+func (c *Client) readLoop(gen uint64) {
+	c.connMu.Lock()
+	reader := c.reader
+	c.connMu.Unlock()
 	for {
-		frame, err := c.reader.ReadFrame()
+		frame, err := reader.ReadFrame()
 		if err != nil {
-			c.fail(err)
+			c.markLost(gen, err)
 			return
 		}
 		if frame.IsRequest() {
@@ -334,14 +386,15 @@ func (c *Client) readLoop() {
 		c.mu.Unlock()
 		if waiter != nil {
 			select {
-			case waiter <- frame:
+			case waiter <- callReply{frame: frame}:
 			default:
 			}
 		}
 	}
 }
 
-// fail 收尾：关 done 与推送通道，唤醒所有等待者。
+// fail 是**终态**收尾（Close / 无拨号能力的断链 / 协议不符）：关 done 与推送通道，
+// 唤醒所有等待者。断链重拨期间不调用它——那时通道必须保持打开，上层继续消费。
 //
 // 关通道必须在 sendMu 里做：读循环可能正在 deliverPush 里往同一个通道写，
 // 直接 close 会 panic（send on closed channel）。
@@ -501,6 +554,45 @@ func (c *Client) StopTurn(ctx context.Context, request port.StopRequest) (port.S
 	return port.StopReceipt{Accepted: result.Accepted, Seq: result.Seq}, nil
 }
 
+// observerRegisterParams 是 `observer.register` 的**唯一字段表**：Observe 与
+// 重拨后的观察者重放（reconnect.go）共用，避免两处手抄字段导致漂移。
+type observerRegisterParams struct {
+	ObserverID string `json:"observer_id"`
+	DriverID   string `json:"driver_id"`
+	Kind       string `json:"kind"`
+	// Filter 是订阅范围的**唯一**落点（`observer.register` 的参数逐字段对应
+	// `contracthub.Observation`，板侧只读 `filter.session_ids` /
+	// `filter.project_root`）。
+	Filter     contracthub.ObservationFilter `json:"filter,omitempty"`
+	Kinds      []string                      `json:"kinds,omitempty"`
+	QueueCap   int                           `json:"queue_cap,omitempty"`
+	FromCursor uint64                        `json:"from_cursor,omitempty"`
+	// Cursors 是每会话重放游标（重拨重放时用）：比重拨时的单一 FromCursor 精确。
+	Cursors map[string]uint64 `json:"cursors,omitempty"`
+	// PID / BuildID 是前端实例身份（P0）：只加两格，板子投影到
+	// `board.state.frontends[]`。老板子忽略它们（向前兼容只允许加字段）。
+	PID     int    `json:"pid,omitempty"`
+	BuildID string `json:"build_id,omitempty"`
+}
+
+// observerRegisterParams 由选项 + 游标组装注册参数（字段表只在这里）。
+func (c *Client) observerRegisterParams(
+	options port.ObservationOptions,
+	fromCursor uint64,
+	cursors map[string]uint64,
+) observerRegisterParams {
+	params := observerRegisterParams{
+		ObserverID: options.ObserverID, DriverID: options.DriverID, Kind: options.Kind,
+		QueueCap: options.QueueCap, FromCursor: fromCursor, Cursors: cursors,
+		PID: os.Getpid(), BuildID: c.buildID(),
+	}
+	if len(options.SessionIDs) > 0 {
+		params.Filter.SessionIDs = append([]string(nil), options.SessionIDs...)
+	}
+	params.Filter.ProjectRoot = options.ProjectRoot
+	return params
+}
+
 // Observe 注册观察者（`observer.register`）并交回推送通道。
 //
 // 注册成功的**第一帧**由板子推 `synced`（可能夹着 `replay`），驱动应先看到它
@@ -516,40 +608,15 @@ func (c *Client) Observe(ctx context.Context, options port.ObservationOptions) (
 	}
 	c.obsMu.Unlock()
 
-	params := struct {
-		ObserverID string `json:"observer_id"`
-		DriverID   string `json:"driver_id"`
-		Kind       string `json:"kind"`
-		// Filter 是订阅范围的**唯一**落点（`observer.register` 的参数逐字段对应
-		// `contracthub.Observation`，板侧只读 `filter.session_ids` /
-		// `filter.project_root`）。
-		//
-		// W9 修的正是这里：此前这两个值发在**顶层**，板子解不到（它没有顶层
-		// session_ids 字段），于是两件事一起坏了——`board.state.frontends[].session_ids`
-		// 恒空（运维看不到"这个窗口订了哪些会话"），且驱动侧的会话过滤**从未生效**
-		// （板子按空 filter 判"全部会话"，什么帧都推）。
-		Filter     contracthub.ObservationFilter `json:"filter,omitempty"`
-		Kinds      []string                      `json:"kinds,omitempty"`
-		QueueCap   int                           `json:"queue_cap,omitempty"`
-		FromCursor uint64                        `json:"from_cursor,omitempty"`
-		// PID / BuildID 是前端实例身份（P0）：只加两格，板子投影到
-		// `board.state.frontends[]`。老板子忽略它们（向前兼容只允许加字段）。
-		PID     int    `json:"pid,omitempty"`
-		BuildID string `json:"build_id,omitempty"`
-	}{
-		ObserverID: options.ObserverID, DriverID: options.DriverID, Kind: options.Kind,
-		QueueCap: options.QueueCap, FromCursor: options.FromCursor,
-		PID: os.Getpid(), BuildID: c.buildID(),
-	}
-	if len(options.SessionIDs) > 0 {
-		params.Filter.SessionIDs = append([]string(nil), options.SessionIDs...)
-	}
-	params.Filter.ProjectRoot = options.ProjectRoot
+	params := c.observerRegisterParams(options, options.FromCursor, nil)
 	if _, err := c.call(ctx, contracthub.MethodObserverRegister, params); err != nil {
 		return nil, err
 	}
+	stored := options
+	stored.SessionIDs = append([]string(nil), options.SessionIDs...)
 	c.obsMu.Lock()
 	c.observerID = options.ObserverID
+	c.observerOptions = &stored
 	c.obsMu.Unlock()
 	return c.pushes, nil
 }
@@ -664,12 +731,27 @@ func (c *Client) buildID() string {
 }
 
 // Close 注销观察者（尽力而为）并关闭连接；幂等。
+//
+// 这是**终态**：关掉 done 之后监督者停止重拨、推送通道关闭；与 ErrLinkLost
+// 的暂时态严格分开。
 func (c *Client) Close() error {
 	// 注销是 Close 的收尾，没有调用方 ctx：用 background（尽力而为，失败丢掉）。
 	_ = c.Unobserve(context.Background())
+	c.connMu.Lock()
+	if c.closing {
+		c.connMu.Unlock()
+		return nil
+	}
+	c.closing = true
+	link := c.link
+	c.connMu.Unlock()
+	if c.dialCancel != nil {
+		// 让卡在拨号里的监督者立刻退出（尊重 ctx 的 Dialer 会返回 ctx.Err）。
+		c.dialCancel()
+	}
 	c.fail(ErrClosed)
-	if c.opts.Link.Close != nil {
-		return c.opts.Link.Close()
+	if link.Close != nil {
+		return link.Close()
 	}
 	return nil
 }

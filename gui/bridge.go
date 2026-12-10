@@ -660,7 +660,13 @@ func (bridge *Bridge) catchUpRenderer() {
 	replay := subscription.ReplaySince(acked)
 	bridge.mu.Unlock()
 
-	if replay.Covered && len(replay.Events) > 0 {
+	if replay.Covered {
+		// 覆盖但 0 条是"没有可补取的窗口"（单观察者传输上主观察者健在时）：
+		// 回执落后是延迟，不是丢帧，不得升级成 resync.required。真丢帧的
+		// 信号是板侧 gap 帧（pump 直接投 resync.required）或 Covered=false。
+		if len(replay.Events) == 0 {
+			return
+		}
 		for _, item := range replay.Events {
 			emit(loopContext, eventName, item)
 		}

@@ -57,22 +57,38 @@ func DialDriver(ctx context.Context, options DriverDialOptions) (*hubclient.Clie
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	conn, err := hubwire.Dial(ctx, pipePath, timeout)
-	if err != nil {
-		return nil, fmt.Errorf("连板失败（pipe=%s）：%w", pipePath, err)
-	}
-	readSide, writeSide, writeExtra, splitErr := hubwire.SplitDuplex(conn)
-	if splitErr != nil {
-		_ = conn.Close()
-		return nil, fmt.Errorf("拆双工失败（pipe=%s）：%w", pipePath, splitErr)
-	}
-	client, err := hubclient.Dial(hubclient.Options{
-		Link: hubclient.Link{Read: readSide, Write: writeSide, Close: func() error {
+	// dialLink 是"建连 → 拆双工 → 组装 Link"的**唯一**实现：首次拨号直接调它，
+	// 断链后的重拨由 hubclient 的监督者经同一个函数再调它（Options.Dialer）。
+	// 只留一份是硬约束：两条路径各写一遍必然会各自漂移（超时、错误文案、
+	// Windows 写句柄的 Closing 顺序），而漂移只在"重拨过一次"的现场才暴露。
+	dialLink := hubclient.DialerFunc(func(dialCtx context.Context) (hubclient.Link, error) {
+		conn, err := hubwire.Dial(dialCtx, pipePath, timeout)
+		if err != nil {
+			return hubclient.Link{}, fmt.Errorf("连板失败（pipe=%s）：%w", pipePath, err)
+		}
+		readSide, writeSide, writeExtra, splitErr := hubwire.SplitDuplex(conn)
+		if splitErr != nil {
+			_ = conn.Close()
+			return hubclient.Link{}, fmt.Errorf("拆双工失败（pipe=%s）：%w", pipePath, splitErr)
+		}
+		return hubclient.Link{Read: readSide, Write: writeSide, Close: func() error {
 			if writeExtra != nil {
 				_ = writeExtra.Close()
 			}
 			return conn.Close()
-		}},
+		}}, nil
+	})
+
+	link, err := dialLink(ctx)
+	if err != nil {
+		return nil, err
+	}
+	client, err := hubclient.Dial(hubclient.Options{
+		Link: link,
+		// Dialer 恒非 nil：这条装配的语义就是"断链可自愈"。少了它，板子
+		// 拆过一次连接之后驱动进入终态（用户看到的 pipe is being closed 不会
+		// 恢复），而那正是这条拨号点存在的现场问题。
+		Dialer:      dialLink,
 		InstallID:   hubwire.InstallID(stateDir),
 		DriverID:    options.DriverID,
 		Kind:        options.Kind,

@@ -367,17 +367,13 @@ func (s *Server) runPushLoop(ctx context.Context, state *connState, subscription
 		}
 		writeStarted := time.Now()
 		if err := state.writer.WriteFrame(wire); err != nil {
-			// 写不出去的连接不能继续当观察者：先关订阅（否则板会一直往一个没人读的
-			// 队列里丢事件，把驱动侧的内存与 CPU 一起拖住），再断开连接让读循环收尾。
-			//
 			// 写**超时**与写**失败**要分开记（wi-p3-backpressure）：超时是"对端不读"
 			// 的实证（这一帧没送达，需要从 from_cursor 补），断线是"连接没了"。
-			// 两者都先摘订阅再断连接，但只有超时会落 PushWriteFailure + 超时日志。
-			if isWriteTimeout(err) {
+			// 分类只走 classifyWriteFailure 一处（write_failure.go），日志里带
+			// class / method / 字节数；超时另外落 PushWriteFailure 记录。
+			failure := s.logWriteFailure("push", pushFrame.Method, wire, err)
+			if failure.Class == writeFailureTimeout {
 				s.notePushWriteTimeout(observerID, pushFrame, time.Since(writeStarted), err)
-			} else {
-				s.logf("push: observer=%s 写 %s 失败（耗时 %s）: %v",
-					observerID, pushFrame.Method, time.Since(writeStarted).Round(time.Millisecond), err)
 			}
 			_ = subscription.Close()
 			state.clearPush()
