@@ -19,7 +19,7 @@ package hubclient
 //	| `Subagents`(1) | `driver/port/subagent.go` | `handleExecutionSubagentList` | `execution.subagent_list`（v7 起就在） | **实现**（`subagent.go`） | **已上线** |
 //	| `SubagentInspector`(2) | `driver/port/subagent_inspect.go` | Detail 走 `handleExecutionSubagentDetail`（v25）；ClearTree 无（也不该有） | `execution.subagent_detail`（v25，Live 子集）；`execution.subagent_clear` 永不会有 | Detail 经窄面 `SubagentDetailReader` **实现**（`subagent.go`）；ClearTree 无 | **部分上线**（Live/LiveIface 口径；清理写面永不过界） |
 //	| `Goals`(2) | `driver/port/goal.go` | 无 | 无（plan 留 `goal.{pause,continue}`） | 无 | **mono 专有，待 W4** |
-//	| `ComposerMedia`(4) | `driver/port/media.go` | `media.*` | `media.{attach,resolve,read}` | **MediaActions 实现** | **三格已上线；MediaFilePath 永不过界** |
+//	| `ComposerMedia`(7) | `driver/port/media.go` | `media.*` | `media.{attach,resolve,read}`；文档三格待协议方法 | **MediaActions 实现图片三格** | **图片三格已上线；MediaFilePath 永不过界；文档三格待 W4** |
 //
 // **十格 = 六面**：`local` 那一面在 `driver/port/local.go` 里是**四个**独立接口（Completion /
 // Submitter / Prompts / PerfReader），`subagent` 那一面是**两个**（线上读面 `Subagents` +
@@ -215,19 +215,23 @@ func RestFaces() []RestFace {
 				"两个方法都不返回回执，可点性靠快照里每帧的 can_pause/can_continue",
 		},
 		{
-			Iface:       (*port.ComposerMedia)(nil),
-			Name:        "ComposerMedia",
-			Area:        "media",
-			Owner:       "backend/tool/io/media（SessionMedia，经 Runtime.ComposerMedia 注入）",
-			Unit:        "mediaunit",
-			PortMethods: 4,
+			Iface: (*port.ComposerMedia)(nil),
+			Name:  "ComposerMedia",
+			Area:  "media",
+			Owner: "backend/tool/io/media（SessionMedia，经 Runtime.ComposerMedia 注入）",
+			Unit:  "mediaunit",
+			// 4 → 7：v31 的文档附件面（AttachUserDocument / ResolveUserDocuments /
+			// ReadUserDocument）并入同一接口；图片四格不变，文档三格走 `media.*_document`
+			// 协议方法（契约里尚未定义，仍记 mono_only）。图片与文档共用"输入框附件"
+			// 这一判据，所以是同一格的方法集扩张，不是第二面。
+			PortMethods: 7,
 			State:       RestFaceMonoOnly,
 			Grade:       "portNextBatch",
 			Live:        []string{"media.attach", "media.resolve", "media.read"},
 			LiveIface:   (*port.MediaActions)(nil),
-			Debt: "4 格 → 线上 3 条：`MediaFilePath` 不上线（把主机绝对路径下发到另一台设备没有意义，" +
-				"渲染层要的是 `media.read` 的字节，路径不回渲染层）；手机端是主场景，" +
-				"接线必须带大小上限与流式，不许 base64 一把梭",
+			Debt: "7 格（4 图片 + 3 文档）→ 线上 3 条：`MediaFilePath` 不上线（把主机绝对路径下发到另一台设备没有意义，" +
+				"渲染层要的是 `media.read` 的字节，路径不回渲染层）；文档三格等文档附件协议方法同批接线。" +
+				"手机端是主场景，接线必须带大小上限与流式，不许 base64 一把梭",
 		},
 	}
 }

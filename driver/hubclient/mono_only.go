@@ -72,11 +72,15 @@ type MonoOnlyFace struct {
 func MonoOnlyFaces() []MonoOnlyFace {
 	return []MonoOnlyFace{
 		{
-			Iface:       (*port.Switches)(nil),
-			Name:        "Switches",
-			Owner:       "application/policy（SwitchApplication）",
-			Unit:        "policyunit",
-			PortMethods: 9,
+			Iface: (*port.Switches)(nil),
+			Name:  "Switches",
+			Owner: "application/policy（SwitchApplication）",
+			Unit:  "policyunit",
+			// 9 → 11：policy 面在同一 owner（application/policy）下继续收拢插件面，
+			// 新增 ReloadPlugins（重扫插件根并事务式应用差异）与 ReadPluginDocument
+			// （按需读 plugin.md / README.md / SKILL.md）。两者都属于"当前插件面"，
+			// 与既有 SwitchPlugin 同一判据；宽接口仍未整体作为线上方法交付。
+			PortMethods: 11,
 			Live:        []string{"policy.read", "policy.write"},
 			LiveIface:   (*port.SwitchActions)(nil),
 		},

@@ -162,9 +162,21 @@ func (l *rpcWakeLauncher) shutdownHosts() {
 	l.hosts, l.stores = nil, nil
 }
 
-// newWakeFixture 起一个带记录型 launcher 的真 hub（真数据根 + 真租约仲裁）。
-// newSessionFixture 不持有 Launcher 注入位，这里直接用 boot.RunHub 摆同款现场。
+// newWakeFixture 起一个**空草稿**会话（dormant + LastSeq=0）的现场。
 func newWakeFixture(t *testing.T, sessionID string) (*sessionFixture, *rpcWakeLauncher) {
+	t.Helper()
+	return newWakeFixtureSeeded(t, sessionID, false)
+}
+
+// newWakeFixtureSeeded 与 newWakeFixture 同款现场，seedHistory=true 时在起板前
+// 先写一行已发布消息，让会话落成"有历史的休眠会话"（dormant + LastSeq>0）。
+//
+// 为什么要两种现场：懒启动语义（1f3a5e32，`Server.isUnmaterializedEmptyDraft`）
+// 下，空草稿 attach 会短路返回空基线、**按设计不需要宿主**。本用例前半段
+// no_wake 正好用这个现场；后半段要证"前台 attach 仍然唤醒"，就必须给一个
+// 真正需要宿主才能读的会话（有历史），否则前台路径也走空草稿短路，用例会把
+// "懒启动"误判成"前台不唤醒"。断言本身不放宽，只补前置条件。
+func newWakeFixtureSeeded(t *testing.T, sessionID string, seedHistory bool) (*sessionFixture, *rpcWakeLauncher) {
 	t.Helper()
 	root := t.TempDir()
 	stateDir := filepath.Join(root, "state")
@@ -173,6 +185,9 @@ func newWakeFixture(t *testing.T, sessionID string) (*sessionFixture, *rpcWakeLa
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatalf("建目录失败 %s: %v", dir, err)
 		}
+	}
+	if seedHistory {
+		seedWakeFixtureHistory(t, dataRoot, sessionID)
 	}
 	pipe := fmt.Sprintf(`\\.\pipe\seelex-test-nowake-%d-%d`, os.Getpid(), time.Now().UnixNano())
 	logs := &syncLog{}
@@ -194,6 +209,11 @@ func newWakeFixture(t *testing.T, sessionID string) (*sessionFixture, *rpcWakeLa
 	fixture := &sessionFixture{
 		t: t, dataRoot: dataRoot, stateDir: stateDir, pipe: pipe, hub: hub, logs: logs,
 	}
+	if seedHistory {
+		// 有历史的会话由冷启动重建进索引（与 startDriverBoard 的 seed 同一条路径），
+		// 不能再 session.create（索引里已有行，create 不做覆盖）。
+		return fixture, launcher
+	}
 	// 建一个在册会话（有索引行，宿主可被唤醒）。
 	driver := dialTestDriver(t, pipe, stateDir, "driver-nowake-fixture")
 	if _, err := driver.call(contracthub.MethodSessionCreate, map[string]any{
@@ -204,17 +224,46 @@ func newWakeFixture(t *testing.T, sessionID string) (*sessionFixture, *rpcWakeLa
 	return fixture, launcher
 }
 
+// seedWakeFixtureHistory 在起板前写一行已发布消息：冷启动重建会把它索引成
+// dormant + LastSeq=1 的会话（有历史、无宿主），正是"用户回到旧会话"的现场。
+func seedWakeFixtureHistory(t *testing.T, dataRoot, sessionID string) {
+	t.Helper()
+	allowMultiProcess := true
+	stores, err := store.OpenStores(dataRoot, storeroot.Settings{AllowMultiProcess: &allowMultiProcess})
+	if err != nil {
+		t.Fatalf("打开数据根失败: %v", err)
+	}
+	defer func() { _ = stores.Close() }()
+	rows := []store.Event{{
+		Seq: 1, Kind: store.EventKindUserInput, Role: "user",
+		Content: "你好", CreatedAt: time.Now().UTC(),
+	}}
+	if err := store.NewCommitWriter(stores.Router).WriteMessages(context.Background(), "", sessionID, rows); err != nil {
+		t.Fatalf("写历史消息行 %s: %v", sessionID, err)
+	}
+}
+
 // TestSessionAttachNoWakeDoesNotWakeViaRPC 是方向 3 的跨层判据：
 // 后台书签轮询（no_wake=true）走**完整线协议**打到板上，宿主不在册时必须回
 // HOST_UNREACHABLE，且 launcher 一次都不被调（日志零唤醒行）；前台对照
 // （no_wake=false）照常唤醒成功——修复不许把前台路径弄坏。
+//
+// 前台对照的现场是"有历史的休眠会话"（dormant + LastSeq>0），不是空草稿：
+// 懒启动语义下空草稿 attach 由 `isUnmaterializedEmptyDraft` 短路、按设计不
+// 需要宿主，那条路径不负责证明"前台唤醒"，混在一起会让判据失真。
 //
 // 与单元判据 TestSessionAttachNoWakeDoesNotLaunchHost 的差异：那条直接调
 // handler、launcher 是假件，测不到 no_wake 字段的 JSON 解码与收件循环分发；
 // 本条跑真 wire（同一份输入在两层各跑一遍，互为对方测不到的那半边）。
 func TestSessionAttachNoWakeDoesNotWakeViaRPC(t *testing.T) {
 	const sessionID = "s-nowake-rpc"
-	fixture, launcher := newWakeFixture(t, sessionID)
+	// 前置条件：一个有历史的休眠会话（dormant + LastSeq>0）。
+	//
+	// 空草稿（LastSeq=0）在懒启动语义下 attach 走 `isUnmaterializedEmptyDraft`
+	// 短路、按设计不需要宿主，用它测"前台必须唤醒"会把语义变更误判成回归；
+	// 本条要证的是"用户回到**有内容**的会话时前台 attach 仍会拉起宿主"。
+	// 前半段 no_wake 的零唤醒判据在这个现场同样成立（宿主不在册 → HOST_UNREACHABLE）。
+	fixture, launcher := newWakeFixtureSeeded(t, sessionID, true)
 	driver := dialTestDriver(t, fixture.pipe, fixture.stateDir, "driver-nowake-rpc")
 
 	// 后台轮询：no_wake=true，宿主从未起过。
