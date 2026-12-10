@@ -703,7 +703,7 @@ func runGit(root string, args ...string) error {
 //	P2 计划（里程碑屏障）      —— plan 落盘、看板投影里里程碑 2 条、**没有 stages 这一格**
 //	P3 排活 + 屏障负路径       —— m-docs 被拒（依赖的里程碑没完成）→ m-contract 排活成功
 //	P4 派发 + 尾插            —— 受理回执拿 handle → 作业终态 → 工作项 review + 尾插回执
-//	P5 做完自动返回            —— 空闲会话被起一个回合（正文指向 team_context / team_accept）
+//	P5 做完自动返回            —— 空闲会话被起一个回合（正文指向 subagent_context / subagents_settle）
 //	P6 当前 teammate 会话      —— 这件事自己的会话读得到（不是员工的长期历史会话）
 //	P6b 实时读数的 wire 形状    —— 应用层那一面（GUI 经 Wails 拿的 JSON）带前端要读的键
 //	P7 验收收口               —— accept 通过（幂等释放）+ 下游依赖闸门打开（wi-check 可派）
@@ -868,13 +868,21 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 
 	// ── P5：做完自动返回（空闲会话被起一个回合）───────────────────────
 	body := smoke.waitUserRow(t, "teammate 作业已完成")
-	if !strings.Contains(body, "team_context") || !strings.Contains(body, "team_accept / team_fail") {
+	// 正文词表与生产回执同源（application/execution/completion.go 的
+	// teamworkCompletionPrompt）：读结论 subagent_context、取产物 subagents_output、
+	// 收口 subagents_settle(outcome=accept|fail)。三者缺一都说明自动返回的"下一步"
+	// 指错了工具；改名后这里必须同批跟，否则下一次改名又会漂。
+	if !strings.Contains(body, "subagent_context") ||
+		!strings.Contains(body, "subagents_output") ||
+		!strings.Contains(body, "subagents_settle(outcome=accept|fail)") {
 		t.Fatalf("P5 断言失败：自动返回的正文没给出收口姿势：%q", body)
 	}
-	if strings.Contains(body, "job_output") {
-		t.Fatalf("P5 断言失败：正文指错了取回工具（teammate 作业在 subagents_* 一侧）：%q", body)
+	// 负向：teammate 作业在 subagents_* 一侧，正文不得把驱动指到 job_* 命名空间
+	// （取回/归档用的是 subagents_output / subagents_close）。
+	if strings.Contains(body, "job_") {
+		t.Fatalf("P5 断言失败：正文指错了取回工具（teammate 作业在 subagents_* 一侧，不得出现 job_*）：%q", body)
 	}
-	smoke.report.add("P5 自动返回", "空闲会话被起回合；正文含 team_context/team_accept，未指向 job_output")
+	smoke.report.add("P5 自动返回", "空闲会话被起回合；正文含 subagent_context/subagents_output/subagents_settle(outcome=accept|fail)，未指向 job_*")
 	// 这一回合跑完再往下看：P6 读的是"这件事的会话**此刻**在说什么"，回合还在飞的时候
 	// 读数会随执行面变化（而且要等它落定，才谈得上"验收把它释放掉"）。
 	if err := smoke.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
