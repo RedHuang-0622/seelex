@@ -16,9 +16,12 @@ package gui
 
 import (
 	"context"
+	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -173,4 +176,170 @@ func newSplitDeps(t *testing.T, reads port.Reads, initialSession string) (Depend
 		t.Fatalf("DriverDependencies 没有交出驱动侧视图状态")
 	}
 	return deps, view
+}
+
+// ── H1 坐标一致（A）：history_offset / total_messages / has_more_history ──────
+//
+// 棋盘页混入工具/占位行时，`rows[0].Seq-1`（行号）与宿主视图的可见消息总数
+// （`TotalMessages`）是两条坐标轴。前端把两者当同一空间重算
+// （client-state.js normalizeHistoryWindow / protocol.js historyWindowed），
+// 因此投影必须把三个字段收进**同一坐标系**。
+
+// projectionReads 是同时记录翻页坐标的只读替身（只实现 Reads，不走 attach）。
+type projectionReads struct {
+	snapshot port.Snapshot
+	history  port.HistoryPage
+	before   []uint64
+}
+
+func (r *projectionReads) Snapshot(context.Context, string, int) (port.Snapshot, error) {
+	return r.snapshot, nil
+}
+
+func (r *projectionReads) History(_ context.Context, _ string, beforeSeq uint64, _ int) (port.HistoryPage, error) {
+	r.before = append(r.before, beforeSeq)
+	return r.history, nil
+}
+
+// windowFixture 造一段会话行：每 4 行一条 tool 占位、每 7 行一条 context 占位。
+// tool 行不是可见对话消息，context 占位在前后端口径里都算可见（不参与本用例判据）。
+func windowFixture(from, to uint64) []port.Row {
+	rows := make([]port.Row, 0, to-from+1)
+	for seq := from; seq <= to; seq++ {
+		role := "assistant"
+		switch {
+		case seq%7 == 0:
+			role = "context"
+		case seq%4 == 0:
+			role = "tool"
+		case seq%3 == 0:
+			role = "user"
+		}
+		rows = append(rows, port.Row{
+			Seq: seq, ID: fmt.Sprintf("m-%d", seq), Role: role, Content: fmt.Sprintf("第 %d 行", seq),
+		})
+	}
+	return rows
+}
+
+// visibleMessageCount 是前端 `isDurableDialogueMessage` 的测试镜像：只计持久对话
+// 消息（排除 system 引导行、工具回合行）。
+func visibleMessageCount(messages []protocol.Message) int {
+	count := 0
+	for _, message := range messages {
+		role := strings.ToLower(strings.TrimSpace(message.Role))
+		if role == "system" || role == "tool" || role == "tool_result" {
+			continue
+		}
+		if message.Tool != nil && strings.TrimSpace(message.Content) == "" && strings.TrimSpace(message.ReasoningContent) == "" {
+			continue
+		}
+		count++
+	}
+	return count
+}
+
+// visibleRowCount 对 fixture 行做同一判据（tool 行不计）。
+func visibleRowCount(rows []port.Row) int {
+	messages := make([]protocol.Message, 0, len(rows))
+	for _, row := range rows {
+		messages = append(messages, protocol.Message{ID: row.ID, Role: row.Role, Content: row.Content})
+	}
+	return visibleMessageCount(messages)
+}
+
+// TestSplitSnapshotCoordinatesShareVisibleSpace 钉住 A 的等价式：宿主视图给出
+// 可见总数时，`history_offset + visible == total_messages`（窗口贴尾），且 offset
+// 表达的是**窗口之前的可见消息数**，不是行号。
+func TestSplitSnapshotCoordinatesShareVisibleSpace(t *testing.T) {
+	const lastSeq = 738
+	full := windowFixture(1, lastSeq)
+	totalVisible := visibleRowCount(full)
+	tail := windowFixture(lastSeq-199, lastSeq) // 最新一页 539..738
+
+	reads := &projectionReads{snapshot: port.Snapshot{
+		SessionID: "sess-space",
+		Rows:      tail,
+		Window:    port.Window{Limit: len(tail), WindowSize: 200, HasMore: true},
+		View:      []byte(fmt.Sprintf(`{"total_messages":%d}`, totalVisible)),
+	}}
+	deps, _ := newSplitDeps(t, reads, "sess-space")
+	snapshot, err := deps.ViewSnapshot.Snapshot(context.Background())
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	visible := visibleMessageCount(snapshot.Conversation)
+	if visible == len(tail) {
+		t.Fatalf("前置条件不成立：夹具没混入 tool 占位行（visible=%d rows=%d）", visible, len(tail))
+	}
+	if snapshot.TotalMessages != totalVisible {
+		t.Fatalf("TotalMessages = %d，期望宿主可见总数 %d", snapshot.TotalMessages, totalVisible)
+	}
+	// 贴尾等价式：窗口之前还有的可见消息 + 窗口内可见消息 = 可见总数。
+	if got := snapshot.HistoryOffset + visible; got != snapshot.TotalMessages {
+		t.Fatalf("offset(%d)+visible(%d)=%d，期望 total_messages=%d（同一坐标系）",
+			snapshot.HistoryOffset, visible, got, snapshot.TotalMessages)
+	}
+	if snapshot.HistoryOffset != totalVisible-visible {
+		t.Fatalf("HistoryOffset = %d，期望 %d（可见空间：total - 窗口可见条数）",
+			snapshot.HistoryOffset, totalVisible-visible)
+	}
+	if snapshot.HistoryOffset == int(tail[0].Seq-1) {
+		t.Fatalf("HistoryOffset = %d 是行号 rows[0].Seq-1，不是可见消息数（坐标混用）",
+			snapshot.HistoryOffset)
+	}
+}
+
+// TestSplitSnapshotOffsetStaysInVisibleSpaceWhenPagedBack 钉住窗口停在 339 时
+// offset 仍是可见条数：翻一页（139..539）后窗口 139..738，前端据此判断
+// 「还有更早」而不能拿到行号 138。
+func TestSplitSnapshotOffsetStaysInVisibleSpaceWhenPagedBack(t *testing.T) {
+	const lastSeq = 738
+	full := windowFixture(1, lastSeq)
+	totalVisible := visibleRowCount(full)
+	tail := windowFixture(lastSeq-199, lastSeq) // 539..738
+	earlier := windowFixture(139, 539)          // 139..539（含接缝行 539）
+
+	reads := &projectionReads{
+		snapshot: port.Snapshot{
+			SessionID: "sess-space",
+			Rows:      tail,
+			Window:    port.Window{Limit: len(tail), WindowSize: 200, HasMore: true},
+			View:      []byte(fmt.Sprintf(`{"total_messages":%d}`, totalVisible)),
+		},
+		history: port.HistoryPage{Rows: earlier, Window: port.Window{
+			Limit: len(earlier), WindowSize: 200, HasMore: true, SeamFound: true,
+		}},
+	}
+	deps, _ := newSplitDeps(t, reads, "sess-space")
+	ctx := context.Background()
+	if _, err := deps.ViewSnapshot.Snapshot(ctx); err != nil {
+		t.Fatalf("初始 Snapshot: %v", err)
+	}
+	if err := deps.History.LoadMoreHistory(ctx, 400); err != nil {
+		t.Fatalf("LoadMoreHistory: %v", err)
+	}
+	snapshot, err := deps.ViewSnapshot.Snapshot(ctx)
+	if err != nil {
+		t.Fatalf("翻页后 Snapshot: %v", err)
+	}
+	if first := snapshot.Conversation[0].EventSeq; first != 139 {
+		t.Fatalf("翻页后窗口首行 = %d，期望 139（前置条件）", first)
+	}
+	visible := visibleMessageCount(snapshot.Conversation)
+	if snapshot.HistoryOffset != totalVisible-visible {
+		t.Fatalf("HistoryOffset = %d，期望 %d（可见空间），行号口径会是 %d",
+			snapshot.HistoryOffset, totalVisible-visible, int(firstSeqOf(snapshot.Conversation))-1)
+	}
+	if got := snapshot.HistoryOffset + visible; got != snapshot.TotalMessages {
+		t.Fatalf("offset(%d)+visible(%d)=%d，期望 total_messages=%d（同一坐标系）",
+			snapshot.HistoryOffset, visible, got, snapshot.TotalMessages)
+	}
+}
+
+func firstSeqOf(messages []protocol.Message) uint64 {
+	if len(messages) == 0 {
+		return 0
+	}
+	return messages[0].EventSeq
 }

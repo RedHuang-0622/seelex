@@ -81,6 +81,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/application/session/viewstate"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/boardview"
@@ -186,6 +187,9 @@ type DriverView struct {
 	// syncBackgroundOnce 的目标数上界与 prune 维持。
 	bookmarks        map[string]*sessionBookmark
 	inputSuggestions []dto.Suggestion
+	// lastWindowIssue 是上一次已经上报过的读面窗口异常签名（mu 保护）。窗口
+	// 出洞/接缝重建只在签名变化时经 report 记一次，不随每次快照刷屏。
+	lastWindowIssue string
 }
 
 // sessionBookmark 是一个会话的挂接书签（字段语义见 DriverView.bookmarks）。
@@ -607,6 +611,7 @@ func (v *DriverView) snapshotLocked(ctx context.Context) (protocol.Snapshot, err
 		}
 		// 最新一页进门、更早段按它裁剪：规则在视图缓存里（boardview B6/B7），与 TUI 同一份。
 		v.view.ApplySnapshot(snapshot)
+		v.reportWindowAnomalyLocked(sessionID)
 		return projectDriverSnapshot(snapshot, &v.view), nil
 	}
 	var afterSeq, knownEpoch uint64
@@ -633,8 +638,12 @@ func (v *DriverView) snapshotLocked(ctx context.Context) (protocol.Snapshot, err
 	}
 	// 最新一页进门、更早段按它裁剪：规则在视图缓存里（boardview B6/B7），与 TUI 同一份。
 	v.view.ApplySnapshot(attachment.Snapshot)
-	// 书签之后的持久行接进窗口尾部（boardview B12；与基线窗口的交叠由 Seq 去重吸收）。
+	// 书签之后的持久行并入窗口（boardview B12）：晚于基线末行的接在尾部，早于
+	// 基线首行的并入更早段——补读页与基线之间的行不能只接一半（C）。
 	v.view.ExtendTail(attachment.CatchupRows)
+	// 读面窗口异常（空洞 / 接缝失效重建）经既有 report 通道发声：判定只在
+	// boardview 一处（WindowContiguous / MergeRebuilt），这里只做去重上报。
+	v.reportWindowAnomalyLocked(sessionID)
 	if v.bookmarks == nil {
 		v.bookmarks = map[string]*sessionBookmark{}
 	}
@@ -650,9 +659,57 @@ func (v *DriverView) snapshotLocked(ctx context.Context) (protocol.Snapshot, err
 // contract/hub（投影层只认 port 形状），值随协议 v23 冻结。
 const resyncFull = "full"
 
-// bookmarkWatermark 取挂接回执里最靠后的 source_seq：watermark（基线覆盖到的
-// 行号）与补读页的 NextAfterSeq 取大——两者同一条坐标轴，取大才不丢进度。
+// reportWindowAnomalyLocked 是 boardview `WindowContiguous()` / `MergeRebuilt()`
+// 在生产代码里的消费者（反孤立门禁）：读面窗口出现空洞（压缩/截短/补读缺页）
+// 或接缝失效已按回执重建锚点时，经既有 report 通道记一次。
+//
+// 低成本、不刷屏：判定只在 boardview 一处，这里只比较签名（会话 + 两个布尔位），
+// 同一异常重复快照不重复上报；窗口恢复连续且没有待报重建时清空签名。
+// 调用方持有 v.mu。
+func (v *DriverView) reportWindowAnomalyLocked(sessionID string) {
+	if v == nil || v.report == nil {
+		return
+	}
+	contiguous := v.view.WindowContiguous()
+	rebuilt := v.view.MergeRebuilt()
+	if contiguous && !rebuilt {
+		v.lastWindowIssue = ""
+		return
+	}
+	signature := fmt.Sprintf("%s|rebuilt=%t|contiguous=%t", sessionID, rebuilt, contiguous)
+	if signature == v.lastWindowIssue {
+		return
+	}
+	v.lastWindowIssue = signature
+	window := v.view.Window()
+	var first, last uint64
+	if len(window) > 0 {
+		first, last = window[0].Seq, window[len(window)-1].Seq
+	}
+	reasons := make([]string, 0, 2)
+	if !contiguous {
+		reasons = append(reasons, "窗口内部有空洞")
+	}
+	if rebuilt {
+		reasons = append(reasons, "接缝失效已按回执重建锚点（压缩/截短或越界）")
+	}
+	v.report(fmt.Sprintf(
+		"gui: 会话 %s 读面窗口异常：%s（首行 seq=%d，末行 seq=%d，%d 行）；下一次 session.snapshot/attach 会重新对齐",
+		sessionID, strings.Join(reasons, "；"), first, last, len(window)))
+}
+
+// bookmarkWatermark 取挂接回执里**已交付给窗口**的最靠后 source_seq。
+//
+// 规则（C，书签不得越过未交付给窗口的行）：
+//   - 补读页没补完（`Catchup.HasMore=true`）时只能停在 `NextAfterSeq`：水位是
+//     "基线已覆盖到"的点，补读页与基线之间可能还有没交付的持久行；直接跳到水位
+//     等于再也不请求它们。
+//   - 补读完（或没有补读页）时才取 `max(Watermark, NextAfterSeq)`：两者同一条
+//     source_seq 坐标轴，且此时基线/补读已把到水位的行都带进窗口。
 func bookmarkWatermark(attachment port.Attachment) uint64 {
+	if attachment.Catchup != nil && attachment.Catchup.HasMore {
+		return attachment.Catchup.NextAfterSeq
+	}
 	watermark := attachment.Watermark
 	if attachment.Catchup != nil && attachment.Catchup.NextAfterSeq > watermark {
 		watermark = attachment.Catchup.NextAfterSeq
@@ -674,21 +731,8 @@ func projectDriverSnapshot(snapshot port.Snapshot, view *boardview.Cache) protoc
 	// 协议保证相邻页重叠 ≥1 行，按 Seq 去重，不靠"通常不会重"）。这里不再自己裁：
 	// 投影只读窗口，裁剪规则一份（与 TUI 同一份）。
 	rows := snapshot.Rows
-	historyOffset := 0
 	if view != nil {
 		rows = view.Window()
-	}
-	// 窗口位置必须让前端能算出 `has_more_history`：前端把 `history_offset` 当作
-	// "窗口之前还有多少条"，并在 `total_messages > 0` 时只认 `offset > 0` 判"还有
-	// 更早历史"（`gui/frontend/dist/client-state.js` 的 normalizeHistoryWindow、
-	// `conversation-view.js` 的 computeConversationWindow）。板上唯一可用的坐标是
-	// **行序号**：窗口首行 seq-1 就是它前面还有的行数，翻到首行时精确归零。
-	//
-	// 为什么不再用 `len(view.Older())`：它只数"这次翻进来几行"，窗口明明停在
-	// 539..738（前面还有 538 行）时仍报 0，前端因此把 has_more 判成 false，
-	// "加载更早"入口与顶部哨兵一起消失（早期消息永远不可达）。
-	if len(rows) > 0 && rows[0].Seq > 0 {
-		historyOffset = int(rows[0].Seq - 1)
 	}
 	projected := protocol.Snapshot{}
 	if len(snapshot.View) > 0 {
@@ -715,17 +759,48 @@ func projectDriverSnapshot(snapshot port.Snapshot, view *boardview.Cache) protoc
 	if projected.Interaction == nil {
 		projected.Interaction = driverInteractionCard(snapshot)
 	}
-	projected.HistoryOffset = historyOffset
-	hasMore := window.HasMore
+	// 坐标一致（A）：history_offset / total_messages / has_more_history 由同一个
+	// 判据产出，绝不把行号与可见消息数混用——前端把三者当同一空间重算
+	// （client-state.js normalizeHistoryWindow、protocol.js historyWindowed）。
+	hasMoreRows := window.HasMore
 	if view != nil {
-		hasMore = view.HasMore()
+		hasMoreRows = view.HasMore()
 	}
-	projected.HasMoreHistory = hasMore
+	projected.HistoryOffset, projected.TotalMessages, projected.HasMoreHistory =
+		driverWindowFacts(rows, messages, projected.TotalMessages, hasMoreRows)
 	projected.ConversationWindow = window.WindowSize
-	if projected.TotalMessages <= 0 {
-		projected.TotalMessages = len(rows)
-	}
 	return projected
+}
+
+// driverWindowFacts 把窗口投影成**同一坐标系**的三个字段（A）。
+//
+// 坐标系只有两种来源，且绝不混用：
+//   - 宿主视图给了可见总数（`viewTotal > 0`）：三个字段全在**可见消息空间**。
+//     offset = 可见总数 − 窗口内可见消息数（`offset+visible==total` 恒成立，前端
+//     的 `historyWindowed` 就是这条等价式）；total = 宿主可见总数（窗口比宿主
+//     计数长时以窗口为准，offset 归零），has_more 等价于 offset>0。
+//   - 视图缺席（老宿主/旧夹具）：三个字段全在**行空间**。offset = 窗口首行之前
+//     还有多少行，total = offset + 窗口行数；has_more 取板子的回执事实
+//     （`hasMoreRows`）——正常回执里它等价于 offset>0，夹具里两者矛盾时以板为准。
+//
+// 可见消息判据复用 `viewstate.DurableConversationCount`（与后端 viewstate 同源：
+// 排除 system 引导行与工具回合行），不在驱动侧再写一份。
+func driverWindowFacts(rows []port.Row, messages []protocol.Message, viewTotal int, hasMoreRows bool) (offset, total int, hasMore bool) {
+	if viewTotal > 0 {
+		visible := view_state.DurableConversationCount(messages)
+		total = viewTotal
+		if visible > total {
+			// 窗口里已有比宿主计数更多的可见行（宿主视图滞后）：以窗口为准，
+			// 否则会算出一个负的 offset。
+			total = visible
+		}
+		return total - visible, total, total > visible
+	}
+	if len(rows) > 0 && rows[0].Seq > 0 {
+		offset = int(rows[0].Seq - 1)
+	}
+	total = offset + len(rows)
+	return offset, total, hasMoreRows
 }
 
 // projectDurableRows 把板侧持久 `port.Row` 投影成前端消息骨架：

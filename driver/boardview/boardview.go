@@ -28,24 +28,34 @@
 //
 // 规则：
 //
-//	B6  刷新只换最新一页：`ApplySnapshot` 写 `tail`/`tailMore`/`windowSize`，
-//	    `older` 原样保留——翻过的历史不能被下一次刷新抹掉，否则每按一次键就跳回最新。
-//	B7  被 `tail` 覆盖的旧行要丢：`older` 里 `Seq >= tail[0].Seq` 的行丢掉
-//	    （编辑/压缩后序号重排会让同一行进两次）。
-//	B8  接缝行只留一份（**唯一一处去重**）：合并时 `ceiling = older[0].Seq`
-//	    （`older` 空则 `tail[0].Seq`），页里 `Seq >= ceiling` 的行属于"窗口已有部分"
-//	    →丢；再按 `Seq` 去重 `older` 已有的；结果按 `Seq` 升序。翻页回执
+//	B6  刷新只换最新一页：`ApplySnapshot` 写基线行区间 `[tailFirst, tailLast]`。
+//	    窗口里已有更早段（翻过页/补读行比基线老）时，被新基线顶掉的旧 tail 行
+//	    并入更早段补缝——翻过的历史不能被下一次刷新抹掉；**没有**更早段时窗口
+//	    就是最新一页，被顶掉的旧行直接丢（否则每次流式刷新都堆一屏旧行，窗口
+//	    随会话长度无界增长）。
+//	B7  基线覆盖的行只留基线那一份：同 `Seq` 以基线行为准（编辑/压缩后序号重排
+//	    会让同一行进两次）。区间内的旧行被基线替换；区间外的旧行按 `Seq` 排序保留。
+//	B8  接缝行只留一份（**唯一一处去重**）：合并时页里 `Seq >= tailFirst` 的行属于
+//	    "基线已有部分"→丢；其余与窗口按 `Seq` 去重；结果按 `Seq` 升序。翻页回执
 //	    has_more 记进 `olderMore`，`WindowSize > 0` 时覆盖窗口口径。
-//	B9  回到最新一页：`ClearOlder` 只清 `older`/`olderMore`（窗口回 `tail`）；
-//	    "要不要顺手读一次板"留在前端。
-//	B10 翻页坐标：`WindowFirstSeq`（整个窗口首行，**含**最新页）/
-//	    `OlderFirstSeq`（更早段首行，没有更早段 = 0）。
+//	B9  回到最新一页：`ClearOlder` 只丢基线之前（`Seq < tailFirst`）的行，
+//	    `olderMore/paged` 归位；"要不要顺手读一次板"留在前端。
+//	B10 翻页坐标：`WindowFirstSeq`（整个窗口首行）/ `OlderFirstSeq`（基线之前的
+//	    首行，没有更早段 = 0）。
 //	B11 回合态折叠：只认 `event` 推送里解得出的宿主事件；`turn.started` →
 //	    `running=true` + `turn_id`；终态（`IsTerminalTurnEvent`）→ `false` + `""`；
 //	    跨会话的帧不改当前视图（当前会话非空、帧自带会话非空、两者不等 → 忽略）。
-//	B12 尾部追加（B3 catchup 合并）：`ExtendTail` 把书签之后的持久行接在 tail
-//	    末尾，`Seq` 严格大于窗口末行才收（重复补读/与实时交叠只进一次）。
-//	    交回"发生了什么"，让前端记它自己那行日志（日志文案两边不同）。
+//	B12 补读行并入窗口：`ExtendTail` 把书签之后的持久行按 `Seq` 归位——晚于基线
+//	    末行的接在基线尾，早于基线首行的并入更早段；同 `Seq` 只留一份。交回
+//	    "窗口真正新增了几行"，让前端记它自己那行日志（日志文案两边不同）。
+//	B13 窗口连续性（唯一判据）：`Window()` 只交回 `mergeRows` 的产物——按 `Seq`
+//	    严格升序、无重复。`WindowContiguous()` 报告窗口内部相邻 `Seq` 差是否恒为 1；
+//	    基线前移/陈旧基线/补读都不会在窗口中间留洞。会话首行之前与压缩断层的
+//	    边界由 `HasMore()`（还有更早的行）与 `MergeRebuilt()`（接缝失效已按回执
+//	    重建锚点）显式标注，不靠"看起来连续"。
+//	B14 接缝失效重建锚点：`MergePage` 收到 `SeamFound=false` 且回执没有任何
+//	    "更早的行"时，请求的接缝已不存在（压缩/截短/越界）：清掉更早段，把回执
+//	    页当作新基线（`MergeRebuilt()` 标记），交回安装的行数——不得静默 added=0。
 //
 // ── 明确**不合并**的地方（差异，不是漏项）─────────────────────────────────
 //
@@ -103,13 +113,20 @@ import (
 type Cache struct {
 	sessionID string
 
-	// tail 是最新一页（`session.snapshot` 回的窗口），older 是往前翻到的更早行。
-	tail  []port.Row
-	older []port.Row
+	// rows 是**已加载窗口的唯一事实**：按 Seq 升序、去重（B13，只由 mergeRows
+	// 产出）。窗口 = 基线行区间 [tailFirst, tailLast] + 区间外的已知行（更早段与
+	// 补读进来的更新行）；基线前移、陈旧基线、补读都不会在中间留洞。
+	rows []port.Row
+	// tailFirst/tailLast 是最新一页（`session.snapshot` 回的窗口）的行区间。
+	// 0/0 = 还没有基线：此时整个 rows 都算"更早段"（`Older()` 交回全部）。
+	tailFirst, tailLast uint64
 
-	tailMore   bool
-	olderMore  bool
+	tailMore   bool // 最近一次基线回执的 has_more（没翻过页时 HasMore 的答案）
+	olderMore  bool // 最近一次翻页回执的 has_more（翻过页时 HasMore 的答案）
+	paged      bool // 是否翻过页：HasMore 问 olderMore 还是 tailMore 的判据
 	windowSize int
+	// rebuilt 标记最近一次 MergePage 是否按回执重建了锚点（B14）。
+	rebuilt bool
 
 	// running/turnID 是**回合**运行态（只由 `turn.*` 事件驱动，B5/B11）。
 	running bool
@@ -180,106 +197,175 @@ func (c *Cache) Select(sessionID string) {
 		return
 	}
 	c.sessionID = sessionID
-	c.tail, c.older = nil, nil
-	c.tailMore, c.olderMore = false, false
+	c.rows = nil
+	c.tailFirst, c.tailLast = 0, 0
+	c.tailMore, c.olderMore, c.paged, c.rebuilt = false, false, false, false
 }
 
-// ApplySnapshot 记下最新一页，并把更早段里已被它覆盖的行丢掉（B6/B7）。
+// ApplySnapshot 记下最新一页的基线区间，并在需要补缝时保留区间外的已知行（B6/B7）。
 //
-// 调用点：前端每次读回 `session.snapshot` 之后。older 只被裁剪、不被换掉——
-// "翻过的历史不被快照冲掉"就是这一行的意思。
+// 调用点：前端每次读回 `session.snapshot` / `session.attach` 基线之后。基线是
+// 这一屏的权威：区间内的行只留基线那一份。区间外的行分两种情况：
+//   - 窗口里已有更早段（`Seq < tailFirst` 的行）：保留下沉到基线以下的旧 tail 行，
+//     把它们并进窗口——否则更早段与新基线之间会留下永久空洞（B13）；
+//   - 没有更早段：窗口就是最新一页，被顶掉的旧行直接丢（B6 的有界性）。
+//
+// 晚于基线末行的已知行（`ExtendTail` 已经接进来的更新行、或被陈旧基线反超的
+// 补读行）始终保留：书签可能已经越过它们，丢掉就是永久空洞。
 func (c *Cache) ApplySnapshot(snapshot port.Snapshot) {
 	if c == nil {
 		return
 	}
-	c.tail = snapshot.Rows
+	first, last := firstSeq(snapshot.Rows), lastSeq(snapshot.Rows)
+	// 旧基线之前是否已经有"更早段"（翻过页 / 补读行比基线老）。
+	//   - 有：窗口必须从更早段连续拼到新基线，被顶掉的旧 tail 行要并进更早段补缝；
+	//   - 没有：窗口就是最新一页，被顶掉的旧行直接丢——否则每次流式刷新都会把
+	//     一屏旧行堆进窗口，窗口随会话长度无界增长（B6 的有界性）。
+	hasEarlier := c.tailFirst > 0 && len(c.rows) > 0 && c.rows[0].Seq < c.tailFirst
+	hadBaseline := c.tailFirst > 0
+	kept := make([]port.Row, 0, len(c.rows))
+	for _, row := range c.rows {
+		if !outsideBaseline(row.Seq, first, last) {
+			continue // 基线区间内的行只留基线那一份
+		}
+		if hadBaseline && !hasEarlier && first > 0 && row.Seq < first {
+			continue // 没翻过页：窗口跟随最新一页，有界
+		}
+		kept = append(kept, row)
+	}
+	c.rows = mergeRows(kept, snapshot.Rows)
+	c.tailFirst, c.tailLast = first, last
 	c.tailMore = snapshot.Window.HasMore
 	if snapshot.Window.WindowSize > 0 {
 		c.windowSize = snapshot.Window.WindowSize
 	}
-	c.older = rowsBelow(c.older, firstSeq(c.tail))
 }
 
-// MergePage 把向前翻到的一页并进更早段（B8）：接缝行只留一份，结果按 Seq 升序。
+// MergePage 把向前翻到的一页并进窗口（B8），接缝失效时按回执重建锚点（B14）。
 //
-// 交回真正新增的行数（帧日志用；0 = 这一页全落在窗口已有区间里）。
+// 交回真正新增到窗口的行数（帧日志用；0 = 这一页全落在窗口已有区间里）。
+// 重建锚点时交回按回执安装的行数（不是新旧差集）：接缝失效不能被静默折叠成
+// `added=0`，否则界面上表现为"点了加载更早却永远不动"。
 func (c *Cache) MergePage(page port.HistoryPage) int {
 	if c == nil {
 		return 0
 	}
+	c.rebuilt = false
+	c.paged = true
 	c.olderMore = page.Window.HasMore
 	if page.Window.WindowSize > 0 {
 		c.windowSize = page.Window.WindowSize
 	}
-	var added int
-	c.older, added = mergeOlder(page.Rows, c.older, c.tail)
-	return added
+	if c.seamLost(page.Rows) {
+		c.rebuildAnchor(page)
+		return len(c.rows)
+	}
+	before := len(c.rows)
+	c.rows = mergeRows(c.rows, rowsBelow(page.Rows, c.tailFirst))
+	return len(c.rows) - before
 }
 
-// ExtendTail 把晚于窗口末尾的行追加进最新一页（B12，B3 catchup 合并的唯一入口）。
+// MergeRebuilt 报告最近一次 MergePage 是否因接缝失效重建了锚点（B14）。
 //
-// 场景：`session.attach` 的补读页是书签之后的持久行——它们晚于基线快照的窗口，
-// 属于 tail 的新尾巴。只接 `Seq` 严格大于窗口末行（含去重：重复补读/补读与实时
-// 事件交叠时，同一条行只进一次）；乱序进来的旧行丢掉（catchup 语义保证升序，
-// 乱序 = 调用方 bug，宁可丢也不把窗口排乱）。
+// 它是"压缩/截短断层"的显式标记：窗口首行不是会话首行属于合法状态，但只有在
+// `HasMore()==false` 且最近一次合并不是重建时，才是"从会话首行开始"。
+func (c *Cache) MergeRebuilt() bool {
+	if c == nil {
+		return false
+	}
+	return c.rebuilt
+}
+
+// ExtendTail 把书签之后的持久行并入窗口（B12，catchup 合并的唯一入口）。
 //
-// 交回真正追加的行数。
+// 行按 Seq 归位：晚于基线末行的接在基线尾；早于基线首行的并入更早段；同 Seq
+// 只留一份。补读页与基线窗口有交叠、或补读跨过基线首行时，都不能把行丢掉——
+// 丢掉就是书签越过了未交付给窗口的行（C）。
+//
+// 交回窗口真正新增的行数。
 func (c *Cache) ExtendTail(rows []port.Row) int {
 	if c == nil || len(rows) == 0 {
 		return 0
 	}
-	ceiling := uint64(0)
-	if len(c.tail) > 0 {
-		ceiling = c.tail[len(c.tail)-1].Seq
+	before := len(c.rows)
+	c.rows = mergeRows(c.rows, rows)
+	if c.tailFirst == 0 {
+		c.tailFirst = firstSeq(rows)
 	}
-	added := 0
-	for _, row := range rows {
-		if row.Seq <= ceiling {
-			continue
-		}
-		c.tail = append(c.tail, row)
-		ceiling = row.Seq
-		added++
+	if last := lastSeq(rows); last > c.tailLast {
+		c.tailLast = last
 	}
-	return added
+	return len(c.rows) - before
 }
 
-// ClearOlder 回到最新一页（B9）：丢掉翻过的历史，窗口回 `tail`。
+// ClearOlder 回到最新一页（B9）：丢掉基线之前的行，窗口回 `[tailFirst, tailLast]`
+// 区间（补读进来的更新行仍保留）。
 func (c *Cache) ClearOlder() {
 	if c == nil {
 		return
 	}
-	c.older, c.olderMore = nil, false
+	kept := make([]port.Row, 0, len(c.rows))
+	for _, row := range c.rows {
+		if c.tailFirst == 0 || row.Seq >= c.tailFirst {
+			kept = append(kept, row)
+		}
+	}
+	c.rows = mergeRows(kept)
+	c.olderMore, c.paged = false, false
 }
 
-// Older 交回更早段（升序；接缝行已去重、已按最新一页裁剪）。
+// Older 交回更早段（基线之前的行，按 Seq 升序；接缝行已去重）。
 func (c *Cache) Older() []port.Row {
-	if c == nil {
+	if c == nil || len(c.rows) == 0 {
 		return nil
 	}
-	return c.older
+	if c.tailFirst == 0 {
+		return c.rows
+	}
+	end := 0
+	for end < len(c.rows) && c.rows[end].Seq < c.tailFirst {
+		end++
+	}
+	return c.rows[:end]
 }
 
-// Tail 交回最新一页。
+// Tail 交回最新一页（基线区间内的行；区间外更新的补读行也在里面）。
 func (c *Cache) Tail() []port.Row {
 	if c == nil {
 		return nil
 	}
-	return c.tail
+	if c.tailFirst == 0 {
+		return nil
+	}
+	start := 0
+	for start < len(c.rows) && c.rows[start].Seq < c.tailFirst {
+		start++
+	}
+	return c.rows[start:]
 }
 
-// Window 交回"更早段 + 最新一页"的完整窗口（按 Seq 升序）。
+// Window 交回完整窗口：`mergeRows` 的唯一产物，按 Seq 严格升序、无重复（B13）。
 func (c *Cache) Window() []port.Row {
 	if c == nil {
 		return nil
 	}
-	if len(c.older) == 0 {
-		return c.tail
+	return c.rows
+}
+
+// WindowContiguous 报告窗口内部是否连续：相邻行 Seq 差恒为 1（无重复、无空洞）。
+//
+// 它不看窗口首行是不是会话首行：那由 `HasMore()`（前面还有没加载的行）与
+// `MergeRebuilt()`（接缝失效已按回执重建锚点 = 压缩/截短断层）合起来显式标注。
+func (c *Cache) WindowContiguous() bool {
+	if c == nil {
+		return true
 	}
-	rows := make([]port.Row, 0, len(c.older)+len(c.tail))
-	rows = append(rows, c.older...)
-	rows = append(rows, c.tail...)
-	return rows
+	for index := 1; index < len(c.rows); index++ {
+		if c.rows[index].Seq != c.rows[index-1].Seq+1 {
+			return false
+		}
+	}
+	return true
 }
 
 // WindowSize 是板子的窗口口径（0 = 板还没说过）。
@@ -290,34 +376,31 @@ func (c *Cache) WindowSize() int {
 	return c.windowSize
 }
 
-// HasMore 报告"窗口之前还有没加载的行"（B3）：翻过页问翻页回执，没翻过问快照。
+// HasMore 报告"窗口之前还有没加载的行"（B3）：翻过页问翻页回执，没翻过问基线。
 func (c *Cache) HasMore() bool {
 	if c == nil {
 		return false
 	}
-	if len(c.older) > 0 {
+	if c.paged {
 		return c.olderMore
 	}
 	return c.tailMore
 }
 
-// WindowFirstSeq 是整个窗口首行的 Seq（含最新页；窗口空 = 0，B10）。
+// WindowFirstSeq 是整个窗口首行的 Seq（窗口空 = 0，B10）。
 func (c *Cache) WindowFirstSeq() uint64 {
 	if c == nil {
 		return 0
 	}
-	if len(c.older) > 0 {
-		return c.older[0].Seq
-	}
-	return firstSeq(c.tail)
+	return firstSeq(c.rows)
 }
 
-// OlderFirstSeq 是更早段首行的 Seq（没有更早段 = 0，B10）。
+// OlderFirstSeq 是基线之前首行的 Seq（没有更早段 = 0，B10）。
 func (c *Cache) OlderFirstSeq() uint64 {
 	if c == nil {
 		return 0
 	}
-	return firstSeq(c.older)
+	return firstSeq(c.Older())
 }
 
 // Running 读回合运行态（`running` 与 `request_id`，B5）。
@@ -383,6 +466,49 @@ func firstSeq(rows []port.Row) uint64 {
 	return rows[0].Seq
 }
 
+// lastSeq 是一页末行的 Seq（空页 = 0；调用方保证页内升序）。
+func lastSeq(rows []port.Row) uint64 {
+	if len(rows) == 0 {
+		return 0
+	}
+	return rows[len(rows)-1].Seq
+}
+
+// outsideBaseline 报告 seq 是否落在基线行区间 [first, last] 之外。
+// first/last 都为 0（空基线）时整段都算"区间外"：没有基线可覆盖任何行。
+func outsideBaseline(seq, first, last uint64) bool {
+	if first == 0 && last == 0 {
+		return true
+	}
+	return seq < first || seq > last
+}
+
+// seamLost 判定"请求的接缝已不存在且回执没带来任何更早的行"（B14）：
+// 页里没有任何 `Seq < tailFirst` 的行。没有基线时这一页就是基线，不算接缝失效。
+//
+// `SeamFound` 由协议回执给出；`SeamFound=false` 在 `before_seq=0`（读最新一页）
+// 时也是合法值，因此本判据必须同时看行区间，不能只看布尔位。
+func (c *Cache) seamLost(page []port.Row) bool {
+	if c.tailFirst == 0 {
+		return false
+	}
+	for _, row := range page {
+		if row.Seq < c.tailFirst {
+			return false
+		}
+	}
+	return true
+}
+
+// rebuildAnchor 按回执重建锚点（B14）：回执页就是新的基线，更早段作废。
+func (c *Cache) rebuildAnchor(page port.HistoryPage) {
+	c.rows = mergeRows(nil, page.Rows)
+	c.tailFirst, c.tailLast = firstSeq(page.Rows), lastSeq(page.Rows)
+	c.tailMore = page.Window.HasMore
+	c.olderMore, c.paged = false, false
+	c.rebuilt = true
+}
+
 // rowsBelow 只留 Seq 严格小于 ceiling 的行（ceiling = 0 表示没有上界）。
 func rowsBelow(rows []port.Row, ceiling uint64) []port.Row {
 	if ceiling == 0 || len(rows) == 0 {
@@ -397,36 +523,29 @@ func rowsBelow(rows []port.Row, ceiling uint64) []port.Row {
 	return kept
 }
 
-// mergeOlder 把新一页并到更早段前面：接缝行（页里落到窗口已有区间的行）与
-// 已被 tail 覆盖的行都不重复进更早段，结果按 Seq 升序。交回新的更早段与真正
-// 新增的行数。
-func mergeOlder(page, older, tail []port.Row) ([]port.Row, int) {
-	if len(page) == 0 {
-		return older, 0
+// mergeRows 是窗口行集合的**唯一**合并实现（B13）：把若干段行拼起来，按 `Seq`
+// 稳定升序排序，同 `Seq` 只留一份——后出现的段更权威（调用方把基线放在最后一段，
+// 编辑/压缩重排后同一行以基线为准）。
+func mergeRows(segments ...[]port.Row) []port.Row {
+	total := 0
+	for _, segment := range segments {
+		total += len(segment)
 	}
-	// ceiling = 窗口已有部分的下端：>= ceiling 的行属于"已经在窗口里的部分"
-	// （含接缝行：协议保证相邻页重叠 ≥1 行）。
-	ceiling := firstSeq(older)
-	if ceiling == 0 {
-		ceiling = firstSeq(tail)
+	if total == 0 {
+		return nil
 	}
-	seen := make(map[uint64]struct{}, len(older))
-	for _, row := range older {
-		seen[row.Seq] = struct{}{}
+	merged := make([]port.Row, 0, total)
+	for _, segment := range segments {
+		merged = append(merged, segment...)
 	}
-	merged := make([]port.Row, 0, len(page)+len(older))
-	added := 0
-	for _, row := range page {
-		if ceiling > 0 && row.Seq >= ceiling {
-			continue
-		}
-		if _, ok := seen[row.Seq]; ok {
-			continue
-		}
-		merged = append(merged, row)
-		added++
-	}
-	merged = append(merged, older...)
 	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
-	return merged, added
+	out := merged[:0]
+	for _, row := range merged {
+		if len(out) > 0 && out[len(out)-1].Seq == row.Seq {
+			out[len(out)-1] = row
+			continue
+		}
+		out = append(out, row)
+	}
+	return out
 }

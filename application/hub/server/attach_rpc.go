@@ -86,6 +86,13 @@ func handleSessionAttach(ctx context.Context, s *Server, _ *connState, frame con
 			if page.Events == nil {
 				page.Events = []contracthub.SessionEventRow{}
 			}
+			// 一页不够：按 NextAfterSeq 继续取，直到补完或到达页数/字节上界。
+			// 回执里的 HasMore 因此是**驱动可消费的事实**：true = 补读没做完，
+			// 驱动不得把书签推进到 Watermark（那会越过还没交付的持久行）。
+			page, pageErr = drainCatchup(ctx, reader, params.SessionID, page, limit)
+			if pageErr != nil {
+				return nil, s.readFailure("session.attach", pageErr)
+			}
 			catchup = &page
 		}
 		// 旧读面不支持 session.events：catchup 保持 nil——基线仍完整，
@@ -107,23 +114,94 @@ func handleSessionAttach(ctx context.Context, s *Server, _ *connState, frame con
 	}, nil
 }
 
-// attachWatermark 从基线内容里取出水位（source_seq 坐标）。
+// attachCatchupMaxPages / attachCatchupMaxBytes 是 attach 补读的续取上界：
+// 一帧最多 4 MiB（contract/hub.MaxFrameBytes），多页并进回执必须自己封顶，
+// 否则补读一个离线很久的会话会把整帧撑爆（FRAME_TOO_LARGE）。到上界时
+// HasMore 保持 true，驱动据此把书签停在已交付的最后一行、下一轮继续补。
+const (
+	attachCatchupMaxPages = 8
+	attachCatchupMaxBytes = 1 << 20
+)
+
+// drainCatchup 按 NextAfterSeq 续取补读页，直到补完或到达页数/字节上界。
 //
-// 首选宿主视图的 conversation_revision：它就是"当前会话事件流最大 Seq"（快照
-// 可能只含窗口内的行，但 ≥ 水位的增量必然不在基线里）。视图缺席（老宿主/老数据）
-// 时退回基线行里的最大行号——保守取小只会让补读页多带几行已见过的行，驱动按行
-// 身份幂等合并，不会丢也不会重。
+// 判据只有一条：`HasMore` 是回执的事实，不许把"只取到一页"当成"补完了"。
+// 失败不假装：后续页读失败就让整次 attach 失败（基线与半份补读拼在一起会让
+// 驱动把书签推到一个它没真正拿到的位置）。
+func drainCatchup(
+	ctx context.Context,
+	reader applicationhub.SessionEventReader,
+	sessionID string,
+	page contracthub.SessionEventsResult,
+	limit int,
+) (contracthub.SessionEventsResult, error) {
+	bytes := catchupPayloadBytes(page.Events)
+	for pages := 1; page.HasMore && pages < attachCatchupMaxPages && bytes < attachCatchupMaxBytes; pages++ {
+		previousNext := page.NextAfterSeq
+		next, err := reader.Events(ctx, sessionID, previousNext, limit, nil)
+		if err != nil {
+			return contracthub.SessionEventsResult{}, err
+		}
+		if next.Events == nil {
+			next.Events = []contracthub.SessionEventRow{}
+		}
+		page.Events = append(page.Events, next.Events...)
+		if next.NextAfterSeq > page.NextAfterSeq {
+			page.NextAfterSeq = next.NextAfterSeq
+		}
+		page.HasMore = next.HasMore
+		bytes += catchupPayloadBytes(next.Events)
+		if next.NextAfterSeq <= previousNext && len(next.Events) == 0 {
+			// 读面没前进（同一个 after_seq 又给了空页）：再取也是原地踏步，
+			// 保留 HasMore=true 让驱动停在原地，而不是假装补完。
+			break
+		}
+	}
+	return page, nil
+}
+
+// catchupPayloadBytes 估算补读页的载荷字节数（事件载荷 + 行骨架），用于封顶。
+func catchupPayloadBytes(rows []contracthub.SessionEventRow) int {
+	total := 0
+	for _, row := range rows {
+		total += len(row.Payload) + len(row.Kind) + 32
+	}
+	return total
+}
+
+// attachWatermark 从基线内容里取出水位（source_seq 坐标），并**有界**：
+// `Watermark <= 已发布的最后一行`。
+//
+// 不变式（C）：水位是"基线已覆盖到"的点，`> Watermark` 的持久行必然不在基线里。
+// 宿主视图的 `conversation_revision` 是**内存 transcript** 的最大 seq，可能包含
+// 尚未发布的草稿尾（store/pending_tail.go：seq > head.LastSeq = 未提交）；直接
+// 用它作水位会让书签落在一个读面永远看不到的 seq 上，之后发布的行再也补不回来。
+// 因此取 `min(conversation_revision, max(基线行的 RowSeq))`——基线快照是最新一页，
+// 它的末行就是已发布的点；视图缺席时同样以基线末行为准。
 func attachWatermark(content applicationhub.SessionContent) uint64 {
+	published := lastPublishedRowSeq(content.Rows)
 	if len(content.View) > 0 {
 		var view struct {
 			ConversationRevision uint64 `json:"conversation_revision"`
 		}
 		if json.Unmarshal(content.View, &view) == nil && view.ConversationRevision > 0 {
-			return view.ConversationRevision
+			if published == 0 {
+				// 基线一行都没读到 = 还没有已发布行（revision 全是未发布的草稿尾）。
+				return 0
+			}
+			if view.ConversationRevision < published {
+				return view.ConversationRevision
+			}
+			return published
 		}
 	}
+	return published
+}
+
+// lastPublishedRowSeq 返回基线页里最大的已发布 RowSeq（空页 = 0）。
+func lastPublishedRowSeq(rows []contracthub.ConversationRow) uint64 {
 	var max uint64
-	for _, row := range content.Rows {
+	for _, row := range rows {
 		if row.RowSeq > max {
 			max = row.RowSeq
 		}

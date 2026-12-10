@@ -162,3 +162,75 @@ func TestSessionAttachForegroundStillWakes(t *testing.T) {
 		t.Fatalf("前台挂接拉起宿主 %d 次，期望 1（用户回到会话必须照常唤醒）", n)
 	}
 }
+
+// TestSessionAttachWatermarkClampedToPublishedRows 钉住 C 的上界：watermark 是
+// "基线已覆盖到的 source_seq"，绝不能超过**已发布**的持久行。宿主视图的
+// conversation_revision 是内存 transcript 的最大 seq，可能含尚未发布的草稿尾
+// （store/pending_tail.go：seq > head.LastSeq = 未提交）；不 clamp 会让书签落在
+// 读面永远看不到的 seq 上，151..200 这类真实行再也补不回来。
+func TestSessionAttachWatermarkClampedToPublishedRows(t *testing.T) {
+	reads := newFakeReads(150)
+	reads.view = []byte(`{"conversation_revision":200}`) // 内存已到 200，盘上只发布到 150
+	h := newHarnessWithOptions(t, Options{Index: attachIndex(t, 7), Reads: reads,
+		Now: func() time.Time { return fixedNow }})
+	c := h.dialAndHello()
+
+	result := decodeResult[contracthub.SessionAttachResult](t, c.mustRequest(
+		contracthub.MethodSessionAttach, contracthub.SessionAttachParams{
+			SessionID: "sess-attach", AfterSourceSeq: 117, KnownHostEpoch: 7, Limit: 150,
+		}))
+	if result.Watermark != 150 {
+		t.Fatalf("watermark = %d，期望 150（已发布的最后一行）；200 是未发布的草稿尾，书签落到那里会跳过 151..200", result.Watermark)
+	}
+
+	// 151..200 发布之后，从书签 150 续读必须能拿到它们。
+	published := newFakeReads(200)
+	reads.rows, reads.seqOf = published.rows, published.seqOf
+	next := decodeResult[contracthub.SessionAttachResult](t, c.mustRequest(
+		contracthub.MethodSessionAttach, contracthub.SessionAttachParams{
+			SessionID: "sess-attach", AfterSourceSeq: result.Watermark, KnownHostEpoch: 7, Limit: 150,
+		}))
+	if next.Catchup == nil || len(next.Catchup.Events) == 0 {
+		t.Fatalf("书签 150 之后没有补读页：watermark 越过已发布点后，151..200 永远读不到")
+	}
+	if first := next.Catchup.Events[0].SourceSeq; first != 151 {
+		t.Fatalf("续读首行 source_seq = %d，期望 151", first)
+	}
+}
+
+// TestSessionAttachDrainsCatchupPages 钉住 C 的另一半：补读页不只取一页——
+// HasMore=true 时板子继续按 NextAfterSeq 取，直到补完或到达页数上界。回执的
+// HasMore 因此是驱动可消费的事实（未补完 = 书签不能推进到 watermark）。
+func TestSessionAttachDrainsCatchupPages(t *testing.T) {
+	reads := newFakeReads(5) // 盘上 5 行，窗口 2 行
+	h := newHarnessWithOptions(t, Options{Index: attachIndex(t, 7), Reads: reads,
+		Now: func() time.Time { return fixedNow }})
+	c := h.dialAndHello()
+
+	result := decodeResult[contracthub.SessionAttachResult](t, c.mustRequest(
+		contracthub.MethodSessionAttach, contracthub.SessionAttachParams{
+			SessionID: "sess-attach", AfterSourceSeq: 1, KnownHostEpoch: 7, Limit: 2,
+		}))
+	if result.Catchup == nil {
+		t.Fatal("有书签却没带回补读页")
+	}
+	var got []uint64
+	for _, event := range result.Catchup.Events {
+		got = append(got, event.SourceSeq)
+	}
+	want := []uint64{2, 3, 4, 5}
+	if len(got) != len(want) {
+		t.Fatalf("补读页行数 = %d (%v)，期望 %d (%v)：HasMore=true 时板子必须继续取下一页", len(got), got, len(want), want)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("补读行 = %v，期望 %v", got, want)
+		}
+	}
+	if result.Catchup.HasMore {
+		t.Fatal("补读到 5 行末尾后 has_more 仍为 true：驱动会永远不敢推进书签")
+	}
+	if result.Catchup.NextAfterSeq != 5 {
+		t.Fatalf("next_after_seq = %d，期望 5", result.Catchup.NextAfterSeq)
+	}
+}

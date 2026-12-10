@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/driver/port"
@@ -228,5 +229,166 @@ func TestDriverViewForegroundAttachDoesNotSetNoWake(t *testing.T) {
 	}
 	if reads.attaches[0].noWake {
 		t.Fatal("前台挂接不许带 noWake=true（用户回到会话必须照常唤醒）")
+	}
+}
+
+// 判据（C）：补读页没补完（HasMore=true）时，书签只能停在已交付的最后一行，
+// 不能直接跳到 watermark——水位是"基线已覆盖到"的点，补读页与基线之间的行
+// 还没进窗口，书签越过它们 = 下一轮 attach 不再请求这些持久行。
+func TestDriverViewBookmarkStopsAtUndrainedCatchup(t *testing.T) {
+	reads := &attachReads{result: undrainedCatchupAttachment()}
+	view := &DriverView{reads: reads}
+	view.Select("s-attach")
+	view.bookmarks = map[string]*sessionBookmark{"s-attach": {hostEpoch: 7, watermark: 1}}
+	ctx := context.Background()
+
+	if _, err := view.snapshot(ctx); err != nil {
+		t.Fatalf("挂接失败：%v", err)
+	}
+	if got := view.bookmarks["s-attach"].watermark; got != 3 {
+		t.Fatalf("补读页 has_more=true 时书签推进到 %d，期望 3（已交付的最后一行）；"+
+			"越过它会让 4,5 这两条持久行再也不会被补读", got)
+	}
+	if rows := seqsOf(view.view.Window()); !containsAll(rows, 2, 3, 6, 7) {
+		t.Fatalf("补读行没有进窗口：窗口=%v，期望含 2,3（更早段）与 6,7（基线）", rows)
+	}
+
+	// 下一轮从 3 继续补：4,5 进窗口，补读完（has_more=false）后书签才到水位 7。
+	reads.result = port.Attachment{
+		Snapshot:  undrainedCatchupAttachment().Snapshot,
+		HostEpoch: 7,
+		Watermark: 7,
+		Catchup:   &port.EventPage{SessionID: "s-attach", NextAfterSeq: 5, HasMore: false},
+		CatchupRows: []port.Row{
+			{Seq: 4, ID: "m-4", Role: "user", Content: "第 4 行"},
+			{Seq: 5, ID: "m-5", Role: "assistant", Content: "第 5 行"},
+		},
+	}
+	if _, err := view.snapshot(ctx); err != nil {
+		t.Fatalf("第二轮挂接失败：%v", err)
+	}
+	if len(reads.attaches) != 2 || reads.attaches[1].afterSeq != 3 {
+		t.Fatalf("第二轮 attach 的书签 = %+v，期望从 3 继续补（不能跳过未补完的持久行）", reads.attaches)
+	}
+	if got := view.bookmarks["s-attach"].watermark; got != 7 {
+		t.Fatalf("补读补完后书签 = %d，期望 7（watermark）", got)
+	}
+	if rows := seqsOf(view.view.Window()); !isContiguous(rows) || rows[0] != 2 || rows[len(rows)-1] != 7 {
+		t.Fatalf("两轮补读后窗口应连续为 2..7，实得 %v", rows)
+	}
+}
+
+// undrainedCatchupAttachment：基线只有最新两行 6,7，补读页 2,3 还有后续（4,5），
+// 水位 7。书签 1 → 书签最多推进到 3。
+func undrainedCatchupAttachment() port.Attachment {
+	return port.Attachment{
+		Snapshot: port.Snapshot{
+			SessionID: "s-attach",
+			Rows: []port.Row{
+				{Seq: 6, ID: "m-6", Role: "user", Content: "第 6 行"},
+				{Seq: 7, ID: "m-7", Role: "assistant", Content: "第 7 行"},
+			},
+			Window: port.Window{Limit: 2, WindowSize: 2, HasMore: true},
+		},
+		HostEpoch: 7,
+		Watermark: 7,
+		Catchup:   &port.EventPage{SessionID: "s-attach", NextAfterSeq: 3, HasMore: true},
+		CatchupRows: []port.Row{
+			{Seq: 2, ID: "m-2", Role: "user", Content: "第 2 行"},
+			{Seq: 3, ID: "m-3", Role: "assistant", Content: "第 3 行"},
+		},
+	}
+}
+
+func seqsOf(rows []port.Row) []uint64 {
+	out := make([]uint64, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row.Seq)
+	}
+	return out
+}
+
+func containsAll(rows []uint64, want ...uint64) bool {
+	seen := make(map[uint64]bool, len(rows))
+	for _, seq := range rows {
+		seen[seq] = true
+	}
+	for _, seq := range want {
+		if !seen[seq] {
+			return false
+		}
+	}
+	return true
+}
+
+func isContiguous(rows []uint64) bool {
+	for i := 1; i < len(rows); i++ {
+		if rows[i] != rows[i-1]+1 {
+			return false
+		}
+	}
+	return true
+}
+
+// 判据（反孤立门禁）：boardview 的 WindowContiguous / MergeRebuilt 必须有**生产
+// 消费者**。窗口出洞（压缩/截短/补读缺页）或接缝失效重建时经既有 report 通道
+// 记一次（带 sessionID、首末 seq、行数）；同一异常不随每次快照刷屏。
+func TestDriverViewSnapshotReportsWindowAnomalyOnce(t *testing.T) {
+	reports := &reportRecorder{}
+	reads := &attachReads{result: port.Attachment{
+		Snapshot: port.Snapshot{
+			SessionID: "s-gap",
+			Rows: []port.Row{
+				{Seq: 1, ID: "m-1", Role: "user", Content: "第 1 行"},
+				{Seq: 2, ID: "m-2", Role: "assistant", Content: "第 2 行"},
+				// 缺 3：会话被截短/压缩后的窗口内部空洞。
+				{Seq: 4, ID: "m-4", Role: "user", Content: "第 4 行"},
+			},
+			Window: port.Window{Limit: 3, WindowSize: 3},
+		},
+		HostEpoch: 7,
+		Watermark: 4,
+	}}
+	view := &DriverView{reads: reads, report: reports.record}
+	view.Select("s-gap")
+	ctx := context.Background()
+
+	if _, err := view.snapshot(ctx); err != nil {
+		t.Fatalf("挂接失败：%v", err)
+	}
+	if len(reports.messages) != 1 {
+		t.Fatalf("窗口空洞没有经 report 发声：reports=%v", reports.messages)
+	}
+	message := reports.messages[0]
+	for _, want := range []string{"s-gap", "窗口内部有空洞", "首行 seq=1", "末行 seq=4", "3 行"} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("异常报告缺少 %q：%s", want, message)
+		}
+	}
+
+	// 同一异常不随每次快照刷屏。
+	if _, err := view.snapshot(ctx); err != nil {
+		t.Fatalf("第二次挂接失败：%v", err)
+	}
+	if len(reports.messages) != 1 {
+		t.Fatalf("同一窗口异常重复上报：%v", reports.messages)
+	}
+
+	// MergeRebuilt 是另一个消费者：接缝失效重建锚点后必须发声。
+	view.view.MergePage(port.HistoryPage{
+		Rows:   []port.Row{{Seq: 10}, {Seq: 11}, {Seq: 12}},
+		Window: port.Window{HasMore: true, SeamFound: false},
+	})
+	if !view.view.MergeRebuilt() {
+		t.Fatal("前置条件：接缝失效没有重建锚点")
+	}
+	if _, err := view.snapshot(ctx); err != nil {
+		t.Fatalf("重建后挂接失败：%v", err)
+	}
+	if len(reports.messages) != 2 {
+		t.Fatalf("接缝失效重建没有经 report 发声：%v", reports.messages)
+	}
+	if last := reports.messages[len(reports.messages)-1]; !strings.Contains(last, "重建锚点") {
+		t.Fatalf("重建报告缺少原因：%s", last)
 	}
 }

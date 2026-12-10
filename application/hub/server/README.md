@@ -168,9 +168,13 @@ v9 / v10 / v11 的 goal、P1 只读与账户/工作区读面沿用 `host.invoke`
 
 `session.attach`（v23，`attach_rpc.go`；v24 增 `no_wake`）是既有读面的**编排**而非
 第二份读面：一次回执 = `session.snapshot` 形状的基线一屏与宿主视图现场 + source_seq
-水位（视图的 `conversation_revision`，视图缺席退回基线最大行号）+ 书签后经
-`session.events` 的持久补读页 + 索引里的宿主期号；缓存期号与当前宿主不一致时显式
-`resync=full` 并停发补读页。它只读、不申请租约，也不在任何全局锁内等待宿主回话。
+水位 + 书签后经 `session.events` 的持久补读页 + 索引里的宿主期号。水位**有界**：
+取 `min(视图 conversation_revision, 基线最后一行 RowSeq)`——视图 revision 是内存
+transcript 的最大 seq，可能含尚未发布的草稿尾，不能直接当水位。补读页按
+`NextAfterSeq` 续取到补完或页数/字节上界（`drainCatchup`），回执的 `HasMore`
+因此是事实：true = 没补完，驱动不得把书签推进到水位。缓存期号与当前宿主不一致时
+显式 `resync=full` 并停发补读页。它只读、不申请租约，也不在任何全局锁内等待宿主
+回话。
 `no_wake=true`（后台书签轮询，v24）是唯一例外闸门：路由表里没有活宿主时**不进**
 激活门、不拉起宿主进程，直接回 `HOST_UNREACHABLE`——被 LRU 淘汰的会话若被轮询
 唤醒复活，会出现"唤醒↔淘汰"死循环。该分支放在 `sessionEntry` 之后，保住
@@ -286,6 +290,13 @@ P1 遗留：`runPushLoop` 的 `WriteFrame` 在管道缓冲写满时**无上界�
   与断管道走原来的日志，不记成"对端不读"。
 - **不重试写 `gap`**：写超时意味着这条管道送不进任何东西；补齐靠驱动带 `from_cursor`
   重注册 → `replay`（补不回来时 `gap(replay_truncated)`）。
+- **写失败分类（`write_failure.go`，唯一判据）**：`classifyWriteFailure` 把一次写失败分成
+  `peer_closed` / `write_timeout` / `frame_too_large` / `encode_failed` 四类；回执与推送
+  两条路径都走 `logWriteFailure`，日志固定带
+  `class=... method=... bytes=... [limit=...] cause=...`。**帧超限不是连接坏了**：它表示
+  这一帧（如 `session.attach` 回执）超过 `contract/hub.MaxFrameBytes`，需要改回执形状/
+  分页契约，日志里会同时给出实际字节数与上限。`backpressure_test.go` 与
+  `write_failure_class_test.go` 钉住这四类不互相伪装。
 - `hello.features` 增 `backpressure=wi-p3-backpressure` 与 `write_timeout`（如 `5s`），
   运维一眼看出这块板有没有上界。
 
