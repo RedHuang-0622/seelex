@@ -1993,9 +1993,31 @@ const queueRows = () => elements["message-queue"].querySelectorAll(".queued-mess
 function clearQueueDropMarks() {
   for (const row of queueRows()) row.classList.remove("is-drop-before", "is-drop-after", "is-dragging");
 }
+function queueDropAnchor(row) {
+  if (!row) return null;
+  const index = Number(row.dataset.queueIndex);
+  if (Number.isInteger(index)) return { row, hoverIndex: index };
+  // 乐观行 / 草稿行没有 data-queue-index（后端队列里没有这一条）。直接读会得到
+  // NaN，queueDragTarget 于是静默返回 null（现场「拖到排队中的行附近毫无反应」）。
+  // 落点折到最近的前一条权威行之后；没有前驱就折到后一条权威行之前。
+  for (let prev = row.previousElementSibling; prev; prev = prev.previousElementSibling) {
+    if (!prev.classList?.contains("queued-message")) continue;
+    const prevIndex = Number(prev.dataset.queueIndex);
+    if (Number.isInteger(prevIndex)) return { row: prev, hoverIndex: prevIndex, after: true };
+  }
+  for (let next = row.nextElementSibling; next; next = next.nextElementSibling) {
+    if (!next.classList?.contains("queued-message")) continue;
+    const nextIndex = Number(next.dataset.queueIndex);
+    if (Number.isInteger(nextIndex)) return { row: next, hoverIndex: nextIndex, after: false };
+  }
+  return null;
+}
 function queueDropSeam(event, row) {
-  const box = row.getBoundingClientRect();
-  return { hoverIndex: Number(row.dataset.queueIndex), after: event.clientY > box.top + box.height / 2 };
+  const anchor = queueDropAnchor(row);
+  if (!anchor) return null;
+  const box = anchor.row.getBoundingClientRect();
+  const after = anchor.after ?? event.clientY > box.top + box.height / 2;
+  return { row: anchor.row, hoverIndex: anchor.hoverIndex, after };
 }
 elements["message-queue"].addEventListener("dragstart", event => {
   const handle = event.target.closest?.("[data-queue-drag]");
@@ -2008,28 +2030,31 @@ elements["message-queue"].addEventListener("dragover", event => {
   if (!event.dataTransfer?.types?.includes(QUEUE_DRAG_MIME)) return;
   const row = event.target.closest?.(".queued-message");
   if (!row) return;
+  const seam = queueDropSeam(event, row);
+  if (!seam) return;
   event.preventDefault(); // 不拦住默认行为就不会有 drop
   event.dataTransfer.dropEffect = "move";
-  const { after } = queueDropSeam(event, row);
   for (const other of queueRows()) {
-    if (other === row) continue;
+    if (other === seam.row) continue;
     other.classList.remove("is-drop-before", "is-drop-after");
   }
-  row.classList.toggle("is-drop-before", !after);
-  row.classList.toggle("is-drop-after", after);
+  seam.row.classList.toggle("is-drop-before", !seam.after);
+  seam.row.classList.toggle("is-drop-after", seam.after);
 });
 elements["message-queue"].addEventListener("dragend", clearQueueDropMarks);
 elements["message-queue"].addEventListener("drop", async event => {
   const row = event.target.closest?.(".queued-message");
   if (!row || !event.dataTransfer?.types?.includes(QUEUE_DRAG_MIME)) return;
   event.preventDefault();
+  const seam = queueDropSeam(event, row);
+  clearQueueDropMarks();
+  if (!seam) return; // 队列里没有任何权威行：无处可落
   const from = Number(event.dataTransfer.getData(QUEUE_DRAG_MIME));
-  const { hoverIndex, after } = queueDropSeam(event, row);
+  const { hoverIndex, after } = seam;
   const sessionID = client.current()?.session?.id || "";
   // 拖拽同样只用权威条目数：乐观行既不能当拖动源（没有把手），也不该算进落点范围。
   const length = queueAuthoritativeLength(client.current()?.chat || {});
   const target = queueDragTarget(from, hoverIndex, length, after);
-  clearQueueDropMarks();
   if (!target) return; // 原地落下：不打扰后端，也不刷快照
   try {
     await invoke("ReorderQueuedInput", sessionID, target.from, target.to);

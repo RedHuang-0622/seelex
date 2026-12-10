@@ -109,6 +109,9 @@ test("renderer wires queue actions to the bridge invoke surface", async () => {
   // 拖拽换序：把手是拖动源，落点换算走 queueDragTarget，动作仍是同一条 ReorderQueuedInput。
   assert.ok(script.includes("[data-queue-drag]"), "app.js must delegate the queue drag handle");
   assert.ok(script.includes("queueDragTarget"), "app.js must reuse the shared drop mapping");
+  // 落点行可能是没有 data-queue-index 的乐观行：必须先折到最近的权威行，
+  // 否则 Number(undefined)=NaN 让 queueDragTarget 静默返回 null（拖拽无反应）。
+  assert.ok(script.includes("queueDropAnchor"), "app.js must fold non-authoritative drop rows onto an authoritative anchor");
   // 队列拖拽必须用自己的 mime：写 text/plain 会被 file-drop 当成工作树路径读走。
   assert.ok(script.includes("application/x-seelex-queue"), "queue drag must carry its own mime");
   // 宿主是输入框正上方那一层（chat-view.js 渲染，#message-queue 在 index.html）。
