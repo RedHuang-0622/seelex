@@ -50,9 +50,15 @@ const (
 	//     搬进对应产品的 boot 组合根，infra 才能回到"只解析/装配/Run"；不是为让某条
 	//     门禁转绿而放宽上限。后续若两个单二进制组合根与 `boot/sessiondapp` 共享面继续
 	//     合并/收敛，应随包合并再下调这三条上限。
-	sessiondClosureMax          = 182
+	//   - 2026-12-12 B2-1「指针核下沉」经用户裁决授权：会话指针核（`Pointer`、词表、
+	//     `Normalize*`、`FoldPointers`、唯一判定链 `AuthorizePointerOp`）从 `store/dot` 原样
+	//     拆成独立机制包 `store/pointer`，dot-sessiond 与并集闭包各 +1（175→176、182→183；
+	//     sessiond 不含 `store/dot`，保持 177）。这是**结构性 +1**：板侧 `boot/hubapp` 必须
+	//     直接引用判定链且不许留转发层，指针核不能再留在 `store/dot` 里；不是为让某条
+	//     门禁转绿而放宽上限。只此一次，不得顺手动别的上限或别的条目。
+	sessiondClosureMax          = 183
 	sessiondBinaryClosureMax    = 177
-	dotSessiondBinaryClosureMax = 175
+	dotSessiondBinaryClosureMax = 176
 )
 
 // sessiondTestOnlyPackages 是**只许出现在测试编译单元里**的包（2026-12-04 实测：

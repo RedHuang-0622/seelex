@@ -1,5 +1,5 @@
 {
-    "count":  182,
+    "count":  183,
     "schema_version":  1,
     "milestone":  "sessiond-binary-boundary",
     "packages":  [
@@ -175,6 +175,7 @@
                      "github.com/RedHuang-0622/seelex/store/internal/layout",
                      "github.com/RedHuang-0622/seelex/store/internal/textsanitize",
                      "github.com/RedHuang-0622/seelex/store/memory",
+                     "github.com/RedHuang-0622/seelex/store/pointer",
                      "github.com/RedHuang-0622/seelex/store/project",
                      "github.com/RedHuang-0622/seelex/store/record",
                      "github.com/RedHuang-0622/seelex/store/role",

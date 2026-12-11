@@ -139,7 +139,7 @@ job_close(handle): hub.Close(handle)
 
 ### 1.6 需要改动的文件（分层清单，本节不排顺序）
 
-- **存储**：新增 `store/internal/pointer`（指针核，从 `store/dot/pointer.go` 下沉）；`store/dot/pointer.go` 改为引用指针核；新增 `store/sessiontopology`（下属会话表与里程碑清单的读写）；`store/internal/layout/layout.go`（guide 加溯源与启动信息、登记 `ModuleSessionTopology`）；`store/session/writescope.go`、`store/session_scan.go`。删除 `store/teamwork`。
+- **存储**：新增 `store/pointer`（指针核，从 `store/dot/pointer.go` 下沉）；`store/dot/pointer.go` 改为引用指针核；新增 `store/sessiontopology`（下属会话表与里程碑清单的读写）；`store/internal/layout/layout.go`（guide 加溯源与启动信息、登记 `ModuleSessionTopology`）；`store/session/writescope.go`、`store/session_scan.go`。删除 `store/teamwork`。
 - **契约** `contract/hub`：`session.go`、`board.go`、`hostevents.go`、`dot_dispatch.go`、`subsession.go`、`version.go`、`methods.go`。`contract/protocol/state.go`；`contract/dto/session_status.go`（加 `pending`）；`contract/dto` 里的 teamwork 类型（删）。
 - **hub** `application/hub`：`agent_lineage.go`（删）→ `lineage.go`（新），新增 `session_graph.go`（图索引与遍历），`ports.go`，`reindex.go`。`application/hub/server`：`hostlink.go`、`methods.go`、`lru.go`、`lru_rpc.go`、`subagent_rpc.go`、`dot_dispatch_rpc.go`、`server.go`，新增 `lineage_sources.go`。`application/hub/units/sessionunit/eviction.go`。`boot/hubapp`：`hub_launch.go`、`hub.go`、`hub_reclaim.go`，新增下级启动 spec 的写入与按档案拉起。
 - **作业契约** `backend/tool/registry`：`job_contract.go`、`job_verbs.go`、`job_tools.go`、`job_subagent.go`（删）、`router.go`。`backend/limit/policy` 三个文件。`kernel/prompt/assets/planact_harness.go`。
@@ -203,7 +203,7 @@ flowchart TB
     PROTO["contract/protocol<br/>SessionInfo.IsSubsession"]
   end
   subgraph store["store"]
-    CORE["internal/pointer<br/>指针核：词表、规整、折叠、判定链"]
+    CORE["pointer<br/>指针核：词表、规整、折叠、判定链"]
     DOTP["dot/pointer.go<br/>Dot 会话指针"]
     SP["sessiontopology<br/>下属会话表与里程碑"]
     LAYOUT["internal/layout<br/>guide 的 parents 与 launch<br/>ModuleSessionTopology"]
@@ -299,4 +299,3 @@ sequenceDiagram
   S->>G: 两侧取并集建图，逐边核对
   S->>S: 不一致的边记日志，以拓扑表为准
 ```
-

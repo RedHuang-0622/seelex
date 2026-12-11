@@ -7,21 +7,22 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/store/pointer"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
-func decodePointerRows(path string, data []byte) ([]Pointer, error) {
+func decodePointerRows(path string, data []byte) ([]pointer.Pointer, error) {
 	if len(data) == 0 {
 		return nil, nil
 	}
 	lines := strings.Split(string(data), "\n")
-	rows := make([]Pointer, 0, len(lines))
+	rows := make([]pointer.Pointer, 0, len(lines))
 	for index, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue
 		}
-		var row Pointer
+		var row pointer.Pointer
 		if err := json.Unmarshal([]byte(trimmed), &row); err != nil {
 			if index == len(lines)-1 {
 				break // 崩溃残尾容忍
@@ -33,7 +34,7 @@ func decodePointerRows(path string, data []byte) ([]Pointer, error) {
 	return rows, nil
 }
 
-func buildOwnerTable(folded map[string]Pointer) PointerOwnerTable {
+func buildOwnerTable(folded map[string]pointer.Pointer) PointerOwnerTable {
 	table := PointerOwnerTable{
 		SchemaVersion: PointerOwnerSchemaVersion,
 		Pointers:      make(map[string]PointerOwnerRecord, len(folded)),
@@ -62,7 +63,7 @@ func writeOwnerTable(path string, table PointerOwnerTable) error {
 	return storeroot.WriteAtomic(path, payload, 0o600)
 }
 
-func sortPointers(list []Pointer) {
+func sortPointers(list []pointer.Pointer) {
 	sort.SliceStable(list, func(i, j int) bool {
 		if !list[i].CreatedAt.Equal(list[j].CreatedAt) {
 			return list[i].CreatedAt.Before(list[j].CreatedAt)

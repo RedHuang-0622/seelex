@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/store/pointer"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
@@ -78,12 +79,12 @@ func (s *PointerStore) lock(dataRoot string) *sync.Mutex {
 
 // Register 为一条任务会话登记 active 指针（同一 session_id 幂等：已有同 owner 的
 // active 指针时直接返回原指针；已被别的 owner 占有的 active 会话显式拒绝）。
-func (s *PointerStore) Register(dataRoot, sessionID, workspaceID, ownerDotID string) (Pointer, bool, error) {
+func (s *PointerStore) Register(dataRoot, sessionID, workspaceID, ownerDotID string) (pointer.Pointer, bool, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	workspaceID = strings.TrimSpace(workspaceID)
 	ownerDotID = strings.TrimSpace(ownerDotID)
 	if sessionID == "" || ownerDotID == "" {
-		return Pointer{}, false, errors.New("store/dot: Register 需要 session_id 与 owner dot_id")
+		return pointer.Pointer{}, false, errors.New("store/dot: Register 需要 session_id 与 owner dot_id")
 	}
 
 	mu := s.lock(dataRoot)
@@ -91,39 +92,39 @@ func (s *PointerStore) Register(dataRoot, sessionID, workspaceID, ownerDotID str
 	defer mu.Unlock()
 
 	if existing, ok, err := s.findActiveLocked(dataRoot, sessionID); err != nil {
-		return Pointer{}, false, err
+		return pointer.Pointer{}, false, err
 	} else if ok {
 		if existing.Owner == ownerDotID {
 			return existing, false, nil
 		}
-		return Pointer{}, false, &JurisdictionError{
-			Code:    RefusalNotInJurisdiction,
+		return pointer.Pointer{}, false, &pointer.JurisdictionError{
+			Code:    pointer.RefusalNotInJurisdiction,
 			Message: fmt.Sprintf("会话 %q 已由 dot %q 管辖（同一会话至多一条 active 指针）", sessionID, existing.Owner),
 		}
 	}
 
 	now := time.Now().UTC()
-	ptr := Pointer{
-		ID:          NewPointerID(),
+	ptr := pointer.Pointer{
+		ID:          pointer.NewPointerID(),
 		SessionID:   sessionID,
 		WorkspaceID: workspaceID,
 		Owner:       ownerDotID,
-		State:       PointerStateActive,
+		State:       pointer.PointerStateActive,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
 	if err := s.appendAndSyncKVLocked(dataRoot, ptr); err != nil {
-		return Pointer{}, false, err
+		return pointer.Pointer{}, false, err
 	}
 	return ptr, true, nil
 }
 
 // FindBySession 按 session_id 查找指针（优先返回 active；无 active 时返回最新一条
 // end/orphan/session_gone 记录，使墓碑和已结束状态可观测）。
-func (s *PointerStore) FindBySession(dataRoot, sessionID string) (Pointer, bool, error) {
+func (s *PointerStore) FindBySession(dataRoot, sessionID string) (pointer.Pointer, bool, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return Pointer{}, false, nil
+		return pointer.Pointer{}, false, nil
 	}
 	mu := s.lock(dataRoot)
 	mu.Lock()
@@ -132,7 +133,7 @@ func (s *PointerStore) FindBySession(dataRoot, sessionID string) (Pointer, bool,
 }
 
 // ListForDot 返回 dotID 可见的全部指针（自己是 owner，或被分享在 grants 中）。
-func (s *PointerStore) ListForDot(dataRoot, dotID string) ([]Pointer, error) {
+func (s *PointerStore) ListForDot(dataRoot, dotID string) ([]pointer.Pointer, error) {
 	dotID = strings.TrimSpace(dotID)
 	if dotID == "" {
 		return nil, errors.New("store/dot: ListForDot 需要 dot_id")
@@ -145,7 +146,7 @@ func (s *PointerStore) ListForDot(dataRoot, dotID string) ([]Pointer, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Pointer, 0)
+	out := make([]pointer.Pointer, 0)
 	for _, ptr := range all {
 		if ptr.Owner == dotID || len(ptr.Grants[dotID]) > 0 {
 			out = append(out, ptr.Clone())
@@ -157,14 +158,14 @@ func (s *PointerStore) ListForDot(dataRoot, dotID string) ([]Pointer, error) {
 
 // Share 把一条 active 指针分享给 guestDotID（只允许 continue / end；非 owner 或非法
 // 权限直接拒绝）。
-func (s *PointerStore) Share(dataRoot, callerDotID, sessionID, guestDotID string, ops []string) (Pointer, error) {
+func (s *PointerStore) Share(dataRoot, callerDotID, sessionID, guestDotID string, ops []string) (pointer.Pointer, error) {
 	guestDotID = strings.TrimSpace(guestDotID)
 	if guestDotID == "" {
-		return Pointer{}, errors.New("store/dot: Share 需要 guest_dot_id")
+		return pointer.Pointer{}, errors.New("store/dot: Share 需要 guest_dot_id")
 	}
-	normalizedOps, err := NormalizeGrantOps(ops)
+	normalizedOps, err := pointer.NormalizeGrantOps(ops)
 	if err != nil {
-		return Pointer{}, err
+		return pointer.Pointer{}, err
 	}
 
 	mu := s.lock(dataRoot)
@@ -173,17 +174,17 @@ func (s *PointerStore) Share(dataRoot, callerDotID, sessionID, guestDotID string
 
 	ptr, ok, err := s.findBySessionLocked(dataRoot, sessionID)
 	if err != nil {
-		return Pointer{}, err
+		return pointer.Pointer{}, err
 	}
-	var ptrRef *Pointer
+	var ptrRef *pointer.Pointer
 	if ok {
 		ptrRef = &ptr
 	}
-	if err := AuthorizePointerOp(callerDotID, ptrRef, PointerOpShare); err != nil {
-		return Pointer{}, err
+	if err := pointer.AuthorizePointerOp(callerDotID, ptrRef, pointer.PointerOpShare); err != nil {
+		return pointer.Pointer{}, err
 	}
 	if guestDotID == ptr.Owner {
-		return Pointer{}, fmt.Errorf("store/dot: owner %q 无需分享给自己", ptr.Owner)
+		return pointer.Pointer{}, fmt.Errorf("store/dot: owner %q 无需分享给自己", ptr.Owner)
 	}
 	next := ptr.Clone()
 	if next.Grants == nil {
@@ -192,16 +193,16 @@ func (s *PointerStore) Share(dataRoot, callerDotID, sessionID, guestDotID string
 	next.Grants[guestDotID] = normalizedOps
 	next.UpdatedAt = time.Now().UTC()
 	if err := s.appendAndSyncKVLocked(dataRoot, next); err != nil {
-		return Pointer{}, err
+		return pointer.Pointer{}, err
 	}
 	return next, nil
 }
 
 // Revoke 撤销 guestDotID 对会话的分享授权（仅 owner 可操作）。
-func (s *PointerStore) Revoke(dataRoot, callerDotID, sessionID, guestDotID string) (Pointer, error) {
+func (s *PointerStore) Revoke(dataRoot, callerDotID, sessionID, guestDotID string) (pointer.Pointer, error) {
 	guestDotID = strings.TrimSpace(guestDotID)
 	if guestDotID == "" {
-		return Pointer{}, errors.New("store/dot: Revoke 需要 guest_dot_id")
+		return pointer.Pointer{}, errors.New("store/dot: Revoke 需要 guest_dot_id")
 	}
 
 	mu := s.lock(dataRoot)
@@ -210,14 +211,14 @@ func (s *PointerStore) Revoke(dataRoot, callerDotID, sessionID, guestDotID strin
 
 	ptr, ok, err := s.findBySessionLocked(dataRoot, sessionID)
 	if err != nil {
-		return Pointer{}, err
+		return pointer.Pointer{}, err
 	}
-	var ptrRef *Pointer
+	var ptrRef *pointer.Pointer
 	if ok {
 		ptrRef = &ptr
 	}
-	if err := AuthorizePointerOp(callerDotID, ptrRef, PointerOpRevoke); err != nil {
-		return Pointer{}, err
+	if err := pointer.AuthorizePointerOp(callerDotID, ptrRef, pointer.PointerOpRevoke); err != nil {
+		return pointer.Pointer{}, err
 	}
 	next := ptr.Clone()
 	if next.Grants != nil {
@@ -228,45 +229,45 @@ func (s *PointerStore) Revoke(dataRoot, callerDotID, sessionID, guestDotID strin
 	}
 	next.UpdatedAt = time.Now().UTC()
 	if err := s.appendAndSyncKVLocked(dataRoot, next); err != nil {
-		return Pointer{}, err
+		return pointer.Pointer{}, err
 	}
 	return next, nil
 }
 
 // End 结束一条指针（owner 或被授 end 权的 guest 可调；end 后不可 continue；重复 end 幂等）。
-func (s *PointerStore) End(dataRoot, callerDotID, sessionID string) (Pointer, error) {
+func (s *PointerStore) End(dataRoot, callerDotID, sessionID string) (pointer.Pointer, error) {
 	mu := s.lock(dataRoot)
 	mu.Lock()
 	defer mu.Unlock()
 
 	ptr, ok, err := s.findBySessionLocked(dataRoot, sessionID)
 	if err != nil {
-		return Pointer{}, err
+		return pointer.Pointer{}, err
 	}
-	var ptrRef *Pointer
+	var ptrRef *pointer.Pointer
 	if ok {
 		ptrRef = &ptr
 	}
-	if err := AuthorizePointerOp(callerDotID, ptrRef, PointerOpEnd); err != nil {
-		return Pointer{}, err
+	if err := pointer.AuthorizePointerOp(callerDotID, ptrRef, pointer.PointerOpEnd); err != nil {
+		return pointer.Pointer{}, err
 	}
-	if ptr.State == PointerStateEnd {
+	if ptr.State == pointer.PointerStateEnd {
 		return ptr, nil
 	}
 	next := ptr.Clone()
-	next.State = PointerStateEnd
+	next.State = pointer.PointerStateEnd
 	next.UpdatedAt = time.Now().UTC()
 	if err := s.appendAndSyncKVLocked(dataRoot, next); err != nil {
-		return Pointer{}, err
+		return pointer.Pointer{}, err
 	}
 	return next, nil
 }
 
 // MarkSessionGone 在任务会话被删除时给对应指针打上 session_gone 墓碑（幂等）。
-func (s *PointerStore) MarkSessionGone(dataRoot, sessionID string) (Pointer, bool, error) {
+func (s *PointerStore) MarkSessionGone(dataRoot, sessionID string) (pointer.Pointer, bool, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return Pointer{}, false, nil
+		return pointer.Pointer{}, false, nil
 	}
 	mu := s.lock(dataRoot)
 	mu.Lock()
@@ -274,16 +275,16 @@ func (s *PointerStore) MarkSessionGone(dataRoot, sessionID string) (Pointer, boo
 
 	ptr, ok, err := s.findBySessionLocked(dataRoot, sessionID)
 	if err != nil || !ok {
-		return Pointer{}, false, err
+		return pointer.Pointer{}, false, err
 	}
-	if ptr.State == PointerStateSessionGone {
+	if ptr.State == pointer.PointerStateSessionGone {
 		return ptr, false, nil
 	}
 	next := ptr.Clone()
-	next.State = PointerStateSessionGone
+	next.State = pointer.PointerStateSessionGone
 	next.UpdatedAt = time.Now().UTC()
 	if err := s.appendAndSyncKVLocked(dataRoot, next); err != nil {
-		return Pointer{}, false, err
+		return pointer.Pointer{}, false, err
 	}
 	return next, true, nil
 }
@@ -304,11 +305,11 @@ func (s *PointerStore) OrphanByOwner(dataRoot, ownerDotID string) (int, error) {
 	}
 	count := 0
 	for _, ptr := range folded {
-		if ptr.State != PointerStateActive {
+		if ptr.State != pointer.PointerStateActive {
 			continue
 		}
 		next := ptr.Clone()
-		next.State = PointerStateOrphan
+		next.State = pointer.PointerStateOrphan
 		next.UpdatedAt = time.Now().UTC()
 		if err := s.appendAndSyncKVLocked(dataRoot, next); err != nil {
 			return count, err
@@ -362,8 +363,8 @@ func (s *PointerStore) ReadOwnerKV(dataRoot, ownerDotID string) (PointerOwnerTab
 	return table, nil
 }
 
-func (s *PointerStore) appendAndSyncKVLocked(dataRoot string, ptr Pointer) error {
-	norm, err := NormalizePointer(ptr)
+func (s *PointerStore) appendAndSyncKVLocked(dataRoot string, ptr pointer.Pointer) error {
+	norm, err := pointer.NormalizePointer(ptr)
 	if err != nil {
 		return err
 	}
@@ -406,31 +407,31 @@ func (s *PointerStore) appendAndSyncKVLocked(dataRoot string, ptr Pointer) error
 	return writeOwnerTable(PointerOwnerPath(dataRoot, norm.Owner), buildOwnerTable(folded))
 }
 
-func (s *PointerStore) findActiveLocked(dataRoot, sessionID string) (Pointer, bool, error) {
+func (s *PointerStore) findActiveLocked(dataRoot, sessionID string) (pointer.Pointer, bool, error) {
 	all, err := s.loadAllLocked(dataRoot)
 	if err != nil {
-		return Pointer{}, false, err
+		return pointer.Pointer{}, false, err
 	}
 	for _, ptr := range all {
-		if ptr.SessionID == sessionID && ptr.State == PointerStateActive {
+		if ptr.SessionID == sessionID && ptr.State == pointer.PointerStateActive {
 			return ptr.Clone(), true, nil
 		}
 	}
-	return Pointer{}, false, nil
+	return pointer.Pointer{}, false, nil
 }
 
-func (s *PointerStore) findBySessionLocked(dataRoot, sessionID string) (Pointer, bool, error) {
+func (s *PointerStore) findBySessionLocked(dataRoot, sessionID string) (pointer.Pointer, bool, error) {
 	all, err := s.loadAllLocked(dataRoot)
 	if err != nil {
-		return Pointer{}, false, err
+		return pointer.Pointer{}, false, err
 	}
-	var latest *Pointer
+	var latest *pointer.Pointer
 	for index := range all {
 		ptr := all[index]
 		if ptr.SessionID != sessionID {
 			continue
 		}
-		if ptr.State == PointerStateActive {
+		if ptr.State == pointer.PointerStateActive {
 			return ptr.Clone(), true, nil
 		}
 		if latest == nil || ptr.UpdatedAt.After(latest.UpdatedAt) {
@@ -441,10 +442,10 @@ func (s *PointerStore) findBySessionLocked(dataRoot, sessionID string) (Pointer,
 	if latest != nil {
 		return *latest, true, nil
 	}
-	return Pointer{}, false, nil
+	return pointer.Pointer{}, false, nil
 }
 
-func (s *PointerStore) loadAllLocked(dataRoot string) ([]Pointer, error) {
+func (s *PointerStore) loadAllLocked(dataRoot string) ([]pointer.Pointer, error) {
 	dotsDir := filepath.Join(dataRoot, storeroot.DotsDirName)
 	entries, err := os.ReadDir(dotsDir)
 	if err != nil {
@@ -453,7 +454,7 @@ func (s *PointerStore) loadAllLocked(dataRoot string) ([]Pointer, error) {
 		}
 		return nil, fmt.Errorf("store/dot: scan dots dir: %w", err)
 	}
-	all := make([]Pointer, 0)
+	all := make([]pointer.Pointer, 0)
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -469,12 +470,12 @@ func (s *PointerStore) loadAllLocked(dataRoot string) ([]Pointer, error) {
 	return all, nil
 }
 
-func readOwnerFolded(dataRoot, ownerDotID string) (map[string]Pointer, error) {
+func readOwnerFolded(dataRoot, ownerDotID string) (map[string]pointer.Pointer, error) {
 	path := PointerLedgerPath(dataRoot, ownerDotID)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return map[string]Pointer{}, nil
+			return map[string]pointer.Pointer{}, nil
 		}
 		return nil, fmt.Errorf("store/dot: read %s: %w", path, err)
 	}
@@ -482,5 +483,5 @@ func readOwnerFolded(dataRoot, ownerDotID string) (map[string]Pointer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return FoldPointers(rows)
+	return pointer.FoldPointers(rows)
 }

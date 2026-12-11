@@ -22,6 +22,7 @@
 - **等待下级的会话**：名下有在跑的下级的会话不进 LRU 淘汰名单，状态为 `pending`。这条事实从图索引推导，hub 重启后仍然成立。
 - **两种关系不并图**：dot 管 agent 是图（Dot 指针）；agent 管 subagent，从 agent 看是森林。本方案不把两者并成一张图。
 - 不许上调任何棘轮上限。新包若让闭包净增长，同批删等量旧包，或改放进已在闭包内的包。
+  唯一例外（2026-12-12 用户裁决）：B2-1 指针核下沉使 dot-sessiond 与并集闭包各 +1（175→176、182→183；sessiond 不变，177）。理由是指针核从 `store/dot` 拆成独立包带来的**结构性增长**，不是放宽门禁。只此一次，不得顺手动别的上限或别的条目。
 - 新工具四处同步：注册点、`backend/limit/policy/decls.go`、路由组、委派面名单。
 - 删 hub 方法要同步九处（§5.1）；契约字段增删必须升 `ProtoVersion`。
 - 真机验收前先备份 `.seelex` 数据根。重建 GUI 属危险操作，先按根目录 `MEMORY.md` 中文预警。
@@ -171,7 +172,7 @@ job_close(handle): hub.Close(handle)
 
 ### 1.6 需要改动的文件（分层清单，本节不排顺序）
 
-- **存储**：新增 `store/internal/pointer`（指针核，从 `store/dot/pointer.go` 下沉）；`store/dot/pointer.go` 改为引用指针核；新增 `store/sessiontopology`（下属会话表与里程碑清单的读写）；`store/internal/layout/layout.go`（guide 加溯源与启动信息、登记 `ModuleSessionTopology`）；`store/session/writescope.go`、`store/session_scan.go`。删除 `store/teamwork`。
+- **存储**：新增 `store/pointer`（指针核，从 `store/dot/pointer.go` 下沉）；`store/dot/pointer.go` 改为引用指针核；新增 `store/sessiontopology`（下属会话表与里程碑清单的读写）；`store/internal/layout/layout.go`（guide 加溯源与启动信息、登记 `ModuleSessionTopology`）；`store/session/writescope.go`、`store/session_scan.go`。删除 `store/teamwork`。
 - **契约** `contract/hub`：`session.go`、`board.go`、`hostevents.go`、`dot_dispatch.go`、`subsession.go`、`version.go`、`methods.go`。`contract/protocol/state.go`；`contract/dto/session_status.go`（加 `pending`）；`contract/dto` 里的 teamwork 类型（删）。
 - **hub** `application/hub`：`agent_lineage.go`（删）→ `lineage.go`（新），新增 `session_graph.go`（图索引与遍历），`ports.go`，`reindex.go`。`application/hub/server`：`hostlink.go`、`methods.go`、`lru.go`、`lru_rpc.go`、`subagent_rpc.go`、`dot_dispatch_rpc.go`、`server.go`，新增 `lineage_sources.go`。`application/hub/units/sessionunit/eviction.go`。`boot/hubapp`：`hub_launch.go`、`hub.go`、`hub_reclaim.go`，新增下级启动 spec 的写入与按档案拉起。
 - **作业契约** `backend/tool/registry`：`job_contract.go`、`job_verbs.go`、`job_tools.go`、`job_subagent.go`（删）、`router.go`。`backend/limit/policy` 三个文件。`kernel/prompt/assets/planact_harness.go`。
@@ -235,8 +236,8 @@ flowchart TB
     PROTO["contract/protocol<br/>SessionInfo.IsSubsession"]
   end
   subgraph store["store"]
-    CORE["internal/pointer<br/>指针核：词表、规整、折叠、判定链"]
-    DOTP["dot/pointer.go<br/>Dot 会话指针"]
+    CORE["pointer<br/>指针核：词表、规整、折叠、判定链"]
+    DOTP["dot/pointer_store.go<br/>Dot 会话指针账本"]
     SP["sessiontopology<br/>下属会话表与里程碑"]
     LAYOUT["internal/layout<br/>guide 的 parents 与 launch<br/>ModuleSessionTopology"]
   end
@@ -553,7 +554,8 @@ flowchart TD
 
 **B2-1 指针核下沉**（纯搬迁，行为零变化）
 
-- **独占文件**：新增 `store/internal/pointer/pointer.go`；`store/dot/pointer.go`；`store/dot`、`boot/hubapp/hub_dot_sessions.go` 的调用点；相关测试。
+- **独占文件**：新增 `store/pointer/pointer.go`（由 `store/dot/pointer.go` 下沉，原文件删除）；`store/dot`、`boot/hubapp/hub_dot_sessions.go` 的调用点；相关测试。
+- **落位说明**：指针核不放 `store/internal/`。Go 的 internal 规则只允许 `store/...` import，而板侧 `boot/hubapp` 必须直接引用判定链且不许留转发层，所以它必须是 `store/pointer`；仍按机制包对待（只依赖标准库与 `store/root`，不 import 根 `store`、领域包、Application、Backend）。
 - **改动**：把 `Pointer`、状态与操作词表、`JurisdictionError`、`Normalize*`、`FoldPointers`、`AuthorizePointerOp` 原样移到指针核；`store/dot` 与调用点直接引用指针核，不留转发层。
 - **验收**：`go test ./store/dot/... ./boot/hubapp/... ./application/hub/... -count=1` 逐字保持绿；`grep -rn "func AuthorizePointerOp" store` 只有一处。
 
@@ -672,7 +674,7 @@ flowchart TD
 
 **B11 文档同步**
 
-- 后端 README：`application/hub/README.md`、`application/hub/server/README.md`（图索引、判据、列表口径、`pending`）、`contract/hub/README.md`（v34、v35）、`store/sessiontopology/README.md`（新）、`store/internal/pointer/README.md`（新）、`store/dot/README.md`、`backend/tool/registry/README.md`（四类执行体）、`boot/sessiondapp/README.md`、`boot/dotsessiondapp/README.md`、`backend/multiagent/README.md`（teamwork 一节改为"已删除"）。
+- 后端 README：`application/hub/README.md`、`application/hub/server/README.md`（图索引、判据、列表口径、`pending`）、`contract/hub/README.md`（v34、v35）、`store/sessiontopology/README.md`（新）、`store/pointer/README.md`（新）、`store/dot/README.md`、`backend/tool/registry/README.md`（四类执行体）、`boot/sessiondapp/README.md`、`boot/dotsessiondapp/README.md`、`backend/multiagent/README.md`（teamwork 一节改为"已删除"）。
 - 前端 README：`gui/frontend/README.md` 补新模块条目与列表过滤规则。
 - 仍把已删的 `dock-layout.js` 当现存的文档：`docs/gui/modules/{right-sidebar.md,trajectory-view.md,conversation-rendering.md,terminal-panel.md}`、`docs/gui/design/qoder-skin/MOTION-LANGUAGE.md`。
 - `docs/arch/frontend-page-model.md`：`createAgentTree` 在代码里是 `buildAgentTree`。
@@ -703,7 +705,7 @@ flowchart TD
 | `application/hub/server/lineage_rpc_test.go` | 行为矩阵 | D8、D21 |
 | `e2e/lineage_role_sources_test.go` | 跨表一致性 | 角色表与拓扑源表 |
 | `e2e/child_session_gate_test.go` | 结构门禁 | §5.2 |
-| `store/internal/pointer/consistency_test.go` | 跨实现一致性 | Dot 与会话指针同一输入同结论 |
+| `store/pointer/consistency_test.go` | 跨实现一致性 | Dot 与会话指针同一输入同结论 |
 | `store/sessiontopology/milestone_test.go` | 行为 | 里程碑清单与闸门 |
 | `boot/hubapp/hub_child_launch_test.go` | 行为 | D15 |
 | `backend/tool/registry/child_sessions_test.go` | 行为矩阵 | D18–D20、D22 |
@@ -718,7 +720,7 @@ flowchart TD
 | `contract/hub/read_test.go`、`hub_test.go` | 改：版本、`previous`、方法总数（v34、v35 两次） |
 | `application/hub/server/server_test.go` 的 `want` 列表 | 改：随方法增删 |
 | `test/driver_rest_faces_test.go`、`test/driver_ports_grade_test.go` | 改：台账随读面增删 |
-| `store/dot` 的指针用例 | **保留**，随指针核搬到 `store/internal/pointer` 的部分原样跟过去 |
+| `store/dot` 的指针用例 | **保留**，随指针核搬到 `store/pointer` 的部分原样跟过去 |
 | `e2e/testdata/sessiond_binary_closure_allowlist.json` 及旧符号台账 | 改：只许收紧 |
 | `contract/runtime_migration_test.go` 的 `runtimeAssemblyInventory` | 改：被删文件移出 |
 | `store/testdata/god_type_methods.json` | 改：只许收紧 |
@@ -734,7 +736,7 @@ flowchart TD
 
 | 门禁 | 位置 | 触及它的地方 |
 |---|---|---|
-| 会话二进制闭包棘轮（182 / 177 / 175） | `e2e/sessiond_binary_boundary_test.go:136` | 新包 `store/internal/pointer`、`store/sessiontopology` 若进闭包须登记；B10 每批收紧 |
+| 会话二进制闭包棘轮（183 / 177 / 176） | `e2e/sessiond_binary_boundary_test.go:136` | B2-1 经用户裁决（2026-12-12）登记 `store/pointer`：dot-sessiond 与并集各 +1（结构性增长，见 §0 例外）；`store/sessiontopology` 若进闭包须另行裁决；B10 每批收紧 |
 | 退役符号计数棘轮 | `e2e/sessiond_binary_boundary_test.go:188` | B10 逐批下调 |
 | 角色装配表对协议全集、字段都要被用到 | `e2e/sessiond_role_assembly_gate_test.go:55,122` | 归零字段随批次删除；B10c 更新期望集 |
 | hub 无角色过滤 | `e2e/sessiond_role_closure_test.go:107` | 必须保持绿 |
@@ -820,7 +822,7 @@ go test ./application/hub/ -run 'Graph|Start|Close|Cycle|Consistent' -v -count=1
 go test ./application/hub/server/ -run 'Lineage|Child|SessionList|ParentDelete' -v -count=1
 go test ./boot/hubapp/ -run 'Child' -v -count=1
 go test ./backend/tool/registry/ -run 'ChildSession|JobContract' -v -count=1
-go test ./store/internal/pointer/ -v -count=1
+go test ./store/pointer/ -v -count=1
 go test ./e2e/ -run 'ChildSession|LineageRoleSources' -v -count=1
 node --test gui/frontend/dist/session-list-filter.test.mjs gui/frontend/dist/agent-tree-source.test.mjs
 ```

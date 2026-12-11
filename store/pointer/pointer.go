@@ -1,4 +1,9 @@
-package dot
+// Package pointer 是会话指针核（store 内部机制包）：指针记录、封闭的状态与操作
+// 词表、结构性拒绝码与唯一管辖权判定链。
+//
+// 本包不认存储布局，也不认任何调用方领域：按 Dot 归属落盘的账本在 store/dot，
+// 会话拓扑表在会话域。想判定「谁管辖哪条会话」，只许调用这里的一份。
+package pointer
 
 import (
 	"errors"
@@ -10,11 +15,12 @@ import (
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
-// pointer.go —— Dot 任务会话指针（Pointer）聚合与唯一管辖权判定链
-// （docs/arch/dots-storage-jurisdiction.md §1.3 / §2.4）。
+// pointer.go —— 指针核：Pointer 记录、封闭词表、规整（Normalize/Fold）与
+// 唯一管辖权判定链（docs/arch/dots-storage-jurisdiction.md §1.3 / §2.4；
+// docs/2026-12-12-child-session-management/plan.md §4.4 B2-1 由 store/dot 下沉）。
 //
-// Pointer 不塞进 Dot 结构体：Dot 管身份与渠道绑定，Pointer 管"哪个 Dot 拥有或
-// 被分享了哪条任务会话"。两者独立聚合、独立演进。
+// Pointer 不塞进任何持有方结构体：持有方管身份与渠道绑定，Pointer 管"谁拥有或
+// 被分享了哪条会话"。两者独立聚合、独立演进。
 
 // PointerState 封闭词表（§2.4）。
 const (

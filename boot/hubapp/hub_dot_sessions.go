@@ -8,14 +8,15 @@ import (
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	storedot "github.com/RedHuang-0622/seelex/store/dot"
+	"github.com/RedHuang-0622/seelex/store/pointer"
 )
 
 // hub_dot_sessions.go —— Dot 任务会话指针与管辖权的板侧端口实现（v29，
 // docs/arch/dots-storage-jurisdiction.md §1.3 / §2.4）。
 //
-// 判据唯一性：所有越权判定全部委托给 store/dot.AuthorizePointerOp，不在本文件复制第二份
-// 权限判断分支；越权返回 *storedot.JurisdictionError（结构满足 apphub.DotJurisdictionRefusal），
-// 绝不产生审批卡。
+// 判据唯一性：所有越权判定全部委托给指针核 store/pointer.AuthorizePointerOp，
+// 不在本文件复制第二份权限判断分支；越权返回 *pointer.JurisdictionError（结构满足
+// apphub.DotJurisdictionRefusal），绝不产生审批卡。落盘仍走 store/dot.PointerStore。
 
 type hubDotSessionPointers struct {
 	store    *storedot.PointerStore
@@ -30,7 +31,7 @@ func newHubDotSessionPointers(dataRoot string) apphub.DotSessionPointers {
 	}
 }
 
-func pointerViewOf(ptr storedot.Pointer, viewerDotID string) dto.DotPointerView {
+func pointerViewOf(ptr pointer.Pointer, viewerDotID string) dto.DotPointerView {
 	role := ""
 	viewer := strings.TrimSpace(viewerDotID)
 	if viewer != "" {
@@ -92,11 +93,11 @@ func (p *hubDotSessionPointers) Authorize(_ context.Context, dotID, sessionID, o
 	if err != nil {
 		return dto.DotPointerView{}, err
 	}
-	var ref *storedot.Pointer
+	var ref *pointer.Pointer
 	if ok {
 		ref = &ptr
 	}
-	if err := storedot.AuthorizePointerOp(dotID, ref, op); err != nil {
+	if err := pointer.AuthorizePointerOp(dotID, ref, op); err != nil {
 		return dto.DotPointerView{}, err
 	}
 	return pointerViewOf(ptr, dotID), nil
