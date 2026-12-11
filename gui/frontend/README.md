@@ -925,7 +925,9 @@ go test ./gui -count=1
 Ctrl+1…7 / 页签可关 / 起始引导 / 让位无宽度过渡）、七个 `page-*.test.mjs`
 （页面消费端口、不订阅事件流、详情子页在页面内渲染、`destroy` 清理）与
 `legacy-*-zero-reference.test.mjs`（旧面板 / 旧弹窗零引用，其中
-`legacy-terminal-page-zero-reference.test.mjs` 钉住 terminal 已迁成第七个内置页）。
+`legacy-terminal-page-zero-reference.test.mjs` 钉住 terminal 已迁成第七个内置页）、
+`app-imports-resolved.test.mjs`（`app.js` 引用的兄弟模块导出必须出现在导入块，
+钉住「详细对话查看」漏导入 `requestPage` 的回归）。
 
 **渲染性能台架（真实浏览器）**：```node --test``` 里的假 DOM 只能证明逻辑对不对，证明不了用户等多久。
 帧耗时、强制布局次数与主线程阻塞时长一律在**真 Chrome/Edge** 里量（真实布局/样式/合成）：

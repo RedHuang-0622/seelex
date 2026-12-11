@@ -12,6 +12,7 @@ import { mountSubagentConversation } from "./page-subagent.js";
 import {
   createRightPages,
   pageIdForShortcut,
+  requestPage,
   resolvePage as resolveRightPage
 } from "./right-pages.js";
 import { createEditQueue, createEditQueueItem, editQueueCommitItems, editQueueDropTarget } from "./edit-queue.js";
