@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { setToolPermissionGroups } from "./tool-permission-icon.js";
+import { cssRules } from "./css-constitution-gates.mjs";
 
 const embedURL = `data:text/javascript;base64,${Buffer.from(await readFile(new URL("./html-embed.js", import.meta.url), "utf8")).toString("base64")}`;
 // markdown.js 现在也 import ./file-reference.js（引用 chip 的渲染）：data: URL 模块
@@ -878,16 +879,6 @@ test("自成一段的行（运行时活动带）不参与融合", () => {
 });
 
 // cssRules 剥掉注释后展开「选择器 → 声明体」（口径同 style-baseline.test.mjs）。
-function cssRules(css) {
-  const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const rules = [];
-  for (const match of bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (match[1].trim().startsWith("@")) continue;
-    rules.push({ selector: match[1].trim(), body: match[2] });
-  }
-  return rules;
-}
-
 test("styles.css 消费邻接中介类：交界圆角与间距归零，外侧角不动", async () => {
   const rules = cssRules(await readFile(new URL("./styles.css", import.meta.url), "utf8"));
   const joinedRules = rules.filter(rule => rule.selector.includes("is-joined"));

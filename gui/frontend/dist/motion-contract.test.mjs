@@ -17,6 +17,7 @@ import {
   markEntering,
   viewVisibilityIntent
 } from "./motion.js";
+import { cssRules } from "./css-constitution-gates.mjs";
 
 const css = await readFile(new URL("./styles.css", import.meta.url), "utf8");
 
@@ -24,15 +25,6 @@ function rootBlock() {
   const match = css.match(/:root\s*\{[\s\S]*?\n\}/);
   assert.ok(match, "styles.css 必须保留浅色 :root token 基座");
   return match[0];
-}
-
-function cssRules(source) {
-  const bare = source.replace(/\/\*[\s\S]*?\*\//g, "");
-  const rules = [];
-  for (const match of bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    rules.push({ selector: match[1].trim(), body: match[2] });
-  }
-  return rules;
 }
 
 function motionDeclarations() {

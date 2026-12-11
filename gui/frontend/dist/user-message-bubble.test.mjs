@@ -11,21 +11,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { cssRules } from "./css-constitution-gates.mjs";
 
 const read = (name) => readFile(new URL(`./${name}`, import.meta.url), "utf8");
 
 // cssRules 剥掉注释后把「选择器 { 声明体 }」逐条展开（与 style-baseline.test.mjs 同款；
 // styles.css 里没有嵌套规则）。
-function cssRules(css) {
-  const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const rules = [];
-  for (const match of bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (match[1].trim().startsWith("@")) continue;
-    rules.push({ selector: match[1].trim(), body: match[2] });
-  }
-  return rules;
-}
-
 test("用户消息气泡：无边框、极淡半透明底", async () => {
   const rules = cssRules(await read("styles.css"));
   const bodies = rules

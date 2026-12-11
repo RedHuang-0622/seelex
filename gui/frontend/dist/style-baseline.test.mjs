@@ -15,6 +15,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { cssRules } from "./css-constitution-gates.mjs";
 
 const read = (name) => readFile(new URL(`./${name}`, import.meta.url), "utf8");
 
@@ -23,16 +24,6 @@ const read = (name) => readFile(new URL(`./${name}`, import.meta.url), "utf8");
 const RADIUS_BASELINE = 49;
 
 // cssRules 剥掉注释后按 { 选择器 → 声明体 } 展开（与 text-button-chrome.test.mjs 同款）。
-function cssRules(css) {
-  const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const rules = [];
-  for (const match of bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (match[1].trim().startsWith("@")) continue;
-    rules.push({ selector: match[1].trim(), body: match[2] });
-  }
-  return rules;
-}
-
 // HARDCODED_RADIUS 只认「整条声明就是裸像素」：`border-radius: 8px`、`border-radius: 999px`。
 // 走 token（var(--r-*)）、纯 0、百分比、多值混写（如 `border-radius: 0 0 8px 8px`）都不进
 // 计数——它们不是"第二套半径语汇"。

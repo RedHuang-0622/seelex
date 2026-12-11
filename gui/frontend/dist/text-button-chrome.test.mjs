@@ -12,21 +12,12 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
+import { cssRules } from "./css-constitution-gates.mjs";
 
 const DIR = new URL("./", import.meta.url);
 const read = (name) => readFile(new URL(`./${name}`, import.meta.url), "utf8");
 
 // cssRules 剥掉注释后按 { 选择器 → 声明体 } 展开（styles.css 里没有嵌套规则）。
-function cssRules(css) {
-  const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const rules = [];
-  for (const match of bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (match[1].trim().startsWith("@")) continue;
-    rules.push({ selector: match[1].trim(), body: match[2] });
-  }
-  return rules;
-}
-
 // classWearsBackground 判断某个类名是否在 styles.css 里拿到了一份背景声明
 // （显式 transparent 也算：那是"故意不留皮"的写法）。
 function classWearsBackground(rules, className) {
