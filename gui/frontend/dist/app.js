@@ -7160,32 +7160,32 @@ async function commitEditQueueToReadyQueue() {
   return true;
 }
 
-elements.composer.addEventListener("submit", async event => {
-  event.preventDefault();
-  const sent = elements.prompt.value;
-  const text = sent.trim();
-  // 只有附件没有字也是一次真实输入（"看这张截图" / "读这份表"）：附件存在时允许
-  // 空正文提交，否则用户把截图拖进来按 Enter 会得到"什么都没发生"。
-  const imageRefs = composerAttachments.map(item => String(item?.ref || "")).filter(Boolean);
-  // 文档 ref 与图片同一条提交：后端解析成展示元数据后随消息行落盘（对话区据此
-  // 画出文档卡）。解析中（pending）的条目没有 ref，不参与提交。
-  const documentRefs = composerDocuments.map(item => String(item?.ref || "")).filter(Boolean);
+// submitComposerInput 是「一条输入进入当前视图会话」的**唯一提交链**：composer 的回车 /
+// 发送键，以及图形视图与内置浏览器页的 ask-agent 都走它（ask-agent 此前自己拼
+// composerSubmitPlan + invoke，绕过了在途锁、乐观行、回执对账与运行中的编辑队列）。
+// 入参：text 是已 trim 的正文；imageRefs / documentRefs 是随这次提交走的附件 ref；
+// commitQueue 是运行中时发送键的语义（把编辑队列整批 commit 进就绪队列）。
+// 返回 true 只表示"这次输入已交给后端"：输入框的事后书架——移除已发送的那段正文——
+// 留给 composer 的 submit 接线，ask-agent 不动输入框，不该覆盖或清掉用户手边的草稿。
+// 运行中的两条路（进编辑队列 / commit 编辑队列）自己管输入框：入队成功才清空、队列
+// 满则原样留下，所以一律返回 false，不让接线再清一遍。
+async function submitComposerInput({ text, imageRefs, documentRefs, commitQueue = false }) {
   const hasContent = Boolean(text) || imageRefs.length > 0 || documentRefs.length > 0;
   // 运行中：输入**不进后端队列**，而是先进**编辑队列**（前端本地事实，可排序 / 退回
   // 编辑 / 删除，全程不打后端——设计稿 §1.2、缺陷 D4）。
-  //   - Enter（没有 submitter）→ 进编辑队列，不打后端；
-  //   - 发送键（submitter 是发送键）→ 编辑队列整批 commit 进就绪队列。
+  //   - 回车 / ask-agent（commitQueue=false）→ 进编辑队列，不打后端；
+  //   - 发送键（commitQueue=true）→ 编辑队列整批 commit 进就绪队列。
   if (client.current()?.chat?.running === true) {
-    if (event.submitter === elements["send-button"]) {
+    if (commitQueue) {
       await commitEditQueueToReadyQueue();
-      return;
+      return false;
     }
-    if (!hasContent) return;
+    if (!hasContent) return false;
     enqueueComposerToEditQueue({ text, imageRefs, documentRefs });
-    return;
+    return false;
   }
-  if (!hasContent) return;
-  if (state.mainSubmissionInFlight) return;
+  if (!hasContent) return false;
+  if (state.mainSubmissionInFlight) return false;
   state.mainSubmissionInFlight = true;
   // 提交瞬间先关闭浮层，别让候选面板跨过 RPC 往返继续撑着布局。
   hideInlineSuggestions();
@@ -7244,18 +7244,6 @@ elements.composer.addEventListener("submit", async event => {
     // 用户再发一条消息 = 恢复：急停留下的"队列已暂停"两级状态在这里结束，
     // 下一次按停止重新从第一级（暂停队列）开始。
     clearStopQueueHold(submittedSessionID || client.current()?.session?.id);
-    // 提交是异步 RPC：往返期间用户可能已继续输入，只移除已发送的那段（规则见
-    // composer-input.js），不整框清空——整框清空会把这段新输入一起吞掉。
-    elements.prompt.value = clearSubmittedText(elements.prompt.value, sent);
-    composerDirty = false;
-    // 已发出的引用进了正文（消息行进对话区后 chip 由增量渲染带出）；草稿里剩下的
-    // 那部分（提交往返期间追加的新输入）重新算一次 chip 条。
-    renderComposerFileRefs();
-    resizePrompt();
-    // 团队事实不在这里猜，也不由前端从提交文本里推：`@` 手动召唤已退场（J-1a），
-    // 装配只剩 goal / teamwork 的自动通道，事实变化由后端的 team.changed 事件通告
-    // （前端只拿它热更新开着的角色会话读面，见 renderIncremental）。
-    //
     // 提交结果（D1，2026-12-10 W3）：常规对话**不再**整份 refresh。结果已经由
     // 回执 + 增量事件完整表达——乐观行由 beginSubmission 当场画出，直达/排队由
     // confirmSubmission 按回执（queued 的唯一权威）落定，running/正文/持久行由
@@ -7265,12 +7253,39 @@ elements.composer.addEventListener("submit", async event => {
     // 两次整份快照 + 一轮全面板重写（"发一条消息整页闪一下"的直接来源）。
     // sigil 路由（命令 / 插件 / 技能）没有可消费的回执面，仍要对齐一次快照。
     if (plan.rpc !== "SubmitToSession") await refresh({ scroll: false });
+    return true;
   } catch (error) {
     if (optimisticClientMsgID) client.cancelSubmission(optimisticClientMsgID);
     showToast(error);
+    return false;
   } finally {
     state.mainSubmissionInFlight = false;
     renderMainSubmissionPending(false);
+  }
+}
+
+elements.composer.addEventListener("submit", async event => {
+  event.preventDefault();
+  const sent = elements.prompt.value;
+  const text = sent.trim();
+  // 只有附件没有字也是一次真实输入（"看这张截图" / "读这份表"）：附件存在时允许
+  // 空正文提交，否则用户把截图拖进来按 Enter 会得到"什么都没发生"。
+  const imageRefs = composerAttachments.map(item => String(item?.ref || "")).filter(Boolean);
+  // 文档 ref 与图片同一条提交：后端解析成展示元数据后随消息行落盘（对话区据此
+  // 画出文档卡）。解析中（pending）的条目没有 ref，不参与提交。
+  const documentRefs = composerDocuments.map(item => String(item?.ref || "")).filter(Boolean);
+  // 发送键在运行中 = commit 编辑队列；回车只是再排一条。规则与落点都在提交链里。
+  const commitQueue = event.submitter === elements["send-button"];
+  const accepted = await submitComposerInput({ text, imageRefs, documentRefs, commitQueue });
+  if (accepted) {
+    // 提交是异步 RPC：往返期间用户可能已继续输入，只移除已发送的那段（规则见
+    // composer-input.js），不整框清空——整框清空会把这段新输入一起吞掉。
+    elements.prompt.value = clearSubmittedText(elements.prompt.value, sent);
+    composerDirty = false;
+    // 已发出的引用进了正文（消息行进对话区后 chip 由增量渲染带出）；草稿里剩下的
+    // 那部分（提交往返期间追加的新输入）重新算一次 chip 条。
+    renderComposerFileRefs();
+    resizePrompt();
   }
   elements.prompt.focus();
 });
@@ -8112,8 +8127,9 @@ window.addEventListener("message", event => {
 });
 
 // applyEmbedAction 把一次通过判据的动作落到宿主动作上。落点只有四个，且都复用既有
-// 通道：复制同对话区的复制、发消息同 composer 的提交规划（`SubmitToSession` + 显式
-// 视图会话），所以队列、草稿清理、sigil 前缀的行为与用户自己按 Enter 完全一致。
+// 通道：复制同对话区的复制、发消息**就是** composer 的提交链（`submitComposerInput`，
+// 与回车同一个函数入口），所以队列、在途锁、乐观行、草稿处理与 sigil 路由和用户自己
+// 按 Enter 完全一致。
 // `frame` 是动作来源的渲染块 iframe；内置浏览器页（web:*）没有源码折叠块，传 null，
 // 除 open-source 外落点都不依赖它。
 async function applyEmbedAction(decision, frame) {
@@ -8143,14 +8159,15 @@ async function applyEmbedAction(decision, frame) {
     return;
   }
   if (decision.action === "ask-agent") {
-    // 不动输入框：这是块自己那条请求，不该覆盖用户手边的草稿。走与输入框提交
-    // 同一条规划（composer-input.js），因此发往的会话、队列与 sigil 路由一致。
-    const plan = composerSubmitPlan({ text: decision.payload.text, viewedSessionID: client.current()?.session?.id });
-    try {
-      await invoke(plan.rpc, ...plan.args);
-      showToast("图形视图已向本会话发送一条请求");
-    } catch (error) { showToast(error); }
-    await refresh({ scroll: "bottom" });
+    // 与输入框回车同一条提交链（submitComposerInput）：会话归属、运行中进编辑队列、
+    // 在途锁、乐观行与回执对账、sigil 路由全部一致。不动输入框：这是来源自己那条
+    // 请求，不该覆盖或清掉用户手边的草稿（输入框书架只在 composer 的 submit 接线里）。
+    const accepted = await submitComposerInput({
+      text: decision.payload.text,
+      imageRefs: [],
+      documentRefs: []
+    });
+    if (accepted) showToast("图形视图已向本会话发送一条请求");
   }
 }
 

@@ -8,6 +8,7 @@ import {
 } from "./html-embed.js";
 import {
   createEmbedActionGate,
+  hasPageGestureProof,
   normalizeEmbedPayload,
   parseEmbedAction,
   resolveEmbedAction
@@ -66,11 +67,11 @@ test("embed bridge: resolution is the ordered gate chain", () => {
   assert.equal(resolveEmbedAction({ data: asked, interactive: true, allow: () => true }).ok, true);
   assert.equal(resolveEmbedAction({ data: asked, interactive: true, allow: () => false }).reason, "rate-limited");
 
-  // 只读动作不需要自愿、也不消耗限流额度。
+  // 只读动作不需要自愿，但同样过限流（D5：非 driving 动作不限流会让页面脚本刷剪贴板 / 输入框）。
   let calls = 0;
   const counted = () => { calls += 1; return true; };
   assert.equal(resolveEmbedAction({ data: { source: EMBED_BRIDGE_TAG, action: "copy-text", payload: "x" }, allow: counted }).ok, true);
-  assert.equal(calls, 0);
+  assert.equal(calls, 1);
 
   // 限流种子是「动作 + 正文」：同一动作的不同正文各算一次。
   const seeds = [];
@@ -108,4 +109,39 @@ test("embed bridge: the injected script carries the protocol and the gesture gat
   // 只有一个闭合标签：脚本里不能出现会提前收尾的 `</script>`。
   assert.equal((script.match(/<\/script>/g) || []).length, 1);
   assert.ok(script.startsWith("<script>"));
+});
+
+test("D5：非 driving 动作同样过限流（同一个 allow，没有第二份限流器）", () => {
+  // 没接限流器：非 driving 动作也 fail-closed，不许"忘了接限流"地通过。
+  const copy = { source: EMBED_BRIDGE_TAG, action: "copy-text", payload: "x" };
+  assert.equal(resolveEmbedAction({ data: copy }).reason, "gate-missing");
+  assert.equal(resolveEmbedAction({ data: copy, allow: () => false }).reason, "rate-limited");
+
+  let clock = 0;
+  const gate = createEmbedActionGate({ limit: 3, windowMs: 10000, dedupeMs: 1500, now: () => clock });
+  const run = data => resolveEmbedAction({ data, interactive: true, allow: seed => gate.allow(seed) });
+  // 同一正文的复读机（页面脚本循环发 copy-text）只放第一次。
+  assert.equal(run(copy).ok, true);
+  assert.equal(run(copy).reason, "rate-limited");
+  // 换正文的循环：窗口内最多 limit 次，与 driving 动作共用同一份额度。
+  clock = 1600;
+  assert.equal(run({ ...copy, payload: "b" }).ok, true);
+  assert.equal(run({ ...copy, payload: "c" }).ok, true);
+  assert.equal(run({ ...copy, payload: "d" }).reason, "rate-limited");
+  // 非 driving 刷满了额度，driving 也进不来：一个来源一份限流，不按动作分池。
+  clock = 1700;
+  assert.equal(run({ source: EMBED_BRIDGE_TAG, action: "ask-agent", payload: "x" }).reason, "rate-limited");
+});
+
+test("D3：网页手势证明是纯判据（浏览器手势读数 + 排除宿主自己的手势）", () => {
+  // 读数为假：页面脚本伪造不了，onload / timer 一律不过。
+  assert.equal(hasPageGestureProof({ active: false, now: 1000, lastHostGestureAt: null }), false);
+  assert.equal(hasPageGestureProof({ active: undefined, now: 1000, lastHostGestureAt: null }), false, "拿不到读数 = 没有证明");
+  // 读数为真且宿主自己最近没被点过：算网页的手势。
+  assert.equal(hasPageGestureProof({ active: true, now: 1000, lastHostGestureAt: null }), true);
+  assert.equal(hasPageGestureProof({ active: true, now: 100000, lastHostGestureAt: 1000 }), true);
+  // 宿主自己刚被点过：读数为真可能来自宿主，不能替网页背书。
+  assert.equal(hasPageGestureProof({ active: true, now: 1000, lastHostGestureAt: 999 }), false);
+  assert.equal(hasPageGestureProof({ active: true, now: 4999, lastHostGestureAt: 0 }), false);
+  assert.equal(hasPageGestureProof({ active: true, now: 5001, lastHostGestureAt: 0 }), true);
 });

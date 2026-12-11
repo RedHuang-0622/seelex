@@ -206,6 +206,22 @@ test("拒绝的协议不创建 iframe，只显示错误行", () => {
   }
 });
 
+test("D4：URL 白名单排除宿主自身源（网页不得与宿主同源后够到宿主 DOM / bridge）", () => {
+  const hostOrigin = "http://wails.localhost";
+  assert.equal(normalizeWebUrl(`${hostOrigin}/`, hostOrigin), "", "宿主源本身必须被拒");
+  assert.equal(normalizeWebUrl(`${hostOrigin}/index.html#x`, hostOrigin), "", "宿主源下的任意路径都被拒");
+  assert.equal(normalizeWebUrl("http://WAILS.localhost/", hostOrigin), "", "比较按规范化后的 origin，不按字符串前缀");
+  assert.equal(webPageId(`${hostOrigin}/`, hostOrigin), "", "宿主源 URL 不得得到页 id");
+  assert.equal(normalizeWebUrl("http://wails.localhost.evil.example/", hostOrigin), "http://wails.localhost.evil.example/", "只拒同一个 origin，不做前缀匹配");
+  assert.equal(normalizeWebUrl("http://127.0.0.1:8000/report", hostOrigin), "http://127.0.0.1:8000/report", "其它源不受影响");
+
+  const { host } = fixture();
+  const handle = mount(host, { url: `${hostOrigin}/`, hostOrigin });
+  assert.equal(findTag(host, "iframe"), null, "宿主源 URL 不得创建 iframe");
+  assert.match(textOf(host), /仅支持 http\(s\)/);
+  handle.destroy();
+});
+
 test("不复制 html-embed 的 srcdoc/CSP 沙箱，app.js 只接线不造 iframe", async () => {
   const web = await read("page-web.js");
   assert.match(web, /export function mount\(/);

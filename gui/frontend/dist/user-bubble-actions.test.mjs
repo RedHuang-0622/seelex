@@ -34,7 +34,7 @@ test("对话正文按容器宽度自动换行，不再继承 Pico busy 的 nowra
 
 test("Enter 提交先收起浮层再等待 RPC，避免输入瞬间错位或越界", () => {
   const handler = app.slice(
-    app.indexOf('elements.composer.addEventListener("submit"'),
+    app.indexOf('async function submitComposerInput('),
     app.indexOf('elements.prompt.addEventListener("keydown"')
   );
   assert.ok(handler.includes("hideInlineSuggestions();"));

@@ -35,7 +35,7 @@ test("terminal chat.changed reaches the buffered renderer instead of being dropp
 });
 
 test("main composer paints an optimistic submission before the receipt and withdraws it on failure", () => {
-  const start = app.indexOf('elements.composer.addEventListener("submit"');
+  const start = app.indexOf('async function submitComposerInput(');
   const end = app.indexOf('elements.prompt.addEventListener("keydown"', start);
   assert.ok(start >= 0 && end > start, "main composer submit handler must exist");
   const submit = app.slice(start, end);

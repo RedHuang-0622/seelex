@@ -338,7 +338,7 @@ test("整页 / 增量 / 流式 / 视图激活四条渲染路径都经过统一�
 
 test("常规对话提交不再强制整份 refresh（回执 + 增量事件已表达结果）", () => {
   const submit = (() => {
-    const start = app.indexOf('elements.composer.addEventListener("submit"');
+    const start = app.indexOf('async function submitComposerInput(');
     const end = app.indexOf('elements.prompt.addEventListener("keydown"', start);
     assert.ok(start >= 0 && end > start, "main composer submit handler must exist");
     return app.slice(start, end);

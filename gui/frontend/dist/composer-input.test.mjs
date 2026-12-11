@@ -247,3 +247,16 @@ test("app.js：整份渲染按视图会话对齐输入框正文，且先于草�
     "留存表必须是壳层持有的会话级状态（跨渲染保留）"
   );
 });
+
+test("app.js：composer 提交链只有一个入口，其它来源（图形视图 / 网页的 ask-agent）也走它", () => {
+  assert.equal(
+    (appSource.match(/composerSubmitPlan\(/g) || []).length,
+    1,
+    "提交规划只能出现在 composer 提交链里一次；ask-agent 自己拼 composerSubmitPlan + invoke 就是第二条链"
+  );
+  assert.equal(
+    (appSource.match(/invoke\(\s*(plan\.rpc|"SubmitToSessionWithReceipt"|"SubmitToSessionWithAttachments")/g) || []).length,
+    3,
+    "提交 RPC（sigil / 回执 / 带文档）各只在一处发起"
+  );
+});
