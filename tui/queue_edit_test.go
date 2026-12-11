@@ -77,6 +77,12 @@ func (app *queueFakeApp) RecallQueuedInput(_ context.Context, _ string, index in
 	app.recalled = index
 	return app.recallText, app.recallErr
 }
+func (*queueFakeApp) QueueCommit(context.Context, string, []protocol.QueueCommitItem) (protocol.QueueCommitReceipt, error) {
+	return protocol.QueueCommitReceipt{}, nil
+}
+
+// 编译期断言：假实现满足 TUI 装配的队列编辑面端口。
+var _ QueueEditor = (*queueFakeApp)(nil)
 
 // deps 装配本假实现的端口：队列编辑面在这里，工具记录读面刻意留 nil。
 func (app *queueFakeApp) deps() Dependencies {
