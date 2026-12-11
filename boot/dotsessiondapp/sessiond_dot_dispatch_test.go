@@ -9,7 +9,6 @@ import (
 	toolmemory "github.com/RedHuang-0622/seelex/backend/tool/memory"
 	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
-	coretask "github.com/RedHuang-0622/seelex/kernel/task"
 )
 
 // sessiond_dot_dispatch_test.go —— 任务派发四工具的工具面判据（v30 M3）：
@@ -113,9 +112,11 @@ func TestDotDispatchWorkersAnchorsKeyFromContext(t *testing.T) {
 	}
 }
 
-// TestDotDispatchWorkersCarryOwnerSession —— Worker 的所属对象来自本回合会话 id；
-// ctx 里没有时回退 K 锚点（指令聊天会话），不空编父会话。
-func TestDotDispatchWorkersCarryOwnerSession(t *testing.T) {
+// TestDotDispatchWorkersCarryKeyAnchor —— 派工请求带 K 锚点与 worker 规格。
+//
+// v34 删了自报的 `owner_session_id`：Worker 与 Dot master 的关系落在板侧派工账本，
+// 管家不再自报父会话；这里顺带钉住线上请求里不再有这个键。
+func TestDotDispatchWorkersCarryKeyAnchor(t *testing.T) {
 	capture := newDispatchCaptureLink()
 	runtime := newStubRuntime()
 	registerDotDispatchWorkersTool(runtime, capture.link)
@@ -125,33 +126,22 @@ func TestDotDispatchWorkersCarryOwnerSession(t *testing.T) {
 		DotID: "dot-1", ChatSessionID: "cs-group",
 	})
 	ctx = toolmemory.WithDotConversation(ctx, "dot-1")
-	ctx = sessiondapp.WithTurnClientMsgIDs(ctx, "cm-1")
-	ctx = coretask.WithSessionID(ctx, "dot-master-session")
+	ctx = sessiondapp.WithTurnClientMsgIDs(ctx, "cm-2")
 	if _, err := callToolCtx(t, runtime, ctx, "dot_dispatch_workers", body); err != nil {
 		t.Fatalf("dot_dispatch_workers: %v", err)
 	}
-	var withOwner contracthub.DotDispatchCreateParams
-	if err := json.Unmarshal([]byte(capture.bodies[0]), &withOwner); err != nil {
+	var params contracthub.DotDispatchCreateParams
+	if err := json.Unmarshal([]byte(capture.bodies[0]), &params); err != nil {
 		t.Fatalf("解码: %v", err)
 	}
-	if withOwner.OwnerSessionID != "dot-master-session" {
-		t.Fatalf("OwnerSessionID = %q，期望 ctx 里的 dot-master-session", withOwner.OwnerSessionID)
+	if params.KeySessionID != "cs-group" || params.KeyMessageID != "cm-2" || params.OwnerDotID != "dot-1" {
+		t.Fatalf("K 锚点不对：%+v", params)
 	}
-
-	fallback := contracthub.WithTurnDotContext(context.Background(), &contracthub.DotTurnContext{
-		DotID: "dot-1", ChatSessionID: "cs-group",
-	})
-	fallback = toolmemory.WithDotConversation(fallback, "dot-1")
-	fallback = sessiondapp.WithTurnClientMsgIDs(fallback, "cm-2")
-	if _, err := callToolCtx(t, runtime, fallback, "dot_dispatch_workers", body); err != nil {
-		t.Fatalf("dot_dispatch_workers（无 ctx 会话 id）: %v", err)
+	if len(params.Workers) != 1 || params.Workers[0].TargetWorkspaceID != "proj-a" {
+		t.Fatalf("worker 规格不对：%+v", params.Workers)
 	}
-	var withoutOwner contracthub.DotDispatchCreateParams
-	if err := json.Unmarshal([]byte(capture.bodies[1]), &withoutOwner); err != nil {
-		t.Fatalf("解码: %v", err)
-	}
-	if withoutOwner.OwnerSessionID != "cs-group" {
-		t.Fatalf("ctx 无会话 id 时应回退 K 锚点 cs-group，实得 %q", withoutOwner.OwnerSessionID)
+	if strings.Contains(capture.bodies[0], `"owner_session_id"`) {
+		t.Fatalf("v33 的 owner_session_id 仍在派工请求里：%s", capture.bodies[0])
 	}
 }
 

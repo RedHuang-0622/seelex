@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // 本文件是 subsession 三条线（读面 / 写探针 / 结果返回）的**线上形状**，
@@ -23,7 +25,8 @@ import (
 //  3. **hub 不解释 progress 的载荷**（§6 第 5 条"hub 是网关不是引擎"）：
 //     这里只留 RawMessage，原样重放；解释权在读写两端。
 //
-// 依赖方向：本文件只依赖标准库。词表（kind / state）刻意在此**再声明一次**，
+// 依赖方向：本文件只依赖标准库与同层的 `contract/dto`（可见状态 / 回合状态两格词表，
+// board 读数直接引用，不另写一份）。子进程种类词表（kind）刻意在此**再声明一次**，
 // 而不是 import `backend/workunit`——契约不得反向依赖实现包。
 
 // subsession 形状校验判据（Go 侧 sentinel，不属于线上 13 个协议错误码）。
@@ -368,6 +371,22 @@ type SubsessionSummary struct {
 	// 读面只能把"没有更新时间"渲染成一个具体时刻——那是凭空造事实。改指针后
 	// nil 直接不落键，读侧见到"键不在"就知道是"没上报"。
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+
+	// 以下五格（v34）是 board 要用的读数：会话 ID、标题、可见状态、最近一轮的终态、
+	// 所属的里程碑。**全部可省略**——老宿主与进程内子代理不上报它们，缺席 = 「事实在、
+	// 投影不全」，`Validate()` 不得因此拒掉条目（与文件头的第 1 条同向）。
+	//
+	// SessionID 是这一条对应的会话（下级会话建档后的身份）；它与 `sub_id` 是两格：
+	// 当前流程里两者是同一个字面量，但不在这里钉死。
+	//
+	// Status 与 LastTurnStatus 用契约里已有的两格词表（`dto.SessionStatus` /
+	// `dto.TurnStatus`），不另写词；`pending`（等待下级的上级）随前一格自带。
+	// MilestoneID 是上级会话拓扑表里的里程碑；空 = 不挂在任何里程碑下。
+	SessionID      string            `json:"session_id,omitempty"`
+	Title          string            `json:"title,omitempty"`
+	Status         dto.SessionStatus `json:"status,omitempty"`
+	LastTurnStatus dto.TurnStatus    `json:"last_turn_status,omitempty"`
+	MilestoneID    string            `json:"milestone_id,omitempty"`
 }
 
 // Validate 校验摘要：`sub_id` 必填（没有它就无法去重、无法按 id 移除），

@@ -32,6 +32,14 @@ const (
 	// SessionStatusRestoring = 运行中切换到未驻留会话时"后台冷加载中"的权威状态
 	// （视图已切到目标空壳，内容基线由装载完成事件发布）。**不落盘**：它只由运行期叠加。
 	SessionStatusRestoring
+	// SessionStatusPending = 名下有在跑的下级、自己却没有在飞回合的上级会话
+	// （docs/2026-12-12-child-session-management/plan.md）。这条事实由 hub 从会话图索引
+	// 推导，hub 重启后仍然成立；这样的会话不进 LRU 淘汰名单。**不落盘**：它只由运行期
+	// 叠加，持久子集（`store.Status`）不含它。
+	//
+	// 追加在表尾而不是插在 running 之后：对外词与数值解耦，但对照表按序号索引，
+	// 插在中间会让后面所有词的序号挪位。
+	SessionStatusPending
 )
 
 // sessionStatusWords 是"枚举 ↔ 对外词"的对照表（本格唯一一份）。
@@ -44,6 +52,7 @@ var sessionStatusWords = [...]string{
 	SessionStatusAwaitingApproval: "awaiting_approval",
 	SessionStatusArchived:         "archived",
 	SessionStatusRestoring:        "restoring",
+	SessionStatusPending:          "pending",
 }
 
 var sessionStatusCodec = stateCodec{name: "会话可见状态", words: sessionStatusWords[:]}

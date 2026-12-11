@@ -1,5 +1,7 @@
 package hub
 
+import "github.com/RedHuang-0622/seelex/contract/dto"
+
 // session.go —— 会话生命周期的**线上形状**（`session.create/resume/evict/pin/unpin`）。
 //
 // 这些形状原本散在板侧的 `application/hub/server/{methods,lru_rpc}.go` 里，只有板
@@ -12,15 +14,36 @@ package hub
 // SessionID 缺省时由板子生成；Title 只是索引里的展示名；State 缺省 = dormant
 // （新建的会话不该一上来就占一份驻留）；WorkspaceID 非空时建档当场写归属（I3）。
 //
-// ParentSessionID 是**所属对象**（v33 新增，可选）：非空时板子校验父会话存在、
-// 按每父配额放行，并把关系写进索引行的 `parent_session_id`。这是「开子 agent」的
-// 唯一表达——不新增 spawn 方法。
+// Child（v34，可选）出现即表示「作为调用方的下级建档」：调用方带它来，板子就建一条下级
+// 会话行，并按档案拉起。**上级是谁不从参数取**——v33 的 `parent_session_id` 是调用方自报
+// 的（已删），自报的东西校验不了真假；上级一律由板子从连接身份取（宿主连接 / 派工账本）。
 type SessionCreateParams struct {
-	SessionID       string `json:"session_id,omitempty"`
-	Title           string `json:"title,omitempty"`
-	State           string `json:"state,omitempty"`
-	WorkspaceID     string `json:"workspace_id,omitempty"`
-	ParentSessionID string `json:"parent_session_id,omitempty"`
+	SessionID   string             `json:"session_id,omitempty"`
+	Title       string             `json:"title,omitempty"`
+	State       string             `json:"state,omitempty"`
+	WorkspaceID string             `json:"workspace_id,omitempty"`
+	Child       *ChildLaunchParams `json:"child,omitempty"`
+}
+
+// ChildLaunchParams 是下级会话的**建档段**（v34；`SessionCreateParams.Child`）。
+//
+// 每一格都是档案读数，不是行为开关；出现与否由 `SessionCreateParams.Child` 是否为 nil 表达，
+// 所以整段字段都可省略。类型沿用仓库里同类字段的既有取法，不另造词表：
+//   - Kind：`SubsessionKinds` 词表（subagent / teammate）；
+//   - Persistence：`dto.SubagentPersistence`（ephemeral / bound）；
+//   - ToolsPolicy：与 `dto.RoleSpec.ToolsPolicy` 同一格的沙箱档；
+//   - Workspace：工作区 ID（与 `DotDispatchWorkerSpec.TargetWorkspaceID` 同义）。
+//
+// 嵌套闸门（下级不许再有下属）与每父配额是板子建档时的判据，不在形状里；板子按本段
+// 建档的实现在后续里程碑进入，本步只落形状。
+type ChildLaunchParams struct {
+	Kind        string                  `json:"kind"`
+	Title       string                  `json:"title,omitempty"`
+	Profile     string                  `json:"profile,omitempty"`
+	ToolsPolicy string                  `json:"tools_policy,omitempty"`
+	Workspace   string                  `json:"workspace,omitempty"`
+	Persistence dto.SubagentPersistence `json:"persistence,omitempty"`
+	MilestoneID string                  `json:"milestone_id,omitempty"`
 }
 
 // SessionCreateResult 是 `session.create` 的回执：**索引里的那一行**（不是驱动

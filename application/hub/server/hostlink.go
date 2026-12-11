@@ -328,16 +328,8 @@ func handleTurnOn(ctx context.Context, s *Server, _ *connState, frame contracthu
 			"一次回合至少要有 text 或 attachments；空回合是驱动侧的 bug")
 	}
 	key := sessionID + "\x00" + strings.TrimSpace(params.ClientMsgID)
-	// 从属关系（v33）：requester_session_id 非空时，调用方必须是被投递会话的祖先。
-	// 不通过时回 SESSION_NOT_FOUND 语义（与"会话不存在"同一个错误，不泄露存在性）；
-	// 空 requester = 旧驱动路径，逐字保持不校验。判据唯一在 apphub.IsDescendant。
-	if requester := strings.TrimSpace(params.RequesterSessionID); requester != "" {
-		if !apphub.IsDescendant(s.opts.Index, sessionID, requester) {
-			return nil, protocolError(contracthub.ErrCodeSessionNotFound,
-				fmt.Sprintf("会话 %q 不存在或调用方无权操作", sessionID),
-				"turn.on 的 requester_session_id 必须是目标会话的祖先（所属对象链）；先用 session.list 确认 parent_session_id")
-		}
-	}
+	// 调用方身份不从参数取：v33 的自报 `requester_session_id` 已随契约 v34 删除，
+	// 这里不再做祖先校验；按连接身份过图的判据随后续里程碑进入。
 	if result, ok := s.lookupTurn(key, params.ClientMsgID != ""); ok {
 		return &result, nil
 	}

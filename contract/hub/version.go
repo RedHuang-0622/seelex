@@ -283,4 +283,18 @@ package hub
 //     升版理由与 v6 同一把尺：旧板子读不懂这些字段，会把「有父/有子」静默渲染成
 //     「没有从属关系」，越权校验也无从谈起；半懂状态比显式拒绝更难查。
 //     **只加不删**：方法表、帧头、身份与 13 个错误码零改动。
-const ProtoVersion = 33
+//
+//   - v34：**下级会话建档段**（docs/2026-12-12-child-session-management/plan.md §4.3）。
+//     方法名零新增。**删** v33 的四个自报从属字段，**加**建档段与 board 读数：
+//     ① 删 `SessionEntry.parent_session_id` / `SessionCreateParams.parent_session_id` /
+//     `TurnOnParams.requester_session_id` / `DotDispatchCreateParams.owner_session_id`
+//     （从未落盘；旧键解码时忽略，不报错）——上级是谁不再由调用方自报，板子从连接
+//     身份取；
+//     ② `SessionCreateParams.child`（`ChildLaunchParams`，出现即「作为调用方的下级建档」）；
+//     ③ `SubsessionSummary` 补 board 读数：`session_id` / `title` / `status` /
+//     `last_turn_status` / `milestone_id`；
+//     ④ 会话可见状态词表加 `pending`（等待下级的上级；词表在 `contract/dto`）。
+//     升版理由与 v6 同一把尺：旧板子读不懂 `child`，会把「建一条下级会话」当成建一条
+//     普通会话；旧驱动自报的父会话则被新板静默丢掉——半懂状态比显式拒绝更难查。
+//     方法表、帧头、身份与 13 个错误码零改动。
+const ProtoVersion = 34

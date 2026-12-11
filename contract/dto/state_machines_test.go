@@ -204,6 +204,7 @@ func TestSessionStatusEnumWire(t *testing.T) {
 		{SessionStatusAwaitingApproval, "awaiting_approval"},
 		{SessionStatusArchived, "archived"},
 		{SessionStatusRestoring, "restoring"},
+		{SessionStatusPending, "pending"},
 	}
 	for _, entry := range cases {
 		status := entry.status

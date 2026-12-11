@@ -102,14 +102,12 @@ func handleDotDispatchCreate(ctx context.Context, s *Server, _ *connState, frame
 		return nil, protocolError(LocalCodeBadFrame, "dot.dispatch.create 落账失败: "+err.Error(),
 			"账本不变式见 store/dot/dispatch_kv")
 	}
-	// 从属关系（v33）：Worker 的所属对象是派活管家本回合所在的会话
-	// （OwnerSessionID）；旧调用方不带它时回退 K 锚点（指令聊天会话），
-	// 两者都不在索引里就不写父（不编一个不存在的父会话）。
-	ownerSessionID := s.resolveDispatchOwnerSession(ctx, params.OwnerSessionID, params.KeySessionID)
 	// 逐 Worker 建档 + 拉宿主 + 投首回合。建档判据与 session.create 同源
 	// （dormant 索引行 + 工作区绑定，不在这里造第二种建会话形状）。
+	// Worker 与 Dot master 的关系落在派工账本；v33 的自报 `owner_session_id`
+	// 已随契约 v34 删除，这里不再往索引行写父会话。
 	for i, worker := range record.Workers {
-		if spawnErr := s.spawnDispatchWorker(ctx, worker.WorkerSessionID, ownerSessionID,
+		if spawnErr := s.spawnDispatchWorker(ctx, worker.WorkerSessionID,
 			worker.TargetWorkspaceID, record.InstructionSummary, specs[i].TaskPrompt); spawnErr != nil {
 			// 个别 Worker spawn 失败不回滚整单：诚实落账 interrupted（看板可见、
 			// 可刹停收尾），其余 Worker 照常开工。
@@ -134,31 +132,9 @@ func handleDotDispatchCreate(ctx context.Context, s *Server, _ *connState, frame
 	return &contracthub.DotDispatchCreateResult{Record: record}, nil
 }
 
-// resolveDispatchOwnerSession 选出 Worker 的父会话（所属对象）：按候选顺序取
-// 第一个**真的在索引里**的会话，避免写下悬空的父子关系（父会话不存在时，从属
-// 判据永远判不出来，配额也无处落）。全都不在时返回空（顶层 Worker，行为与旧版
-// 一致），并留一行日志说明为什么少了这一格。
-func (s *Server) resolveDispatchOwnerSession(ctx context.Context, candidates ...string) string {
-	for _, candidate := range candidates {
-		candidate = strings.TrimSpace(candidate)
-		if candidate == "" {
-			continue
-		}
-		if _, err := s.opts.Index.Get(ctx, candidate); err == nil {
-			return candidate
-		}
-		s.logf("dot.dispatch.create: 候选父会话 %q 不在索引里，改试下一个候选", candidate)
-	}
-	s.logf("dot.dispatch.create: 没有可用的父会话，Worker 不带 parent_session_id")
-	return ""
-}
-
 // spawnDispatchWorker 建档 + Wake + 投任务首回合（与 session.create/dot.chat.summon
 // 同源的机械，不造第二种形状）。
-//
-// ownerSessionID 非空时写进索引行的 ParentSessionID（Dot master → Worker 的从属
-// 关系）；其余机械逐字不变，投递仍是 fire-and-forget。
-func (s *Server) spawnDispatchWorker(ctx context.Context, sessionID, ownerSessionID, workspaceID, title, taskPrompt string) error {
+func (s *Server) spawnDispatchWorker(ctx context.Context, sessionID, workspaceID, title, taskPrompt string) error {
 	workspaceID = strings.TrimSpace(workspaceID)
 	if s.opts.WorkspaceBinder == nil {
 		return fmt.Errorf("hub 未装配 WorkspaceBinder（无法绑定 worker 工作区）")
@@ -169,7 +145,7 @@ func (s *Server) spawnDispatchWorker(ctx context.Context, sessionID, ownerSessio
 	now := s.opts.Now().UTC()
 	if err := s.opts.Index.Put(ctx, contracthub.SessionEntry{
 		SessionID: sessionID, State: contracthub.SessionStateDormant,
-		Title: strings.TrimSpace(title), ParentSessionID: strings.TrimSpace(ownerSessionID),
+		Title:     strings.TrimSpace(title),
 		UpdatedAt: now, LastActiveAt: now,
 	}); err != nil {
 		return fmt.Errorf("写会话索引失败: %w", err)

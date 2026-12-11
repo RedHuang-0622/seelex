@@ -301,24 +301,9 @@ func handleSessionCreate(ctx context.Context, s *Server, _ *connState, frame con
 		return nil, protocolError(LocalCodeBadFrame, fmt.Sprintf("state=%q 不在状态机词表内", params.State),
 			"合法取值见 contract/hub.SessionStates()（dormant/starting/active/idle/crashed/stopping）")
 	}
-	// 从属关系（v33）：parent_session_id 是「所属对象」。非空时先校验父会话存在，
-	// 再按每父配额放行——**在写任何副作用之前**拒绝，否则会留下一条无主的子会话
-	// 或一次已绑定的工作区。判据（计数）唯一在 apphub.ChildrenCount。
-	parentSessionID := strings.TrimSpace(params.ParentSessionID)
-	if parentSessionID != "" {
-		if _, err := s.opts.Index.Get(ctx, parentSessionID); err != nil {
-			return nil, protocolError(contracthub.ErrCodeSessionNotFound,
-				fmt.Sprintf("父会话 %q 不在索引里", parentSessionID),
-				"先用 session.list 确认父会话 ID；父会话不存在时不能建子会话（先建父、再建子）")
-		}
-		if quota := s.AgentSpawnMaxPerParent(); quota > 0 {
-			if count := apphub.ChildrenCount(s.opts.Index, parentSessionID); count >= quota {
-				return nil, protocolError(contracthub.ErrCodeSessionBusy,
-					fmt.Sprintf("父会话 %q 名下已有 %d 个子会话，达到上限 %d", parentSessionID, count, quota),
-					"把 agent_spawn_max_per_parent 调大或设为 0（不限），或先收掉已完成的子会话再建新的")
-			}
-		}
-	}
+	// 下级建档（params.Child 非空，v34）在这里还**没有**分支：形状先落，判据（调用方
+	// 身份、嵌套闸门、每父配额）随后续里程碑进入；在那之前带 `child` 的请求按普通
+	// 建档处理。v33 的自报 `parent_session_id` 及其配额已随契约删除。
 	if _, err := s.opts.Index.Get(ctx, sessionID); err == nil {
 		// 不做 upsert：静默覆盖会抹掉别人（或上一个里程碑）写的行。
 		return nil, protocolError(contracthub.ErrCodeSessionBusy,
@@ -340,12 +325,11 @@ func handleSessionCreate(ctx context.Context, s *Server, _ *connState, frame con
 	}
 	now := s.opts.Now().UTC()
 	entry := contracthub.SessionEntry{
-		SessionID:       sessionID,
-		State:           state,
-		Title:           strings.TrimSpace(params.Title),
-		ParentSessionID: parentSessionID,
-		UpdatedAt:       now,
-		LastActiveAt:    now,
+		SessionID:    sessionID,
+		State:        state,
+		Title:        strings.TrimSpace(params.Title),
+		UpdatedAt:    now,
+		LastActiveAt: now,
 	}
 	if err := s.opts.Index.Put(ctx, entry); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "写索引失败: "+err.Error(),

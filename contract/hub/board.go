@@ -287,13 +287,6 @@ type SessionEntry struct {
 	SubsessionCount int                 `json:"subsession_count"`
 	Subsessions     []SubsessionSummary `json:"subsessions,omitempty"`
 	IsSubsession    bool                `json:"is_subsession,omitempty"`
-	// ParentSessionID 是**所属对象**（父会话的 session id，v33 新增，可选）。
-	//
-	// 它是从属关系的唯一持久事实：`session.create` 带 parent_session_id 时写进来，
-	// Dot 派工建的 Worker 也写它（= Dot master 会话）。空 = 顶层会话 / 老数据，
-	// 与「没有父」同义；从属判据（祖先链 / 配额）由 application/hub 的
-	// Ancestors / IsDescendant / ChildrenCount 一处实现，这里只存事实。
-	ParentSessionID string `json:"parent_session_id,omitempty"`
 	// Status 是会话的**可见状态**（dto.SessionStatus 词表）：审批 > 运行 > 空闲。
 	// 它由 hub 从驻留事实派生，不是宿主进程状态机（State）的翻译。
 	Status dto.SessionStatus `json:"status,omitempty"`

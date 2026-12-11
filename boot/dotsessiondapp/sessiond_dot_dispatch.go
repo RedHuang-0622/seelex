@@ -4,13 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/backend/tool/dotchat"
 	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
-	coretask "github.com/RedHuang-0622/seelex/kernel/task"
 )
 
 // sessiond_dot_dispatch.go —— Dot 管家的**任务派发工具面**（v30 M3，裁决
@@ -131,14 +129,8 @@ func registerDotDispatchWorkersTool(runtime dotToolRegister, link *stewardBoardL
 				return "", fmt.Errorf("dot_dispatch_workers 无法定位指令锚点（本回合不在聊天会话里或没有提交身份）；" +
 					"派发必须在人类指令的聊天回合内进行")
 			}
-			// 所属对象（v33）：Worker 的父会话 = 派活管家本回合所在的会话。
-			// ctx 里的会话 id 由回合执行体注入（TurnRunnerDeps.WithSessionID）；
-			// 缺席时回退 K 锚点（指令聊天会话），并在日志写明——不空编一个父会话。
-			ownerSessionID := strings.TrimSpace(coretask.SessionIDFromContext(ctx))
-			if ownerSessionID == "" {
-				ownerSessionID = keySession
-				fmt.Fprintf(os.Stderr, "dot_dispatch_workers: ctx 无本会话 id，回退用指令会话 %q 作为 Worker 的父会话\n", ownerSessionID)
-			}
+			// Worker 与 Dot master 的关系落在板侧派工账本；v33 的自报 `owner_session_id`
+			// 已随契约 v34 删除，这里不再算、不再发父会话。
 			specs := make([]contracthub.DotDispatchWorkerSpec, 0, len(input.Workers))
 			for _, worker := range input.Workers {
 				specs = append(specs, contracthub.DotDispatchWorkerSpec{
@@ -155,7 +147,6 @@ func registerDotDispatchWorkersTool(runtime dotToolRegister, link *stewardBoardL
 				KeySessionID:       keySession,
 				KeyMessageID:       keyMessage,
 				InstructionSummary: input.InstructionSummary,
-				OwnerSessionID:     ownerSessionID,
 				Workers:            specs,
 			})
 		})

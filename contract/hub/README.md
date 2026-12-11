@@ -5,7 +5,7 @@
 控制板（`seelex-hub`）、驱动（GUI/TUI/bot/debug）与会话宿主（`seelex-sessiond`）之间的**线协议契约**：
 身份、写权、观察者、会话索引项、错误码、方法名，以及 JSONL 帧编解码。
 
-依赖方向：只依赖 Go 标准库，**不得 import `backend/` 或 `application/`**（契约不反向依赖实现）。
+依赖方向：只依赖 Go 标准库与同层的 `contract/dto`（`contract/protocol` 的会话元数据一处），**不得 import `backend/` 或 `application/`**（契约不反向依赖实现）。
 实施依据：`../../docs/arch/session-split-implementation-spec.md` §1（D9/D10/D15/D16/D25）与 §3；
 背景理由见 `../../docs/arch/control-board-and-driver-api.md`。
 
@@ -24,7 +24,10 @@
 | `lease.go` | 宿主租约时长与续租节奏的唯一常量：`LeaseTTL`、`HeartbeatInterval`。 |
 | `tool_record_reads.go` | P1 分组读面的请求/回执形状：tool record、tool reference、role session。 |
 | `account_reads.go` | 账户非秘密读/选择形状与 `workspace.read{op}` 聚合形状。 |
-| `board.go` | `SessionState` 六态、`BusyReason` / `PinReason` 五条不可淘汰理由（D14）、`ObservationFilter`、`Observation`、`SessionEntry`（含 2026-12-11 F4 的可选读时投影格 `status` / `approval_count` / `unread` / `failure_kind`；缺字段 = 没有事实，不是"空闲/未读=false"） |
+| `board.go` | `SessionState` 六态、`BusyReason` / `PinReason` 五条不可淘汰理由（D14）、`ObservationFilter`、`Observation`、`SessionEntry`（含 2026-12-11 F4 的可选读时投影格 `status` / `approval_count` / `unread` / `failure_kind`；缺字段 = 没有事实，不是"空闲/未读=false"）。v33 的 `parent_session_id` 已在 v34 删除，旧键解码时忽略 |
+| `session.go` | `session.create/resume/evict/pin/unpin` 的参数与回执；`SessionCreateParams.Child`（`ChildLaunchParams`，v34）：出现即「作为调用方的下级建档」，上级由板子从连接身份取，不从参数取 |
+| `subsession.go` | 子进程三条线的形状与 kind / state 词表；`SubsessionSummary` 自 v34 起带 board 读数 `session_id` / `title` / `status` / `last_turn_status` / `milestone_id`（全部可省略，缺 = 没有上报） |
+| `dot_dispatch.go` | `dot.dispatch.{create,list,cancel,resume}` 的参数与回执；Worker 与 Dot master 的关系在派工账本，参数里没有父会话（v33 的 `owner_session_id` 已删） |
 | `hostevents.go` | 宿主事件词表与 `HostEvent` 形状；F4 增三种**板消费型**观察：`session.status`（`SessionStatusObservation`）、`session.status.viewed`、`session.status.forget`——它们进状态账本，不进会话时间线 |
 | `errors.go` | 13 个协议错误码 + `ProtocolError{code,message,remedy,data}`；本地拒绝码 `UNKNOWN_METHOD` 不在 13 个之内 |
 | `methods.go` | §3 四张表的方法常量与方向查询（驱动↔板、宿主↔板），未知方法一律拒绝 |
@@ -40,6 +43,7 @@
 - `TestFrameJSONLRoundTrip`：中文与 64KB 长字段往返一致；
 - `TestMethodTablesMatchSpec` / `TestSessionEntryVocabularyAndValidation` / `TestLeaseValidation`：词表与自身一致性。
 - `TestProtoVersionRejectsOldClientsWithVersionUnsupported`：当前帧可用、**上一档也必须被拒**（按常量推导历史版本，不写死列表）；
+- `TestV33LineageFieldsAreRetired` / `TestSessionCreateParamsCarryChildLaunch` / `TestSubagentListEntriesCarryBoardFields` / `TestProtoVersionIs34` / `TestFramesWithRetiredKeysStillDecode` / `TestSessionStatusPendingExists`（v34，`lineage_retired_test.go`）：v33 四字段已删、`child` 建档段七格齐全、`SubsessionSummary` 的 board 读数、版本为 34、带旧键的帧仍能解码、`pending` 在唯一的会话状态词表里；
 - `TestSubsessionSummaryUpdatedAtOmitsNilKey`：`SubsessionSummary.UpdatedAt`（`*time.Time`）nil 时不落键——零值时刻不许出现在回执里；
 - `TestSessionEntryCloneCopiesSubsessionUpdatedAt`：`SessionEntry.Clone` 连指针字段一起深拷贝（锁外返回的副本不许与索引共用时刻）。
 - `TestHostRegisterContractRoundTripAndValidation` / `TestHostHeartbeatContractRoundTripAndValidation`：
@@ -53,6 +57,13 @@
   计划与绑定账本校验归属后执行幂等回收。
 - v22 新增 `frontend.close`；hub 以 hello 上报的 frontend 身份与 PID 作为唯一关闭目标，
   单个关闭不影响其他 frontend/sessiond。
+- v34（下级会话建档段，`docs/2026-12-12-child-session-management/plan.md` §4.3）：
+  删 v33 的四个自报从属字段（`SessionEntry.parent_session_id` /
+  `SessionCreateParams.parent_session_id` / `TurnOnParams.requester_session_id` /
+  `DotDispatchCreateParams.owner_session_id`）；加 `SessionCreateParams.child`、
+  `SubsessionSummary` 的 board 读数、会话可见状态 `pending`（词表在 `contract/dto`）。
+  方法名零新增。**规划**：板子按 `child` 建档、按连接身份过图的判据尚未实现，
+  在那之前带 `child` 的 `session.create` 按普通建档处理。
 - v24 `session.attach` 参数新增可选 `no_wake`（bool，缺省 false）：true = 后台书签
   轮询，宿主未绑定时板子直接回 `HOST_UNREACHABLE`、**不得**拉起宿主进程——被 LRU
   淘汰的会话若被轮询唤醒复活，板上会出现"唤醒↔淘汰"死循环。可选字段新增、向后
@@ -312,6 +323,16 @@
 ### lease_test.go
 
 - `func TestLeaseTimingContract(t *testing.T)`
+
+### lineage_retired_test.go
+
+- `func TestV33LineageFieldsAreRetired(t *testing.T)`
+- `func TestSessionCreateParamsCarryChildLaunch(t *testing.T)`
+- `func TestSubagentListEntriesCarryBoardFields(t *testing.T)` — TestSubagentListEntriesCarryBoardFields —— `execution.subagent_list` 的条目要喂得上 board：
+- `func TestProtoVersionIs34(t *testing.T)`
+- `func TestFramesWithRetiredKeysStillDecode(t *testing.T)` — TestFramesWithRetiredKeysStillDecode —— 旧键在解码时被**忽略**而不是报错：v33 的帧
+- `func TestSessionStatusPendingExists(t *testing.T)` — TestSessionStatusPendingExists —— 「等待下级的上级是 pending」这句事实要有词可落；
+- `func jsonInt(value int) string`
 
 ### methods.go
 
