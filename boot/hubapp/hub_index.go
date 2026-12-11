@@ -2,6 +2,7 @@ package hubapp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -10,8 +11,10 @@ import (
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	session_runtime "github.com/RedHuang-0622/seelex/application/session/runtime"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/store"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
+	"github.com/RedHuang-0622/seelex/store/sessiontopology"
 	storeworkspace "github.com/RedHuang-0622/seelex/store/workspace"
 )
 
@@ -44,13 +47,21 @@ func (a storeScanAdapter) ScanSessions(ctx context.Context) (apphub.StoreScan, e
 		Failures: make([]apphub.StoreScanFailure, 0, len(scan.Failures)),
 	}
 	for _, session := range scan.Sessions {
+		topologyView, topologyErr := decodeSessionTopology(session.SessionID, session.Topology)
+		if topologyErr == "" {
+			topologyErr = session.TopologyError
+		}
 		out.Sessions = append(out.Sessions, apphub.StoreSession{
-			SessionID:    session.SessionID,
-			Title:        session.Title,
-			UpdatedAt:    session.UpdatedAt,
-			IsSubsession: session.IsSubsession,
-			Ephemeral:    session.Ephemeral,
-			LastSeq:      session.LastSeq,
+			SessionID:     session.SessionID,
+			Title:         session.Title,
+			UpdatedAt:     session.UpdatedAt,
+			IsSubsession:  session.IsSubsession,
+			Ephemeral:     session.Ephemeral,
+			LastSeq:       session.LastSeq,
+			Parents:       session.Parents,
+			Launch:        session.Launch,
+			Topology:      topologyView,
+			TopologyError: topologyErr,
 		})
 	}
 	for _, failure := range scan.Failures {
@@ -166,7 +177,7 @@ func (r *transcriptTitleRebuilder) TitleFor(sessionID string) string {
 //
 // 返回的 error 只表示**装配失败**（数据根参数非法）；盘面读不出来会以
 // Failures 的形式出现在报告里，不阻断启动——一块起不来的板子连诊断面都没有。
-func reindexIndexFromStore(storePath string, index apphub.SessionIndex, seeder apphub.SeqSeeder, now func() time.Time, rebuilder *transcriptTitleRebuilder) (apphub.ReindexReport, error) {
+func reindexIndexFromStore(storePath string, index apphub.SessionIndex, seeder apphub.SeqSeeder, now func() time.Time, rebuilder *transcriptTitleRebuilder, graph *apphub.SessionGraph) (apphub.ReindexReport, error) {
 	if strings.TrimSpace(storePath) == "" {
 		return apphub.ReindexReport{}, nil
 	}
@@ -189,6 +200,7 @@ func reindexIndexFromStore(storePath string, index apphub.SessionIndex, seeder a
 		Index:   index,
 		Seeder:  seeder,
 		Now:     now,
+		Graph:   graph,
 	})
 	if err != nil {
 		return apphub.ReindexReport{}, err
@@ -202,13 +214,13 @@ func reindexIndexFromStore(storePath string, index apphub.SessionIndex, seeder a
 // 返回的索引一定是 ReportedIndex（哪怕没跑重建）：board.state 的
 // `reindex` 字段是运维唯一的"这块板到底重建过什么"的读面，缺了它，
 // 一条没被索引的会话目录就只会表现为"会话列表少一行"。
-func prepareIndex(opts HubOptions, index apphub.SessionIndex, seeder apphub.SeqSeeder, rebuilder *transcriptTitleRebuilder) (apphub.SessionIndex, error) {
+func prepareIndex(opts HubOptions, index apphub.SessionIndex, seeder apphub.SeqSeeder, rebuilder *transcriptTitleRebuilder, graph *apphub.SessionGraph) (apphub.SessionIndex, error) {
 	reported := apphub.NewReportedIndex(index)
 	now := opts.Now
 	if now == nil {
 		now = time.Now
 	}
-	report, err := reindexIndexFromStore(opts.StorePath, reported, seeder, now, rebuilder)
+	report, err := reindexIndexFromStore(opts.StorePath, reported, seeder, now, rebuilder, graph)
 	if err != nil {
 		return nil, err
 	}
@@ -241,4 +253,19 @@ func describeFailurePath(failure apphub.ReindexFailure) string {
 		return failure.SessionID
 	}
 	return "<未知路径>"
+}
+
+// decodeSessionTopology 把扫描行里拓扑表的载荷原文解码并规整成端口读数。
+//
+// 解码与指针行的规整只有 store/sessiontopology 这一份。读不动时带回原因而不是把
+// 会话判坏：拓扑表是可选装饰，图索引会按溯源一侧建边并记一笔冲突。
+func decodeSessionTopology(sessionID string, raw json.RawMessage) (dto.SessionTopologyView, string) {
+	if len(raw) == 0 {
+		return dto.SessionTopologyView{}, ""
+	}
+	topology, err := sessiontopology.Decode(raw)
+	if err != nil {
+		return dto.SessionTopologyView{}, fmt.Sprintf("拓扑表载荷不可用：%v", err)
+	}
+	return dto.SessionTopologyView{Edges: topology.Edges(sessionID)}, ""
 }

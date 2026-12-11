@@ -578,6 +578,7 @@ flowchart TD
   6. `TestWouldCycleRefusesAncestorEdge`。
   7. `TestBothSidesStayConsistent`：经建档路径产生的边两侧都有；模拟一侧写失败，下次对账补齐。
 - **跨实现一致性**：同一份指针输入分别经 Dot 指针与会话指针跑判定链，结论必须相同（AGENTS §8.6）。
+- **落地记录（2026-12-12）**：`boot/hubapp` 的装配落在既有的 `hub.go` 与 `hub_index.go`，没有新建文件——M10 门禁只许收缩，禁止生产代码新增 import 根 `store` 的文件，而装配面必须持有 `*store.Stores`。`store/sessiontopology` 未进入二进制闭包（棘轮数值不变）。`store/session/writescope.go` 无需改动（溯源的读改写在 `layout.UpdateGuide` 的档案锁内完成）。
 
 ### 4.5 B3：hub 按档案拉起下级
 

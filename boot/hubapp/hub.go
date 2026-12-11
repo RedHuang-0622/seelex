@@ -25,6 +25,7 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 	"github.com/RedHuang-0622/seelex/store"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
+	"github.com/RedHuang-0622/seelex/store/sessiontopology"
 	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 )
 
@@ -145,11 +146,37 @@ type HubApp struct {
 	eventHistory apphub.EventLogReader
 	// eventHistoryStores is the shared store handle opened for legacy reads.
 	eventHistoryStores *store.Stores
-	server             *hubsrv.Server
+	// sessionTopology / sessionGraph 是会话指针图的持久化面与派生索引（docs/arch/session-lineage.md）。
+	// 没有数据根时为 nil；后续里程碑把 Wake 与删除级联接到图上。
+	sessionTopology *sessiontopology.Store
+	sessionGraph    *apphub.SessionGraph
+	server          *hubsrv.Server
 
 	shutdownOnce sync.Once
 	shutdownErr  error
 	stopCh       chan struct{}
+}
+
+// newHubSessionTopology 装配拓扑表端口与图索引。stores 为 nil（显式注入 EventHistory 的
+// 测试装配，没有数据根）时两者都为 nil：那块板没有盘可读，图索引无从建起。
+func newHubSessionTopology(
+	stores *store.Stores,
+	rebuilder *transcriptTitleRebuilder,
+	logf func(format string, args ...any),
+) (*sessiontopology.Store, *apphub.SessionGraph) {
+	if stores == nil || stores.Layout == nil || rebuilder == nil {
+		return nil, nil
+	}
+	// 定位规则不在这里手写：「会话属于哪个项目作用域」由 store 的权威定序回答
+	// （绑定 → 记录自带绑定 → 已知项目里数据实际所在 → 未关联）；目录是否真的
+	// 存在由 sessiontopology 自己核（不存在报 dto.ErrSessionDirectoryNotFound）。
+	locate := func(sessionID string) (string, bool) {
+		projectID := rebuilder.sessions.ResolveProjectForSession(sessionID)
+		return projectID, projectID != ""
+	}
+	topology := sessiontopology.New(stores.Layout, locate)
+	graph := apphub.NewSessionGraph(topology, logf)
+	return topology, graph
 }
 
 // RunHub 装配控制板：抢单实例锁 → 起监听端 → 原子发布 endpoint → 交回可 Serve 的 App。
@@ -350,7 +377,16 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 			return nil, err
 		}
 	}
-	index, err = prepareIndex(opts, index, push, titleRebuilder)
+	// 会话指针图的两侧落盘读面与内存派生索引（docs/arch/session-lineage.md）：
+	// 与标题重建共用已打开的 store（Layout 与项目作用域解析）；没开 store 时两者为 nil，
+	// 冷启动重建退回「只建索引树、不建图」。
+	logf := func(format string, args ...any) {
+		if opts.Out != nil {
+			fmt.Fprintf(opts.Out, format+"\n", args...)
+		}
+	}
+	sessionTopology, sessionGraph := newHubSessionTopology(eventHistoryStores, titleRebuilder, logf)
+	index, err = prepareIndex(opts, index, push, titleRebuilder, sessionGraph)
 	if err != nil {
 		_ = listener.Close()
 		release()
@@ -506,7 +542,8 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	app := &HubApp{
 		opts: opts, stateDir: stateDir, installID: installID, hub: hubUPID,
 		lock: lock, endpoint: endpoint, index: index, leases: leases, push: push,
-		eventHistory: eventHistory, eventHistoryStores: eventHistoryStores, server: serving,
+		eventHistory: eventHistory, eventHistoryStores: eventHistoryStores,
+		sessionTopology: sessionTopology, sessionGraph: sessionGraph, server: serving,
 		stopCh: make(chan struct{}),
 	}
 	// v30 M3（S21/裁决 12）：T-RESUME 自愈挂宽限窗——冷启动后给重连宿主一个

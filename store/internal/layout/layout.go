@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
@@ -43,6 +44,12 @@ type ModuleID string
 // 定义在布局机制包，根 store 与 store/teamwork 共用同一事实源，根 store 不必反向 import 领域包。
 const ModuleTeamwork ModuleID = "teamwork"
 
+// ModuleSessionTopology 是上级会话的下属会话表 head 的模块身份
+// （metadata/session_topology.json：一行一条指针，外加一份里程碑清单）。
+// 与 ModuleTeamwork 同一纪律：定义在布局机制包，根 store 的扫描读法与
+// store/sessiontopology 共用同一事实源，根 store 不必反向 import 领域包。
+const ModuleSessionTopology ModuleID = "session_topology"
+
 // Guide is the stable session layout routing envelope.
 type Guide struct {
 	LayoutVersion int       `json:"layout_version"`
@@ -52,6 +59,11 @@ type Guide struct {
 	Ephemeral     bool      `json:"ephemeral,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+	// Parents 是溯源：我的上级会话（可多个；顶层会话没有这一键）。由下级进程
+	// 首次启动时写入，本包只搬运不判定（docs/arch/session-lineage.md）。
+	Parents []string `json:"parents,omitempty"`
+	// Launch 是启动信息：hub 按档案拉起本会话所需的读数。可选块，旧档案没有。
+	Launch *dto.SessionLaunch `json:"launch,omitempty"`
 }
 
 // Head is the stable metadata/<module>.json envelope.
@@ -183,6 +195,16 @@ func (l *Layout) guideLock(scope Scope) *sync.Mutex {
 
 // EnsureGuide idempotently creates or reads the session guide.
 func (l *Layout) EnsureGuide(scope Scope) (Guide, error) {
+	return l.UpdateGuide(scope, nil)
+}
+
+// UpdateGuide reads or creates the guide under the guide lock, lets apply mutate
+// the copy it read, and atomically republishes it only when the scope promoted a
+// flag or apply reports a change. apply == nil behaves exactly like EnsureGuide.
+// An apply error aborts without writing.
+//
+// This is the single write seam for the optional guide blocks (parents, launch).
+func (l *Layout) UpdateGuide(scope Scope, apply func(*Guide) (bool, error)) (Guide, error) {
 	lock := l.guideLock(scope)
 	lock.Lock()
 	defer lock.Unlock()
@@ -190,6 +212,7 @@ func (l *Layout) EnsureGuide(scope Scope) (Guide, error) {
 	if data, err := os.ReadFile(path); err == nil {
 		var guide Guide
 		if json.Unmarshal(data, &guide) == nil && guide.SessionID == scope.SessionID {
+			changed := false
 			if (scope.Subsession && !guide.Subsession) || (scope.Ephemeral && !guide.Ephemeral) {
 				if scope.Subsession {
 					guide.Subsession = true
@@ -197,6 +220,16 @@ func (l *Layout) EnsureGuide(scope Scope) (Guide, error) {
 				if scope.Ephemeral {
 					guide.Ephemeral = true
 				}
+				changed = true
+			}
+			if apply != nil {
+				applied, aErr := apply(&guide)
+				if aErr != nil {
+					return Guide{}, aErr
+				}
+				changed = changed || applied
+			}
+			if changed {
 				guide.UpdatedAt = time.Now().UTC()
 				if updated, mErr := json.MarshalIndent(guide, "", "  "); mErr == nil {
 					if wErr := storeroot.WriteAtomic(path, updated, 0o600); wErr != nil {
@@ -219,6 +252,11 @@ func (l *Layout) EnsureGuide(scope Scope) (Guide, error) {
 		Ephemeral:     scope.Ephemeral,
 		CreatedAt:     now,
 		UpdatedAt:     now,
+	}
+	if apply != nil {
+		if _, aErr := apply(&guide); aErr != nil {
+			return Guide{}, aErr
+		}
 	}
 	data, err := json.MarshalIndent(guide, "", "  ")
 	if err != nil {
@@ -408,6 +446,12 @@ func (l *Layout) ReadHead(scope Scope, module ModuleID) (Head, error) {
 // 缓存）。校验口径与 ReadHead 共用 validateHead，只有"期望 session_id"的来源
 // 不同：扫描手里只有信封自己的 session_id（但必须非空）。
 func (l *Layout) ReadHeadAt(sessionRoot string, module ModuleID) (Head, error) {
+	return ReadHeadAt(sessionRoot, module)
+}
+
+// ReadHeadAt is the package-level form of (*Layout).ReadHeadAt for callers that
+// hold no Layout (the startup scanner). A missing file reports os.ErrNotExist.
+func ReadHeadAt(sessionRoot string, module ModuleID) (Head, error) {
 	path := ModulePathAt(sessionRoot, module)
 	data, err := storeroot.ReadSharedFile(path)
 	if err != nil {
@@ -523,4 +567,24 @@ func (l *Layout) ReadWithHeal(
 // IsNotExist reports the shared missing-state classification.
 func IsNotExist(err error) bool {
 	return errors.Is(err, os.ErrNotExist)
+}
+
+// ReadGuideAt reads and decodes the guide beneath an explicit session root. It is
+// the single guide decoder: the startup scan (which only knows directory paths)
+// and the provenance read both come through here. A missing file is os.ErrNotExist.
+func ReadGuideAt(sessionRoot string) (Guide, error) {
+	data, err := storeroot.ReadSharedFile(filepath.Join(sessionRoot, "metadata", "guide.json"))
+	if err != nil {
+		return Guide{}, err
+	}
+	var guide Guide
+	if err := json.Unmarshal(data, &guide); err != nil {
+		return Guide{}, err
+	}
+	return guide, nil
+}
+
+// ReadGuide reads the guide of a scoped session (ReadGuideAt by Scope).
+func (l *Layout) ReadGuide(scope Scope) (Guide, error) {
+	return ReadGuideAt(l.SessionRoot(scope))
 }

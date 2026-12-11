@@ -17,6 +17,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
@@ -216,6 +217,27 @@ type SubsessionReclaimer interface {
 // 进程内视图/工作区状态），hub 随后淘汰该宿主进程。
 type SessionDataDeleter interface {
 	DeleteSessionData(ctx context.Context, sessionID string) error
+}
+
+// SessionTopology 是会话指针图两侧落盘数据的窄端口（docs/arch/session-lineage.md）。
+//
+// 图索引（session_graph.go）只经这个端口读「上级的拓扑表」与「下级的溯源」，不认识
+// 存储布局。实现是 store/sessiontopology，在 boot/hubapp 装配处注入；本包因此不
+// import store，端口上的值都用 contract/dto 的跨层形状，实现靠结构满足。
+//
+// 语义要求：
+//   - ListTopo 给出一个上级会话拓扑表里的全部指针行（含已结束的），按 ChildID 升序；
+//     在册与否由实现按指针核的状态词表判定成 Active，本包不比对状态字符串；
+//   - ReadProvenance 给出下级档案里的上级清单（去重升序）与启动信息；
+//   - 会话目录不存在一律报 dto.ErrSessionDirectoryNotFound（「没有东西可读」），
+//     与存储故障区分开；
+//   - 写法只有两个，且都只服务关闭级联（此时该上级的宿主已停）：WriteTopo 把指定的
+//     指针行置 end，RemoveParent 从下级溯源里去掉一个上级。hub 不写任何别的东西。
+type SessionTopology interface {
+	ListTopo(ctx context.Context, sessionID string) ([]dto.SessionPointerEdge, error)
+	ReadProvenance(ctx context.Context, sessionID string) (dto.SessionProvenance, error)
+	WriteTopo(ctx context.Context, sessionID string, change dto.SessionTopologyChange) error
+	RemoveParent(ctx context.Context, childID string, parentID string) error
 }
 
 // ErrOrphanLedgerNotWired 表示板子没有装配决策账本：此时 `orphan.dispose` 一律

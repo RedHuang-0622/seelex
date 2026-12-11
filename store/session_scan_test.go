@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	storelayout "github.com/RedHuang-0622/seelex/store/internal/layout"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 	storeworkspace "github.com/RedHuang-0622/seelex/store/workspace"
@@ -354,5 +356,73 @@ func TestSessionScannerScansChatSessionsRoot(t *testing.T) {
 	}
 	if got.LastSeq != 2 {
 		t.Fatalf("LastSeq = %d, want 2", got.LastSeq)
+	}
+}
+
+// TestSessionScannerCarriesLineageSides 钉住扫描行带上会话关系的两侧读数
+// （docs/2026-12-12-child-session-management/plan.md §4.4 B2-2 第 3 条）：
+// 下级档案里的溯源与启动信息、上级目录里的拓扑表载荷原文；没有的读成空，不判坏。
+func TestSessionScannerCarriesLineageSides(t *testing.T) {
+	root := t.TempDir()
+	repo, err := newJSONRepositoryWithScope(root, storeroot.DefaultSettings(), storesession.SubsessionScope("child-1", false))
+	if err != nil {
+		t.Fatalf("newJSONRepositoryWithScope: %v", err)
+	}
+	defer repo.Close()
+	// 扫描只读盘面：用同一数据根另开一个布局实例写入即可，不必借根包的内部句柄。
+	shared := storelayout.New(root)
+	launch := &dto.SessionLaunch{Kind: "subagent", Workspace: "ws-1"}
+	for _, item := range []struct{ id, parent string }{{"parent-1", ""}, {"child-1", "parent-1"}, {"old-1", ""}} {
+		scope := Key{ProjectID: "", SessionID: item.id}
+		if _, err := shared.EnsureGuide(layoutScope(scope)); err != nil {
+			t.Fatalf("EnsureGuide(%s): %v", item.id, err)
+		}
+		if item.parent != "" {
+			if _, err := shared.UpdateGuide(layoutScope(scope), func(guide *storelayout.Guide) (bool, error) {
+				guide.Parents = []string{item.parent}
+				guide.Launch = launch
+				return true, nil
+			}); err != nil {
+				t.Fatalf("UpdateGuide(%s): %v", item.id, err)
+			}
+		}
+	}
+	parentScope := layoutScope(Key{ProjectID: "", SessionID: "parent-1"})
+	if err := shared.Commit(parentScope, storelayout.ModuleSessionTopology, "",
+		map[string]any{"rows": []map[string]any{{"id": "ptr-1", "session_id": "child-1", "owner": "parent-1", "state": "active"}}},
+		time.Now().UTC()); err != nil {
+		t.Fatalf("Commit(session_topology): %v", err)
+	}
+
+	scan, err := NewSessionScanner(root).ScanSessions(context.Background())
+	if err != nil {
+		t.Fatalf("ScanSessions: %v", err)
+	}
+	byID := scanByID(t, scan)
+	child := byID["child-1"]
+	if len(child.Parents) != 1 || child.Parents[0] != "parent-1" || child.Launch == nil || child.Launch.Workspace != "ws-1" {
+		t.Fatalf("child-1 的溯源读数 = %+v", child)
+	}
+	parent := byID["parent-1"]
+	if parent.TopologyError != "" || !strings.Contains(string(parent.Topology), `"id": "ptr-1"`) {
+		t.Fatalf("parent-1 的拓扑表载荷 = %s（err=%q）", parent.Topology, parent.TopologyError)
+	}
+	old := byID["old-1"]
+	if old.Parents != nil || old.Launch != nil || old.Topology != nil || old.TopologyError != "" {
+		t.Fatalf("旧档案的读数应为空：%+v", old)
+	}
+
+	// 拓扑表读不动：会话照常索引（可选装饰），错误如实带回。
+	path := shared.ModulePath(parentScope, storelayout.ModuleSessionTopology)
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scan, err = NewSessionScanner(root).ScanSessions(context.Background())
+	if err != nil {
+		t.Fatalf("ScanSessions(损坏): %v", err)
+	}
+	parent = scanByID(t, scan)["parent-1"]
+	if parent.SessionID != "parent-1" || parent.Topology != nil || parent.TopologyError == "" {
+		t.Fatalf("拓扑表损坏时应仍索引该会话并带回原因：%+v", parent)
 	}
 }

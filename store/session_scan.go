@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	storelayout "github.com/RedHuang-0622/seelex/store/internal/layout"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
@@ -38,6 +40,17 @@ type ScannedSession struct {
 	Ephemeral    bool
 	// LastSeq 是事件库里最大的已落盘 seq（0 = 该会话还没有事件）。
 	LastSeq uint64
+	// Parents 是档案（guide）里的溯源：这条会话的上级。旧档案没有这一块，读成空。
+	Parents []string
+	// Launch 是档案里的启动信息（hub 按档案拉起下级的读数）；旧档案为 nil。
+	Launch *dto.SessionLaunch
+	// Topology 是上级会话的下属会话表（模块头 session_topology）的载荷原文。这里
+	// 只搬运不解码：指针行的解码与规整归 store/sessiontopology（指针核的使用方），
+	// 根包不 import 领域包。没有拓扑表时为 nil。
+	Topology json.RawMessage
+	// TopologyError 非空表示拓扑表读不动（损坏 / 校验和不符）。它是可选装饰，
+	// 不让会话判坏，只如实带回去给图索引记一笔。
+	TopologyError string
 }
 
 // SessionScanFailure 是一条扫不动的目录（数据根相对路径 + 人话原因）。
@@ -181,14 +194,34 @@ func scanSessionDir(dir string, rawDirName bool) (ScannedSession, string) {
 	if reason != "" {
 		return ScannedSession{}, reason
 	}
-	return ScannedSession{
+	topology, topologyErr := readSessionTopology(dir)
+	scanned := ScannedSession{
 		SessionID:    guide.sessionID,
 		Title:        title,
 		UpdatedAt:    updatedAt,
 		IsSubsession: guide.subsession,
 		Ephemeral:    guide.ephemeral,
 		LastSeq:      lastSeq,
-	}, ""
+		Parents:      guide.parents,
+		Launch:       guide.launch,
+		Topology:     topology,
+	}
+	if topologyErr != nil {
+		scanned.TopologyError = fmt.Sprintf("读 session_topology head 失败：%v", topologyErr)
+	}
+	return scanned, ""
+}
+
+// readSessionTopology 读上级会话的下属会话表 head，只取载荷原文。
+func readSessionTopology(dir string) (json.RawMessage, error) {
+	head, err := storelayout.ReadHeadAt(dir, storelayout.ModuleSessionTopology)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return head.Payload, nil
 }
 
 type scannedGuideMeta struct {
@@ -196,6 +229,8 @@ type scannedGuideMeta struct {
 	updatedAt  time.Time
 	subsession bool
 	ephemeral  bool
+	parents    []string
+	launch     *dto.SessionLaunch
 }
 
 // readSessionGuide 从 metadata/guide.json 读会话身份（目录名只是 hash，不含身份）。
@@ -211,13 +246,8 @@ func readSessionGuide(dir string, rawDirName bool) (scannedGuideMeta, string) {
 	if err != nil {
 		return scannedGuideMeta{}, fmt.Sprintf("读 metadata/guide.json 失败：%v", err)
 	}
-	var guide struct {
-		SessionID  string    `json:"session_id"`
-		Subsession bool      `json:"subsession,omitempty"`
-		Ephemeral  bool      `json:"ephemeral,omitempty"`
-		CreatedAt  time.Time `json:"created_at"`
-		UpdatedAt  time.Time `json:"updated_at"`
-	}
+	// 解码形状只有一份：layout.Guide（溯源与启动信息这两个可选块也在它上面）。
+	var guide storelayout.Guide
 	if err := json.Unmarshal(data, &guide); err != nil {
 		return scannedGuideMeta{}, fmt.Sprintf("metadata/guide.json 不是合法 JSON：%v", err)
 	}
@@ -242,6 +272,8 @@ func readSessionGuide(dir string, rawDirName bool) (scannedGuideMeta, string) {
 		updatedAt:  updatedAt.UTC(),
 		subsession: guide.Subsession,
 		ephemeral:  guide.Ephemeral,
+		parents:    guide.Parents,
+		launch:     guide.Launch,
 	}, ""
 }
 

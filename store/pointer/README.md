@@ -10,8 +10,8 @@
 原样下沉，行为零变化）；指针模型见 `docs/arch/dots-storage-jurisdiction.md` §1.3 / §2.4。
 
 主要调用方：`store/dot`（Dot 会话指针的追加式账本与所有权 KV，落
-`dots/<owner>/dots_pointer.jsonl`）。规划中的会话拓扑表（`store/sessiontopology`，
-**尚未实现**）将复用同一份指针核——这正是把它从 `store/dot` 下沉出来的原因。
+`dots/<owner>/dots_pointer.jsonl`）与 `store/sessiontopology`（会话拓扑表的指针行，
+两侧复用同一份词表与判定链）——后者正是把它从 `store/dot` 下沉出来的原因。
 
 ## 职责与非职责
 
@@ -112,6 +112,14 @@ grep -rn "func AuthorizePointerOp" store     # 只许命中 store/pointer
 
 > 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。
 > 刷新方式：`python scripts/gen_core_readme_index.py`。
+
+### consistency_test.go
+
+- `func dotPointer(t *testing.T, input consistencyInput) pointer.Pointer` — dotPointer 走 Dot 指针语义：按输入在追加式账本上真实执行 Register / Share / End，
+- `func sessionPointer(t *testing.T, input consistencyInput) sessiontopology.Topology` — sessionPointer 走会话指针语义：同一份输入写成上级拓扑表里的指针行并落盘，
+- `func (input consistencyInput) granted() bool`
+- `func TestDotAndSessionPointersReachTheSameVerdict(t *testing.T)` — TestDotAndSessionPointersReachTheSameVerdict 逐格比对两种持有方语义下的判定链结论。
+- `func TestSessionPointerAuthorizeUsesTheKernelRefusals(t *testing.T)` — TestSessionPointerAuthorizeUsesTheKernelRefusals 钉住会话侧入口不另造拒绝：
 
 ### pointer.go
 

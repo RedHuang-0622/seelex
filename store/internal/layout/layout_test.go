@@ -3,12 +3,15 @@ package layout
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 func TestPathsGuideHeadAndLocks(t *testing.T) {
@@ -132,4 +135,72 @@ func TestReadHeadStatCacheDetectsExternalMutationAndDeletion(t *testing.T) {
 func hash16(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:8])
+}
+
+// TestGuideCarriesOptionalLineageBlocks 钉住 guide 的可选块（docs/2026-12-12-child-session-management/plan.md §4.4 B2-2）：
+// 溯源与启动信息缺省不产生任何键（旧档案读入不受影响），UpdateGuide 是它们唯一的写缝。
+func TestGuideCarriesOptionalLineageBlocks(t *testing.T) {
+	layout := New(t.TempDir())
+	scope := Scope{ProjectID: "proj-1", SessionID: "sess-1"}
+
+	if _, err := layout.EnsureGuide(scope); err != nil {
+		t.Fatalf("EnsureGuide: %v", err)
+	}
+	raw, err := os.ReadFile(layout.GuidePath(scope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"parents", "launch"} {
+		if strings.Contains(string(raw), "\""+key+"\":") {
+			t.Fatalf("旧档案形状不得出现可选键 %s：%s", key, raw)
+		}
+	}
+
+	launch := &dto.SessionLaunch{Kind: "subagent", Workspace: "ws-1"}
+	_, err = layout.UpdateGuide(scope, func(guide *Guide) (bool, error) {
+		guide.Parents = []string{"parent-1"}
+		guide.Launch = launch
+		return true, nil
+	})
+	if err != nil {
+		t.Fatalf("UpdateGuide: %v", err)
+	}
+	read, err := layout.ReadGuide(scope)
+	if err != nil {
+		t.Fatalf("ReadGuide: %v", err)
+	}
+	if len(read.Parents) != 1 || read.Parents[0] != "parent-1" || read.Launch == nil || read.Launch.Workspace != "ws-1" {
+		t.Fatalf("读回的可选块不一致：%+v", read)
+	}
+	// 不报告变更的 apply 不重写；apply 报错时不写。
+	before, err := os.Stat(layout.GuidePath(scope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := layout.UpdateGuide(scope, func(*Guide) (bool, error) { return false, nil }); err != nil {
+		t.Fatalf("UpdateGuide(no change): %v", err)
+	}
+	boom := errors.New("boom")
+	if _, err := layout.UpdateGuide(scope, func(guide *Guide) (bool, error) {
+		guide.Parents = []string{"rewritten"}
+		return true, boom
+	}); !errors.Is(err, boom) {
+		t.Fatalf("apply 报错应原样返回：%v", err)
+	}
+	after, err := os.Stat(layout.GuidePath(scope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Fatal("未变更的 UpdateGuide 不应重写 guide")
+	}
+	if read, err = layout.ReadGuide(scope); err != nil || read.Parents[0] != "parent-1" {
+		t.Fatalf("apply 报错时不应落盘：%+v %v", read, err)
+	}
+	if _, err := layout.ReadGuide(Scope{ProjectID: "proj-1", SessionID: "missing"}); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("缺失的 guide 应报 os.ErrNotExist：%v", err)
+	}
+	if ModulePathAt("root", ModuleSessionTopology) != filepath.Join("root", "metadata", "session_topology.json") {
+		t.Fatalf("拓扑表路径 = %s", ModulePathAt("root", ModuleSessionTopology))
+	}
 }

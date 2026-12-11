@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -37,6 +38,12 @@ type StoreSession struct {
 	// LastSeq 是该会话事件库里最大的已落盘 seq（0 = 还没有事件）。
 	// 它必须来自**内容**（读事件库文件），不许由目录名/目录 mtime 推断。
 	LastSeq uint64 `json:"last_seq"`
+	// 下面四格是会话指针图的两侧读数（docs/arch/session-lineage.md）：Parents / Launch 是
+	// 下级档案里的溯源与启动信息，Topology 是上级拓扑表里的指针行。旧会话都为空。
+	Parents       []string                `json:"parents,omitempty"`
+	Launch        *dto.SessionLaunch      `json:"launch,omitempty"`
+	Topology      dto.SessionTopologyView `json:"topology,omitempty"`
+	TopologyError string                  `json:"topology_error,omitempty"`
 }
 
 // StoreScanFailure 是一条扫不动的会话目录（单条损坏，不影响其余）。
@@ -79,6 +86,9 @@ type ReindexOptions struct {
 	Seeder SeqSeeder
 	// Now 可注入时钟（报告时间戳）；nil 用 time.Now。
 	Now func() time.Time
+	// Graph 可选：会话指针图的内存索引。装配了它，重建会扫描两侧落盘数据取并集建图，
+	// 逐边核对，不一致的进报告的 GraphConflicts 并以拓扑表为准。
+	Graph *SessionGraph
 }
 
 // ReindexFailure 是一条重建失败（索引写失败 / 会话 ID 重复 / 数据根读不出来）。
@@ -100,12 +110,18 @@ type ReindexReport struct {
 	Elapsed  time.Duration
 	At       time.Time
 	SeededOK bool
+	// GraphEdges 是图索引建起来的在册边数（未装配图索引时为 0）。
+	GraphEdges int
+	// GraphConflicts 是两侧落盘数据逐边核对出来的不一致；这些边在图索引里仍按并集
+	// 入图，也不表示这些会话没被索引。写者按这份清单对账补齐自己那一侧。
+	GraphConflicts []GraphDiscrepancy
 }
 
 // Clone 深拷贝报告（切片不共享）。
 func (r ReindexReport) Clone() ReindexReport {
 	clone := r
 	clone.Failures = append([]ReindexFailure(nil), r.Failures...)
+	clone.GraphConflicts = append([]GraphDiscrepancy(nil), r.GraphConflicts...)
 	return clone
 }
 
@@ -198,7 +214,9 @@ func Reindex(ctx context.Context, opts ReindexOptions) (ReindexReport, error) {
 	report.Scanned = len(scan.Sessions) + len(scan.Failures)
 
 	// 同一 session_id 出现在多个 project-* 目录：取较大的 last_seq（宁可把起点
-	// 抬高，也不许把小号灌进去），并如实记一条重复失败。
+	// 抬高，也不许把小号灌进去），并如实记一条重复失败。图索引的两侧读数取并集
+	// （溯源合并、拓扑行拼接、启动信息与读错误取先到者）——同一会话散在两个目录里
+	// 时，丢掉任何一侧的边都会让遍历漏掉一个上级或一个后代。
 	order := make([]string, 0, len(scan.Sessions))
 	merged := make(map[string]StoreSession, len(scan.Sessions))
 	for _, session := range scan.Sessions {
@@ -234,6 +252,14 @@ func Reindex(ctx context.Context, opts ReindexOptions) (ReindexReport, error) {
 			if session.Title != "" {
 				previous.Title = session.Title
 			}
+		}
+		previous.Parents = dto.NormalizeSessionParents(append(previous.Parents, session.Parents...))
+		previous.Topology.Edges = append(previous.Topology.Edges, session.Topology.Edges...)
+		if previous.Launch == nil {
+			previous.Launch = session.Launch
+		}
+		if previous.TopologyError == "" {
+			previous.TopologyError = session.TopologyError
 		}
 		merged[sessionID] = previous
 	}
@@ -271,6 +297,21 @@ func Reindex(ctx context.Context, opts ReindexOptions) (ReindexReport, error) {
 			continue
 		}
 		report.Indexed++
+	}
+	if opts.Graph != nil {
+		sides := make([]SessionSides, 0, len(order))
+		for _, sessionID := range order {
+			session := merged[sessionID]
+			sides = append(sides, SessionSides{
+				SessionID:     sessionID,
+				Parents:       session.Parents,
+				Launch:        session.Launch,
+				Topology:      session.Topology,
+				TopologyError: session.TopologyError,
+			})
+		}
+		report.GraphConflicts = opts.Graph.Rebuild(sides)
+		report.GraphEdges = len(opts.Graph.LiveEdges())
 	}
 	report.SeededOK = opts.Seeder != nil
 	report.Elapsed = time.Since(started)
