@@ -1,5 +1,31 @@
-import { escapeHtml, hydrateIcons, icon, queueAuthoritativeLength, queueDragTarget, queueMoveTarget } from "./components.js";
+import { escapeHtml, hydrateIcons, icon } from "./components.js";
+import {
+  agentTreeHasSwarm,
+  agentTreeSignature,
+  buildAgentTree,
+  findAgentNode,
+  flattenAgentTree,
+  renderAgentTreeHTML
+} from "./agent-tree.js";
+import { buildSubagentGraphDSL, layoutSubagentGraph, mountSubagentGraphCanvas } from "./subagent-graph.js";
+import { mountSubagentConversation } from "./page-subagent.js";
+import {
+  createRightPages,
+  pageIdForShortcut,
+  resolvePage as resolveRightPage
+} from "./right-pages.js";
+import { createEditQueue, createEditQueueItem, editQueueCommitItems, editQueueDropTarget } from "./edit-queue.js";
+import { bridgeAPI, invokeBridge } from "./bridge-api.js";
 import { renderPluginDocView, renderPluginSkillRows } from "./plugin-doc-view.js";
+// 技能页 / 内置浏览器页：页面模块只负责挂载，打开路由与对话链接判据都只在本文件。
+import {
+  decorateSkillChips,
+  mount as mountSkillPage,
+  parseSkillRef,
+  skillPageId,
+  skillPageTitle
+} from "./page-skill.js";
+import { mount as mountWebPage, webPageId, webPageTitle } from "./page-web.js";
 import { FILE_DRAG_MIME, dropPaths, dropPlan, fileDragPayload } from "./file-drop.js";
 import {
   COMPOSER_VIRTUAL_FILE_SUMMARY,
@@ -69,11 +95,9 @@ import { approvalRiskLabel } from "./interaction-risk.js";
 import { conversationRenderSignature } from "./conversation-view.js";
 import {
   accountsRenderSignature,
-  contextUsageRenderSignature,
   interactionRenderSignature,
   pluginSkillsRenderSignature,
   pluginsRenderSignature,
-  projectStatusRenderSignature,
   rightOverviewRender,
   runtimeRenderSignature,
   sessionsRenderSignature
@@ -83,29 +107,29 @@ import { setToolPermissionGroups } from "./tool-permission-icon.js";
 import {
   planToDSL, renderNodeDetail, setNodeDetailConversation, bindNodeDetailTabs, subagentTreeNodeToDSL, workItemToDetailNode
 } from "./plan-dsl.js";
-import { createSubagentListView, createWorkbenchSummaryView } from "./workbench-summary.js";
-import { createWorkTreeView } from "./worktree-view.js";
-import { createGitLogView } from "./git-log-view.js";
-import { buildRepoTabs, renderRepoTabs, resolveSelectedRepo } from "./git-repos.js";
-import { createWorkspaceChangesView } from "./workspace-changes.js";
 // H1 证据面：只读 unified diff 通道的**唯一**渲染实现（审批卡与 review chip 共用）。
 import { diffSummaryText, diffTargetsFromInteraction, normalizeDiffResult, renderDiffHTML } from "./diff-view.js";
 import { createFilePreviewController } from "./file-preview.js";
+// 资源页树点击 → 既有文件详情抽屉的唯一事件通道（事件名只有 page-files.js 一份）。
+import { OPEN_FILE_PREVIEW_EVENT } from "./page-files.js";
+// 工作台页下钻 → 既有详情子页的唯一事件通道（事件名只有 page-workbench.js 一份）。
+import { WORKBENCH_DETAIL_EVENT } from "./page-workbench.js";
+// Git 页的 WorkspaceChanges 读数 → 概览「变更」与文件详情 chip 的 Δ 入口的
+// 唯一数据通道（事件名只有 page-git.js 一份；app.js 不是第二个拉取方）。
+import { WORKSPACE_CHANGES_EVENT } from "./page-git.js";
 import { decideReviewApply, reviewRequestEntries } from "./review-request.js";
 // 压缩：前端只保留"压缩门禁进度"的瞬态徽标；压缩栈组件与帧正文读取能力已下线
 // （压缩帧的检索由后端按栈/ref 负责）。
 import { mergeCompactionProgress } from "./compaction-format.js";
 import { contextCacheStatus } from "./context-cache.js";
-import { activeGoalFrame, renderGoalDetail, renderGoalPanel } from "./goal-board-view.js";
-import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamBoard, renderTeamPage, teamPageTitle, teammateSessionEntry } from "./team-board-view.js";
+import { renderGoalDetail } from "./goal-board-view.js";
+import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamPage, teamEventStamp, teamPageTitle, teammateSessionEntry } from "./team-board-view.js";
 import { createRuntimeEventBinder } from "./runtime-events.js";
 import { buildScheduledTaskSpec, renderScheduledTasks, scheduledTaskFormFields } from "./scheduled-tasks-view.js";
 import { buildDotBindSpec, buildDotCreateSpec, renderContactsGroupList, renderDotContactContextMenu, renderDots, renderDotBoard, renderDotChatContextMenu, renderDotChatCreateForm, renderDotChatHeader, renderDotCreateStage, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotRouteRow, renderDotTaskStrip, renderDotWindowList, renderDotWorkerPointers, renderDotWorkspacePickerList, groupDispatchesByChat } from "./dot-view.js";
 import { renderAvatar } from "./identicon.js";
 import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
-import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
-import { renderContextUsageBar, CONTEXT_USAGE_CSS } from "./context-usage-bar.js";
-import { TELEMETRY_PANEL_CSS, compactionStatusBadge, loadTelemetryConfig, saveTelemetryConfig, syncTelemetryConfigToHost, loadTelemetryStatusFromHost, extractTelemetrySampleFromBoardEvent, renderStatusTelemetryPanel } from "./telemetry-panel.js";
+import { compactionStatusBadge, loadTelemetryConfig, saveTelemetryConfig, syncTelemetryConfigToHost } from "./telemetry-panel.js";
 import { RIGHT_OVERVIEW_CSS } from "./right-overview.js";
 import { renderRoleSessionDetail, roleDisplayName } from "./role-session-view.js";
 // 提交侧的装配（按会话插件）规整：**只 trim + 丢空项，不去重**（重复由后端显式拒绝）。
@@ -120,9 +144,6 @@ import { normalizeReleaseWindow, releaseWindowLabel, releaseWindowOptions } from
 import { createSettingsViewController, SETTINGS_PAGES } from "./settings-view.js";
 // 角色卡下账户的增删改查与查余额：判据是纯函数，DOM 与 invoke 接线在本文件。
 import { accountDraftFromForm } from "./account-admin.js";
-// 装配端口 · 请求额度（D26）：链路 = 模型 → 端口 → 额度。渲染件只读现成端口数据，
-// 没有来源的读数在面板里标「未接线」；这里只负责拉数与事件委托。
-import { ENDPOINT_QUOTA_CSS, renderEndpointQuotaPanel } from "./endpoint-quota.js";
 import {
   bindHorizontalDragDelegate,
   bindHorizontalWheelDelegate,
@@ -148,32 +169,12 @@ import {
   writeTitleTails,
   sessionTitleFromMessages
 } from "./sidebar.js";
+// 节点详情弹窗的行兜底：与工作台页同一份行投影（work-table.js），不另写过滤。
+import { workTableView } from "./work-table.js";
 // 会话状态点：颜色与精确词的**唯一判据**在 session-status.js，渲染层只调用；
 // 全局状态表（目录行 → L1 → 串行落表）也归它。
 // 设计事实源：docs/2026-12-10-session-status-indicator/plan.md。
 import { SESSION_CHIP_STATUSES, createSessionStatusTable, liveStatusFacts, renderSessionDot } from "./session-status.js";
-import {
-  DOCK_STORAGE_KEY,
-  VIEW_META,
-  DEFAULT_DOCK_STATE,
-  REGIONS,
-  normalizeDockState,
-  regionOf,
-  swapViews,
-  isViewActive
-} from "./dock-layout.js";
-import {
-  EXPLORER_PAGES,
-  EXPLORER_PAGE_META,
-  EXPLORER_STORAGE_KEY,
-  LEGACY_PANE_ORDER_KEY,
-  isExplorerPage,
-  normalizeExplorerState,
-  resolveExplorerState,
-  serializeExplorerState,
-  withExplorerPage
-} from "./explorer-pages.js";
-import { REFRESH_STATUS, createExplorerRefresh } from "./explorer-refresh.js";
 import { createPerfHooks } from "./perf-hooks.js";
 import {
   createLiveDiag,
@@ -192,7 +193,6 @@ import {
 } from "./agent-conversation-view.js";
 import { mountComposerTemplate } from "./composer-shell.js";
 import { createComposerMetrics } from "./composer-metrics.js";
-import { buildSubagentGraphDSL, ganttStatusMeta, mountSubagentGraphCanvas } from "./subagent-graph.js";
 import { fileToBase64 } from "./composer-encoding.js";
 import { openImageViewer } from "./image-viewer.js";
 
@@ -223,16 +223,13 @@ const state = {
   filePickerSelected: 0,
   resumingSessionID: "",
   openSessionMenu: "",
-  tab: "conversation",
-  rightTab: "status",
+  // 会话页模式：对话 / 轨迹是同一个会话页的页内分段，不是两个视图。
+  conversationMode: "chat",
   trajectoryFilter: "all",
   // 账户是 provider → model 两级：这是"当前停在哪个供应商"的纯 UI 状态。
-  accountProvider: "",
   // 插件页面**只看不切**：这是「停在哪一个插件上浏览它的 Skill」的纯视图状态，
   // 与 runtime.plugin（进程级激活态，只有 `#` 命令/定时任务会改）是两条独立事实。
-  selectedPlugin: "",
-  subagentGraphZoom: 1,
-  lastSubagentGraphDSL: null
+  selectedPlugin: ""
 };
 
 // ── 面板 DOM 写入的唯一幂等出口（D1，2026-12-10 W3）──────────────────────────
@@ -264,21 +261,23 @@ const elements = Object.fromEntries([
   // 顶栏即标题栏：窗口三键与它们的宿主（无 Wails 运行时时整块保持 hidden）。
   "window-controls", "window-min", "window-max", "window-close",
   "session-list", "session-count", "new-session",
-  "plugin-list", "plugin-count", "plugin-refresh", "role-list", "role-count", "new-role", "role-management-pane", "plugin-management-pane", "mgmt-tab-roles", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-subtab-plugin-md", "plugin-subtab-readme", "plugin-subtab-skills", "plugin-doc-pane", "plugin-skill-section", "plugin-skill-note", "plugin-skill-doc-pane", "plugin-skill-count", "account-list", "account-count", "endpoint-quota-view", "endpoint-quota-count", "conversation", "conversation-tabs", "trajectory",
-  "empty-state", "composer", "prompt", "composer-status", "stop-button", "send-button", "branch-origin",
-  "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "work-section", "work-count", "workbench-summary-view", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "skill-list", "history-bar",
-  "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins", "left-page-contacts", "left-page-dots", "dot-section", "dot-view", "dot-count", "new-dot", "dot-task-strip",
-  "project-name", "project-root", "project-status", "worktree-view", "file-count", "composer-compact-status",
-  "role-session-modal", "role-session-close", "role-session-modal-title", "role-session-view",
+  "plugin-list", "plugin-count", "plugin-refresh", "role-list", "role-count", "new-role", "role-management-pane", "plugin-management-pane", "mgmt-tab-roles", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-subtab-plugin-md", "plugin-subtab-readme", "plugin-subtab-skills", "plugin-doc-pane", "plugin-skill-section", "plugin-skill-note", "plugin-skill-doc-pane", "plugin-skill-count", "conversation", "conversation-tabs", "conversation-shell", "trajectory",
+  "empty-state", "composer", "prompt", "composer-status", "composer-project-chip", "stop-button", "send-button", "branch-origin",
+  "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "skill-list", "history-bar",
+  "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins", "left-page-contacts", "left-page-dots", "left-page-swarm", "left-swarm-host", "left-swarm-count", "dot-section", "dot-view", "dot-count", "new-dot", "dot-task-strip",
+  // 代理树索引 / swarm 拓扑画布宿主 / 主区子代理会话（M2）：
+  // 树与画布共用 snapshot；会话内容由 page-subagent.js 的 mountSubagentConversation 渲染。
+  "agent-tree-host", "agent-tree-body", "agent-tree-toggle",
+  "agent-conversation-host", "agent-conversation-body", "agent-conversation-host-label", "agent-conversation-detail", "agent-conversation-back",
+  "composer-compact-status",  "role-session-page", "role-session-close", "role-session-title", "role-session-view",
   // 团队详情页（里程碑 / Work Item / teammate 三种页共用一套壳）：壳与落点在这里登记，
-  // 页的内容全归渲染件 team-board-view.js 的 renderTeamPage。
-  "team-page-modal", "team-page-close", "team-page-modal-title", "team-page-view",
-  "right-tabs", "goal-section", "goal-badge", "goal-view", "goal-detail-modal", "goal-detail-close", "goal-detail-title", "goal-detail-view", "subagent-graph-section", "subagent-graph-view", "subagent-graph-count", "subagent-graph-caption", "subagent-graph-zoom-out", "subagent-graph-zoom-fit", "subagent-graph-zoom-in", "subagent-list-section", "subagent-list-view", "subagent-list-count", "team-board-section", "team-board-badge", "team-board-view", "code-panes", "code-pane-tabs", "git-repo-tabs", "code-pane-worktree", "code-pane-gitlog", "git-log-view", "git-log-count", "code-pane-changes", "changes-view", "changes-count",
-  "tool-record-section", "tool-record-view", "tool-record-total",
-  "context-usage-section", "context-usage-view", "context-usage-share",
-  "file-preview-pane", "file-preview-view", "file-preview-tabs", "file-preview-hide-panes", "file-preview-close", "file-preview-divider", "file-preview-collapse", "file-preview-rail",
+  // 页的内容全归渲染件 team-board-view.js 的 renderTeamPage。壳是右栏详情子页的
+  // **源节点**（index.html 里 hidden），由 openDetailPage 搬进页面宿主。
+  "team-page", "team-page-close", "team-page-title", "team-page-view",
+  "goal-detail-page", "goal-detail-close", "goal-detail-title", "goal-detail-view",
+  "file-preview-pane", "file-preview-view", "file-preview-tabs", "file-preview-hide-panes", "file-preview-close", "file-preview-divider", "file-preview-collapse", "file-preview-rail", "code-split",
   "file-save-modal", "file-save-title", "file-save-message", "file-save-keep", "file-save-discard", "file-save-cancel",
-  "runtime-modal", "runtime-close", "settings-button", "settings-modal", "settings-close", "settings-nav", "settings-search-input", "settings-account-overview", "settings-account-add-btn", "settings-diag-version", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status",   "theme-picker", "mode-picker", "icon-set-picker", "icon-override-workbench", "icon-settings-status", "wallpaper-stage", "wallpaper-ambient", "wallpaper-image", "wallpaper-video", "wallpaper-workbench", "wallpaper-dropzone", "wallpaper-file-input", "wallpaper-upload-btn", "wallpaper-clear-btn", "wallpaper-status", "wallpaper-blur-range", "wallpaper-blur-value", "wallpaper-scrim-range", "wallpaper-scrim-value", "wallpaper-panel-range", "wallpaper-panel-value", "wallpaper-fit-group", "inline-suggestions",
+  "runtime-modal", "runtime-close", "settings-button", "settings-page", "settings-close", "settings-nav", "settings-search-input", "settings-account-overview", "settings-account-add-btn", "settings-diag-version", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status",   "theme-picker", "mode-picker", "icon-set-picker", "icon-override-workbench", "icon-settings-status", "wallpaper-stage", "wallpaper-ambient", "wallpaper-image", "wallpaper-video", "wallpaper-workbench", "wallpaper-dropzone", "wallpaper-file-input", "wallpaper-upload-btn", "wallpaper-clear-btn", "wallpaper-status", "wallpaper-blur-range", "wallpaper-blur-value", "wallpaper-scrim-range", "wallpaper-scrim-value", "wallpaper-panel-range", "wallpaper-panel-value", "wallpaper-fit-group", "inline-suggestions",
   "tool-record-enabled-setting", "tool-record-setting-status",
   "live-diag-probe-setting-section", "live-diag-probe-enabled-setting",
   "command-modal", "command-close", "command-triggers", "command-search", "command-results",
@@ -300,7 +299,7 @@ const elements = Object.fromEntries([
   // #interaction-diff）。两个落点、**一个**渲染器（diff-view.js）。
   "diff-modal", "diff-modal-title", "diff-modal-body", "diff-modal-close",
   "interaction-question", "interaction-preview", "interaction-options", "interaction-card",
-  "node-detail-modal", "node-detail-close", "node-detail-title", "node-detail-content", "toast", "ui-tooltip",
+  "node-detail-page", "node-detail-close", "node-detail-title", "node-detail-content", "toast", "ui-tooltip",
   "toggle-left-panel", "toggle-right-panel",
   "message-queue",
   "terminal-panel", "terminal-body", "terminal-tabs", "terminal-collapse",
@@ -320,8 +319,8 @@ const elements = Object.fromEntries([
 // ── 左侧主导航 ───────────────────────────────────────────────
 // 一级导航与任务列表是两个独立纵列：导航只决定第二列显示哪种列表；
 // 页面切换与导航收缩只属于视图，不写快照。
-const LEFT_PAGE_IDS = { tasks: "left-page-tasks", scheduled: "left-page-scheduled", plugins: "left-page-plugins", contacts: "left-page-contacts", dots: "left-page-dots" };
-const LEFT_PAGE_LABELS = { tasks: "聊天", scheduled: "定时任务", plugins: "插件 Skill", contacts: "联系人", dots: "Agent 工作台" };
+const LEFT_PAGE_IDS = { tasks: "left-page-tasks", scheduled: "left-page-scheduled", plugins: "left-page-plugins", contacts: "left-page-contacts", dots: "left-page-dots", swarm: "left-page-swarm" };
+const LEFT_PAGE_LABELS = { tasks: "聊天", scheduled: "定时任务", plugins: "插件 Skill", contacts: "联系人", dots: "Agent 工作台", swarm: "子代理拓扑" };
 const LEFT_PAGE_STORAGE_KEY = "seelex.left-page";
 
 function normalizeLeftPage(page) {
@@ -470,12 +469,28 @@ function showLeftPage(page, persist = true) {
       void resumeSessionFromList(fallbackID, { keepLeftPage: true });
     }
   }
+  // swarm 页的拓扑画布：切到该页时按最近一帧快照挂载（画布实现只在 subagent-graph.js）。
+  if (active === "swarm") mountSwarmGraph(agentTreeDSL);
 }
 
 elements["left-nav"]?.addEventListener("click", event => {
   const button = event.target?.closest?.("[data-left-page]");
   if (button?.dataset.leftPage) showLeftPage(button.dataset.leftPage);
 });
+
+// 代理树：节点点击 → 中间主区打开该子代理会话；收起按钮只切宿主类（不写快照）。
+elements["agent-tree-body"]?.addEventListener("click", event => {
+  const row = event.target?.closest?.("[data-agent-key]");
+  if (row?.dataset.agentKey) openAgentConversation(row.dataset.agentKey);
+});
+elements["agent-tree-toggle"]?.addEventListener("click", () => {
+  const host = elements["agent-tree-host"];
+  const collapsed = Boolean(host?.classList.toggle("is-collapsed"));
+  elements["agent-tree-toggle"]?.setAttribute("aria-expanded", String(!collapsed));
+});
+// 主区子代理会话：返回主会话（销毁挂载）/ 详细对话查看（右栏可 × 副页）。
+elements["agent-conversation-back"]?.addEventListener("click", () => closeAgentConversation());
+elements["agent-conversation-detail"]?.addEventListener("click", () => openAgentConversationDetailPage());
 // 顶栏 SeelexAgent ↔ Dots 形态切换 + URL 重定向（#mode=dots / ?mode=dots）。
 document.getElementById("workspace-mode-switch")?.addEventListener("click", () => {
   const next = document.documentElement.dataset.workspaceMode === "dots" ? "tasks" : "dots";
@@ -507,29 +522,22 @@ let optimizerStreamTimer = null; // 提示词优化流式 50ms 节流定时器
 let optimizerStreamPendingText = ""; // 提示词优化流式待刷正文
 let workerJumpOrigin = null; // K→Worker 跳转来路 { keySessionID, summary }
 
+// ── 代理树 / swarm / 主区子代理会话（M2）状态 ────────────────────────────
+// 与上面的声明同理：showLeftPage 在模块顶层被调用，切到 swarm 页会读 agentTreeDSL；
+// 这些 let 必须在调用点之前初始化，否则落进 TDZ 直接中断 app.js。
+let lastAgentTree = null; // buildAgentTree 的最近一帧结果（快照纯投影）
+let agentTreeDSL = null; // 与代理树同帧的 buildSubagentGraphDSL 结果（树与画布共用）
+let agentConversationHandle = null; // mountSubagentConversation 返回的 { update, destroy }
+let agentMainConversationKey = ""; // 主区当前打开的子代理节点 key
+let swarmAutoActivated = false; // swarm 首次出现只自动激活一次（用户手动切走后不再抢）
+let swarmGraphHandle = null;
+let swarmGraphKey = "";
+
 showLeftPage(resolveInitialLeftPage(), false);
 
-// 右栏概览快捷跳转（变更 / 文件 / 终端 / 工作台）与工作台分页（全部 / 任务 / 指针）。
-function setWorkbenchSubpage(page) {
-  const isSectionJump = page === "todo" || page === "subagent" || page === "task";
-  const target = isSectionJump ? "work" : (page || "all");
-  for (const btn of document.querySelectorAll("#workbench-pane-tabs [data-workbench-page]")) {
-    const active = btn.dataset.workbenchPage === target;
-    btn.classList.toggle("is-active", active);
-    btn.setAttribute("aria-selected", String(active));
-  }
-  const panel = document.querySelector('[data-right-panel="workbench"]');
-  for (const sec of panel?.querySelectorAll?.("[data-wb-group]") || []) {
-    const group = sec.dataset.wbGroup;
-    sec.classList.toggle("is-wb-filtered", target !== "all" && group !== target);
-  }
-  if (isSectionJump) {
-    // 目标 section 可能因"当前没有内容"整块 hidden（如后台子代理为空）：此时滚到
-    // 它只会原地不动，退到工作台主块（Todo/Task 摘要）作为可见落点。
-    const sectionTarget = panel?.querySelector?.(`[data-workbench-section="${page}"]:not(.hidden)`) || elements["work-section"];
-    sectionTarget?.scrollIntoView?.({ block: "nearest" });
-  }
-}
+// 右栏概览快捷跳转（变更 / 文件 / 终端 / 工作台）由 right-pages.js 的页面
+// 注册表收敛（data-right-jump → resolveRightPage）；旧工作台分页（全部 / 任务 /
+// 指针）随旧面板在 R9 删除，新工作台页自带分区，不再有第二份分页状态。
 // 右栏三态互斥（capsule 缩略胶囊 ↔ island 浮岛概览 ↔ docked 完全展开侧边栏）：
 // 浮岛形态与完全展开的侧边栏严禁同框；状态唯一事实落在 <html data-right-mode>。
 const RIGHT_MODE_KEY = "seelex.right-mode";
@@ -561,7 +569,6 @@ function animateReveal(el, keyframes) {
 }
 
 let rightOverviewStyleInjected = false;
-let lastWorkspaceChanges = null;
 
 function ensureRightOverviewStyles() {
   if (rightOverviewStyleInjected || typeof document === "undefined") return;
@@ -572,13 +579,41 @@ function ensureRightOverviewStyles() {
   rightOverviewStyleInjected = true;
 }
 
+// 工作区变更读数的唯一消费者缓存：page-git.js 每次 WorkspaceChanges 成功后在
+// document 上发 WORKSPACE_CHANGES_EVENT（detail = { repo, view }），这里只写这一处。
+//   · lastWorkspaceChanges = 概览「变更」读数的输入（page-git.js 已归一化的
+//     {entries,total,totalAdded,totalDeleted} 视图，本文件不二次归一化）；
+//   · changedPaths = 文件详情 chip 的「看 diff」入口（diffPaths）判据。
+// 没有值时概览按「无变更」渲染；本文件不另调 WorkspaceChanges、不二次归一化。
+let lastWorkspaceChanges = null;
+const changedPaths = new Set();
+// workspaceChangesWorkspaceID 是「这份读数属于哪个工作区」的水位：工作区一换就清空
+// （旧工作区的改动不能冒充新工作区的改动）。
+let workspaceChangesWorkspaceID = "";
+
+// 唯一监听：只接受工作区根仓库（"." / ""）。子仓库的「没有未提交改动」不代表整个
+// 工作区干净，不能冒充全局读数；它的改动仍留在 Git 页自己的仓库标签下展示。
+document.addEventListener(WORKSPACE_CHANGES_EVENT, event => {
+  const detail = event?.detail || null;
+  const repo = String(detail?.repo ?? "");
+  if (repo !== "." && repo !== "") return;
+  const view = detail?.view || null;
+  if (!view) return;
+  lastWorkspaceChanges = view;
+  // clear + add 保持同一个 Set 身份（file-preview 的 diffPaths 拿到的是活集合）。
+  changedPaths.clear();
+  for (const entry of view.entries || []) {
+    const path = String(entry?.path || "");
+    if (path) changedPaths.add(path);
+  }
+  renderRightOverview();
+});
+
 function renderRightOverview(snapshot = client?.current?.() || null) {
   ensureRightOverviewStyles();
-  const changes = lastWorkspaceChanges ?? workspaceChangesView.current?.() ?? null;
-  // 三个子面各自一个签名（胶囊 / 浮岛 / 五个导航读数）：一个子面变化不连坐
-  // 其它子面，右栏在对话/侧栏不动时保持静止（FRONTEND-CONSTITUTION §1.4
-  // 「右栏刷新：只改实际更新的内容」）。签名与内容同源，见 panel-signatures.js。
-  const overview = rightOverviewRender({ snapshot, changes, sessionTitle: id => sessionTitleFromMemory(id) });
+  // 改动读数来自 page-git.js 的 WorkspaceChanges 唯一通道（见上面的监听）；
+  // 尚未收到时 changes 为 null，概览按「无变更」渲染，不自造其它读数。
+  const overview = rightOverviewRender({ snapshot, changes: lastWorkspaceChanges, sessionTitle: id => sessionTitleFromMemory(id) });
   writePanelHTML(document.getElementById("right-capsule-summary"),
     overview.capsule.signature, overview.capsule.html);
   writePanelHTML(document.getElementById("right-overview-summary"),
@@ -646,25 +681,22 @@ function applyOverviewScope(leftPage) {
   }
 }
 
-function handleRightOverviewJump(targetSpec, sourceRow) {
-  const scope = sourceRow?.dataset?.overviewScope || document.documentElement.dataset.overviewScope || "tasks";
-  // Agent 工作台页的 Todo 是**本 Dot 的**：先回到选中 Dot 的 master 会话，
-  // 再打开工作台 Todo 子页——否则读到的会是当前 workeragent 会话的待办。
-  // dots 概览的两行都落 #dot-dock（该 Dot 自己的看板），不再借 workeragent 的
-  // 工作台页。「Todo（本 Dot）」= Dot Todo 页；「Dot 指针」= Worker 指针页。
-  if (targetSpec === "dot-todo" || targetSpec === "dot-workers") {
-    setRightMode("docked");
-    setDotDockPage(targetSpec === "dot-workers" ? "workers" : "dot-todo");
-    void syncDotPanels((dotPanelDots || []).find(item => item.id === dotPanelSelectedID) || null);
-    return;
-  }
-  const [targetView, subPage] = String(targetSpec || "").split(":");
+// handleRightOverviewJump 是浮岛「页面直达」的唯一入口：目标先经 right-pages.js
+// 的 resolvePage 收敛到新页面 id（未知 id 回落 status），再交给页面体系打开。
+// 旧的 workbench:subagent / code:changes / terminal 等子页形式不再被解析。
+function handleRightOverviewJump(targetSpec) {
   setRightMode("docked");
-  if (targetView) setDockTab("right", targetView);
-  if (targetView === "code" && subPage) setExplorerPage(subPage);
-  if (targetView === "workbench" && subPage) setWorkbenchSubpage(subPage);
-  void scope; // 作用域只用于上面的 dot-todo 分支；其它跳转与形态无关
+  showRightPage(resolveRightPage(targetSpec));
 }
+
+// handleDotDockJump 只服务 Agent 工作台（dots 形态）的右栏：#dot-dock 与该 Dot
+// 自己的看板，不在页面体系里，因此走 data-dot-jump 而不是 data-right-jump。
+function handleDotDockJump(targetSpec) {
+  setRightMode("docked");
+  setDotDockPage(targetSpec === "dot-workers" ? "workers" : "dot-todo");
+  void syncDotPanels((dotPanelDots || []).find(item => item.id === dotPanelSelectedID) || null);
+}
+
 document.getElementById("right-overview-toggle")?.addEventListener("click", event => {
   event.stopPropagation();
   const current = document.documentElement.dataset.rightMode || "island";
@@ -676,9 +708,183 @@ document.getElementById("right-overview-popover")?.addEventListener("click", eve
     setRightMode(modeBtn.dataset.rightModeBtn);
     return;
   }
+  // 三张面各走各的判据，且都在这一处收敛：页面（data-right-jump）、Dot 看板
+  // （data-dot-jump）、终端页（data-right-terminal）。终端是第七个内置页，
+  // 入口与页面跳转同语义，只是保留自己的动作属性。
+  const dotBtn = event.target?.closest?.("[data-dot-jump]");
+  if (dotBtn) {
+    handleDotDockJump(dotBtn.dataset.dotJump);
+    return;
+  }
+  const terminalBtn = event.target?.closest?.("[data-right-terminal]");
+  if (terminalBtn) {
+    // 终端页与其它页面同一条出口：先切右栏三态，再交给唯一注册表。
+    setRightMode("docked");
+    showRightPage("terminal");
+    return;
+  }
   const btn = event.target?.closest?.("[data-right-jump]");
-  if (btn) handleRightOverviewJump(btn.dataset.rightJump, btn);
+  if (btn) handleRightOverviewJump(btn.dataset.rightJump);
 });
+// ── 右栏页面体系接线（唯一注册表与路由判据在 right-pages.js）──────────────
+// 页面宿主 #right-pages-host 接替旧 status / workbench / code 三个 tabpanel 的
+// 容器角色：is-right-pages 时旧面板隐藏（旧内容本批不删，R9 统一删除）。
+// 终端是第七个内置页（2026-12-11 从停靠子页迁来）：入口、回调与快捷键都落到
+// showRightPage("terminal")，页面模块只搬 #terminal-panel 节点，不重写终端。
+// settingsOpening 标记「本次开页由 openSettings 发起」：页面挂载完成后的 onChange
+// 会装配设置控制器，openSettings 不再重复拉一遍读数。声明在 createRightPages 之前，
+// 保证启动期的 onChange 也能安全读取。
+let settingsOpening = false;
+// 设置页布局是「分类导航 + 内容」两栏，默认窄栏下会被挤成竖排；打开设置页时经
+// 让位（body.is-pane-wide）借宽度，离开时若宽度是这次自动让出来的再收回。
+// prevActivePage 让这套判断只发生在「进入/离开设置页」这一刻，用户手动展开/收起
+// 不会被反复纠正。
+let settingsAutoWide = false;
+let prevActivePage = "";
+
+const rightPages = createRightPages({
+  tabsHost: document.getElementById("right-pages-tabs"),
+  stackHost: document.getElementById("right-page-stack"),
+  body: document.body,
+  onChange: ({ wide, activeId }) => {
+    hydrateIcons(document.getElementById("right-pages-host"));
+    document.getElementById("right-page-wide")?.setAttribute("aria-pressed", String(wide));
+    // 设置页的就绪只有一份（ensureSettingsView）：任何开页路径（顶栏 / Ctrl+6 /
+    // 起始引导 / 浮岛）都在页面挂载完成后经这里装配既有控制器。openSettings 自己
+    // 也开页时由 settingsOpening 跳过这里，避免一次打开拉两遍读数。
+    if (activeId === "settings" && !settingsOpening) void ensureSettingsView();
+    const wasActivePage = prevActivePage;
+    prevActivePage = activeId;
+    if (activeId === "settings" && wasActivePage !== "settings" && !wide) {
+      settingsAutoWide = true;
+      rightPages.setWide(true);
+    } else if (wasActivePage === "settings" && activeId !== "settings" && settingsAutoWide && wide) {
+      settingsAutoWide = false;
+      rightPages.setWide(false);
+    }
+    // 终端页挂载后创建 xterm：页面已可见（.right-page 未 hidden）再 open，
+    // terminal-panel.js 才能量到真实尺寸。防重入——open() 会经 reveal() 回到
+    // showRightPage("terminal") → 再进 onChange，此时 state.open 已为 true。
+    // terminalPanel 在文件后段定义（const）：本回调只在事件期被调用，启动期
+    // 打开 status 页不会触碰它（避免 TDZ）。
+    if (activeId === "terminal" && !terminalPanel.state().open) void terminalPanel.open();
+  }
+});
+
+// setRightPagesSurface 只切换「页面体系 / 旧停靠面」这一层容器角色，不碰页面状态
+// 本身（打开哪一页由 rightPages 唯一持有）。终端迁成页面后只剩 true 一个方向：
+// 启动即打开 status 页，右栏常驻页面体系。
+function setRightPagesSurface(on) {
+  document.getElementById("right-host")?.classList.toggle("is-right-pages", on);
+  if (on) document.documentElement.dataset.rightPages = "true";
+  else delete document.documentElement.dataset.rightPages;
+}
+
+// showRightPage 是「打开新页面」的唯一出口：先让容器角色就位，再交给注册表。
+function showRightPage(pageID) {
+  if (!pageID) return null;
+  setRightPagesSurface(true);
+  return rightPages.openPage(pageID);
+}
+
+// ── 技能页 / 内置浏览器页（M4 的唯一打开入口）────────────────────────────
+// 技能页 id = skill:<plugin>/<skill>，只读 SKILL.md；网页页 id = web:<url>，只接受
+// http(s)。两者都登记进同一份页面体系：重复打开同一 id 由 rightPages.openPage
+// 收敛为「激活已有页」，本文件不维护第二份开关状态。
+function openSkillPage(plugin, skill) {
+  const pageID = skillPageId(plugin, skill);
+  if (!pageID) return null;
+  setRightPagesSurface(true);
+  return rightPages.openPage(pageID, {
+    title: skillPageTitle(plugin, skill),
+    icon: "skill",
+    mount: host => mountSkillPage(host, { plugin: String(plugin), skill: String(skill) })
+  });
+}
+
+function openWebPage(url, title = "") {
+  const pageID = webPageId(url);
+  if (!pageID) return null;
+  setRightPagesSurface(true);
+  return rightPages.openPage(pageID, {
+    title: webPageTitle(url, title),
+    icon: "globe",
+    mount: host => mountWebPage(host, {
+      url,
+      title,
+      // 内置浏览器页回传的动作走同一条判据与落点；网页页没有源码折叠块，frame 传 null。
+      onAction: decision => applyEmbedAction(decision, null)
+    })
+  });
+}
+
+// openDetailPage 是**详情子页**（目标 / 团队 / 角色会话 / 节点详情）的唯一打开路径。
+//
+// 四份详情内容仍是 index.html 里的源节点（`.right-detail-source` 常驻 hidden）：
+// 页面挂载时把整个节点搬进 rightPages 的页面宿主，关页时归还给原父节点。于是
+// 渲染函数（renderGoalDetail / renderTeamPage / renderRoleSessionDetail /
+// renderNodeDetail）与它们的只读输入、端口调用、轮询全部原样复用——本函数只换
+// 宿主，不复制任何内容逻辑。
+//
+// 同一时刻只保留一个详情页（新开先关旧的），与旧弹窗的互斥语义一致；"现在开着
+// 哪一页"的唯一判据是 rightPages.isOpen(pageId)，这里不维护第二份可见性状态。
+const detailPageParents = new Map(); // sourceId → 原父节点（关页归还用）
+let activeDetailPageId = "";
+
+function openDetailPage(pageId, sourceId, title) {
+  const node = elements[sourceId];
+  if (!node || !pageId) return null;
+  if (activeDetailPageId && activeDetailPageId !== pageId) rightPages.closePage(activeDetailPageId);
+  if (!detailPageParents.has(sourceId)) detailPageParents.set(sourceId, node.parentNode);
+  activeDetailPageId = pageId;
+  setRightPagesSurface(true);
+  return rightPages.openPage(pageId, {
+    title,
+    mount: pageHost => {
+      pageHost.appendChild(node);
+      node.classList.remove("hidden");
+      // 页面语义：region + 页名，不再是 dialog；aria-label 只由这一处写。
+      node.setAttribute("role", "region");
+      node.setAttribute("aria-label", title);
+      return {
+        destroy: () => {
+          detailPageParents.get(sourceId)?.appendChild?.(node);
+          node.classList.add("hidden");
+          node.removeAttribute("role");
+          node.removeAttribute("aria-label");
+          if (activeDetailPageId === pageId) activeDetailPageId = "";
+        }
+      };
+    }
+  });
+}
+
+document.getElementById("right-page-new")?.addEventListener("click", () => {
+  rightPages.showGuide();
+});
+document.getElementById("right-page-wide")?.addEventListener("click", () => {
+  rightPages.toggleWide();
+});
+document.getElementById("right-page-dock")?.addEventListener("click", () => {
+  rightPages.dock();
+});
+
+// Ctrl+1…5 直达页面：键位映射只从 right-pages.js 派生（pageIdForShortcut），
+// app.js 不持有第二份页面清单。
+document.addEventListener("keydown", event => {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+  const pageID = pageIdForShortcut(event.key);
+  if (!pageID) return;
+  event.preventDefault();
+  setRightMode("docked");
+  showRightPage(pageID);
+});
+
+// 启动时默认打开状态页：页面体系是右栏的默认容器（旧 status/workbench/code
+// 面板转为不可见，内容由后续批次迁进 page-*.js）。形态不在这里改，仍尊重
+// 用户记住的右栏三态。
+showRightPage("status");
+
 document.getElementById("right-overview-capsule")?.addEventListener("click", event => {
   const modeBtn = event.target?.closest?.("[data-right-mode-btn]");
   setRightMode(modeBtn?.dataset.rightModeBtn || "island");
@@ -686,91 +892,89 @@ document.getElementById("right-overview-capsule")?.addEventListener("click", eve
 document.getElementById("right-dock-to-island")?.addEventListener("click", () => {
   setRightMode("island");
 });
-document.getElementById("workbench-pane-tabs")?.addEventListener("click", event => {
-  const tab = event.target?.closest?.("[data-workbench-page]");
-  if (tab) setWorkbenchSubpage(tab.dataset.workbenchPage);
-});
-// ── 子页停靠布局（主视图 / 右栏）────────────────────────────
-// 六个子页（conversation/trajectory/status/workbench/code/terminal）按 dockState
-// 分区到主视图与右栏：点击切换激活页，拖拽可在栏内换序、跨栏置换。
-// 布局与激活是纯前端本地状态（localStorage，键 seelex.dock.v1），
-// 不新增后端/Bridge 契约；布局演算见 dock-layout.js。
-const dockHosts = {
-  main: document.getElementById("main-host"),
-  right: document.getElementById("right-host")
-};
-const viewPanels = {
-  conversation: document.getElementById("conversation-shell"),
-  trajectory: elements.trajectory,
-  status: document.querySelector('[data-right-panel="status"]'),
-  workbench: document.querySelector('[data-right-panel="workbench"]'),
-  code: document.querySelector('[data-right-panel="code"]'),
-  terminal: elements["terminal-panel"]
-};
+// ── 会话页模式（对话 / 轨迹 页内分段）────────────────────────
+// 对话与轨迹是**同一个会话页**的两种模式，不再是两个停靠视图，也不能各自被拖走：
+// 模式只决定 #conversation-shell 与 #trajectory 谁可见。判据只在 state.conversationMode
+// 一处（轨迹渲染 / 注入刷新都读它），持久化键 seelex.conversation.mode；
+// 旧的停靠布局存储键不再读取，也不迁移（键保留不清理）。
+const CONVERSATION_MODE_STORAGE_KEY = "seelex.conversation.mode";
+const CONVERSATION_MODES = Object.freeze(["chat", "trajectory"]);
 
-function readDockState() {
-  let raw = null;
-  try {
-    const value = localStorage.getItem(DOCK_STORAGE_KEY);
-    raw = value ? JSON.parse(value) : null;
-  } catch {
-    raw = null;
-  }
-  if (!raw) {
-    const legacyRight = (() => {
-      try { return localStorage.getItem("seelex.right.tab"); } catch { return null; }
-    })();
-    raw = {
-      layout: {
-        main: [...DEFAULT_DOCK_STATE.layout.main],
-        right: [...DEFAULT_DOCK_STATE.layout.right]
-      },
-      active: {
-        main: DEFAULT_DOCK_STATE.active.main,
-        right: ["status", "workbench", "code", "terminal"].includes(legacyRight)
-          ? legacyRight
-          : DEFAULT_DOCK_STATE.active.right
-      }
-    };
-  }
-  return normalizeDockState(raw);
+function normalizeConversationMode(mode) {
+  return CONVERSATION_MODES.includes(mode) ? mode : "chat";
 }
 
-let dockState = readDockState();
+function readConversationMode() {
+  return normalizeConversationMode(storageGet(CONVERSATION_MODE_STORAGE_KEY));
+}
 
-function persistDockState() {
-  try {
-    localStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify(dockState));
-  } catch {
-    /* 无存储环境忽略：本次布局不记忆，功能不受影响 */
+function isTrajectoryMode() {
+  return state.conversationMode === "trajectory";
+}
+
+// applyConversationMode 是会话页模式的唯一落态入口：只切两个容器的 hidden 与
+// 分段按钮的 aria-selected，直接落态（不做宽度动画，也不重建对话/轨迹内容）。
+// activate=true 时补一次激活刷新：轨迹只在激活时才渲染 DOM（未激活只缓存数据面），
+// 所以切到轨迹必须按 active=true 重渲一次并刷新前缀注入层。
+function applyConversationMode({ persist = true, activate = true } = {}) {
+  const mode = normalizeConversationMode(state.conversationMode);
+  state.conversationMode = mode;
+  const chatShown = mode === "chat";
+  elements["conversation-shell"]?.classList.toggle("hidden", !chatShown);
+  elements.trajectory?.classList.toggle("hidden", chatShown);
+  for (const button of elements["conversation-tabs"]?.querySelectorAll?.("[data-conversation-mode]") || []) {
+    const selected = button.dataset.conversationMode === mode;
+    button.classList.toggle("is-active", selected);
+    button.setAttribute("aria-selected", String(selected));
   }
+  syncSessionChrome();
+  if (persist) storageSet(CONVERSATION_MODE_STORAGE_KEY, mode);
+  if (!activate) return;
+  const snapshot = client.current();
+  if (chatShown) {
+    if (snapshot) {
+      renderConversationSurface(snapshot, { mode: "preserve" });
+      chatView.renderControls(snapshot, Boolean(state.resumingSessionID));
+    }
+    return;
+  }
+  if (snapshot) renderTrajectory(snapshot, true);
+  refreshPromptInjection();
 }
 
-// dockTabBar 取某一栏的页签宿主：中栏恢复「对话 / 轨迹」两个会话页签，右栏
-// 继续承载状态、工作台、资源管理器与终端。
-function dockTabBar(region) {
-  return region === "main" ? elements["conversation-tabs"] : elements["right-tabs"];
+function setConversationMode(mode) {
+  const next = normalizeConversationMode(mode);
+  if (next === state.conversationMode) return;
+  state.conversationMode = next;
+  applyConversationMode();
 }
 
-function renderTabBar(region) {
-  const bar = dockTabBar(region);
-  // 宿主缺失时整块跳过，保持浏览器预览与裁剪构建的容错。
+// bindConversationModes 只绑定页内分段按钮（点击 / Enter / Space）；样式由
+// .conversation-tab 的静止胶囊族承担，不再有拖拽与跨栏置换。
+function bindConversationModes() {
+  const bar = elements["conversation-tabs"];
   if (!bar) return;
-  const className = region === "main" ? "conversation-tab" : "right-tab";
-  bar.innerHTML = dockState.layout[region].map(view => {
-    const active = view === dockState.active[region];
-    const meta = VIEW_META[view];
-    return `<div class="${className}${active ? " is-active" : ""}" role="tab" data-view="${view}" aria-selected="${String(active)}" draggable="true" tabindex="0" title="点击切换；拖拽可换序，拖到另一栏可与对应子页置换">${escapeHtml(meta.label)}</div>`;
-  }).join("");
+  bar.addEventListener("click", event => {
+    const tab = event.target.closest?.("[data-conversation-mode]");
+    if (tab) setConversationMode(tab.dataset.conversationMode);
+  });
+  bar.addEventListener("keydown", event => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const tab = event.target.closest?.("[data-conversation-mode]");
+    if (!tab) return;
+    event.preventDefault();
+    setConversationMode(tab.dataset.conversationMode);
+  });
 }
 
-function renderTabBars() {
-  renderTabBar("main");
-  renderTabBar("right");
-}
+bindConversationModes();
+
+// 启动时的模式来自 localStorage；首次落态不激活（后续 refresh 自己会渲染）。
+state.conversationMode = readConversationMode();
 
 // setAnimatedViewVisibility 只管理视图容器本身：进入用轻微欠阻尼弹簧，
 // 退出用过阻尼弹簧收敛后落 hidden。业务状态、焦点归属和 DTO 不变。
+// 会话页的页内模式切换不走这里（见 applyConversationMode：直接落态）。
 function setAnimatedViewVisibility(panel, visible) {
   if (!panel?.classList) return;
   const intent = viewVisibilityIntent({
@@ -818,38 +1022,32 @@ function setAnimatedViewVisibility(panel, visible) {
     panel._motionExitTimer = window.setTimeout(finish, MOTION_EXIT_MS);
     return;
   }
-  {
-    panel.classList.remove("hidden");
-    panel.dataset.motionPhase = "entering";
-    if (!prefersReducedMotion()) {
-      const animation = animateSpring(panel, "enter", [
-        { opacity: 0, transform: "translateY(8px)" },
-        { opacity: 1, transform: "translateY(0)" }
-      ], { fill: "none" });
-      panel._motionSpring = animation;
-      animation?.finished?.then(() => {
-        if (panel._motionSpring !== animation) return;
-        animation.cancel?.();
-        panel._motionSpring = null;
-        panel.dataset.motionPhase = "idle";
-      }).catch(() => {});
-    } else {
+  panel.classList.remove("hidden");
+  panel.dataset.motionPhase = "entering";
+  if (!prefersReducedMotion()) {
+    const animation = animateSpring(panel, "enter", [
+      { opacity: 0, transform: "translateY(8px)" },
+      { opacity: 1, transform: "translateY(0)" }
+    ], { fill: "none" });
+    panel._motionSpring = animation;
+    animation?.finished?.then(() => {
+      if (panel._motionSpring !== animation) return;
+      animation.cancel?.();
+      panel._motionSpring = null;
       panel.dataset.motionPhase = "idle";
-    }
-    return;
+    }).catch(() => {});
+  } else {
+    panel.dataset.motionPhase = "idle";
   }
 }
 
 // syncSessionChrome 强制“会话类页面不可见时不显示会话专属悬浮件”，
 // 避免隐藏容器里的渲染把空态/加载更早/输入框带出来；对话页可见时
-// 由 chatView 自行管理空态与历史按钮。
+// 由 chatView 自行管理空态与历史按钮。会话页两种模式都在主区，
+// composer 常驻，不再有按模式隐藏输入框的判据。
 function syncSessionChrome() {
   if (!elements.composer) return;
-  const conversationShown = isViewActive(dockState, "conversation");
-  const mainShowsSession = dockState.active.main === "conversation" || dockState.active.main === "trajectory";
-  // 输入框只在主视图处于会话类子页时显示：其它主视图（工作台/状态/资源
-  // 管理器）全宽展示时不能被底部输入框遮住内容。
-  elements.composer.classList.toggle("hidden", !mainShowsSession);
+  const conversationShown = state.conversationMode === "chat";
   // composer 的两条运行参数拉条是"下一回合"设置：本回合 running 时后端按
   // G0b/INV-G7 拒绝切换，因此把入口先锁上并说明原因，而不是让用户拖完再看失败提示。
   composerKnobs.setEnabled(!Boolean(client.current()?.chat?.running));
@@ -858,150 +1056,6 @@ function syncSessionChrome() {
     elements["history-bar"].classList.add("hidden");
   }
 }
-
-function runViewActivation(view) {
-  const snapshot = client.current();
-  if (view === "conversation") {
-    if (!snapshot) return;
-    // 激活渲染同样经统一出口写回签名（D3）：切回对话页后下一份快照的签名
-    // 才对得上，不会把整页对话模型再算一遍。
-    renderConversationSurface(snapshot, { mode: "preserve" });
-    chatView.renderControls(snapshot, Boolean(state.resumingSessionID));
-    return;
-  }
-  if (view === "trajectory") {
-    if (snapshot) renderTrajectory(snapshot, true);
-    refreshPromptInjection();
-    return;
-  }
-  if (view === "code") {
-    // 「资源管理器」子页激活（含由非激活变激活、以及重新点开已激活的页签）：
-    // 整批刷新三个数据面。不能只在首次激活拉一次——工作区内容会随回合变化。
-    refreshExplorerPages(EXPLORER_PAGES);
-    return;
-  }
-  if (view === "terminal") {
-    terminalPanel.open();
-  }
-}
-
-// applyDockState 是停靠布局的唯一渲染入口：面板归属、激活页、页签条、
-// localStorage 与激活钩子都从这里收敛。
-function applyDockState() {
-  const prevMain = state.tab;
-  const prevRight = state.rightTab;
-  dockState = normalizeDockState(dockState);
-  for (const region of REGIONS) {
-    for (const view of dockState.layout[region]) {
-      const panel = viewPanels[view];
-      if (panel && panel.parentElement !== dockHosts[region]) {
-        dockHosts[region].appendChild(panel);
-      }
-    }
-  }
-  for (const region of REGIONS) {
-    for (const view of dockState.layout[region]) {
-      const panel = viewPanels[view];
-      if (panel) setAnimatedViewVisibility(panel, view === dockState.active[region]);
-    }
-  }
-  state.tab = dockState.active.main;
-  state.rightTab = dockState.active.right;
-  renderTabBars();
-  syncSessionChrome();
-  persistDockState();
-  if (state.tab !== prevMain) runViewActivation(state.tab);
-  if (state.rightTab !== prevRight) runViewActivation(state.rightTab);
-}
-
-function setDockTab(region, view) {
-  if (!REGIONS.includes(region) || !dockState.layout[region].includes(view)) return;
-  if (dockState.active[region] === view) {
-    // 再次点击已激活的页签 = 用户明确「重新打开」：资源管理器要重拉数据面
-    // （首次切换已有 runViewActivation 那条路；这条覆盖"点同一个页签"）。
-    if (view === "code") refreshExplorerPages(EXPLORER_PAGES);
-    return;
-  }
-  dockState.active[region] = view;
-  applyDockState();
-}
-
-// revealView 让指定子页在其所在栏成为激活页（文件预览打开 / chip 跳转轨迹
-// 等入口需要视图立即可见）。
-function revealView(view) {
-  const region = regionOf(dockState.layout, view);
-  if (!region) return;
-  if (region === "right" && document.documentElement.dataset.rightMode !== "docked") {
-    setRightMode("docked");
-  }
-  if (dockState.active[region] !== view) {
-    dockState.active[region] = view;
-    applyDockState();
-  }
-}
-
-function clearDockDragState() {
-  document.querySelectorAll(
-    ".conversation-tab.is-dragging, .conversation-tab.is-drag-over, .right-tab.is-dragging, .right-tab.is-drag-over"
-  ).forEach(button => button.classList.remove("is-dragging", "is-drag-over"));
-}
-document.addEventListener("dragend", clearDockDragState);
-
-function bindDockTabs(region) {
-  const bar = dockTabBar(region);
-  if (!bar) return;
-  bar.addEventListener("click", event => {
-    const tab = event.target.closest?.("[data-view]");
-    if (tab) setDockTab(region, tab.dataset.view);
-  });
-  bar.addEventListener("keydown", event => {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    const tab = event.target.closest?.("[data-view]");
-    if (!tab) return;
-    event.preventDefault();
-    setDockTab(region, tab.dataset.view);
-  });
-  bar.addEventListener("dragstart", event => {
-    const tab = event.target.closest?.("[data-view]");
-    if (!tab) return;
-    event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData("text/plain", tab.dataset.view);
-    tab.classList.add("is-dragging");
-  });
-  bar.addEventListener("dragend", clearDockDragState);
-  bar.addEventListener("dragover", event => {
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    clearDockDragState();
-    const target = event.target.closest?.("[data-view]");
-    if (target) target.classList.add("is-drag-over");
-  });
-  bar.addEventListener("drop", event => {
-    event.preventDefault();
-    const target = event.target.closest?.("[data-view]");
-    const sourceId = event.dataTransfer.getData("text/plain");
-    clearDockDragState();
-    if (!sourceId) return;
-    const sourceRegion = regionOf(dockState.layout, sourceId);
-    if (!sourceRegion) return;
-    // 拖到页签上 = 与该页签置换；拖到页签条空白处（仅跨栏） = 与该栏当前
-    // 激活页置换，避免“拖进中间却落不到目标”的空操作。
-    const targetView = target?.dataset.view || (sourceRegion !== region ? dockState.active[region] : "");
-    if (!targetView) return;
-    const next = swapViews(dockState, sourceRegion, sourceId, region, targetView);
-    if (next === dockState) return;
-    // drop 里同步重建页签条会删掉拖动源，WebView2 可能收不到 dragend、
-    // 残留拖拽鼠标状态（表现为拖完后其它点击失灵）。延到下一帧再落布局，
-    // 让浏览器先结束本次 drag 会话。
-    window.requestAnimationFrame(() => {
-      dockState = next;
-      applyDockState();
-    });
-  });
-}
-
-bindDockTabs("main");
-bindDockTabs("right");
 
 const conversationView = createConversationView(elements.conversation, {
   copyText: value => navigator.clipboard.writeText(value),
@@ -1032,7 +1086,11 @@ const conversationView = createConversationView(elements.conversation, {
   },
   resultPageLimit: 12000
 });
-const chatView = createChatView(elements, conversationView);
+// editQueue 是**编辑队列**（queued 态）的前端本地 store：运行中按 Enter 进来的输入停
+// 在这里——可排序、可退回编辑、可删除，全程不打后端；点发送键才整批 commit 进就绪
+// 队列。它是队列区第一段的唯一事实源（见 edit-queue.js）。
+const editQueue = createEditQueue();
+const chatView = createChatView(elements, conversationView, { editQueue });
 // 轨迹视图（对话区「轨迹」子页）：Network 风格响应日志。数据从权威
 // Snapshot.conversation 派生（buildTrajectory，先分类响应类型再投影轨迹），
 // 本地过滤/展开/滚动状态只存前端，不进入 Snapshot。
@@ -1204,11 +1262,6 @@ const client = createGUIClient({
     if (payload.kind === "prompt.optimize.delta") {
       handlePromptOptimizeStreamDelta(payload);
     }
-    const telemetrySample = extractTelemetrySampleFromBoardEvent(payload);
-    if (telemetrySample) {
-      latestTelemetrySample = telemetrySample;
-      if (latestSnapshot) renderProjectStatus(latestSnapshot, Boolean(latestSnapshot.chat?.running));
-    }
   },
   onError: showToast
 });
@@ -1239,59 +1292,15 @@ function reportAppliedEvents(seq) {
     invoke("AckEvents", ackPendingSeq).catch(() => {});
   }, 150);
 }
-const workbenchSummaryView = createWorkbenchSummaryView(elements["workbench-summary-view"], {
-  viewSessionID: () => client.current()?.session?.id || "",
-  // 认领人解析源（QA 2026-11-13 M3）：工作台 SUBAGENT 行的 main:/subagent: 台账
-  // 身份按标题记忆换成人话标题，数据键保持 id 不变。
-  sessionTitle: sessionTitleFromMemory,
-  onStatus: async (id, status) => {
-    try {
-      await invoke("UpdateWorkItemStatus", id, status);
-      await refresh({ scroll: false });
-    } catch (error) {
-      showToast(error);
-    }
-  },
-  onDetail: id => openNodeDetail(id)
-});
-// 「后台子代理」独立 section（紧贴 Subagent 拓扑之下）：与工作台摘要同源同帧，
-// 行投影 / 头像 seed 复用 workbench-summary.js + work-table.js 的同一份实现。
-const subagentListView = createSubagentListView(elements["subagent-list-view"], {
-  viewSessionID: () => client.current()?.session?.id || "",
-  sessionTitle: sessionTitleFromMemory,
-  onDetail: id => openNodeDetail(id)
-});
-const workTreeView = createWorkTreeView(elements["worktree-view"], {
-  loadDir: async relPath => invoke("WorkspaceTree", relPath, 1),
-  onOpenFile: entry => openFilePreview(entry)
-});
-const gitLogView = createGitLogView(elements["git-log-view"], {
-  onCopy: async hash => {
-    try {
-      await navigator.clipboard.writeText(hash);
-    } catch (error) {
-      showToast(error);
-    }
-  },
-  // 提交记录的两层下钻：点开某一条 → 这次提交改了哪些文件；再点开某个文件 →
-  // 它**在那个提交时**的内容（只读，字节来自 git 对象库，不会写回工作区）。
-  // limit 是展示预算（视图侧给），后端另有自己的钳制上限。
-  loadCommit: async (hash, limit) => invoke("WorkspaceGitCommitDetail", selectedGitRepo(), hash, limit),
-  loadFile: async (hash, path, limit) => invoke("WorkspaceGitCommitFileContent", selectedGitRepo(), hash, path, limit)
-});
-// 工作区更改面板：行点击复用同一个文件详情抽屉（已删除的文件不可点）。
-const workspaceChangesView = createWorkspaceChangesView(elements["changes-view"], {
-  onOpenFile: entry => openFilePreview(entry)
-});
-// 文件预览（「资源管理器」子页左抽屉）：工作树文件点击 → 后端读取受控字节
+// 文件预览（资源页详情位的唯一编辑器）：树点击由 page-files.js 分发
+// OPEN_FILE_PREVIEW_EVENT → 本文件的监听转调 openFilePreview → 后端读取受控字节
 // （containment/敏感过滤/上限在 workspace 层保证）→ 按类型分派渲染。
 // 容器是「多文件详情」：每个文件一枚上标 chip + 一个独立面板；最后一个 chip
-// 关闭（容器为空）时回调 onEmpty → 抽屉收起、子页恢复原来大小（工作树/提交记录
-// 重新占满）。
+// 关闭（容器为空）时回调 onEmpty → 抽屉收起。
 //
 // 编辑面（Ctrl+S 保存，见 file-preview.js）：writer 是落盘通道，confirmSave 是
-// 「还有未保存内容」时的保存选择弹窗，onSaved 在保存成功后把改动面刷回资源管理器
-// （文件的 git 状态变了，工作区更改面板必须跟上）。
+// 「还有未保存内容」时的保存选择弹窗。落盘后的 git 状态读面归 Git 页；app.js
+// 不再持有旧资源管理器三面板的刷新链（R9 删除）。
 const filePreviewController = createFilePreviewController({
   view: elements["file-preview-view"],
   tabsHost: elements["file-preview-tabs"],
@@ -1307,14 +1316,14 @@ const filePreviewController = createFilePreviewController({
     return invoke("WorkspaceWriteFile", entry.path, text);
   },
   confirmSave: confirmPreviewSave,
-  onSaved: () => { refreshExplorerPages(["changes"]); },
-  onNotice: message => showToast(message),
-  onError: showToast,
-  // H1 证据面：chip 上有未提交改动时给出「看 diff」入口，点开落在**共用的**改动
-  // 弹层（openDiffModal → Bridge.WorkspaceDiff → diff-view.js 同一个渲染器）。
-  // 这里只提供"哪条路径有改动"与"点了做什么"，不复制任何 diff 渲染逻辑。
+  // 文件详情 chip 的「看 diff」入口（H1）：chip 只转交路径，补丁由下面唯一的
+  // openDiffModal → loadDiffInto（Bridge.WorkspaceDiff + diff-view.js）负责。
+  // diffPaths 就是 WORKSPACE_CHANGES_EVENT 维护的活集合：只有确有未提交改动的
+  // 路径才出入口（没改动不出一个点了没反应的按钮）。
   diffPaths: () => changedPaths,
   onDiff: path => openDiffModal([{ path }], `改动：${path}`),
+  onNotice: message => showToast(message),
+  onError: showToast,
   // office 文档不在 Seelex 内预览：面板上的唯一动作是把**工作区相对路径**交给
   // 宿主，由 plugins/office 的打开脚本选套件并起可见窗口（与 $open 技能同一实现）。
   // 前端不发绝对路径、不自己探测套件。工作区切换守卫与保存面同一条口径：
@@ -1330,13 +1339,9 @@ const filePreviewController = createFilePreviewController({
 });
 let previewPaneOpen = false;
 let previewPanesHidden = false;
-// previewCollapsed = 详情抽屉收成竖轨、内容页（工作树/提交记录）独占子页。
+// previewCollapsed = 详情抽屉收成竖轨（资源页详情位里退成 28px 列）。
 let previewCollapsed = false;
 let previewRoot = "";
-// changedPaths = 当前工作区里"有未提交改动"的路径集合（工作区相对）。它是 H1 的
-// 一个**标记**而不是数据面：review chip 据此显示「看 diff」入口，补丁本身在用户
-// 点开时按路径走 Bridge.WorkspaceDiff 拉取（不预热、不缓存正文）。
-let changedPaths = new Set();
 // reviewAppliedKey 是最近一次**已应用**的「请 GUI 打开这些待审阅文件」召唤（会话 ID +
 // request_id，见 review-request.js）。同一个 key 再次到达 = 同一份快照的补放：不再开
 // tab、不抢当前文件（契约 dto.ReviewRequest 的"补放"口径）。用户关掉抽屉后它保持不动，
@@ -1347,12 +1352,6 @@ elements["file-preview-hide-panes"].addEventListener("click", togglePanesHidden)
 // 「收起详情，让出内容页」：抽屉收成竖轨（内容页独占），竖轨本身是展开入口。
 elements["file-preview-collapse"].addEventListener("click", togglePreviewCollapsed);
 elements["file-preview-rail"].addEventListener("click", togglePreviewCollapsed);
-// worktreeRoot 是三个数据面当前所属的工作区 root（也是刷新机的提交基准）；
-// worktreeFileCount 是递归文件统计；lastChatRunning 用于在 chat 结束（文件/
-// 提交/改动都可能变化）时整批刷新一次。
-let worktreeRoot = "";
-let worktreeFileCount = null;
-let lastChatRunning = false;
 // promptLayersCache 是轨迹视图"前缀注入"的本地缓存（后端 PromptLayers
 // 桥接数据，不进 Snapshot；打开轨迹子页时刷新）。
 let promptLayersCache = null;
@@ -1391,7 +1390,7 @@ const composerKnobs = createComposerKnobs({
   setReasoningEffort: async value => {
     const applied = await invoke("SetReasoningEffort", value);
     await refresh({ scroll: false });
-    if (isViewActive(dockState, "trajectory")) refreshPromptInjection();
+    if (isTrajectoryMode()) refreshPromptInjection();
     return applied;
   },
   setLoopLimit: async limit => {
@@ -1402,16 +1401,14 @@ const composerKnobs = createComposerKnobs({
   onError: showToast
 });
 
+// bridge()/invoke() 只是 bridge-api.js 的转发壳：Bridge 取法与"方法不存在即失败"
+// 的判据只有一份（页面模块从同一模块取同一实现），这里不写第二份。
 function bridge() {
-  return window.go?.gui?.Bridge;
+  return bridgeAPI();
 }
 
 async function invoke(method, ...args) {
-  const api = bridge();
-  if (!api || typeof api[method] !== "function") {
-    throw new Error("GUI bridge 尚未就绪");
-  }
-  return api[method](...args);
+  return invokeBridge(method, ...args);
 }
 
 function showToast(error) {
@@ -1568,87 +1565,11 @@ function composerDraftPageText() {
   return "";
 }
 
-// 工具记录看板（2026-10-15，V10 会话粒度）：当前视图会话自己的读数，因此**按需拉取**
-// （Bridge.ToolRecordBoard），不进会话快照。触发面：整轮渲染后一次、每次工具完成帧后一次、
-// 以及用户点柱子/拨开关之后——成功与失败都会改变这份数据（开了计数之后两条都记）。
-//
-// 拉取失败（未装配台账 / 桥不可用）→ 静默保持现状，不弹 toast：它是只读读数，
-// 拿不到不等于用户做错了什么。
-let toolRecordStyleInjected = false;
-// 选中的工具名（点柱子）：选中状态只影响"下面那张原因饼图"，不进任何后端状态。
-let toolRecordSelection = "";
-
-async function renderToolRecordPanel() {
-  const section = elements["tool-record-section"];
-  const host = elements["tool-record-view"];
-  if (!section || !host) return;
-  let board = null;
-  try {
-    board = await invoke("ToolRecordBoard");
-  } catch {
-    return;
-  }
-  const enabled = Boolean(board?.enabled);
-  const empty = !enabled && Number(board?.total || 0) === 0;
-  if (empty) {
-    // 计数关着且没有历史读数：整块退场（关就是关，不留空壳）。开着但还没记过时
-    // 仍然显示（表头那个开关要让用户看得见、能拨）。
-    section.classList.add("hidden");
-    host.innerHTML = "";
-    return;
-  }
-  if (!toolRecordStyleInjected) {
-    // 样式与渲染件同源（TOOL_RECORD_CSS 一处给出），注入一次即可。
-    const style = document.createElement("style");
-    style.id = "tool-record-styles";
-    style.textContent = TOOL_RECORD_CSS;
-    document.head.appendChild(style);
-    toolRecordStyleInjected = true;
-  }
-  if (toolRecordSelection && !(board?.tools || []).some(row => row.tool === toolRecordSelection)) {
-    toolRecordSelection = ""; // 选中的工具消失了（台账清空/换了机器）：不要留一个指向不存在柱子的选择
-  }
-  section.classList.remove("hidden");
-  host.classList.remove("muted");
-  host.innerHTML = renderToolRecordBoard(board, { selectedTool: toolRecordSelection });
-  const badge = elements["tool-record-total"];
-  if (badge) badge.textContent = String(Number(board?.total) || 0);
-}
-
-// 工具记录看板的交互（两件事，都只走既有桥方法）：
-//   1. 点柱子 → 选中/取消选中，重画（选中才画下面那张原因饼图）；
-//   2. 拨开关 → 走 Bridge.SetToolRecordEnabled（落盘在数据根 runtime-limits.json，
-//      失败就回滚到后端返回的生效值——与其它设置控件同一条纪律）。
-// 用**事件委托**而不是逐柱绑监听：柱子会随每次刷新重建，逐柱绑会漏绑/泄漏。
-// 注意：计数开关**不在**这块看板上（它在设置弹窗里，见 syncToolRecordSetting）。
-// 这里只绑柱子的选择——与 TUI 面板同口径：看板只读读数。
-function bindToolRecordPanel() {
-  const host = elements["tool-record-view"];
-  if (!host) return;
-  host.addEventListener("click", async event => {
-    const bar = event.target.closest?.("[data-tool-record-tool]");
-    if (!bar) return;
-    const tool = bar.getAttribute("data-tool-record-tool") || "";
-    toolRecordSelection = toolRecordSelection === tool ? "" : tool;
-    await renderToolRecordPanel();
-  });
-  // 键盘可达：柱子是 role=button + tabindex=0，回车/空格等价于点击。
-  host.addEventListener("keydown", async event => {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    const bar = event.target.closest?.("[data-tool-record-tool]");
-    if (!bar) return;
-    event.preventDefault();
-    const tool = bar.getAttribute("data-tool-record-tool") || "";
-    toolRecordSelection = toolRecordSelection === tool ? "" : tool;
-    await renderToolRecordPanel();
-  });
-}
-
 // renderConversationSurface 是对话区渲染 + 对话签名写回的**唯一出口**（D3）。
 //
 // 背景（2026-12-10 W3）：签名 memo（state.lastConversationSignature）此前只在整页
-// render() 里写回；增量（renderIncremental）、流式（renderStreamPhase）、视图激活
-// （runViewActivation）三条路径渲染完不写 → 一次流式回合之后，下一次整份快照
+// render() 里写回；增量（renderIncremental）、流式（renderStreamPhase）、模式激活
+// （applyConversationMode）三条路径渲染完不写 → 一次流式回合之后，下一次整份快照
 // 签名必然"对不上"，整页对话模型重算一遍（"发一条消息整页闪一下"的第二个来源）。
 //
 // 判据（唯一实现）：四条路径都经过这里；渲染完成后在这里写回签名。
@@ -1678,7 +1599,13 @@ function renderConversationSurface(snapshot, { mode = "auto", page = false, skip
       { snapshot }
     );
   state.lastConversationSignature = signature;
-  if (rendered) publishConversationProbe(rendered);
+  if (rendered) {
+    publishConversationProbe(rendered);
+    // 对话页指引：消息渲染后做一次幂等 pass，把能解析到插件的 `$skill` 包成
+    // button.chat-skill-chip（解析依据与技能页相同，只读 runtime.plugins）。
+    // 已包裹 / code / pre / a 内的节点由 decorateSkillChips 自己排除，重复调用不叠加。
+    decorateSkillChips(elements.conversation, client.current()?.runtime);
+  }
   return rendered;
 }
 
@@ -1710,12 +1637,13 @@ function render(snapshot, options = {}) {
   if (!conversationUnchanged) refreshInputIndex(snapshot);
   if (!conversationUnchanged) renderTrajectory(snapshot);
   refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
-  renderWorkTable(snapshot.runtime?.work_table, snapshot.runtime?.work_table_batches);
-  renderGoal(snapshot);
-  renderTeam(snapshot);
-  renderSubagentGraph(snapshot);
+  syncTeamBoardProjection(snapshot);
+  // 代理树 / swarm 左页与右栏页面同源同帧：同一份 snapshot 投影，不自己订阅事件。
+  syncAgentTree(snapshot);
+  // 目标详情的只读输入（governance + 最近用户输入）必须每帧推进：它的旧写入口
+  // renderGoal 随旧面板在 R9 删除，这里不推进，弹窗就会打开成空的。
+  syncGoalProjection(snapshot);
   renderScheduledTaskPanel(snapshot.runtime || {});
-  renderToolRecordPanel();
   renderSelectedPluginSkills(snapshot.runtime || {});
   renderRightOverview(snapshot);
   renderInteraction(snapshot.interaction);
@@ -1729,6 +1657,9 @@ function render(snapshot, options = {}) {
   void syncDotTaskStrip();
   // 限高滚动块刚被重绘：补一次边缘阴影（增量/滚动期间由委托监听维护）。
   refreshScrollShadows();
+  // 右栏页面模块的唯一数据入口：页面不各自订阅事件流、不建第二份快照状态，
+  // 只在 openPage 后由这里把同一份快照推给已挂载的页面（契约见 right-pages.js）。
+  rightPages.setModel({ snapshot });
   perfHooks.markRender(performance.now() - started);
 }
 
@@ -1755,9 +1686,6 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     if (kind !== "message.delta" && kind !== "item.delta" && kind !== "chat.changed" && kind !== "submission.pending") {
       renderProject(snapshot);
     }
-    // 工具记录只被"一次工具调用"改变：完成帧到了才拉一次看板（会话级读数，
-    // 不进快照；见 renderToolRecordPanel 的口径说明）。
-    if (kind === "tool.completed") renderToolRecordPanel();
     // 会话类页面不可见时强制隐藏会话专属悬浮件（空态/加载更早/输入框）。
     syncSessionChrome();
     perfHooks.markRender(performance.now() - started);
@@ -1768,36 +1696,29 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     renderPlugins(snapshot.runtime || {});
     renderAccounts(snapshot.runtime || {});
     refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
-    renderWorkTable(snapshot.runtime?.work_table, snapshot.runtime?.work_table_batches);
-    renderGoal(snapshot);
-    renderTeam(snapshot);
+    syncTeamBoardProjection(snapshot);
+    syncAgentTree(snapshot);
     renderScheduledTaskPanel(snapshot.runtime || {});
     renderSelectedPluginSkills(snapshot.runtime || {});
     renderProject(snapshot);
     renderRightOverview(snapshot);
     // 轨迹子页激活时刷新前缀注入层（effort/skill/插件等可能已变化）。
-    if (isViewActive(dockState, "trajectory")) refreshPromptInjection();
+    if (isTrajectoryMode()) refreshPromptInjection();
     return;
   }
   if (kind === "task.changed") {
     refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
-    renderWorkTable(snapshot.runtime?.work_table, snapshot.runtime?.work_table_batches);
+    syncAgentTree(snapshot);
     renderRightOverview(snapshot);
     // 任务级变更可能带动激活 skill 变化；轨迹子页激活时刷新前缀注入层。
-    if (isViewActive(dockState, "trajectory")) refreshPromptInjection();
+    if (isTrajectoryMode()) refreshPromptInjection();
     return;
   }
   if (kind === "board.changed") {
     refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
-    renderWorkTable(snapshot.runtime?.work_table, snapshot.runtime?.work_table_batches);
-    if (payload?.board === "teamwork") renderTeam(snapshot);
-    renderSubagentGraph(snapshot);
+    if (payload?.board === "teamwork") syncTeamBoardProjection(snapshot);
+    syncAgentTree(snapshot);
     renderRightOverview(snapshot);
-    return;
-  }
-  if (kind === "telemetry.sample") {
-    latestTelemetrySample = payload && typeof payload === "object" ? payload : null;
-    if (latestSnapshot) renderProjectStatus(latestSnapshot, Boolean(latestSnapshot.chat?.running));
     return;
   }
   if (kind === "compaction.progress") {
@@ -1808,7 +1729,7 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
   }
   if (["subagent.changed", "subagent.tool.started", "subagent.tool.completed"].includes(kind)) {
     refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
-    renderSubagentGraph(snapshot);
+    syncAgentTree(snapshot);
     if (activeNodeDetailKey) refreshOpenNodeDetail();
     renderRightOverview(snapshot);
     return;
@@ -1944,15 +1865,15 @@ const streamCadence = createStreamCadence({
   }
 });
 
-// ── 对话区子页（对话 / 轨迹）──────────────────────────────
-// 子页是否激活由停靠布局决定（在主视图或右栏任一栏激活即渲染对应 DOM）；
+// ── 会话页模式（对话 / 轨迹）────────────────────────────────
+// 两种模式都在主区同一个会话页里：轨迹是否渲染 DOM 只由 conversationMode 决定；
 // 过滤类型、展开与滚动仍是本地 UI 状态，不进入 Snapshot。
 
 // renderTrajectory 从权威 conversation 派生轨迹记录并渲染；extras 携带轨迹
 // 轴的元数据轨：前缀注入层（Bridge.PromptLayers 缓存）与压缩记录
 // （Snapshot.Task.ContextCompactions，压缩发生的公开信号，随全量刷新到达）。
 // active=false（轨迹子页未激活）时只缓存数据面，不碰轨迹 DOM。
-function renderTrajectory(snapshot, active = isViewActive(dockState, "trajectory")) {
+function renderTrajectory(snapshot, active = isTrajectoryMode()) {
   if (!snapshot) return;
   const compactions = Array.isArray(snapshot.task?.context_compactions) ? snapshot.task.context_compactions : [];
   const win = computeMessageWindow(snapshot);
@@ -1982,66 +1903,40 @@ async function refreshPromptInjection() {
   renderTrajectory(client.current());
 }
 
-// 队列条目的编辑动作（上移 / 下移 / 撤回编辑）：三处动作都只带下标，顺序
-// 事实源在后端会话队列（application/service_queue.go），渲染层不自行改本地
-// 顺序——成功后统一 refresh 拉权威快照，失败把后端错误原样提示。
+// 队列区**编辑段**的动作（↑ / ↓ / 退回编辑 / 删除）：四颗图标键都只改**本地编辑
+// 队列**，不打后端——编辑队列是前端本地事实（设计稿 §1.2、缺陷 D4）。就绪段是服务端
+// 权威队列、append-only，条目上没有任何动作入口，因此这里也没有任何后端队列动作
+// （旧口径的 ReorderQueuedInput / RecallQueuedInput 已随两段队列停用）。
 //
 // 委托宿主必须是 elements["message-queue"]（输入框正上方那一层），不能是
 // elements.conversation：宿主 #message-queue 在 index.html 里是 #conversation /
 // #conversation-shell 的兄弟节点，排队条压根不在对话滚动区内，按钮的 click 不会
-// 冒泡到对话区——挂在对话区上时上移/下移/撤回三颗按钮全死（现场「队列的东西回退不了」）。
-elements["message-queue"].addEventListener("click", async event => {
+// 冒泡到对话区——挂在对话区上时那几颗按钮全死（现场「队列的东西回退不了」）。
+elements["message-queue"].addEventListener("click", event => {
   const button = event.target.closest?.("[data-queue-action]");
   if (!button || button.disabled) return;
   event.preventDefault();
-  const sessionID = client.current()?.session?.id || "";
   const action = button.dataset.queueAction;
-  // 乐观行（提交回执已说 queued、权威队列还没回显）只能本地撤回：后端队列里没有这一条，
-  // 任何带下标的动作都只会拿到 queued input index out of range。撤回同时撤掉这条未确认
-  // 的投影，用户把正文改完重发即可——这是「消息不发送」现场的正规出口。
-  if (action === "recall-local") {
-    const cell = button.closest?.(".queued-message")?.querySelector?.(".queued-message-text");
-    const clientMsgID = String(button.dataset.queueClientMsgId || "");
-    if (clientMsgID) client.cancelSubmission(clientMsgID);
-    recallQueuedInput(cell?.dataset?.tip || cell?.textContent || "");
+  // 下标只在**编辑段**内有效（data-queue-edit-index）：就绪段没有下标、没有动作。
+  const index = Number(button.dataset.queueEditIndex);
+  if (!Number.isInteger(index) || index < 0) return;
+  if (action === "up" || action === "down") {
+    editQueue.step(action, index);
+  } else if (action === "recall") {
+    const recalled = editQueue.recall(index);
+    if (!recalled.recalled) return;
+    recallQueuedInput(recalled.recalled.content, recalled.recalled);
+  } else if (action === "remove") {
+    editQueue.remove(index);
+  } else {
     return;
   }
-  // 下标只在权威段内有意义：没有非负整数下标的行（乐观行/坏标记）一律不当后端动作。
-  const index = Number(button.dataset.queueIndex);
-  if (!Number.isInteger(index) || index < 0) return;
-  button.disabled = true;
-  try {
-    if (action === "recall") {
-      const text = await invoke("RecallQueuedInput", sessionID, index);
-      recallQueuedInput(text);
-    } else {
-      // 边界判定用权威条目数：投影末尾的乐观行不在后端队列里，拿整段投影长度当上限
-      // 就会把下标顶出去（现场 from=1 to=0 越界就是这么来的）。
-      const length = queueAuthoritativeLength(client.current()?.chat || {});
-      const target = queueMoveTarget(button.dataset.queueAction, index, length);
-      if (!target) return;
-      await invoke("ReorderQueuedInput", sessionID, target.from, target.to);
-    }
-    await refresh({ scroll: "auto" });
-  } catch (error) {
-    // 队列编辑失败（典型是快照滞后：界面上的下标对应的条目已经被 drain 走了，后端报
-    // queued input index out of range）。前端能做的只有**重新取一次事实**：刷新权威
-    // 快照让下标重新对齐，再把后端原话交给用户。这里不做任何本地假设性修补。
-    showToast(error);
-    try {
-      await refresh({ scroll: false });
-    } catch {
-      /* 刷新也失败就保留当前投影，等下一次事件快照自行收敛。 */
-    }
-  } finally {
-    button.disabled = false;
-  }
+  chatView.renderQueue();
 });
 
-// 排队条拖拽换序：把手（data-queue-drag）是拖动源，同宿主里的另一条是落点。
-// 落点只标一条缝（上半 = 插到它前面，下半 = 插到它后面），换算交给纯函数
-// queueDragTarget——后端口径是"条目最终落在 to 位置"，与纸面落点差一层（见
-// components.js 的注释与 queue-edit.test.mjs 的用例）。
+// 编辑段拖拽换序：把手（data-queue-drag）是拖动源，同宿主里的另一条编辑段条目是
+// 落点。落点只标一条缝（上半 = 插到它前面，下半 = 插到它后面），换算交给纯函数
+// editQueueDropTarget。编辑队列是本地事实：换序**只改本地数组**，不打后端。
 // 载荷只写自定义 mime：写 text/plain 会被 file-drop.js 的"跨窗口兜底"当成工作树
 // 路径读走，一次排序就会变成一条"读文件"的排队消息。
 const QUEUE_DRAG_MIME = "application/x-seelex-queue";
@@ -2051,19 +1946,18 @@ function clearQueueDropMarks() {
 }
 function queueDropAnchor(row) {
   if (!row) return null;
-  const index = Number(row.dataset.queueIndex);
+  const index = Number(row.dataset.queueEditIndex);
   if (Number.isInteger(index)) return { row, hoverIndex: index };
-  // 乐观行 / 草稿行没有 data-queue-index（后端队列里没有这一条）。直接读会得到
-  // NaN，queueDragTarget 于是静默返回 null（现场「拖到排队中的行附近毫无反应」）。
-  // 落点折到最近的前一条权威行之后；没有前驱就折到后一条权威行之前。
+  // 落点行不是编辑段的行（就绪段只读、append-only，不是落点）：折到最近的编辑段
+  // 行上；没有前驱就折到后一条编辑段行之前。
   for (let prev = row.previousElementSibling; prev; prev = prev.previousElementSibling) {
-    if (!prev.classList?.contains("queued-message")) continue;
-    const prevIndex = Number(prev.dataset.queueIndex);
+    if (!prev.matches?.('[data-queue-segment="edit"]')) continue;
+    const prevIndex = Number(prev.dataset.queueEditIndex);
     if (Number.isInteger(prevIndex)) return { row: prev, hoverIndex: prevIndex, after: true };
   }
   for (let next = row.nextElementSibling; next; next = next.nextElementSibling) {
-    if (!next.classList?.contains("queued-message")) continue;
-    const nextIndex = Number(next.dataset.queueIndex);
+    if (!next.matches?.('[data-queue-segment="edit"]')) continue;
+    const nextIndex = Number(next.dataset.queueEditIndex);
     if (Number.isInteger(nextIndex)) return { row: next, hoverIndex: nextIndex, after: false };
   }
   return null;
@@ -2098,39 +1992,47 @@ elements["message-queue"].addEventListener("dragover", event => {
   seam.row.classList.toggle("is-drop-after", seam.after);
 });
 elements["message-queue"].addEventListener("dragend", clearQueueDropMarks);
-elements["message-queue"].addEventListener("drop", async event => {
+elements["message-queue"].addEventListener("drop", event => {
   const row = event.target.closest?.(".queued-message");
   if (!row || !event.dataTransfer?.types?.includes(QUEUE_DRAG_MIME)) return;
   event.preventDefault();
   const seam = queueDropSeam(event, row);
   clearQueueDropMarks();
-  if (!seam) return; // 队列里没有任何权威行：无处可落
+  if (!seam) return; // 编辑段里没有条目：无处可落
   const from = Number(event.dataTransfer.getData(QUEUE_DRAG_MIME));
   const { hoverIndex, after } = seam;
-  const sessionID = client.current()?.session?.id || "";
-  // 拖拽同样只用权威条目数：乐观行既不能当拖动源（没有把手），也不该算进落点范围。
-  const length = queueAuthoritativeLength(client.current()?.chat || {});
-  const target = queueDragTarget(from, hoverIndex, length, after);
-  if (!target) return; // 原地落下：不打扰后端，也不刷快照
-  try {
-    await invoke("ReorderQueuedInput", sessionID, target.from, target.to);
-    await refresh({ scroll: "auto" });
-  } catch (error) {
-    showToast(error);
-  }
+  // 落点范围只看**编辑段**的条数：就绪段是 append-only 的权威队列，不是落点。
+  const target = editQueueDropTarget(from, hoverIndex, editQueue.size(), after);
+  if (!target) return; // 原地落下：不产生一次真实搬家
+  editQueue.move(target.from, target.to);
+  chatView.renderQueue();
 });
 
 // recallQueuedInput 把撤回的排队原文交还输入框重新编辑：输入框已有未发送
 // 正文时把撤回内容追加在后（不覆盖用户草稿），随后聚焦并把光标放到末尾。
-function recallQueuedInput(text) {  const recalled = String(text ?? "");
+function recallQueuedInput(text, item = null) {
+  const recalled = String(text ?? "");
   if (!recalled) return;
   const existing = elements.prompt.value;
   elements.prompt.value = existing.trim() ? `${existing.trimEnd()}\n${recalled}` : recalled;
+  restoreComposerAttachments(item);
   hideInlineSuggestions();
   resizePrompt();
   markComposerEdited();
   elements.prompt.focus();
   elements.prompt.setSelectionRange(elements.prompt.value.length, elements.prompt.value.length);
+}
+
+// restoreComposerAttachments 把编辑队列条目上的附件 / 文档 chip 还原回输入框
+// （退回编辑时附件不能凭空消失）。
+function restoreComposerAttachments(item) {
+  for (const attachment of (Array.isArray(item?.attachments) ? item.attachments : [])) {
+    composerAttachments = attachmentAdd(composerAttachments, attachment);
+  }
+  for (const document of (Array.isArray(item?.documents) ? item.documents : [])) {
+    composerDocuments = documentAdd(composerDocuments, document);
+  }
+  renderComposerAttachments();
 }
 
 // 工具抽屉里的显式入口 → 切到轨迹子页并定位对应记录。先处理这个按钮，
@@ -2142,290 +2044,49 @@ elements.conversation.addEventListener("click", event => {
     event.stopPropagation();
     const key = trajectoryAction.dataset.toolTrajectory;
     if (!key) return;
-    revealView("trajectory");
+    setConversationMode("trajectory");
     trajectoryView.select(key);
     return;
   }
   const chip = event.target.closest(".chat-chip[data-trajectory-key]");
   const key = chip?.dataset.trajectoryKey;
   if (!key) return;
-  revealView("trajectory");
+  setConversationMode("trajectory");
   trajectoryView.select(key);
 });
 
-// ── 子页3「资源管理器」内部：三个平级子页 + 原子刷新 ──────────────
-// 「工作树 / 提交记录 / 工作区更改」是同一子页内的三个平级子页：页签切换、激活态
-// 高亮，顺序与激活落盘在 seelex.right.explorer.v1（旧版三面板堆叠的拖拽顺序记忆
-// seelex.right.codePanes 一次性迁移，收敛逻辑见 explorer-pages.js）。
-// 三个数据面都是只读元数据（Bridge.WorkspaceTree/FileCount、WorkspaceGitLog、
-// WorkspaceChanges），刷新统一走 explorerRefresh：同一时刻只有一次在飞请求，结果按
-// 「工作区根 + 代次」整批提交，过期响应直接丢弃（见 explorer-refresh.js）。
-// explorerLoadedPages 记哪些子页已经有数据面：刷新失败时这些子页保留旧数据只提示。
-const explorerLoadedPages = new Set();
-
-const explorerRefresh = createExplorerRefresh({
-  load: loadExplorerPage,
-  commit: commitExplorerPages,
-  onError: reportExplorerRefreshFailure
-});
-
-let explorerState = readExplorerState();
-
-// readExplorerState 读取子页状态：新键优先；缺新键时消费旧版面板顺序（含更早的
-// 两项版本——长度不匹配即安全回退默认顺序），消费过就写回新键并清掉旧键，旧值不再
-// 留在存储里充当第二种事实。
-function readExplorerState() {
-  const { state, migrated } = resolveExplorerState(
-    storageGet(EXPLORER_STORAGE_KEY),
-    storageGet(LEGACY_PANE_ORDER_KEY)
-  );
-  if (migrated) {
-    storageSet(EXPLORER_STORAGE_KEY, serializeExplorerState(state));
-    storageRemove(LEGACY_PANE_ORDER_KEY);
-  }
-  return state;
-}
-
-function persistExplorerState() {
-  storageSet(EXPLORER_STORAGE_KEY, serializeExplorerState(explorerState));
-}
-
-// renderExplorerTabs 渲染子页页签：顺序即 explorerState.order（旧顺序记忆迁移过来
-// 的结果也走这里），激活页高亮并标记 aria-selected。
-function renderExplorerTabs() {
-  const tabs = elements["code-pane-tabs"];
-  if (!tabs) return;
-  tabs.innerHTML = explorerState.order.map(page => {
-    const meta = EXPLORER_PAGE_META[page];
-    const active = page === explorerState.active;
-    return `<button class="code-pane-tab${active ? " is-active" : ""}" type="button" role="tab" `
-      + `data-explorer-page="${page}" aria-controls="${meta.panelId}" aria-selected="${String(active)}">`
-      + `${escapeHtml(meta.label)}</button>`;
-  }).join("");
-}
-
-// applyExplorerPageState 是子页显隐的唯一入口：一次只显示激活子页的面板（内容区
-// 自己滚动）。切换子页只动显隐，不触发任何 Bridge 调用。
-function applyExplorerPageState() {
-  explorerState = normalizeExplorerState(explorerState);
-  renderExplorerTabs();
-  for (const page of EXPLORER_PAGES) {
-    elements[EXPLORER_PAGE_META[page].panelId]?.classList.toggle("is-hidden", page !== explorerState.active);
-  }
-}
-
-function setExplorerPage(page) {
-  if (!isExplorerPage(page) || page === explorerState.active) return;
-  explorerState = withExplorerPage(explorerState, page);
-  applyExplorerPageState();
-  persistExplorerState();
-  // 仓库标签栏只在 git 两个子页上出现：切页后重算一次显隐。
-  renderGitRepoTabs();
-}
-
-// 子页内的点击走容器委托（一条监听）：页签切换 + 各子页头部的刷新按钮。页签是真
-// 按钮，Enter/Space 由浏览器转成 click，不必另写键盘分支。
-elements["code-panes"]?.addEventListener("click", event => {
-  const refreshButton = event.target.closest?.("[data-page-refresh]");
-  if (refreshButton) {
-    const page = refreshButton.dataset.pageRefresh;
-    // git 两个子页的刷新先重发现仓库（新仓库/被删仓库要能反映到标签栏）。
-    if (page === "gitlog" || page === "changes") {
-      refreshGitPages([page]);
-      return;
+// ── 对话链接路由与 $skill chip（M4 的唯一判据）──────────────────────────
+// http(s) → 副页内置浏览器页；skill: → 副页技能页。**命中才** preventDefault；
+// 其它链接（mailto / 相对路径等）保持现状。永远不把任意 URL 交给 WebView 导航。
+elements.conversation.addEventListener("click", event => {
+  const anchor = event.target?.closest?.("a[href]");
+  if (anchor) {
+    const href = String(anchor.getAttribute?.("href") ?? anchor.href ?? "").trim();
+    if (href) {
+      const webId = webPageId(href);
+      if (webId) {
+        event.preventDefault();
+        openWebPage(href, anchor.textContent || anchor.title || "");
+        return;
+      }
+      const skillRef = parseSkillRef(href);
+      if (skillRef) {
+        event.preventDefault();
+        openSkillPage(skillRef.plugin, skillRef.skill);
+        return;
+      }
     }
-    refreshExplorerPages([page]);
-    return;
   }
-  const repoTab = event.target.closest?.("[data-git-repo]");
-  if (repoTab) {
-    selectGitRepo(repoTab.dataset.gitRepo);
-    return;
-  }
-  const tab = event.target.closest?.("[data-explorer-page]");
-  if (tab) setExplorerPage(tab.dataset.explorerPage);
+  // $skill chip：插件归属由 decorateSkillChips 在“能解析”时写进 chip，
+  // 点击只用这份已解析结果，不在这里第二次猜插件。
+  const skillChip = event.target?.closest?.(".chat-skill-chip[data-skill-ref]");
+  if (!skillChip) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const skill = String(skillChip.dataset.skillRef || skillChip.getAttribute?.("data-skill-ref") || "");
+  const plugin = String(skillChip.dataset.skillPlugin || skillChip.getAttribute?.("data-skill-plugin") || "");
+  if (plugin && skill) openSkillPage(plugin, skill);
 });
-
-applyExplorerPageState();
-
-// ── 资源管理器数据面：刷新入口 / 拉取 / 整批提交 / 失败提示 ──────────
-// refreshExplorerPages 是资源管理器数据面的唯一刷新入口：缺省 = 三个子页一起刷
-// （激活或重新点开子页）；单个子页的刷新按钮只刷它自己。未绑定工作区时不发请求。
-function refreshExplorerPages(pages = EXPLORER_PAGES) {
-  const list = (Array.isArray(pages) ? pages : [pages]).filter(isExplorerPage);
-  if (list.length === 0 || !explorerRefresh.currentRoot()) {
-    return Promise.resolve({ status: REFRESH_STATUS.NOOP, pages: [] });
-  }
-  markExplorerPagesLoading(list);
-  return explorerRefresh.refresh(list);
-}
-
-// markExplorerPagesLoading 只在子页还没有数据面时显示「读取中」：已有数据的子页在
-// 刷新期间保留旧内容与旧计数，不闪空。
-function markExplorerPagesLoading(pages) {
-  for (const page of pages) {
-    if (explorerLoadedPages.has(page)) continue;
-    elements[EXPLORER_PAGE_META[page].badgeId].textContent = "…";
-  }
-}
-
-// loadExplorerPage 拉取单个子页的只读元数据面：工作树一次取统计 + 根层列表，两笔
-// 请求同属一个代次（不会一半新一半旧）。失败交给刷新机整批作废（旧数据保留）。
-function loadExplorerPage(page) {
-  if (page === "worktree") {
-    return Promise.all([invoke("WorkspaceFileCount"), invoke("WorkspaceTree", "", 1)])
-      .then(([count, listing]) => ({ count, listing }));
-  }
-  if (page === "gitlog") return invoke("WorkspaceGitLog", selectedGitRepo(), 20);
-  if (page === "changes") return invoke("WorkspaceChanges", selectedGitRepo(), 200);
-  return Promise.reject(new Error(`未知的资源管理器子页：${page}`));
-}
-
-// commitExplorerPages 整批提交（刷新机只在根与代次都仍有效时调用）：三个面板要么
-// 一起换成新一代次的数据，要么一个都不动。文本一律由 view 模块 escapeHtml，
-// 前端不解释 git 语义——状态字母、分类与统计全部来自 Bridge 的下发结果。
-function commitExplorerPages(entries) {
-  for (const { page, data } of entries) {
-    if (page === "worktree") {
-      worktreeFileCount = data?.count ?? null;
-      elements["file-count"].textContent = String(data?.count?.files ?? 0);
-      workTreeView.renderRoot(data?.listing?.entries || []);
-    } else if (page === "gitlog") {
-      gitLogView.renderRoot(data);
-      elements["git-log-count"].textContent = String(data?.commits?.length ?? 0);
-    } else if (page === "changes") {
-      workspaceChangesView.renderRoot(data);
-      lastWorkspaceChanges = workspaceChangesView.current?.() ?? data;
-      // badge 用后端的总数（过滤后全部条目）：截断时列表短、数字仍是真的。
-      elements["changes-count"].textContent = String(data?.total ?? data?.entries?.length ?? 0);
-      // 有未提交改动的路径集合：review chip 据此显示「看 diff」入口（H1）。它只是
-      // 一个"这条路径有改动"的标记，补丁仍在用户点开时按需拉取。
-      changedPaths = new Set((data?.entries || []).map(entry => entry.path).filter(Boolean));
-      renderRightOverview();
-    }
-    explorerLoadedPages.add(page);
-  }
-  // 文件数进「状态」子页的项目状态表：工作树提交后重算一次，两处保持同代次。
-  if (entries.some(entry => entry.page === "worktree")) {
-    const snapshot = client.current();
-    if (snapshot) renderProjectStatus(snapshot, Boolean(snapshot.chat?.running));
-  }
-}
-
-// reportExplorerRefreshFailure 失败提示：整批结果被丢弃，三个面板保留旧数据，只
-// 提示一次；从未成功加载过的子页回落到空态与 0 计数（不残留「…」）。
-function reportExplorerRefreshFailure(error, info) {
-  showToast(error);
-  for (const page of info.pages) {
-    if (explorerLoadedPages.has(page)) continue;
-    const meta = EXPLORER_PAGE_META[page];
-    elements[meta.badgeId].textContent = "0";
-    const view = elements[meta.viewId];
-    if (!view) continue;
-    view.classList.add("muted");
-    view.textContent = meta.failedHint;
-  }
-}
-
-// ── 多仓库 git：仓库子页标签 ─────────────────────────────
-// 一个工作区下可能有多棵互不相干的 git 仓库（根本身是仓库 / 根下若干子目录各自
-// 是仓库 / 仓库里套仓库）。提交记录与工作区更改**共用同一个选中仓库**：标签栏
-// 只列仓库，选中哪个就只显示那个仓库的 git，其余仓库作为子页标签等用户翻。
-//
-// 三条纪律（对应 git-repos.js 的纯函数）：
-//   - 只有一个仓库时不显示标签栏（保持原观感）；
-//   - 选择按工作区 ID 记忆（gitRepoSelectionByWorkspace），快照刷新不重置；
-//     工作区切换即重置（整张记忆表清空，回落 primary）；
-//   - 仓库清单变化时用 resolveSelectedRepo 收敛：选中的那个没了就回落。
-const gitRepoSelectionByWorkspace = new Map();
-
-// gitReposState 是最近一次仓库发现的读数（只读缓存；root 只用于判断"同一份"）。
-let gitReposState = { workspaceID: "", root: "", repos: [], selected: "", truncated: false, scanned: 0, error: "" };
-
-function currentWorkspaceID() {
-  return client.current()?.current_workspace?.id || "";
-}
-
-// gitRepoTabsModel 是标签栏模型的唯一出口：显隐、单选、回落都在 git-repos.js。
-function gitRepoTabsModel() {
-  return buildRepoTabs(gitReposState.repos, gitReposState.selected);
-}
-
-// selectedGitRepo 返回当前选中仓库的相对路径（"" = 工作区根，与旧的单仓库查询
-// 完全等价：后端把空串按根处理）。
-function selectedGitRepo() {
-  return gitRepoTabsModel().selected || "";
-}
-
-// renderGitRepoTabs 重绘标签栏：只有仓库多于一个、且当前激活的是 git 子页（提交
-// 记录 / 工作区更改）时才显示。
-function renderGitRepoTabs() {
-  const host = elements["git-repo-tabs"];
-  if (!host) return;
-  const model = gitRepoTabsModel();
-  host.innerHTML = renderRepoTabs(model);
-  const gitPage = explorerState.active === "gitlog" || explorerState.active === "changes";
-  const visible = model.show && gitPage;
-  host.classList.toggle("is-hidden", !visible);
-  // 容器行模板跟着换成三行（见 styles.css 的 .code-panes.has-git-repos）。
-  elements["code-panes"]?.classList.toggle("has-git-repos", visible);
-}
-
-// selectGitRepo 记下这次选择（按工作区 ID）并只刷新两个 git 子页。
-function selectGitRepo(rel) {
-  if (typeof rel !== "string" || rel.trim() === "") return;
-  const workspaceID = currentWorkspaceID();
-  if (workspaceID) gitRepoSelectionByWorkspace.set(workspaceID, rel.trim());
-  gitReposState = { ...gitReposState, selected: rel.trim() };
-  renderGitRepoTabs();
-  refreshExplorerPages(["gitlog", "changes"]);
-}
-
-// refreshGitRepos 拉一次仓库清单（只读有界扫描）并收敛选中项：记忆里的选择还在
-// 就继续用它，不在了就回落 primary / 第一项。发现失败不阻断面板——退回"只有工作
-// 区根"的单一仓库，两个 git 子页照常按根查询。
-function refreshGitRepos() {
-  const workspaceID = currentWorkspaceID();
-  return invoke("WorkspaceGitRepos").then(result => {
-    const repos = Array.isArray(result?.repos) ? result.repos : [];
-    const memorised = workspaceID ? gitRepoSelectionByWorkspace.get(workspaceID) || "" : "";
-    const selected = resolveSelectedRepo(repos, memorised);
-    if (workspaceID && selected) gitRepoSelectionByWorkspace.set(workspaceID, selected);
-    gitReposState = {
-      workspaceID,
-      root: result?.root || worktreeRoot,
-      repos,
-      selected,
-      truncated: result?.truncated === true,
-      scanned: Number(result?.scanned || 0) || 0,
-      error: typeof result?.error === "string" ? result.error : ""
-    };
-    renderGitRepoTabs();
-    return gitReposState;
-  }).catch(error => {
-    gitReposState = {
-      workspaceID, root: worktreeRoot, repos: [], selected: "",
-      truncated: false, scanned: 0, error: String(error?.message || error)
-    };
-    renderGitRepoTabs();
-    return gitReposState;
-  });
-}
-
-// refreshGitPages 是 git 两个子页刷新按钮的唯一入口：先重发现仓库，再按（可能
-// 已经收敛过的）选中仓库拉数据面。
-function refreshGitPages(pages) {
-  return refreshGitRepos().then(() => refreshExplorerPages(pages));
-}
-
-// resetGitRepoState 在换工作区/解绑时清空仓库读数与选择记忆（旧根的仓库清单绝不
-// 留在新根的标签栏上）。
-function resetGitRepoState() {
-  gitRepoSelectionByWorkspace.clear();
-  gitReposState = { workspaceID: "", root: "", repos: [], selected: "", truncated: false, scanned: 0, error: "" };
-  renderGitRepoTabs();
-}
-
 
 // ── 压缩门禁进度（一轮压缩的瞬态）────────────────────────────
 // 后端每收一关发一条 compaction.progress，终局（done/failed）恰好一条，本轮
@@ -2484,57 +2145,49 @@ function repaintCompactionStatus() {
 }
 
 
-function renderProject(snapshot) {
-  const workspace = snapshot.current_workspace || null;
-  const task = snapshot.task || null;
-  const running = Boolean(snapshot.chat?.running);
-  elements["project-name"].textContent = workspace?.name || "No project selected";
-  elements["project-root"].textContent = workspace?.root_path || "";
-  elements["project-name"]?.closest?.(".project-heading")?.classList.toggle("hidden", !workspace?.name);
-  renderProjectStatus(snapshot, running);
-  renderContextUsagePanel(snapshot);
-  // 概要区只承载项目名/根路径与状态行（压缩栈表格已下线）；这里的徽标只反映
-  // 本轮压缩门禁进度，不读 task.context_compactions。
-  repaintCompactionStatus();
-  syncExplorerData(snapshot, running);
+// renderComposerProjectChip 是输入框下方项目 chip 的**唯一**写入点：
+// 文本只取 workspace.name（缺省「未选择项目」），**绝不**写入 root_path——
+// 绝对地址不进界面。右栏顶部那行「项目名 + 地址」已随 R9 删除，项目标识只剩这一处。
+function renderComposerProjectChip(workspace) {
+  const chip = elements["composer-project-chip"];
+  if (!chip) return;
+  // chip 内含图标 + 标签两段：只写标签节点，避免把图标一起冲掉。
+  const labelNode = chip.querySelector?.("[data-project-chip-label]") || chip;
+  const label = workspace?.name || "未选择项目";
+  // 同值不写：快照每帧推进，重复赋值会让 chip 的文本节点反复失效。
+  if (labelNode.textContent !== label) labelNode.textContent = label;
+  const title = workspace?.name ? `当前项目：${workspace.name}` : "当前项目";
+  if (chip.title !== title) chip.title = title;
 }
 
-let telemetryStyleInjected = false;
+function renderProject(snapshot) {
+  const workspace = snapshot.current_workspace || null;
+  renderComposerProjectChip(workspace);
+  // 外挂监控的开关与脚本配置仍归设置页；读数卡随旧状态面板删除，这里只保证控件
+  // 已绑定、开机配置已推给宿主（幂等）。
+  bindTelemetrySettings();
+  // 对话区底部状态栏的压缩门禁徽标；不读 task.context_compactions。
+  repaintCompactionStatus();
+  syncPreviewWorkspace(snapshot);
+}
+
+// 平台数据监控（外挂遥测）的配置仍由设置页拥有：开关 / 模式 / 间隔 / 脚本 / 指标
+// 都落本地，变化即推给宿主。旧「状态」子页的实时读数卡已随 R9 删除——读面只在
+// page-status.js，本文件不再持有样本状态，也不往已删节点写 DOM。
 let telemetrySettingsBound = false;
 let telemetryBootSynced = false;
 let telemetryConfig = loadTelemetryConfig();
-let latestTelemetrySample = null;
 
 function pushTelemetryConfigToHost(cfg) {
-  return syncTelemetryConfigToHost(invoke, cfg).then((res) => {
-    if (res?.ok && res.result?.latest_sample) {
-      latestTelemetrySample = res.result.latest_sample;
-      if (latestSnapshot) renderProjectStatus(latestSnapshot, Boolean(latestSnapshot.chat?.running));
-    }
-    return res;
-  });
+  return syncTelemetryConfigToHost(invoke, cfg);
 }
 
-function ensureTelemetryStyleAndSettings() {
-  if (!telemetryStyleInjected && typeof document !== "undefined") {
-    const style = document.createElement("style");
-    style.id = "telemetry-panel-styles";
-    style.textContent = TELEMETRY_PANEL_CSS;
-    document.head.appendChild(style);
-    telemetryStyleInjected = true;
-  }
+// bindTelemetrySettings 挂设置页控件并做一次开机同步。幂等：每次快照渲染都会走到，
+// 控件只绑一次（telemetrySettingsBound）。
+function bindTelemetrySettings() {
   if (!telemetryBootSynced) {
     telemetryBootSynced = true;
-    if (telemetryConfig.enabled) {
-      void pushTelemetryConfigToHost(telemetryConfig);
-    } else {
-      void loadTelemetryStatusFromHost(invoke).then((res) => {
-        if (res?.ok && res.result?.latest_sample && telemetryConfig.enabled) {
-          latestTelemetrySample = res.result.latest_sample;
-          if (latestSnapshot) renderProjectStatus(latestSnapshot, Boolean(latestSnapshot.chat?.running));
-        }
-      });
-    }
+    if (telemetryConfig.enabled) void pushTelemetryConfigToHost(telemetryConfig);
   }
   if (telemetrySettingsBound || typeof document === "undefined") return;
   const enabledEl = document.getElementById("telemetry-enabled-setting");
@@ -2572,9 +2225,7 @@ function ensureTelemetryStyleAndSettings() {
       script_cmd: scriptEl ? scriptEl.value : telemetryConfig.script_cmd,
       metrics,
     });
-    if (!telemetryConfig.enabled) latestTelemetrySample = null;
     syncControls();
-    if (latestSnapshot) renderProjectStatus(latestSnapshot, Boolean(latestSnapshot.chat?.running));
     void pushTelemetryConfigToHost(telemetryConfig);
   };
 
@@ -2586,136 +2237,27 @@ function ensureTelemetryStyleAndSettings() {
   checklistEl?.addEventListener("change", commitConfig);
 }
 
-function renderProjectStatus(snapshot, running) {
-  ensureTelemetryStyleAndSettings();
-  if (!elements["project-status"]) return;
-  // 状态遥测卡按输入签名幂等（D1）：外挂监控每秒一个样本、回合状态反复翻转，
-  // 内容没变就不重写 KPI/内存条（重写会让右栏在流式期间一直闪）。
-  writePanelHTML(
-    elements["project-status"],
-    projectStatusRenderSignature({
-      snapshot,
-      running,
-      config: telemetryConfig,
-      sample: latestTelemetrySample
-    }),
-    renderStatusTelemetryPanel(
-      snapshot,
-      running,
-      telemetryConfig,
-      latestTelemetrySample,
-    )
-  );
-}
-
-// ── 会话上下文用量（2026-11-07）──────────────────────────────────────────────
-// 数据随快照到达（runtime.context_usage，会话粒度回合级投影；owner =
-// kernel/context，viewstate 收集；裁决见 docs/2026-11-07-context-usage-panel/
-// plan.md）。零 RPC：快照渲染即重画。未装配（快照无此键）→ 整块 hidden，
-// 不留空壳。右栏的「工具记录」与它同会话同时间窗：柱状图看上下文花在哪，
-// 工具记录看调用与失败原因（同一读面的两半）。
-let contextUsageStyleInjected = false;
-
-function renderContextUsagePanel(snapshot) {
-  const section = elements["context-usage-section"];
-  const host = elements["context-usage-view"];
-  if (!section || !host) return;
-  const usage = snapshot.runtime?.context_usage;
-  if (!usage?.available) {
-    section.classList.add("hidden");
-    writePanelHTML(host, contextUsageRenderSignature(snapshot), "");
-    return;
-  }
-  if (!contextUsageStyleInjected) {
-    // 样式与渲染件同源（CONTEXT_USAGE_CSS 一处给出），注入一次即可。
-    const style = document.createElement("style");
-    style.id = "context-usage-styles";
-    style.textContent = CONTEXT_USAGE_CSS;
-    document.head.appendChild(style);
-    contextUsageStyleInjected = true;
-  }
-  section.classList.remove("hidden");
-  host.classList.remove("muted");
-  // 压缩耗时行（runtime.context_compaction_stats，进程级样本环；owner =
-  // kernel/context）：与用量同面板展示，零 RPC。
-  // 用量读数没变就不重写占比条与图例表（D1）：同一份窗口/分段每帧重写一遍
-  // 会让右栏在对话流式期间持续闪。签名覆盖 renderContextUsageBar 的全部输入。
-  writePanelHTML(
-    host,
-    contextUsageRenderSignature(snapshot),
-    renderContextUsageBar(usage, snapshot.runtime?.context_compaction_stats)
-  );
-  const badge = elements["context-usage-share"];
-  if (badge) {
-    // 占比只按已注入分段合计（board 粗估不计占用——渲染件同一条口径）。
-    const window = Number(usage.window || 0);
-    const used = (usage.zones || []).reduce(
-      (sum, zone) => sum + (zone.injected === false ? 0 : Number(zone.tokens || 0)), 0
-    );
-    badge.textContent = window > 0 ? `${(used / window * 100).toFixed(1)}%` : "—";
-  }
-}
-
-function fileCountLabel() {
-  if (!worktreeRoot) return "—";
-  if (worktreeFileCount == null) return "…";
-  return String(worktreeFileCount.files ?? 0);
-}
-
-// syncExplorerData 收敛资源管理器三个数据面的刷新时机：
-// - 绑定工作区后根变了：旧根的数据面立即失效并清空，再按新根整批重拉；
-// - 一轮 chat 结束（文件/提交/改动都可能变）：整批重拉一次；
-// - 同一根、同一状态重复 render：不重复拉（render 每次快照到达都会跑）。
-// 子页未激活也照常刷新——数据面是缓存，激活时会再整批刷新一次（runViewActivation）。
-function syncExplorerData(snapshot, running) {
-  // 会话切换在途：资源管理器的仓库发现/日志/改动都是 git 子进程（秒级 IO），
-  // 不能和 ResumeSession 抢同一条宿主调用链。切完由 resumeSessionFromList 的
-  // finally 补一次；这里直接返回，旧根数据面保持不变。
+// syncPreviewWorkspace 负责工作区切换的两件收尾：
+//   1) 清空工作区改动读数（概览「变更」+ chip 的 Δ 入口），旧读数不得串到新工作区；
+//   2) 根变了就收起详情抽屉——预览里的文件属于打开它的那个工作区，旧根的字节与
+//      新根的相对路径混搭会让人在错误的文件上编辑/保存，所以宁可清空（重新打开即恢复）。
+// 资源页与 Git 页的数据面各自在自己的 mount 里按工作区根刷新（explorer-refresh.js
+// 的 single-flight + 代次语义），app.js 不再有第二份刷新链。
+function syncPreviewWorkspace(snapshot) {
+  // 会话切换在途：切完由 resumeSessionFromList 的 finally 补一次，这里直接返回。
   if (state.resumingSessionID) return;
+  // 工作区切换：旧工作区的 WorkspaceChanges 读数（概览「变更」与 chip 的 Δ 入口）
+  // 不得串到新工作区——同一相对路径在新工作区里是另一个文件。清空后立刻重画概览，
+  // 不等下一次 WORKSPACE_CHANGES_EVENT（Git 页未必开着，读数可能很久才来）。
+  const workspaceID = String(snapshot.current_workspace?.id || "");
+  if (workspaceID !== workspaceChangesWorkspaceID) {
+    workspaceChangesWorkspaceID = workspaceID;
+    lastWorkspaceChanges = null;
+    changedPaths.clear();
+    renderRightOverview(snapshot);
+  }
   const rootPath = snapshot.current_workspace?.root_path || "";
-  // 预览的文件属于旧工作区时：抽屉内容失效，随数据面一起清空。
   if (previewPaneOpen && rootPath !== previewRoot) closeFilePreview();
-  const chatFinished = lastChatRunning && !running;
-  lastChatRunning = running;
-  if (!rootPath) {
-    if (worktreeRoot || explorerRefresh.currentRoot()) {
-      worktreeRoot = "";
-      explorerRefresh.setRoot("");
-      resetExplorerData();
-    }
-    return;
-  }
-  const rootChanged = rootPath !== worktreeRoot;
-  if (!rootChanged && !chatFinished) return;
-  worktreeRoot = rootPath;
-  explorerRefresh.setRoot(rootPath);
-  if (rootChanged) resetExplorerData();
-  // 仓库清单是 git 两个子页的共同前提：先发现仓库（并收敛选中项），再按选中仓库
-  // 拉数据面——否则面板会先用旧选中仓库发一轮请求，再多发一轮。
-  refreshGitRepos().then(() => refreshExplorerPages(EXPLORER_PAGES));
-}
-
-// resetExplorerData 把三个面板一起清空（未绑定工作区 / 工作区已切换）：旧根的内容
-// 绝不留在面板上与新一代次的数据混搭。计数归零、工作树空态文案复位（worktree-view
-// 的 reset 只清内部状态，容器文案由这里给）。
-function resetExplorerData() {
-  explorerLoadedPages.clear();
-  worktreeFileCount = null;
-  workTreeView.reset();
-  gitLogView.reset();
-  workspaceChangesView.reset();
-  lastWorkspaceChanges = null;
-  renderRightOverview();
-  // 仓库标签栏与选中记忆属于上一个根：一起清（回落 primary）。
-  resetGitRepoState();
-  elements["file-count"].textContent = "0";
-  elements["git-log-count"].textContent = "0";
-  elements["changes-count"].textContent = "0";
-  const view = elements["worktree-view"];
-  if (view) {
-    view.classList.add("muted");
-    view.textContent = "绑定工作区后显示项目文件树";
-  }
 }
 
 function renderSessions(sessions, current, capabilities, sessionWorkspaces, workspaces) {
@@ -3069,9 +2611,9 @@ async function resumeSessionFromList(sessionID, options = {}) {
       chatView.renderControls(latest);
       // 失败文案写在解锁之后：renderControls 会重写 composer-status。
       if (failureMessage) elements["composer-status"].textContent = failureMessage;
-      // 切换期间 syncExplorerData 被守卫跳过：此刻才补一次资源管理器数据面
-      // （git 扫描不再挡住 ResumeSession）。
-      syncExplorerData(latest, Boolean(latest.chat?.running));
+      // 切换期间详情抽屉的工作区守卫被跳过：清位后按最终快照补一次
+      // （旧根的文件详情绝不留到新根上）。
+      syncPreviewWorkspace(latest);
     } else {
       rerenderSessions();
     }
@@ -3967,16 +3509,13 @@ elements["plugin-refresh"]?.addEventListener("click", async () => {
   }
 });
 
-// renderAccounts 渲染账户栏（右栏「状态」子页）：**供应商 → 模型**两级级联——
-// 先按 provider 分组（分组来自数据本身，不写死），选中供应商后只列它下面的模型，
-// 一个模型一行账户，点行即切换账户（SelectAccount 收的仍是账户名）。
-// 行内不放按钮，交互走容器委托（一条监听），列表刷新不产生 N 个闭包。
+// renderSettingsAccountOverview 是账户展示的**唯一**落点（设置页「模型与账户」只读概览）：
+// 右栏旧「状态」子页的账户级联栏随 R9 删除后，账户不再有第二份列表。卡片按
+// accountsRenderSignature 幂等（账户事实没变就不重写，设置页开着也不会被每帧快照刷）。
 function renderSettingsAccountOverview(runtime = lastAccountsRuntime) {
   const host = elements["settings-account-overview"];
   if (!host) return;
   const accounts = Array.isArray(runtime?.accounts) ? runtime.accounts : [];
-  // 设置中心只读概览与右栏账户栏同源（accountsRenderSignature）：账户事实没变
-  // 就不重写卡片（设置页开着时也不会被每次快照刷一遍）。
   const signature = accountsRenderSignature(runtime, "");
   if (!accounts.length) {
     writePanelHTML(host, signature, '<span class="muted">暂无账户</span>');
@@ -3999,72 +3538,14 @@ function renderSettingsAccountOverview(runtime = lastAccountsRuntime) {
   }).join(""));
 }
 
+// renderAccounts 快照账户事实的唯一入口：只更新设置页概览与同源下拉，
+// 不再维护右栏账户栏（已随旧状态面板删除）。
 function renderAccounts(runtime) {
-  const accounts = runtime.accounts || [];
   lastAccountsRuntime = runtime;
-  elements["account-count"].textContent = String(accounts.length);
-  if (!accounts.length) {
-    writePanelHTML(elements["account-list"], accountsRenderSignature(runtime, ""),
-      '<span class="muted list-empty">暂无账户</span>');
-    renderSettingsAccountOverview(runtime);
-    return;
-  }
-  const providerOf = account => account.provider || "未标注供应商";
-  const current = accounts.find(account => account.name === runtime.account) || null;
-  const providers = [];
-  for (const account of accounts) {
-    const provider = providerOf(account);
-    if (!providers.includes(provider)) providers.push(provider);
-  }
-  // 停留的供应商优先：当前账户所属 > 上次选择 > 第一个（都不合法时回落）。
-  const active = providers.includes(state.accountProvider)
-    ? state.accountProvider
-    : (current ? providerOf(current) : providers[0]);
-  state.accountProvider = active;
-  const providerRow = providers.map(provider => {
-    const count = accounts.filter(account => providerOf(account) === provider).length;
-    return `<button type="button" class="account-provider${provider === active ? " is-active" : ""}" data-account-provider="${escapeHtml(provider)}" aria-pressed="${provider === active}" data-tip="${escapeHtml(`${provider} · ${count} 个模型`)}">${escapeHtml(provider)}<span class="account-provider-count">${count}</span></button>`;
-  }).join("");
-  const rows = accounts.filter(account => providerOf(account) === active).map(account => {
-    const isActive = current && current.name === account.name;
-    const model = account.model || "—";
-    const detail = `${account.provider || ""} ${account.model || ""}`.trim() || "—";
-    return `<button type="button" class="account-row${isActive ? " is-active" : ""}" data-account="${escapeHtml(account.name)}"${account.disabled ? " disabled" : ""} aria-pressed="${isActive}" data-tip="${escapeHtml(`${account.name}\n${detail}`)}" aria-label="${escapeHtml(`${account.name} · ${detail}`)}">
-        <span class="account-mark" aria-hidden="true">${icon(isActive ? "dot" : "circle", 12)}</span>
-        <span class="account-name">${escapeHtml(model)}</span>
-        <span class="account-meta">${escapeHtml(account.name)}</span>
-        ${account.disabled ? '<span class="account-lock" title="该账户当前不可用">不可用</span>' : ""}
-      </button>`;
-  }).join("");
-  // 账户清单按输入签名幂等（D1）：账户/供应商/模型没变、停留分组没变就不重写
-  // 列表（重写会丢焦点与滚动位置）。签名见 accountsRenderSignature。
-  writePanelHTML(elements["account-list"], accountsRenderSignature(runtime, active), `<div class="account-providers" role="group" aria-label="供应商">${providerRow}</div>
-    <div class="account-models" role="group" aria-label="${escapeHtml(active)} 的模型">${rows}</div>`);
   // 设置里的「默认 plugin」下拉同源：快照一刷新就跟着重画（弹窗开着也不落队）。
   renderRoleSettingsOptions();
-  // 设置中心「模型与账户」只读概览同源更新。
   renderSettingsAccountOverview(runtime);
-  // 装配端口面板与账户栏同源（模型/供应商/角色）：快照一刷新就跟着重画。
-  renderEndpointQuota();
 }
-
-elements["account-list"]?.addEventListener("click", async event => {
-  const providerButton = event.target?.closest?.("[data-account-provider]");
-  if (providerButton?.dataset.accountProvider) {
-    state.accountProvider = providerButton.dataset.accountProvider;
-    renderAccounts(lastAccountsRuntime);
-    return;
-  }
-  const row = event.target?.closest?.(".account-row");
-  const name = row?.dataset?.account;
-  if (!name || row.disabled) return;
-  try {
-    await invoke("SelectAccount", name);
-    await refresh({ scroll: false });
-  } catch (error) {
-    showToast(error);
-  }
-});
 
 function renderSkillList(skills, emptyText = "当前插件没有可召回的 Skill。") {
   // Skill 的召回前缀是 `$`（`#` 是切换 Plugin、`/` 是命令）：与
@@ -4076,15 +3557,12 @@ function renderSkillList(skills, emptyText = "当前插件没有可召回的 Ski
     renderPluginSkillRows(skills, emptyText));
 }
 
-// ── 「团队看板」面板（工作台子页）──────────────────────────
+// ── 「团队看板」投影（旧工作台子页已随 R9 删除）──────────────────
 // 数据源：runtime.teamwork_board（后端只读投影：计划 + 作业行 + 审计流水）。
-//
-// 面板只做**搬运**：把 DTO 喂给纯渲染件 renderTeamBoard（team-board-view.js）——
-// 里程碑屏障的拓扑排序、工作项 DAG 的层号与"被依赖卡住"折算全在渲染件里，这里不重算一遍
-// （重算就是第二份事实）。单向：只读快照，前端没有任何写入口。
-//
-// 退场语义与「目标」面板同口径：没有计划（快照里没有 teamwork_board、或计划里没有里程碑
-// 也没有工作项）就是没有了——整块退场，不留空壳。
+// 旧面板的 DOM 渲染（team-board-section / team-board-view）已由 page-workbench.js
+// 的「团队观察」分区接替；这里只剩**保留详情子页**（team 详情页的里程碑 /
+// Work Item / teammate 三种页、role 详情页的会话入口）要读的那一份只读
+// 投影。判据（有里程碑或工作项才可看）仍走 teamBoardInput，不写第二份。
 //
 // currentTeamPlan 是最近一帧看板计划（没有看板 = null）：只服务"会话入口"这一处
 // （openRoleSessionDetail 解析"这位 teammate 此刻那件事的会话"，见那里的注释）。
@@ -4093,130 +3571,202 @@ let currentTeamPlan = null;
 // currentTeamBoardInput 是最近一帧看板的**整份只读入参**（plan + jobs + events + 标记）：
 // 详情页（里程碑 / Work Item / teammate）读的就是它。
 //
-// 为什么不从 DOM 里捞：详情页要的字段（描述 / 结论 / 作业行 / 审计流水）大多**没有**进侧边栏
-// 那一份 HTML（那正是"侧边栏只报最小可读集"的意思）。要读全量，只能拿同一份投影。
+// 为什么不从 DOM 里捞：详情页要的字段（描述 / 结论 / 作业行 / 审计流水）大多**没有**进
+// 侧边栏那一份 HTML（那正是"侧边栏只报最小可读集"的意思）。要读全量，只能拿同一份投影。
 let currentTeamBoardInput = null;
 
-function renderTeam(snapshot) {
-  const section = elements["team-board-section"];
-  const view = elements["team-board-view"];
-  const badge = elements["team-board-badge"];
-  if (!section || !view) return;
+function syncTeamBoardProjection(snapshot) {
   const input = teamBoardInput(snapshot?.runtime || {});
   if (input) input.mainSessionID = String(snapshot?.session?.id || "");
   // 「这位 teammate 此刻那件事的会话」的解析面留给会话入口用（见 openRoleSessionDetail）：
   // 团队看板是这条事实的权威投影（在编行的角色名/会话号都出自它），少了这一份，
   // 入口就只能退到角色会话（那是主代理的会话，不是 teammate 自己的）。
   currentTeamPlan = input ? input.plan : null;
-  // 详情页与侧边栏同源同帧：快照一到，两边一起重绘（开着的详情页因此不会停在旧读数上）。
+  // 详情页与看板同源同帧：快照一到，两边一起重绘（开着的详情页因此不会停在旧读数上）。
   currentTeamBoardInput = input;
-  const html = input ? renderTeamBoard(input) : "";
-  if (!html) {
-    section.classList.add("hidden");
-    if (badge) badge.classList.add("hidden");
-    view.innerHTML = "";
-    // 没有计划 = 详情页也没有可读的东西：关掉它，不留一个指向已消失计划的空壳。
-    closeTeamPage();
+  // 没有可看的编排 = 详情页也没有可读的东西：关掉它，不留一个指向已消失计划的空壳。
+  if (!input) closeTeamPage();
+  else void refreshTeamPage();
+}
+
+// ── 代理树 / swarm 左页 / 主区子代理会话（M2）──────────────────────────
+//
+// 拓扑投影只有一份：subagent-graph.js 的 buildSubagentGraphDSL。代理树与左栏
+// swarm 画布消费同一帧 dsl；画布挂载也复用 mountSubagentGraphCanvas（右栏子代理页
+// 与左栏 swarm 页只是两个宿主，不是两套实现）。
+
+function agentProjection(snapshot) {
+  return {
+    workspace: snapshot?.current_workspace || null,
+    session: snapshot?.session || null,
+    sessions: Array.isArray(snapshot?.sessions) ? snapshot.sessions : [],
+    teamworkBoard: snapshot?.runtime?.teamwork_board || null,
+    subagentTree: Array.isArray(snapshot?.runtime?.subagent_tree) ? snapshot.runtime.subagent_tree : [],
+    workTable: Array.isArray(snapshot?.runtime?.work_table) ? snapshot.runtime.work_table : []
+  };
+}
+
+// agentConversationNodeOption 只是把树节点压成 page-subagent 需要的身份形状；
+// 会话内容/轮询/输入仍全归 mountSubagentConversation（不存在第二份渲染）。
+function agentConversationNodeOption(node) {
+  return {
+    id: node.nodeID,
+    label: node.label,
+    session_id: node.sessionID,
+    status: node.status
+  };
+}
+
+// syncAgentTree 是一次快照推进的唯一代理树入口：投影 → 幂等写树行 → 同步 swarm 页。
+function syncAgentTree(snapshot) {
+  const input = agentProjection(snapshot);
+  agentTreeDSL = buildSubagentGraphDSL({
+    teamworkBoard: input.teamworkBoard,
+    subagentTree: input.subagentTree,
+    workTable: input.workTable
+  });
+  lastAgentTree = buildAgentTree({ ...input, dsl: agentTreeDSL });
+  const host = elements["agent-tree-host"];
+  const body = elements["agent-tree-body"];
+  if (host) host.classList.toggle("hidden", !lastAgentTree);
+  if (body) {
+    const signature = `${agentTreeSignature(lastAgentTree)}|${agentMainConversationKey}`;
+    const html = renderAgentTreeHTML(lastAgentTree, { activeKey: agentMainConversationKey });
+    if (writePanelHTML(body, signature, html)) hydrateIcons(body);
+  }
+  if (snapshot) agentConversationHandle?.update?.({ snapshot });
+  syncSwarmChrome(lastAgentTree);
+}
+
+// syncSwarmChrome 是 swarm 左页显隐与自动激活的唯一判据：
+//   · 判据 = 代理树里出现里程碑或 subagent（agentTreeHasSwarm）；
+//   · swarm 首次出现自动切到该页；用户手动切走后 swarmAutoActivated 保持 true，不再抢；
+//   · swarm 消失时复位（下一次 swarm 仍可自动激活）并退回聊天页。
+function syncSwarmChrome(tree) {
+  const active = agentTreeHasSwarm(tree);
+  const navButton = document.getElementById("left-nav-swarm");
+  navButton?.classList.toggle("hidden", !active);
+  const current = document.documentElement.dataset.leftPage || "tasks";
+  if (!active) {
+    swarmAutoActivated = false;
+    if (current === "swarm") showLeftPage("tasks");
     return;
   }
-  ensureTeamBoardStyles();
-  section.classList.remove("hidden");
-  view.classList.remove("muted");
-  view.innerHTML = html;
-  refreshTeamPage();
-  if (badge) {
-    badge.classList.remove("hidden");
-    // 徽标写里程碑数（与同栏「工作表格 / 定时任务」的计数徽标同口径）。不写 "TEAM"：
-    // 渲染件自己在看板头里已经有一个 TEAM 标记，再来一个就是同屏两个 TEAM。
-    // 也不写阶段数：阶段口径已退场，看板的单位是里程碑与工作项。
-    const milestones = input.plan.milestones.length;
-    const items = input.plan.work_items.length;
-    badge.textContent = String(milestones);
-    badge.title = `团队 ${input.plan.team_id || "—"} · v${input.plan.version || 0} · ${milestones} 个里程碑 · ${items} 个工作项`;
+  if (!swarmAutoActivated) {
+    swarmAutoActivated = true;
+    if (current !== "dots" && current !== "contacts" && current !== "swarm") showLeftPage("swarm");
   }
+  const count = elements["left-swarm-count"];
+  if (count) {
+    count.textContent = String(flattenAgentTree(tree).filter(row => row.node.kind === "subagent").length);
+  }
+  if ((document.documentElement.dataset.leftPage || "") === "swarm") mountSwarmGraph(agentTreeDSL);
 }
 
-// renderSubagentGraph 渲染工作台的 Canvas 2D Subagent / Goal 里程碑拓扑图：
-// 根节点固定 Seelex Main Agent，统一覆盖 Goal 里程碑分组（带里程碑依赖连线）与纯粹 subagent。
-function renderSubagentGraph(snapshot) {
-  const section = elements["subagent-graph-section"];
-  const view = elements["subagent-graph-view"];
-  const badge = elements["subagent-graph-count"];
-  const caption = elements["subagent-graph-caption"];
-  if (!section || !view) return;
+// mountSwarmGraph 把同一份 DSL 画进左栏宿主；画布实现只在 subagent-graph.js。
+function mountSwarmGraph(dsl) {
+  const host = elements["left-swarm-host"];
+  if (!host) return null;
+  if (!dsl || dsl.mode === "empty") {
+    swarmGraphHandle?.destroy?.();
+    swarmGraphHandle = null;
+    swarmGraphKey = "";
+    host.replaceChildren?.();
+    host.textContent = "当前没有子代理拓扑";
+    return null;
+  }
+  const layout = layoutSubagentGraph(dsl);
+  const width = Number(host.clientWidth) || 0;
+  const zoom = width > 0 && layout.width > width ? Math.max(0.6, Math.min(1, width / layout.width)) : 1;
+  const key = `${JSON.stringify(dsl)}|${Math.round(width)}|${zoom.toFixed(3)}`;
+  if (key === swarmGraphKey) return swarmGraphHandle;
+  swarmGraphKey = key;
+  swarmGraphHandle?.destroy?.();
+  swarmGraphHandle = null;
+  host.replaceChildren?.();
+  try {
+    swarmGraphHandle = mountSubagentGraphCanvas(host, dsl, {
+      zoom,
+      reducedMotion: prefersReducedMotion(),
+      playbackRate: 1,
+      onSelectNode: node => openAgentConversation(String(node?.id || ""))
+    });
+  } catch (error) {
+    swarmGraphHandle = null;
+    host.textContent = `拓扑不可用：${error?.message || error}`;
+  }
+  return swarmGraphHandle;
+}
 
-  const runtime = snapshot?.runtime || {};
-  const activeGoal = activeGoalFrame(runtime.goal_governance);
-  const dsl = buildSubagentGraphDSL({
-    teamworkBoard: runtime.teamwork_board || null,
-    subagentTree: Array.isArray(runtime.subagent_tree) ? runtime.subagent_tree : [],
-    workTable: Array.isArray(runtime.work_table) ? runtime.work_table : [],
-    goalTitle: activeGoal?.title || "",
+// openAgentConversation 是「树/画布节点 → 主区会话」的唯一路由口。
+// 无会话号的节点（没启动的 work item / 纯里程碑）走既有 node 详情页，不报错。
+function openAgentConversation(key) {
+  const node = findAgentNode(lastAgentTree, key);
+  if (!node) return false;
+  // project / mainagent 是"回到主会话"的锚点（中间本来就是主会话），不冒充子代理会话。
+  if (node.kind !== "subagent") {
+    closeAgentConversation();
+    return false;
+  }
+  if (!node.sessionID) {
+    if (node.nodeID) void openNodeDetail(node.nodeID);
+    return false;
+  }
+  const host = elements["agent-conversation-host"];
+  const body = elements["agent-conversation-body"];
+  if (!host || !body) return false;
+  if (agentMainConversationKey === node.key && !host.classList.contains("hidden")) return true;
+  agentConversationHandle?.destroy?.();
+  agentConversationHandle = null;
+  agentMainConversationKey = node.key;
+  body.replaceChildren?.();
+  const snapshot = client?.current?.() || null;
+  const projectName = String(snapshot?.current_workspace?.name || "");
+  const label = elements["agent-conversation-host-label"];
+  if (label) label.textContent = node.label;
+  agentConversationHandle = mountSubagentConversation(elements["agent-conversation-body"], {
+    doc: document,
+    invoke: invokeBridge,
+    nodeID: node.nodeID,
+    sessionID: String(snapshot?.session?.id || ""),
+    node: agentConversationNodeOption(node),
+    projectName
   });
-  state.lastSubagentGraphDSL = dsl;
+  host.classList.remove("hidden");
+  syncAgentTree(snapshot);
+  return true;
+}
 
-  if (dsl.mode === "empty") {
-    section.classList.add("hidden");
-    view.innerHTML = "";
-    if (badge) badge.textContent = "0";
-    return;
-  }
-
-  section.classList.remove("hidden");
-  if (badge) {
-    badge.textContent = String(dsl.counts.subagents);
-    badge.title = `${dsl.counts.milestones} 个里程碑 · ${dsl.counts.subagents} 个 subagent`;
-  }
-  const zoomLabel = elements["subagent-graph-zoom-fit"];
-  if (zoomLabel) zoomLabel.textContent = `${Math.round(state.subagentGraphZoom * 100)}%`;
-
-  mountSubagentGraphCanvas(view, dsl, {
-    zoom: state.subagentGraphZoom,
-    onSelectNode: node => {
-      if (node.detailKind === "workitem") openTeamPage("workitem", node.detailID);
-      else if (node.detailKind === "subagent") openNodeDetail(node.detailID);
-    },
-    onSelectGroup: group => {
-      if (group.detailKind === "milestone") openTeamPage("milestone", group.detailID);
-    },
-    onHover: hit => {
-      if (!caption) return;
-      if (!hit) {
-        caption.textContent = "点击节点查看 subagent 或里程碑详情";
-        return;
-      }
-      if (hit.type === "node") {
-        const node = hit.item.node;
-        const st = ganttStatusMeta(node.status, node.interrupted);
-        caption.textContent = node.kind === "root"
-          ? `${node.label}${node.subtitle ? ` · ${node.subtitle}` : ""}`
-          : `${node.label} · ${node.role || "subagent"} · ${st.label}${node.elapsed ? ` · ${node.elapsed}` : ""}`;
-      } else if (hit.type === "group") {
-        const group = hit.item.group;
-        const st = ganttStatusMeta(group.status);
-        const depNote = group.dependsOn.length ? ` · 依赖 ${group.dependsOn.join(", ")}` : "";
-        caption.textContent = `里程碑 ${group.title} · ${st.label} (${group.doneCount}/${group.totalCount})${depNote}`;
-      }
-    },
+// 「详细对话查看」= 右栏可 × 副页（页面体系归 right-pages.js，content 复用同一渲染件）。
+function openAgentConversationDetailPage() {
+  const node = findAgentNode(lastAgentTree, agentMainConversationKey);
+  if (!node?.sessionID) return;
+  const snapshot = client?.current?.() || null;
+  const mainSessionID = String(snapshot?.session?.id || "");
+  const projectName = String(snapshot?.current_workspace?.name || "");
+  requestPage(`chat:${node.sessionID || node.nodeID}`, {
+    title: `${node.label} · 详细对话`,
+    icon: "subagents",
+    mount: pageHost => mountSubagentConversation(pageHost, {
+      doc: document,
+      invoke: invokeBridge,
+      nodeID: node.nodeID,
+      sessionID: mainSessionID,
+      node: agentConversationNodeOption(node),
+      projectName
+    })
   });
 }
 
-function setSubagentGraphZoom(nextZoom) {
-  state.subagentGraphZoom = Math.max(0.6, Math.min(1.6, Math.round(nextZoom * 10) / 10));
-  if (state.lastSubagentGraphDSL && state.lastSubagentGraphDSL.mode !== "empty") {
-    renderSubagentGraph(client.current());
-  }
+// 「返回主会话」：销毁挂载 handle、清空宿主并收起面板（轮询定时器由 destroy 清理）。
+function closeAgentConversation() {
+  agentConversationHandle?.destroy?.();
+  agentConversationHandle = null;
+  agentMainConversationKey = "";
+  elements["agent-conversation-body"]?.replaceChildren?.();
+  elements["agent-conversation-host"]?.classList.add("hidden");
+  syncAgentTree(client?.current?.() || null);
 }
-
-elements["subagent-graph-zoom-out"]?.addEventListener("click", () => {
-  setSubagentGraphZoom(state.subagentGraphZoom - 0.1);
-});
-elements["subagent-graph-zoom-fit"]?.addEventListener("click", () => {
-  setSubagentGraphZoom(1);
-});
-elements["subagent-graph-zoom-in"]?.addEventListener("click", () => {
-  setSubagentGraphZoom(state.subagentGraphZoom + 0.1);
-});
 
 // teamBoardInput 把后端 DTO 搬成渲染件的入参；没有可看的编排 → null（调用方据此退场）。
 //
@@ -4275,25 +3825,13 @@ function teamBoardInput(runtime) {
     })),
     events: (Array.isArray(board.events) ? board.events : []).map(event => ({
       ...event,
-      at: localMinuteStamp(event?.at),
+      at: teamEventStamp(event?.at),
     })),
     stale: board.stale === true,
     // recovered = 这份看板由后端从会话存档兜底恢复（活体投影给不出）。它只是**痕迹**：
     // 前端不为它改任何事实，也不缓存它——活体一恢复，下一次快照自然把它撤掉。
     recovered: board.recovered === true,
   };
-}
-
-// localMinuteStamp 把 unix 秒转成本地时间的 "YYYY-MM-DDTHH:MM"（解析不出来 → ""，
-// 渲染件据此写 "—"，不把渲染层的猜测当成事实）。
-function localMinuteStamp(at) {
-  const seconds = Number(at || 0);
-  if (!Number.isFinite(seconds) || seconds <= 0) return "";
-  const date = new Date(seconds * 1000);
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = value => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-    + `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 // ensureTeamBoardStyles 把看板样式注入一次，来源 = team-board-view.js 的 TEAM_BOARD_CSS。
@@ -4333,19 +3871,32 @@ function teamPageTop() {
   return teamPageStack[teamPageStack.length - 1] || null;
 }
 
+// teamPagePageId 是团队详情子页 id 的唯一拼法：ref 已是 `kind:id`（parseTeamPageRef
+// 的口径），页面前缀只在这里加一次，不另写一份解析。
+function teamPagePageId(top) {
+  return `team:${top.ref}`;
+}
+
+// openTeamPageDetail 把**栈顶页**作为详情子页打开/带回前台。只有显式入口
+// （openTeamPage / 返回键）调用它；快照刷新只重绘已开的页，不主动弹页。
+function openTeamPageDetail() {
+  const top = teamPageTop();
+  if (!top || !currentTeamBoardInput) return null;
+  ensureTeamBoardStyles();
+  return openDetailPage(teamPagePageId(top), "team-page", teamPageTitle({ plan: currentTeamBoardInput.plan, ref: top.ref }));
+}
+
 // openTeamPage 打开一页并压栈。同一页重复点不重复压栈（否则返回键要在同一页上按两次）。
 function openTeamPage(kind, id) {
   const ref = `${String(kind || "")}:${String(id || "")}`;
   if (!parseTeamPageRef(ref)) return;
-  if (teamPageTop()?.ref === ref) {
-    setModal("team-page-modal", true);
-    return;
+  // 同一页：栈不动，只把它重新带回前台（页面被 × 关掉时栈还在，重开也要画）。
+  if (teamPageTop()?.ref !== ref) {
+    teamPageStack.push({ ref, kind: String(kind), id: String(id), tab: "" });
+    teamPageExecution = null;
+    teamPageInspection = null;
   }
-  teamPageStack.push({ ref, kind: String(kind), id: String(id), tab: "" });
-  teamPageExecution = null;
-  teamPageInspection = null;
-  ensureTeamBoardStyles();
-  setModal("team-page-modal", true);
+  openTeamPageDetail();
   refreshTeamPage();
 }
 
@@ -4359,14 +3910,17 @@ function teamPageBack() {
     closeTeamPage();
     return;
   }
+  // 上一层的页面在打开下一层时已被关掉（同一时刻只有一个详情页），返回要重新打开它。
+  openTeamPageDetail();
   refreshTeamPage();
 }
 
 function closeTeamPage() {
+  const top = teamPageTop();
   teamPageStack.length = 0;
   teamPageExecution = null;
   teamPageInspection = null;
-  setModal("team-page-modal", false);
+  if (top) rightPages.closePage(teamPagePageId(top));
 }
 
 // teamPagePainted 记住"上一次画下去的是什么"：快照一到就重绘是必要的（状态会变），但
@@ -4375,7 +3929,7 @@ function closeTeamPage() {
 let teamPagePainted = { title: "", html: "" };
 
 // paintTeamPage 只画当前页（不发请求、不改栈）：快照刷新、压栈、出栈、切页签都复用它，
-// 于是"刷新一下弹窗闪一下"这件事不会发生，页签位置也不会被拽回第一页（tab 存在栈里）。
+// 于是"刷新一下详情页闪一下"这件事不会发生，页签位置也不会被拽回第一页（tab 存在栈里）。
 function paintTeamPage() {
   const top = teamPageTop();
   if (!top) return;
@@ -4384,7 +3938,7 @@ function paintTeamPage() {
   const agentRef = teamPageAgentRef(top);
   const agentState = agentRef ? agentConversationState(agentRef) : null;
   const parent = teamPageStack[teamPageStack.length - 2] || null;
-  // 弹窗头只写"这是什么"(团队详情)：**标题归页自己的抬头**（teamPageHead：类种 + id · 名字）。
+  // 详情页头只写"这是什么"(团队详情)：**标题归页自己的抬头**（teamPageHead：类种 + id · 名字）。
   // 之前两处都写标题，同一句话在屏幕上出现两遍——上栏看着就是乱的。
   const title = '<span class="eyebrow">团队详情</span>';
   const html = renderTeamPage({
@@ -4409,7 +3963,7 @@ function paintTeamPage() {
     return;
   }
   teamPagePainted = { title, html };
-  elements["team-page-modal-title"].innerHTML = title;
+  elements["team-page-title"].innerHTML = title;
   elements["team-page-view"].className = "team-page-view";
   elements["team-page-view"].innerHTML = html;
   mountAgentConversationComposers(elements["team-page-view"]);
@@ -4710,8 +4264,9 @@ function startAgentConversationPoll(state) {
 }
 
 function paintAgentConversationSurfaces() {
-  if (!elements["team-page-modal"]?.classList?.contains("hidden")) paintTeamPage();
-  if (!elements["role-session-modal"]?.classList?.contains("hidden") && roleSessionDetail?.agentRef) {
+  const teamTop = teamPageTop();
+  if (teamTop && rightPages.isOpen(teamPagePageId(teamTop))) paintTeamPage();
+  if (roleSessionDetail?.agentRef && rightPages.isOpen(roleDetailPageId(roleSessionDetail.roleName))) {
     renderRoleSessionView(roleSessionDetail.snapshot || null);
   }
   paintActiveNodeAgentConversation();
@@ -4784,13 +4339,15 @@ function switchTeamPageTab(key) {
 }
 
 // refreshTeamPage 重绘当前页 + 按需补读执行面（快照刷新 / 打开 / 返回都走这一条）。
+// 它**不负责打开页面**（那归 openTeamPageDetail）：页面没开就只留栈，下一帧也不弹。
 async function refreshTeamPage() {
   const top = teamPageTop();
-  if (!top || elements["team-page-modal"]?.classList?.contains("hidden")) return;
+  if (!top) return;
   if (!currentTeamBoardInput) {
     closeTeamPage();
     return;
   }
+  if (!rightPages.isOpen(teamPagePageId(top))) return;
   paintTeamPage();
   if (top.kind === "teammate" && teamPageInspection?.ref !== top.ref) {
     await loadTeammateInspection(top);
@@ -4799,143 +4356,69 @@ async function refreshTeamPage() {
   }
 }
 
-// bindTeamBoardActions 绑看板自己的三个入口：
-//   - 里程碑行的名字  → `data-team-ms-open`：开**里程碑详情页**；
-//   - teammate 的名字 → `data-team-member-open`：开**teammate 详情页**；
-//   - 「当前会话」chip → `data-team-role-open`：开这位**此刻那件事的会话**（实时执行面，
-//     走同一个 openRoleSessionDetail + 角色会话只读观察面，不另造"员工会话"概念）。
-//
-// 为什么必须单独绑一条：这条委托挂在 `#team-board-view` 上（看板是独立 section），
-// 事件不会从别的子树冒泡进来。渲染件把钩子写上了却不绑监听，得到的就是一个
-// **点不动的入口**（比没有入口更坏）——Agent Team 面板退场（2026-10-12 J-1a）后，
-// 看板这条委托就是角色会话读面的**唯一**入口，更不能缺。
-//
-// 只读：这里只开读视图（详情页读的是同一份快照投影，会话读面读的是执行面），不写任何后端
-// 状态——看板"单向只读投影"的口径不变。
-function bindTeamBoardActions() {
-  const host = elements["team-board-view"];
-  if (!host) return;
-  host.addEventListener("click", async event => {
-    const openMilestone = event.target.closest?.("[data-team-ms-open]");
-    if (openMilestone?.dataset.teamMsOpen) {
-      openTeamPage("milestone", openMilestone.dataset.teamMsOpen);
-      return;
-    }
-    // 工作项行（左列的编号 + 右列那一格）走的是与详情页同一条下钻钩子 `data-team-page-open`
-    // （"该看哪一页"只有 parseTeamPageRef 一处判据）：看板上点一行 = 打开这一件。
-    const openItem = event.target.closest?.("[data-team-page-open]");
-    if (openItem?.dataset.teamPageOpen) {
-      const spec = parseTeamPageRef(openItem.dataset.teamPageOpen);
-      if (spec) openTeamPage(spec.kind, spec.id);
-      return;
-    }
-    const openMember = event.target.closest?.("[data-team-member-open]");
-    if (openMember?.dataset.teamMemberOpen) {
-      openTeamPage("teammate", openMember.dataset.teamMemberOpen);
-      return;
-    }
-    // 成员排 3×2 网格的页脚 ‹ › （data-team-queue-goto = ±1）：翻页状态就记在
-    // section[data-team-queue] 的 data-page 上（重渲后回第一页，渲染件保持无状态），
-    // 页面切换走原生 scroll-snap 滚动 + is-current 标记 + 页码文本同步。
-    const goto = event.target.closest?.("[data-team-queue-goto]");
-    if (goto) {
-      const queue = goto.closest("[data-team-queue]");
-      const pages = queue?.querySelector(".team-roster-pages");
-      if (queue && pages) {
-        const total = pages.children.length;
-        const current = Math.min(Math.max(Number(queue.dataset.page || 0), 0), total - 1);
-        const next = Math.min(Math.max(current + Number(goto.dataset.teamQueueGoto), 0), total - 1);
-        queue.dataset.page = String(next);
-        pages.scrollTo({ left: next * pages.clientWidth, behavior: "smooth" });
-        for (const [index, page] of [...pages.children].entries()) {
-          page.classList.toggle("is-current", index === next);
-        }
-        const count = queue.querySelector("[data-team-queue-count]");
-        if (count) count.textContent = `${next + 1}/${total}`;
-      }
-      return;
-    }
-    const openRole = event.target.closest?.("[data-team-role-open]");
-    if (!openRole?.dataset.teamRoleOpen) return;
-    // 在编行同理：有"此刻那件事"就开那件事的会话（data-team-item 由渲染件按当前工作项写）。
-    await openRoleSessionDetail(
-      openRole.dataset.teamRoleOpen, openRole.dataset.teamRoleSession, openRole.dataset.teamItem || ""
-    );
-  });
-}
-bindTeamBoardActions();
+// 旧看板 `#team-board-view` 的入口委托随面板在 R9 删除：团队观察现在由
+// page-workbench.js 渲染，它那几枚下钻钩子的消费者是页面根的委托（页面只发
+// WORKBENCH_DETAIL_EVENT，见本文件里那唯一一条转调）。
+// 保留面是 `#team-page-view` 自己的委托（下钻 / 返回 / 切页签 / 开当前会话）。
 
-// 工具记录看板（状态子页）：柱形图点击 → 原因饼图，表头开关 → 后端计数开关。
-bindToolRecordPanel();
-
-// ── 「目标」面板（工作台子页）──────────────────────────────
-// 数据源：runtime.goal_governance（goal 状态机只读投影）+ runtime.active_skills
-// （任务级 skill 激活权威投影）+ 最近用户输入（目标文本，本地派生展示）。
+// ── 「目标」读面数据新鲜度（旧工作台子页已随 R9 删除）──────────────────
+// 目标分区（看板 + 治理只读块 + goal 域 skill chips + GOAL 徽标）现在只由
+// page-workbench.js 的 goalHtml 承载（复用 goal-board-view.js 的 renderGoalPanel），
+// 暂停 / 继续也在那一页接线。app.js 不再持有目标面板的 DOM、标签判据或
+// in-flight 快照轮询（页面拿的是主循环推进的同一份快照）。
 //
-// 面板与它的标签都归 goal 状态机（纯渲染件见 goal-board-view.js renderGoalPanel）：
-// 栈上还有 active 帧（目标在跑）→ 面板可见（看板 + 治理只读块 + goal 域 skill
-// chips，GOAL 徽标亮）；目标结束（栈上没有 active 帧）→ 整块退场，徽标与 chips
-// 一起退场（用户口径：结束就是没有了，不留空壳）。
-// 标签的判据**不是** skill 激活态：`$goal`/`$teamwork` 一召回就长期为真，拿它当
-// 判据就是"goal 已经结束了、标签还贴着"（2026-10-02 现场）。
-// 点开看板 = 详情弹窗（goal-detail-view），像资源管理器的"内容详情"那样逐项列全。
-function renderGoal(snapshot) {
-  const runtime = snapshot.runtime || {};
-  const governance = runtime.goal_governance && runtime.goal_governance.active
-    ? runtime.goal_governance
-    : null;
-  const activeSkills = Array.isArray(runtime.active_skills) ? runtime.active_skills : [];
-  const goalSection = elements["goal-section"];
-  if (!goalSection) return;
-  const goalText = latestUserInput(snapshot);
-  // 详情弹窗与看板共用同一份只读输入：刷新时一起重绘（见 refreshGoalDetail）。
-  lastGoalView = { governance, goalText };
-  refreshGoalDetail();
-  const panel = renderGoalPanel({ governance, goalText, activeSkills });
-  goalSection.classList.toggle("hidden", panel.hidden);
-  const badge = elements["goal-badge"];
-  if (badge) {
-    badge.classList.toggle("hidden", panel.badgeHidden);
-    badge.textContent = "GOAL";
-    badge.title = panel.badgeTitle;
-  }
-  const view = elements["goal-view"];
-  if (panel.hidden) {
-    // 没有 active goal：不留空壳，也不留上一轮面板里的标签与正文。
-    view.innerHTML = "";
-    stopGoalInFlightPoller(view);
-    return;
-  }
-  view.classList.remove("muted");
-  view.innerHTML = panel.html;
-  startGoalInFlightPoller(view, governance);
-}
+// 保留面：goal-detail 详情子页（目标详情）与它的只读输入 lastGoalView /
+// refreshGoalDetail —— 页面壳（源节点）在 index.html，开合归 openDetailPage。
+// 详情数据源仍须每帧推进：旧的写入口 renderGoal 已随面板删除，只删不接就是
+// 「打开详情是空的」。
 
-// lastGoalView 是「目标」面板最近一次渲染的只读输入（治理视图 + 最近用户输入）：
-// 详情弹窗打开时，每个快照/轮询帧都拿它重绘，保证弹窗内容与看板同源同帧。
+// lastGoalView 是「目标」详情的只读输入（治理视图 + 最近用户输入）：
+// 每帧由 syncGoalProjection 唯一写入（下面那处），打开时读它。
 let lastGoalView = { governance: null, goalText: "" };
 
-// openGoalDetail 打开详情弹窗（看板卡片的点击落点）：内容与看板同源，只读。
+// latestUserInput 返回会话最近一条非空用户消息（目标文本数据源）。
+function latestUserInput(snapshot) {
+  const conversation = snapshot?.conversation || [];
+  for (let index = conversation.length - 1; index >= 0; index -= 1) {
+    const message = conversation[index];
+    if (message?.role === "user" && message.content && String(message.content).trim()) {
+      return String(message.content).trim();
+    }
+  }
+  return "";
+}
+
+// syncGoalProjection 是 lastGoalView 的**唯一**写入口（render() 每帧调用）。
+//
+// 只同步数据、不写任何旧面板 DOM（旧目标面板已删）；active 判据沿用
+// `goal_governance.active`，与 page-workbench.js 的 goalHtml 是同一份后端投影，
+// 这里不再造第二份"目标在不在跑"的判断。详情页开着就跟着这一帧重绘，关着不写
+// （没有第二份可见状态要维护）。
+function syncGoalProjection(snapshot) {
+  const governance = snapshot?.runtime?.goal_governance?.active ? snapshot.runtime.goal_governance : null;
+  const goalText = latestUserInput(snapshot);
+  lastGoalView = { governance, goalText };
+  if (rightPages.isOpen("goal-detail")) refreshGoalDetail();
+}
+
+// openGoalDetail 打开目标详情子页（保留的读视图入口）：只读，内容来自 lastGoalView。
 function openGoalDetail() {
-  const modal = elements["goal-detail-modal"];
-  if (!modal) return;
+  openDetailPage("goal-detail", "goal-detail-page", "目标详情");
   refreshGoalDetail();
-  setModal("goal-detail-modal", true);
 }
 
 let goalDetailActiveTab = "overview";
 
 function closeGoalDetail() {
-  setModal("goal-detail-modal", false);
+  rightPages.closePage("goal-detail");
 }
 
-// refreshGoalDetail 用最近一份只读输入重绘详情弹窗。弹窗没开时**什么都不做**：
+// refreshGoalDetail 用最近一份只读输入重绘详情页。页面没开时**什么都不做**：
 // 没有 active goal（或没有帧）时也不留旧内容，避免下次打开看到上一轮的残留。
 function refreshGoalDetail() {
-  const modal = elements["goal-detail-modal"];
   const view = elements["goal-detail-view"];
   const title = elements["goal-detail-title"];
-  if (!modal || !view) return;
+  if (!view || !rightPages.isOpen("goal-detail")) return;
   const governance = lastGoalView.governance;
   const body = governance ? renderGoalDetail(governance, lastGoalView.goalText, goalDetailActiveTab) : "";
   if (!body) {
@@ -4952,35 +4435,10 @@ function refreshGoalDetail() {
   view.innerHTML = body;
 }
 
-// 看板点击 → 详情弹窗；弹窗内点遮罩 / ✕ / Esc 关闭。
-//
-// 续跑操作条（⏸ 暂停 / ⟳ 继续）也在这里接线：它是看板卡片的**兄弟节点**
-// （HTML 不允许 button 嵌 button，见 goal-board-view.js renderGoalContinuation），
-// 所以两条分支必须先自己认领点击、再 preventDefault + stopPropagation——否则同一次
-// 点击会继续在委托链上命中外层卡片的 data-goal-board-open，按 ⏸ 变成弹详情。
-//
-// 调用的两条 RPC 只写"暂停位 / continue 位"（pull 通道，见
-// contract/goal_continuation.go 的 RPCGoalPause / RPCGoalContinue）：不打断正在跑
-// 的回合、不立刻起一轮。失败**不能静默**——按了没反应比报错更糟，所以一律走
-// showToast（全应用同一套报错口）。
-elements["goal-view"]?.addEventListener("click", async event => {
-  const pause = event.target.closest?.("[data-goal-pause]");
-  const resume = pause ? null : event.target.closest?.("[data-goal-continue]");
-  if (!pause && !resume) {
-    if (event.target.closest?.("[data-goal-board-open]")) openGoalDetail();
-    return;
-  }
-  event.preventDefault();
-  event.stopPropagation();
-  try {
-    await invoke(pause ? "GoalPause" : "GoalContinue");
-    // 写位之后重拉快照：按钮可点性由后端投影（frame.continuation）决定，前端不自己
-    // 改 disabled——自己改就是把合并规则抄了第二遍。
-    renderGoal(await invoke("Snapshot"));
-  } catch (error) {
-    showToast(error);
-  }
-});
+// 详情页内点 ✕ 关闭（页面壳由 openDetailPage 搬进右栏页面宿主；它的打开者从
+// page-workbench 的看板卡片来，本批不在这里再接一份，避免第二份
+// GoalPause/GoalContinue 判据）。弹窗时代的遮罩点关闭 / Esc 语义随弹窗一起删除：
+// 页面有页签 ×，不抢全局 Esc。
 elements["goal-detail-close"]?.addEventListener("click", closeGoalDetail);
 elements["goal-detail-view"]?.addEventListener("click", event => {
   const tab = event.target.closest?.("[data-goal-tab]");
@@ -4999,65 +4457,6 @@ elements["goal-detail-view"]?.addEventListener("click", event => {
     panel.classList.toggle("is-active", panel.dataset.goalPanel === next);
   });
 });
-elements["goal-detail-modal"]?.addEventListener("click", event => {
-  if (event.target === elements["goal-detail-modal"]) closeGoalDetail();
-});
-document.addEventListener("keydown", event => {
-  if (event.key === "Escape") closeGoalDetail();
-});
-
-// refreshGoalInFlight 在 ADVISOR 回合进行中按节拍补一次只读快照：治理回合是
-// **同步**跑完的（后端在回合结束才推一次状态），所以进行中正文必须靠轮询快照
-// 才能及时渲染出来。只在 peer=evaluating 或已有进行中正文时拉取，避免平时空转。
-//
-// 方向性（重要）：只 invoke("Snapshot") 读，绝不回写——后端持有 goal 状态与
-// team work 前缀的唯一真值，前端渲染结果不回传（否则前缀会与后端帧账本分叉）。
-async function refreshGoalInFlight(view, governance) {
-  if (!view || !view.isConnected) return;
-  const peer = String(governance?.peer_state || "");
-  const hasInFlight = Boolean(governance?.in_flight) || Number(governance?.in_flight_chars || 0) > 0;
-  if (!hasInFlight && peer !== "evaluating") return;
-  try {
-    const snapshot = await invoke("Snapshot");
-    renderGoal(snapshot);
-  } catch (error) {
-    // D21：快照可能 reject。这一轮不重绘（读到的是坏数据，画上去比不画更糟），
-    // 等下一 tick 重试；但原因要留痕，不许静默当成功。
-    console.warn("goal 帧刷新读快照失败：", error?.message || error);
-  }
-}
-
-// startGoalInFlightPoller 评审进行中的快照轮询节拍：治理回合是**同步**跑完的
-// （后端在回合结束才推一次状态），进行中正文只能靠轮询快照才及时可见。
-//
-// 这里不做任何时间判断——是否真的去拉快照由 refreshGoalInFlight 按后端字段
-// （peer_state / in_flight）决定；旧实现同处还兼着 heartbeat 墙钟比较，把
-// "空闲等你输入"印成过 governance stalled。
-function startGoalInFlightPoller(view, governance) {
-  const timer = view.__goalInFlightTimer;
-  if (timer) clearInterval(timer);
-  // 每次渲染都会重建本定时器，因此闭包里的 governance 始终是最新一份。
-  view.__goalInFlightTimer = setInterval(() => void refreshGoalInFlight(view, governance), 1000);
-  void refreshGoalInFlight(view, governance);
-}
-
-function stopGoalInFlightPoller(view) {
-  if (!view || !view.__goalInFlightTimer) return;
-  clearInterval(view.__goalInFlightTimer);
-  delete view.__goalInFlightTimer;
-}
-
-// latestUserInput 返回会话最近一条非空用户消息（目标文本数据源）。
-function latestUserInput(snapshot) {
-  const conversation = snapshot.conversation || [];
-  for (let index = conversation.length - 1; index >= 0; index -= 1) {
-    const message = conversation[index];
-    if (message?.role === "user" && message.content && String(message.content).trim()) {
-      return String(message.content).trim();
-    }
-  }
-  return "";
-}
 
 // lastPlanDsl 保存最近一次渲染的 Plan DSL（节点详情弹窗的数据源；
 // 权威 JSON 来自 snapshot.runtime.plan，弹窗只读展示）。
@@ -5067,27 +4466,18 @@ let lastPlanDsl = null;
 let lastSubagentTree = [];
 
 // refreshPlanDetailData 只刷新详情弹窗的数据面（Plan DSL + 子代理树投影），
-// 不做任何面板 DOM 渲染：右侧工作台统一由内联摘要（renderWorkTable）呈现，
-// 详情弹窗数据源保持 Plan/子代理树权威投影（planToDSL 只算不改 DOM）。
+// 不做任何面板 DOM 渲染：工作台读面由页面模块（page-workbench.js /
+// page-subagent.js）消费同一份快照；详情弹窗数据源保持 Plan/子代理树
+// 权威投影（planToDSL 只算不改 DOM）。
 function refreshPlanDetailData(plan, subagentTree = null) {
   lastPlanDsl = planToDSL(plan);
   lastSubagentTree = Array.isArray(subagentTree) ? subagentTree : [];
 }
 
-// renderWorkTable 把工作表格投影交给内联工作台摘要和「后台子代理」列表：
-// Todo 是打点表，Task / Subagent 是同一套后台长任务语言。两个视图在**同一次**
-// 调用里拿到同一份 rows（task.changed 走这条路径，所以列表不会停在旧帧上）。
-function renderWorkTable(rows, batches) {
-  workbenchSummaryView.render(rows, batches);
-  subagentListView.render(rows);
-  const normalized = workbenchSummaryView.current();
-  rollNumber(elements["work-count"], String(normalized.length));
-  elements["work-section"]?.classList.remove("hidden");
-  // 后台子代理 section 有行才出场（无子代理不留空壳），计数与拓扑徽标同口径。
-  const subagents = subagentListView.current();
-  elements["subagent-list-section"]?.classList.toggle("hidden", subagents.length === 0);
-  if (elements["subagent-list-count"]) elements["subagent-list-count"].textContent = String(subagents.length);
-}
+// 工作表格 →面板 DOM 的渲染链已随旧工作台面板删除：任务分区只在
+// page-workbench.js 里由 renderWorkbenchSummary 渲染，后台子代理在
+// page-subagent.js 里由拓扑 + 信息卡承载。app.js 不再有第二份摘要视图。
+
 
 // findSubagentTreeNode 在子代理树投影里按 id 找节点（含嵌套 children）。
 function findSubagentTreeNode(nodeID) {
@@ -5152,6 +4542,12 @@ function roleSessionTargets() {
 //   - live：这位是 teammate 且有"这件事自己的会话" → 走实时读面（那才是 teammate 自己的正文）；
 //   - none：这位是 teammate 但此刻没有自己的会话 → **不开**（如实说一句，而不是退回角色会话）；
 //   - role：不是 teammate（goal-a2a 的 tl 等真有自己角色会话的角色）→ 照旧走角色会话。
+// roleDetailPageId 是角色会话详情子页 id 的唯一拼法（role:<role>）：同一角色重复
+// 打开命中同一个页面（页面已开则带回前台），换角色就是换页面。
+function roleDetailPageId(roleName) {
+  return `role:${String(roleName || "").trim()}`;
+}
+
 async function openRoleSessionDetail(roleName, roleSessionID, workItemID) {
   const name = String(roleName || "").trim();
   if (!name) return;
@@ -5184,7 +4580,7 @@ async function openRoleSessionDetail(roleName, roleSessionID, workItemID) {
         live: true, agentRef: ref, members: roleSessionTargets(), snapshot: null
       };
       renderRoleSessionView(null);
-      setModal("role-session-modal", true);
+      openDetailPage(roleDetailPageId(name), "role-session-page", roleDisplayName(name));
       await loadAgentConversation(ref);
       return;
     }
@@ -5194,7 +4590,7 @@ async function openRoleSessionDetail(roleName, roleSessionID, workItemID) {
       live: false, members: roleSessionTargets(), snapshot
     };
     renderRoleSessionView(snapshot);
-    setModal("role-session-modal", true);
+    openDetailPage(roleDetailPageId(name), "role-session-page", roleDisplayName(name));
   } catch (error) {
     showToast(error);
   }
@@ -5227,18 +4623,18 @@ function applyTeammateToolActivity(payload) {
 
   const detail = roleSessionDetail;
   if (!detail || detail.roleSessionID !== roleSessionID) return;
-  if (elements["role-session-modal"]?.classList?.contains("hidden")) return;
+  if (!rightPages.isOpen(roleDetailPageId(detail.roleName))) return;
   if (!detail.snapshot) return;
   renderRoleSessionView(detail.snapshot);
 }
 
-// renderRoleSessionView 只重绘视图内容（标题 + 正文），不动弹窗开合：刷新键、切员工
-// 与实时工具活动都复用它，避免"刷新一下弹窗闪一下"。
+// renderRoleSessionView 只重绘视图内容（标题 + 正文），不动页面开合：刷新键、切员工
+// 与实时工具活动都复用它，避免"刷新一下详情页闪一下"。
 function renderRoleSessionView(snapshot) {
   const detail = roleSessionDetail || { roleName: "", roleSessionID: "", members: [] };
   if (detail.agentRef) {
     const state = agentConversationState(detail.agentRef);
-    elements["role-session-modal-title"].innerHTML =
+    elements["role-session-title"].innerHTML =
       `<span class="eyebrow">teammate · 这件事的会话</span><h2>${escapeHtml(roleDisplayName(detail.roleName))} · ${escapeHtml(detail.workItem || "—")}</h2>`;
     const existing = elements["role-session-view"].querySelector?.(".agent-conversation-panel");
     if (existing?.dataset.agentConversation === agentConversationKey(detail.agentRef)) {
@@ -5257,7 +4653,7 @@ function renderRoleSessionView(snapshot) {
     mountAgentConversationComposers(elements["role-session-view"]);
     return;
   }
-  elements["role-session-modal-title"].innerHTML = `<span class="eyebrow">角色会话 · 只读观察面</span><h2>${escapeHtml(roleDisplayName(detail.roleName))}</h2>`;
+  elements["role-session-title"].innerHTML = `<span class="eyebrow">角色会话 · 只读观察面</span><h2>${escapeHtml(roleDisplayName(detail.roleName))}</h2>`;
   elements["role-session-view"].className = "role-session-view";
   // 实时工具活动按角色会话取（没有就是空数组：渲染件据此不画空壳）。
   const liveTools = roleSessionLiveTools.get(detail.roleSessionID) || [];
@@ -5266,10 +4662,11 @@ function renderRoleSessionView(snapshot) {
 
 // refreshRoleSessionDetail 重取当前视图目标的快照（刷新键 / team.changed 事件）：
 // 权威读数走这条**拉取**路；"此刻在做什么"走 teammate.tool.* 的**推送**路（不进快照）。
+// 页面的可见性判据只有 rightPages.isOpen：关着就不拉，也不回写。
 async function refreshRoleSessionDetail() {
   const detail = roleSessionDetail;
   if (!detail || !detail.roleName) return;
-  if (elements["role-session-modal"]?.classList?.contains("hidden")) return;
+  if (!rightPages.isOpen(roleDetailPageId(detail.roleName))) return;
   try {
     if (detail.agentRef) {
       await loadAgentConversation(detail.agentRef, { force: true });
@@ -5287,13 +4684,41 @@ async function refreshRoleSessionDetail() {
 }
 
 function closeRoleSessionDetail() {
+  const detail = roleSessionDetail;
   roleSessionDetail = null;
-  setModal("role-session-modal", false);
+  if (detail?.roleName) rightPages.closePage(roleDetailPageId(detail.roleName));
 }
 
+// 工作台页的下钻（目标卡 / 里程碑 / Work Item / 成员 / 「当前会话」chip）→ 既有
+// 详情子页。页面只在自己的根节点上委托并发 WORKBENCH_DETAIL_EVENT（不 import 本文件、
+// 不调详情页函数），这里是**唯一**转调点：事件名与 detail 形状都来自 page-workbench.js，
+// 两边没有第二份字符串判据。转调失败不外抛——一次点击没打开不该把渲染循环带崩。
+//
+// 页内翻页（data-team-queue-goto）不走这条通道：那是页面自己的 DOM 操作。
+document.addEventListener(WORKBENCH_DETAIL_EVENT, event => {
+  const detail = event?.detail || {};
+  try {
+    if (detail.kind === "goal") {
+      openGoalDetail();
+      return;
+    }
+    if (detail.kind === "role") {
+      if (detail.role) {
+        void Promise.resolve(
+          openRoleSessionDetail(detail.role, detail.session, detail.item || "")
+        ).catch(error => showToast(error));
+      }
+      return;
+    }
+    if (detail.kind && detail.id) openTeamPage(detail.kind, detail.id);
+  } catch (error) {
+    showToast(error);
+  }
+});
+
 // 团队详情页的点击委托（一个容器管三种页）：下钻 / 返回 / 切页签 / 开当前会话 / 翻会话页。
-// 与 bindTeamBoardActions 同一条口径：钩子写在渲染件上，监听必须真的挂上——不挂就是点不动的
-// 按钮（比没有入口更坏）。这一条挂在 `#team-page-view` 上（它不是看板的子树）。
+// 钩子写在渲染件上，监听必须真的挂上——不挂就是点不动的按钮（比没有入口更坏）。
+// 这一条挂在 `#team-page-view` 上（它不是看板的子树）。
 elements["team-page-view"]?.addEventListener("click", event => {
   const open = event.target.closest?.("[data-team-page-open]");
   if (open?.dataset.teamPageOpen) {
@@ -5318,16 +4743,11 @@ elements["team-page-view"]?.addEventListener("click", event => {
   }
 });
 elements["team-page-close"]?.addEventListener("click", closeTeamPage);
-document.addEventListener("keydown", event => {
-  if (event.key === "Escape") closeTeamPage();
-});
 
 elements["role-session-close"]?.addEventListener("click", closeRoleSessionDetail);
-elements["role-session-modal"]?.addEventListener("click", event => {
-  if (event.target === elements["role-session-modal"]) {
-    closeRoleSessionDetail();
-    return;
-  }
+// 角色会话页的委托：刷新键 / 切员工。遮罩点关闭随弹窗语义一起删除——页面靠页签 ×
+// 与 ✕ 关，不再有一条"点页面空白处就关掉"的路径。
+elements["role-session-page"]?.addEventListener("click", event => {
   if (event.target.closest?.("[data-role-session-refresh]")) {
     refreshRoleSessionDetail();
     return;
@@ -5336,9 +4756,6 @@ elements["role-session-modal"]?.addEventListener("click", event => {
   if (swap?.dataset.roleSessionSwitch) {
     openRoleSessionDetail(swap.dataset.roleSessionSwitch, swap.dataset.roleSessionSwitchSid);
   }
-});
-document.addEventListener("keydown", event => {
-  if (event.key === "Escape") closeRoleSessionDetail();
 });
 
 // ── 档案夹 → 会话：把工作树文件"抽出来"发出去（拖拽） ────────────────────────
@@ -6186,9 +5603,10 @@ function initModalResize() {
 }
 initModalResize();
 
-// openNodeDetail 渲染并打开节点详情弹窗（子代理详情页）：三块数据面
+// openNodeDetail 渲染并打开节点详情**页面**（子代理详情）：三块数据面
 // （会话记录 / 上下文 / 功能打点）全部经 invoke("SubagentSessionDetail")
-// 拉取；弹窗内不再有任何实时查看通道与流式生命周期。
+// 拉取；页面内不再有任何实时查看通道与流式生命周期。宿主是右栏页面体系，
+// 数据逻辑（Plan DSL / 子代理树 / 标签 / 轮询）与弹窗时代完全一致。
 let activeNodeDetailKey = "";
 let activeNodeDetailID = "";
 let activeNodeDetail = null;
@@ -6209,8 +5627,24 @@ function resolveNodeForDetail(nodeKey) {
   if (node) return node;
   const treeNode = findSubagentTreeNode(nodeKey);
   if (treeNode) return subagentTreeNodeToDSL(treeNode);
-  const row = workbenchSummaryView.current().find(item => item.source_id === nodeKey || item.id === nodeKey);
+  // 行兜底与工作台页同一份行投影（work-table.js 的 workTableView）：不在这里
+  // 另写一份过滤，也不依赖已删除的面板视图实例。
+  const rows = workTableView(client.current()?.runtime?.work_table || []);
+  const row = rows.find(item => item.source_id === nodeKey || item.id === nodeKey);
   return workItemToDetailNode(row || { id: nodeKey, source_id: nodeKey });
+}
+
+// nodeDetailPageId 由节点 key 稳定生成详情页 id；同一 surface 单实例互斥只由
+// openDetailPage 保证（新开先关旧的），这里不维护第二份可见性状态。
+function nodeDetailPageId(nodeKey = activeNodeDetailKey) {
+  return nodeKey ? `node:${nodeKey}` : "";
+}
+
+// nodeDetailPageOpen 是节点详情可见性的**唯一判据**：轮询、帧内重绘与异步回填
+// 共用它，等价于「该详情页仍在 rightPages 里打开着」。
+function nodeDetailPageOpen() {
+  const pageId = nodeDetailPageId();
+  return Boolean(pageId) && rightPages.isOpen(pageId);
 }
 
 async function openNodeDetail(nodeKey) {
@@ -6224,6 +5658,9 @@ async function openNodeDetail(nodeKey) {
     ? subagentConversationRef(node.id)
     : null;
   const generation = nodeDetailGeneration += 1;
+  // 页面宿主与其他详情页同一条路径：openDetailPage 搬源节点、单实例互斥；
+  // 内容渲染、标签绑定与端口调用保持弹窗时代原样。
+  openDetailPage(nodeDetailPageId(nodeKey), "node-detail-page", "子代理详情");
   // Plan DSL 节点带 plan/tasklist 模式徽标；子代理树投影节点固定 plan 模式。
   const rendered = renderNodeDetail({ ...node, mode: node.mode || lastPlanDsl?.mode || "plan" });
   elements["node-detail-content"].innerHTML = rendered;
@@ -6234,19 +5671,23 @@ async function openNodeDetail(nodeKey) {
   if (fromTree) {
     elements["node-detail-content"].querySelector('[data-node-tab="context"]')?.click();
   }
-  setModal("node-detail-modal", true);
   if (activeNodeAgentRef) void loadAgentConversation(activeNodeAgentRef);
   await refreshNodeDetail(node.id, generation);
   if (nodeDetailRefreshTimer) window.clearInterval(nodeDetailRefreshTimer);
-  // 弹窗打开期间低频权威刷新：三块数据面（会话记录/上下文/功能打点）按内容
-  // 签名变化重建，覆盖打开瞬间之后才产生的内容。
+  // 页面打开期间低频权威刷新：三块数据面（会话记录/上下文/功能打点）按内容
+  // 签名变化重建，覆盖打开瞬间之后才产生的内容。页面被关掉时自行退场。
   nodeDetailRefreshTimer = window.setInterval(() => {
-    if (!activeNodeDetailID || !document.querySelector("[data-node-detail]")) return;
+    if (!nodeDetailPageOpen()) {
+      window.clearInterval(nodeDetailRefreshTimer);
+      nodeDetailRefreshTimer = 0;
+      return;
+    }
     refreshNodeDetail(activeNodeDetailID, nodeDetailGeneration);
   }, 1500);
 }
 
 function refreshOpenNodeDetail() {
+  if (!nodeDetailPageOpen()) return;
   const node = resolveNodeForDetail(activeNodeDetailKey);
   if (!node) return;
   const selectedTab = elements["node-detail-content"].querySelector("[data-node-tab].is-active")?.dataset.nodeTab || "conversation";
@@ -6301,7 +5742,7 @@ async function refreshNodeDetail(nodeID, generation = nodeDetailGeneration) {
     // ——界面在撒谎，用户看到的是空文而不是"这次读不到，因为 X"。
     loadError = error?.message || String(error || "未知错误");
   }
-  if (generation !== nodeDetailGeneration || nodeID !== activeNodeDetailID || !document.querySelector("[data-node-detail]")) return;
+  if (generation !== nodeDetailGeneration || nodeID !== activeNodeDetailID || !nodeDetailPageOpen()) return;
   activeNodeDetail = detail || null;
   const agentState = activeNodeAgentRef ? agentConversationState(activeNodeAgentRef) : null;
   const signature = nodeDetailSignature(detail, agentState, loadError);
@@ -6317,6 +5758,7 @@ async function refreshNodeDetail(nodeID, generation = nodeDetailGeneration) {
 }
 
 function closeNodeDetail() {
+  const pageId = nodeDetailPageId();
   nodeDetailGeneration += 1;
   activeNodeDetailKey = "";
   activeNodeDetailID = "";
@@ -6327,16 +5769,18 @@ function closeNodeDetail() {
     window.clearInterval(nodeDetailRefreshTimer);
     nodeDetailRefreshTimer = 0;
   }
-  setModal("node-detail-modal", false);
+  // 页面关闭走 rightPages（页签 × / 本按钮 / 打开别的详情页都归它）；
+  // 页面本来就没开时 closePage 是空操作。
+  if (pageId) rightPages.closePage(pageId);
 }
 
 // scheduleNodeDetailRefresh 打开详情后的节流权威刷新（快照驱动弹窗重建后
 // 补一次三块数据面；签名不变时跳过 DOM 重建，避免打断阅读）。
 function scheduleNodeDetailRefresh() {
-  if (!activeNodeDetailID) return;
+  if (!nodeDetailPageOpen()) return;
   const generation = nodeDetailGeneration;
   window.setTimeout(() => {
-    if (generation !== nodeDetailGeneration || !activeNodeDetailID) return;
+    if (generation !== nodeDetailGeneration || !nodeDetailPageOpen()) return;
     refreshNodeDetail(activeNodeDetailID, generation);
   }, 700);
 }
@@ -6369,7 +5813,7 @@ function nodeDetailSignature(detail, agentState = null, loadError = "") {
 }
 
 function paintActiveNodeAgentConversation() {
-  if (!activeNodeAgentRef || !activeNodeDetailID || !document.querySelector("[data-node-detail]")) return;
+  if (!activeNodeAgentRef || !activeNodeDetailID || !nodeDetailPageOpen()) return;
   mountActiveNodeAgentConversationPanel();
 }
 
@@ -6449,7 +5893,10 @@ async function loadDiffInto(host, targets, { limitLines = 0, token = "" } = {}) 
   try {
     const query = { targets };
     if (limitLines > 0) query.limit_lines = limitLines;
-    const result = await invoke("WorkspaceDiff", selectedGitRepo(), query);
+    // 仓库选择器随旧 code 面板页签在 R9 删除；审批卡 / 改动弹层按工作区根查询
+    // （空串与旧单仓库查询逐字等价，后端把空串按根处理）。Git 页自己的仓库标签
+    // 只作用于该页的提交与改动读面。
+    const result = await invoke("WorkspaceDiff", "", query);
     if (token && token !== interactionDiffToken) return;
     const view = normalizeDiffResult(result);
     // 多条目标时先说清"这次一共动了什么"，再逐段看正文（一行读数由 diff-view 产出，
@@ -6630,26 +6077,26 @@ function closeRuntime() {
 let settingsViewController = null;
 
 function syncSettingsPanelHiddenClasses() {
-  const modal = elements["settings-modal"];
-  if (!modal) return;
-  for (const panel of modal.querySelectorAll("[data-settings-page-panel]")) {
+  const page = elements["settings-page"];
+  if (!page) return;
+  for (const panel of page.querySelectorAll("[data-settings-page-panel]")) {
     panel.classList.toggle("hidden", Boolean(panel.hidden));
   }
 }
 
 function ensureSettingsViewController() {
   if (settingsViewController) return settingsViewController;
-  const modal = elements["settings-modal"];
-  if (!modal) return null;
-  const topClear = modal.querySelector(".settings-search-clear");
+  const page = elements["settings-page"];
+  if (!page) return null;
+  const topClear = page.querySelector(".settings-search-clear");
   settingsViewController = createSettingsViewController({
-    root: modal,
+    root: page,
     navContainer: elements["settings-nav"],
-    pageElements: modal.querySelectorAll("[data-settings-page-panel]"),
-    scrollContainer: modal.querySelector(".settings-pages"),
+    pageElements: page.querySelectorAll("[data-settings-page-panel]"),
+    scrollContainer: page.querySelector(".settings-pages"),
     searchInput: elements["settings-search-input"],
-    emptyState: modal.querySelector(".settings-search-empty"),
-    clearButton: modal.querySelector(".settings-empty-clear"),
+    emptyState: page.querySelector(".settings-search-empty"),
+    clearButton: page.querySelector(".settings-empty-clear"),
     initialPage: SETTINGS_PAGES[0].id,
     onPageChange: () => {
       syncSettingsPanelHiddenClasses();
@@ -6676,8 +6123,11 @@ function setSettingsPage(page) {
   syncSettingsPanelHiddenClasses();
 }
 
-async function openSettings() {
-  setModal("settings-modal", true);
+// ensureSettingsView 是设置页**唯一**的就绪入口：装配既有 settings-view 控制器、
+// 复位搜索与分类、再拉一次进程级读数。它只由两处调用——openSettings（顶栏入口）
+// 与 rightPages 的 onChange（Ctrl+6 / 起始引导 / 其它开页路径），因此每条路径
+// 都只有这一份初始化；page-settings.js 只搬节点，不持有第二份控制器。
+async function ensureSettingsView() {
   const controller = ensureSettingsViewController();
   controller?.clearSearch();
   controller?.selectPage(SETTINGS_PAGES[0].id);
@@ -6698,7 +6148,20 @@ async function openSettings() {
   await syncAccountAdminForm();
 }
 
-function closeSettings() { setModal("settings-modal", false); }
+// openSettings 是顶栏设置键的唯一行为：打开/激活设置页，不重复创建页面或控制器。
+// showRightPage 同步挂载页面并触发 onChange；settingsOpening 让 onChange 跳过，
+// 随后在这里统一调用一次 ensureSettingsView，避免一次打开拉两遍读数。
+function openSettings() {
+  settingsOpening = true;
+  try {
+    showRightPage("settings");
+  } finally {
+    settingsOpening = false;
+  }
+  return ensureSettingsView();
+}
+
+function closeSettings() { rightPages.closePage("settings"); }
 
 let editingAccountName = "";
 
@@ -7617,6 +7080,85 @@ function clearStopQueueHold(sessionID) {
   markStopQueueHeld(sessionID, false);
 }
 
+// enqueueComposerToEditQueue 把输入框里的正文（连同附件 ref）放进**编辑队列**：
+// 前端本地事实，可排序 / 退回编辑 / 删除，全程不打后端（设计稿 §1.2、缺陷 D4）。
+// 附件随这一条进了队列：输入框里的 chip 条撤掉（缩略图的所有权跟着条目走，退回
+// 编辑时再还原）。
+function enqueueComposerToEditQueue({ text = "", imageRefs = [], documentRefs = [] } = {}) {
+  const content = String(text || "");
+  if (!content.trim() && imageRefs.length === 0 && documentRefs.length === 0) return false;
+  const item = createEditQueueItem({
+    clientMsgID: nextClientSubmissionID(),
+    content,
+    imageRefs,
+    documentRefs,
+    attachments: composerAttachments,
+    documents: composerDocuments
+  });
+  const result = editQueue.append(item);
+  if (!result.added) {
+    showToast("编辑队列已满，先发一批再继续");
+    return false;
+  }
+  composerAttachments = [];
+  composerDocuments = [];
+  renderComposerAttachments();
+  elements.prompt.value = "";
+  composerDirty = false;
+  renderComposerFileRefs();
+  resizePrompt();
+  chatView.renderQueue();
+  return true;
+}
+
+// commitEditQueueToReadyQueue 把**编辑队列整批**提交进就绪队列（服务端权威、
+// append-only）。输入框里还没提交的正文先并入这一批：用户点发送键的语义就是
+// "把手上攒着的这些一起发出去"。
+//
+// 乐观窗口：请求发出到回执到达这一小段时间里，这批输入以**乐观队列条**的形式留在
+// 就绪段（无下标、无编辑动作）；回执一到窗口关闭，权威队列由后端投影接管。
+async function commitEditQueueToReadyQueue() {
+  const pending = {
+    text: elements.prompt.value.trim(),
+    imageRefs: composerAttachments.map(item => String(item?.ref || "")).filter(Boolean),
+    documentRefs: composerDocuments.map(item => String(item?.ref || "")).filter(Boolean)
+  };
+  if (pending.text || pending.imageRefs.length > 0 || pending.documentRefs.length > 0) {
+    enqueueComposerToEditQueue(pending);
+  }
+  const items = editQueue.items;
+  if (!items.length) return false;
+  const sessionID = String(client.current()?.session?.id || "");
+  if (!sessionID) {
+    showToast("当前会话不可用，这批输入没有发出");
+    return false;
+  }
+  if (state.mainSubmissionInFlight) return false;
+  state.mainSubmissionInFlight = true;
+  // 编辑队列清空：这批输入离开本地编辑段（下面的乐观队列条接管它们的可见性）。
+  editQueue.takeAll();
+  const batch = editQueueCommitItems(items);
+  // 请求先发出去，乐观窗口随后打开：窗口的起点正是"commit 已发出"。
+  const pendingCommit = invoke("QueueCommit", sessionID, batch);
+  for (const item of items) client.beginQueueCommit(item.clientMsgID, item.content);
+  try {
+    const receipt = await pendingCommit;
+    if (receipt?.accepted !== true) throw new Error("会话未接受这批队列输入");
+    for (const item of items) client.confirmQueueCommit(item.clientMsgID);
+    // 权威就绪队列由后端投影：取一次快照，让就绪段立刻显示后端事实。
+    await refresh({ scroll: false });
+  } catch (error) {
+    for (const item of items) client.cancelQueueCommit(item.clientMsgID);
+    // 提交失败：正文放回编辑队列，用户改完可以重发（不静默丢输入）。
+    for (const item of items) editQueue.append(item);
+    showToast(error);
+  } finally {
+    state.mainSubmissionInFlight = false;
+    chatView.renderQueue();
+  }
+  return true;
+}
+
 elements.composer.addEventListener("submit", async event => {
   event.preventDefault();
   const sent = elements.prompt.value;
@@ -7627,7 +7169,21 @@ elements.composer.addEventListener("submit", async event => {
   // 文档 ref 与图片同一条提交：后端解析成展示元数据后随消息行落盘（对话区据此
   // 画出文档卡）。解析中（pending）的条目没有 ref，不参与提交。
   const documentRefs = composerDocuments.map(item => String(item?.ref || "")).filter(Boolean);
-  if (!text && imageRefs.length === 0 && documentRefs.length === 0) return;
+  const hasContent = Boolean(text) || imageRefs.length > 0 || documentRefs.length > 0;
+  // 运行中：输入**不进后端队列**，而是先进**编辑队列**（前端本地事实，可排序 / 退回
+  // 编辑 / 删除，全程不打后端——设计稿 §1.2、缺陷 D4）。
+  //   - Enter（没有 submitter）→ 进编辑队列，不打后端；
+  //   - 发送键（submitter 是发送键）→ 编辑队列整批 commit 进就绪队列。
+  if (client.current()?.chat?.running === true) {
+    if (event.submitter === elements["send-button"]) {
+      await commitEditQueueToReadyQueue();
+      return;
+    }
+    if (!hasContent) return;
+    enqueueComposerToEditQueue({ text, imageRefs, documentRefs });
+    return;
+  }
+  if (!hasContent) return;
   if (state.mainSubmissionInFlight) return;
   state.mainSubmissionInFlight = true;
   // 提交瞬间先关闭浮层，别让候选面板跨过 RPC 往返继续撑着布局。
@@ -8503,7 +8059,7 @@ elements["scheduled-task-view"].addEventListener("click", async event => {
   }
 });
 
-for (const [modalID, close] of [["runtime-modal", closeRuntime], ["command-modal", closeCommandPalette], ["settings-modal", closeSettings], ["node-detail-modal", closeNodeDetail], ["new-session-modal", closeNewSessionModal], ["dot-workspace-picker-modal", closeDotWorkspacePickerModal], ["role-session-modal", closeRoleSessionDetail], ["team-page-modal", closeTeamPage]]) {
+for (const [modalID, close] of [["runtime-modal", closeRuntime], ["command-modal", closeCommandPalette], ["new-session-modal", closeNewSessionModal], ["dot-workspace-picker-modal", closeDotWorkspacePickerModal]]) {
   elements[modalID]?.addEventListener("click", event => {
     if (event.target === elements[modalID]) close();
   });
@@ -8557,6 +8113,8 @@ window.addEventListener("message", event => {
 // applyEmbedAction 把一次通过判据的动作落到宿主动作上。落点只有四个，且都复用既有
 // 通道：复制同对话区的复制、发消息同 composer 的提交规划（`SubmitToSession` + 显式
 // 视图会话），所以队列、草稿清理、sigil 前缀的行为与用户自己按 Enter 完全一致。
+// `frame` 是动作来源的渲染块 iframe；内置浏览器页（web:*）没有源码折叠块，传 null，
+// 除 open-source 外落点都不依赖它。
 async function applyEmbedAction(decision, frame) {
   if (decision.action === "copy-text") {
     try {
@@ -8566,6 +8124,8 @@ async function applyEmbedAction(decision, frame) {
     return;
   }
   if (decision.action === "open-source") {
+    // 网页页没有源码可展开：无 frame 时该动作静默返回，不报错、不造第二套 UI。
+    if (!frame) return;
     const source = frame.closest(".html-embed")?.querySelector("details.html-embed-source");
     if (source) source.open = !source.open;
     return;
@@ -8615,19 +8175,14 @@ document.addEventListener("keydown", event => {
       closeAccountAdd();
       return;
     }
-    if (!elements["settings-modal"]?.classList.contains("hidden")) {
-      if (settingsViewController?.getState?.().isSearching) {
-        settingsViewController.clearSearch();
-        return;
-      }
-      closeSettings();
+    // 设置页是页面不是弹窗：Esc 只清掉搜索，不关页（关闭走页签 × / 页面按钮）。
+    if (rightPages.isOpen("settings") && settingsViewController?.getState?.().isSearching) {
+      settingsViewController.clearSearch();
       return;
     }
     closeRuntime();
     closeCommandPalette();
-    closeSettings();
     closeScheduledTaskDialog();
-    closeNodeDetail();
     closeNewSessionModal();
     closeDotWorkspacePickerModal();
     closeFilePreview();
@@ -8856,9 +8411,7 @@ const SCROLL_SHADOW_TARGETS = [
   ".work-table-scroll",
   ".scheduled-editor-body",
   ".session-group-body",
-  "#account-list",
   "#plugin-list",
-  "#goal-view",
   "#scheduled-task-view",
   "#git-log-view"
 ].join(", ");
@@ -8899,7 +8452,7 @@ const FILE_PREVIEW_PANES_KEY = "seelex.preview-panes-hidden";
 // previewMaxWidth 预览列上限：子页可视宽减去分隔条（只留 6px），因此内容详情
 // 可以拉伸到几乎占满子页（「没有限制的拉伸」），不预设固定上限。
 function previewMaxWidth() {
-  const split = document.getElementById("code-split");
+  const split = elements["code-split"];
   const width = split?.getBoundingClientRect?.().width || 0;
   return Math.max(PREVIEW_MIN_WIDTH, Math.round(width - 6));
 }
@@ -8909,7 +8462,7 @@ function previewMaxWidth() {
 // 「隐藏工作树/提交记录」时 = 仅 preview；详情被「收起让出内容页」时 =
 // 28px 竖轨 + panes（详情内容不销毁，点竖轨即还原）。
 function syncPreviewLayout() {
-  const split = document.getElementById("code-split");
+  const split = elements["code-split"];
   if (!split) return;
   const collapsed = previewPaneOpen && previewCollapsed;
   split.classList.toggle("is-preview-open", previewPaneOpen);
@@ -8970,8 +8523,8 @@ function togglePanesHidden() {
 // review-request.js）：agent 请求「在侧边资源管理器打开这些待审阅文件」→ 展开内容详情
 // 抽屉 → 逐个开 chip（**只有第一枚成为当前显示的详情**，其余只出 chip）。
 //
-// 抢视线取舍（§7.2，本轮保守默认）——**不强制切换用户当前正在看的子页 / 文件**：
-//   1) 不调 revealView("code")：用户停在别的子页时，chip 与详情就绪但界面**不跳页**；
+// 抢视线取舍（§7.2，本轮保守默认）——**不强制切换用户当前正在看的页面 / 文件**：
+//   1) 不调 showRightPage("files")：用户停在别的页面时，chip 与详情就绪但界面**不跳页**；
 //   2) 抽屉里已有正在看的文件就保留它（不把视线拽到请求的第一份）；只有抽屉为空
 //      （用户没在看任何详情）时才让第一枚成为当前显示；
 //   3) 用户正在编辑（预览编辑器开着）时**整轮不抢**：不展开、不切文件，等下一次快照
@@ -9009,6 +8562,10 @@ function openReviewRequest(request) {
 
 function openFilePreview(entry) {
   if (!entry || !entry.path) return;
+  // 详情位属于「资源」页：先让页面就位。既有 #code-split 节点随页面移动，抽屉
+  // 状态必须落在一个可见容器里（chat 点文件、审批/审阅入口都走这一条）。
+  setRightMode("docked");
+  showRightPage("files");
   const snapshot = client.current();
   previewRoot = snapshot?.current_workspace?.root_path || previewRoot;
   previewPaneOpen = true; // open must flip the state flag, otherwise closeFilePreview guard always returns and the X button never closes
@@ -9035,10 +8592,16 @@ function openFilePreview(entry) {
     }
   }
   filePreviewController.open(entry);
-  // 资源管理器可能停靠在主视图或右栏：无论当前在哪，打开文件预览前
-  // 先让该子页成为所在栏的激活页。
-  revealView("code");
 }
+
+// 资源页文件导航 → 既有文件详情抽屉的**唯一**通道：页面只分发事件（不读取、
+// 不渲染、不保存），这里转调同一个 openFilePreview。事件名来自 page-files.js，
+// 两处没有第二份字符串判据。
+document.addEventListener(OPEN_FILE_PREVIEW_EVENT, event => {
+  const detail = event?.detail;
+  if (!detail || !detail.path) return;
+  openFilePreview({ path: String(detail.path), name: String(detail.name || detail.path) });
+});
 
 async function closeFilePreview() {
   const pane = elements["file-preview-pane"];
@@ -9111,7 +8674,7 @@ function setupFilePreviewResize() {
   const divider = elements["file-preview-divider"];
   if (!divider) return;
   const pane = elements["file-preview-pane"];
-  const split = document.getElementById("code-split");
+  const split = elements["code-split"];
   if (!pane || !split) return;
 
   divider.addEventListener("pointerdown", event => {
@@ -9171,7 +8734,7 @@ function applyPreviewWidth() {
 })();
 setupFilePreviewResize();
 
-// ── 右栏终端（VS Code 式停靠子页）────────────────────────────
+// ── 右栏终端（VS Code 式第七个内置页）────────────────────────
 // 后端权威在 gui/terminal（PTY 会话管理：多开、读写、resize、退出码），前端
 // 只画布局：终端当前标签与收起态是本页状态（localStorage 记忆），
 // 会话与输出全部来自 Bridge 与 seelex:terminal 事件。快捷键与 VS Code 对齐：
@@ -9186,9 +8749,10 @@ const terminalPanel = createTerminalPanel({
   hideButton: elements["terminal-hide"],
   toggleButton: elements["terminal-button"],
   dockControlled: true,
-  reveal: () => revealView("terminal"),
-  dismiss: () => revealView("status"),
-  isActive: () => isViewActive(dockState, "terminal"),
+  // 页面语义：reveal / dismiss / isActive 都问页面注册表，终端不再有自己的停靠面。
+  reveal: () => showRightPage("terminal"),
+  dismiss: () => showRightPage("status"),
+  isActive: () => rightPages.activeId() === "terminal",
   invoke,
   onError: showToast
 });
@@ -9285,7 +8849,6 @@ async function syncToolRecordSetting() {
   } catch {
     setToolRecordSettingStatus("读不到当前开关状态（后端未装配工具记录）");
   }
-  await renderToolRecordPanel();
 }
 
 elements["tool-record-enabled-setting"]?.addEventListener("change", async event => {
@@ -9304,7 +8867,6 @@ elements["tool-record-enabled-setting"]?.addEventListener("change", async event 
     setToolRecordSettingStatus("没生效：" + (error?.message || error));
   } finally {
     checkbox.disabled = false;
-    await renderToolRecordPanel();
   }
 });
 
@@ -9400,15 +8962,12 @@ document.addEventListener("keydown", event => {
   else terminalPanel.toggle();
 });
 
-// ── 角色卡下账户：增删改查 与 逐账号查余额 ────────────────────────────────
-// 两条链路的判据都在后端，这里只做三件事：把表单整理成草稿、把草稿递过去、把回执
-// 与读数显示出来。
-//   · 添加：invoke("AddAccount", draft) 回的是**生效的账号名**（`agent-2` 由账号档
-//     里的位置推导）——后续选中/改窗口/查余额都按这个名字打，界面不自己猜序号；
-//   · 余额：invoke("AccountBalance", name) **点一次查一次**（余额是查询当下的快照，
-//     不进快照缓存）。读数按账号名存在 accountBalances 里，快照重画时回读，所以
-//     "画一遍就把刚查到的读数冲掉"不会发生。
-let accountBalances = new Map(); // 账号名 → { balance } | { error }
+// ── 角色卡下账户：增删改查 ──────────────────────────────────────────────
+// 判据都在后端，这里只做三件事：把表单整理成草稿、把草稿递过去、把回执显示出来。
+// 添加/更新回的是**生效的账号名**（`agent-2` 由账号档里的位置推导）——后续选中、
+// 改窗口都按这个名字打，界面不自己猜序号。
+// 逐账号查余额的读数面（装配端口 · 请求额度）是旧状态子页的，已随 R9 删除；
+// 账户余额仍可由 TUI / 账号管理看到，这里不再建第二份读数缓存。
 
 function setAccountAddStatus(text) {
   const status = elements["account-add-status"];
@@ -9458,81 +9017,6 @@ function renderAccountEffortOptions() {
   select.innerHTML = options.join("");
   select.value = options.some(option => option.includes(`value="${previous}"`)) ? previous : "";
 }
-
-// queryAccountBalance 查一个账号的余额：成功与失败都落到这一行的读数上（失败不当成
-// "余额为 0"——那是两回事）。
-async function queryAccountBalance(name) {
-  if (!name) return;
-  try {
-    const balance = await invoke("AccountBalance", name);
-    accountBalances.set(name, { balance });
-  } catch (error) {
-    accountBalances.set(name, { error: error?.message || String(error) });
-  }
-  renderEndpointQuota();
-}
-
-// ── 装配端口 · 请求额度（D26：链路 = 模型 → 端口 → 额度）──────────────────
-//
-// 面板读的是**现成端口**（C3：不新建协议方法）：
-//   · 模型 / 供应商 / 角色 ← 运行时快照 `runtime.accounts`
-//   · 装配端口（base_url）← invoke("AccountDetails", name)，点一次读一次
-//   · 请求额度 ← invoke("AccountBalance", name)（与角色卡的「余额」同一个 accountBalances）
-//
-// **没有来源的读数在面板里标「未接线」而不是填近似值**：额度端口只回金额，没有请求数 /
-// token 配额；余额查询只有 DeepSeek 有公开接口，别的供应商回的是可展示原话（不是 0）。
-// 这些缺口列在 endpoint-quota.js 的 UNWIRED_FACETS 里，逐条摆在面板末尾。
-let endpointDetails = new Map(); // 账号名 → AccountDetails 读数（读失败存 { error }）
-
-// ensureEndpointQuotaStyles 把面板样式注入一次，来源 = endpoint-quota.js 的 ENDPOINT_QUOTA_CSS
-// （与团队看板/工具记录同一套约定：模块样式不抄进 styles.css，那会是第二份色值）。
-function ensureEndpointQuotaStyles() {
-  if (document.getElementById("endpoint-quota-styles")) return;
-  const style = document.createElement("style");
-  style.id = "endpoint-quota-styles";
-  style.textContent = ENDPOINT_QUOTA_CSS;
-  document.head.appendChild(style);
-}
-
-function renderEndpointQuota() {
-  const host = elements["endpoint-quota-view"];
-  if (!host) return;
-  ensureEndpointQuotaStyles();
-  const accounts = lastAccountsRuntime?.accounts || [];
-  if (elements["endpoint-quota-count"]) elements["endpoint-quota-count"].textContent = String(accounts.length);
-  host.innerHTML = renderEndpointQuotaPanel({
-    accounts,
-    details: endpointDetails,
-    readings: accountBalances,
-    current: lastAccountsRuntime?.account || "",
-  });
-}
-
-// readEndpoint 读一条账号的装配端口（AccountDetails）：失败也记下来——"读不到"本身
-// 就是面板要显示的事实，吞掉失败会让端口那一格看起来像"没装配"。
-async function readEndpoint(name) {
-  if (!name) return;
-  try {
-    endpointDetails.set(name, await invoke("AccountDetails", name));
-  } catch (error) {
-    endpointDetails.set(name, { name, error: error?.message || String(error) });
-  }
-  renderEndpointQuota();
-}
-
-async function handleEndpointQuotaClick(event) {
-  const read = event.target?.closest?.("[data-endpoint-read]");
-  if (read) {
-    await readEndpoint(read.getAttribute("data-endpoint-read") || "");
-    return;
-  }
-  const quota = event.target?.closest?.("[data-endpoint-quota]");
-  if (quota) {
-    await queryAccountBalance(quota.getAttribute("data-endpoint-quota") || "");
-  }
-}
-
-elements["endpoint-quota-view"]?.addEventListener("click", event => { void handleEndpointQuotaClick(event); });
 
 // submitAccountAdd 提交新账号。
 //
@@ -9604,8 +9088,6 @@ elements["account-delete-confirm"]?.addEventListener("click", async () => {
   if (elements["account-delete-status"]) elements["account-delete-status"].textContent = `正在删除 ${name}…`;
   try {
     await invoke("DeleteAccount", name);
-    accountBalances.delete(name);
-    endpointDetails.delete(name);
     await refresh({ scroll: false });
     closeAccountDelete();
     showToast(`账户 ${name} 已删除`);
@@ -9652,7 +9134,7 @@ async function initialiseIconPreferences() {
 async function initialise() {
   try {
     hydrateIcons();
-    applyDockState();
+    applyConversationMode({ persist: false, activate: false });
     // 输入框 / 队列叠 / 对话区留白三者的高度关系要先立起来（--composer-h），
     // 否则首帧的底部留白按 CSS 缺省值算，队列一出现就会压住对话尾部。
     syncComposerMetrics();
@@ -9985,18 +9467,14 @@ function renderDotDockPanels({ records = [], chats = [], pointers = [], error = 
 }
 
 // applyDotDock 是右栏形态切换的唯一判据：dots 形态用 #dot-dock，agent 形态用
-// #right-host（workeragent 的四个页签）。两者结构性隔离，不做 CSS 拼接。
+// #right-host（页面体系：状态/工作台/资源/Git/子代理/设置/终端）。两者结构性隔离，
+// 不做 CSS 拼接；旧的右栏停靠页签条已随 dock 退役删除。
 function applyDotDock(mode) {
   const host = document.getElementById("right-host");
   const dotDock = document.getElementById("dot-dock");
-  // #right-tabs 是 workeragent 四个页签的导航条，它是 #right-host 的**兄弟**节点
-  // （不在 host 内部），所以隐藏 host 必须连它一起隐藏——否则 dots 形态会把
-  // 「状态/工作台/资源管理器/终端」页签留在 dot 三页上方。
-  const agentTabs = document.getElementById("right-tabs");
   if (!host || !dotDock) return;
   const dots = mode === "dots";
   host.classList.toggle("hidden", dots);
-  agentTabs?.classList.toggle("hidden", dots);
   dotDock.classList.toggle("hidden", !dots);
 }
 

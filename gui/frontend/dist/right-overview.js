@@ -222,7 +222,7 @@ export function selectRelevantTodos(todos) {
 function renderGoalSection(snapshot) {
   const title = activeGoalTitle(snapshot);
   if (!title) return "";
-  return `<button type="button" class="right-ov-card" data-right-jump="workbench:work">
+  return `<button type="button" class="right-ov-card" data-right-jump="workbench">
     <div class="right-ov-head"><span class="right-ov-kicker">GOAL</span><span class="right-ov-meta">进行中</span></div>
     <div class="right-ov-line" title="${escapeHtml(title)}">${escapeHtml(title)}</div>
   </button>`;
@@ -240,7 +240,7 @@ function renderSubagentSection(snapshot, workRows) {
       ? `${top.name}: ${top.goal}`
       : (activeCount > 0 ? `${activeCount} 个子代理执行中` : `${totalCount} 个子代理已完成`);
   }
-  return `<button type="button" class="right-ov-card" data-right-jump="workbench:work">
+  return `<button type="button" class="right-ov-card" data-right-jump="subagent">
     <div class="right-ov-head"><span class="right-ov-kicker">SUBAGENT</span><span class="right-ov-meta">${activeCount}/${totalCount} 活跃</span></div>
     <div class="right-ov-subagent-row">
       ${avatars ? `<span class="right-ov-avatars">${avatars}</span>` : ""}
@@ -256,11 +256,11 @@ function renderChangesAndJobsRow(changes, snapshot, workRows) {
     ? '<span class="right-ov-muted">无变更</span>'
     : `<span class="right-ov-line">${total} 文件 <span class="right-ov-plus">+${totalAdded}</span> <span class="right-ov-minus">-${totalDeleted}</span></span>`;
   return `<div class="right-ov-split">
-    <button type="button" class="right-ov-card" data-right-jump="code:changes">
+    <button type="button" class="right-ov-card" data-right-jump="git">
       <div class="right-ov-head"><span class="right-ov-kicker">CHANGES</span></div>
       ${diffHtml}
     </button>
-    <button type="button" class="right-ov-card" data-right-jump="workbench:work">
+    <button type="button" class="right-ov-card" data-right-jump="workbench">
       <div class="right-ov-head"><span class="right-ov-kicker">JOBS</span></div>
       <div class="${jobs.total ? "right-ov-line" : "right-ov-muted"}">${jobs.active}/${jobs.total} 运行中</div>
     </button>
@@ -315,7 +315,7 @@ function renderTodoSection(workRows) {
   return `<div class="right-ov-card">
     <div class="right-ov-head">
       <span class="right-ov-kicker">TODO · ${open}/${todos.length}</span>
-      <button type="button" class="right-ov-link" data-right-jump="workbench:todo">查看全部</button>
+      <button type="button" class="right-ov-link" data-right-jump="workbench">查看全部</button>
     </div>
     ${listHtml}
   </div>`;

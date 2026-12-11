@@ -18,24 +18,36 @@ Bridge 不解释 Chat、Plugin、Session 或审批业务，不缓存业务 Snaps
 
 ## 2. 调用方接口
 
-实现位置：`gui/bridge.go:19-31`。
+实现位置：`gui/bridge.go`（`NewBridge` 在 `gui/bridge.go:169`）与同目录的 `bridge_session.go` / `bridge_team.go` / `bridge_policy.go` / `bridge_workspace.go` / `bridge_prompt.go` / `bridge_schedule.go` / `bridge_document.go` / `bridge_dots.go` / `bridge_office.go` / `bridge_telemetry.go`。
 
-接口定义在使用方 `gui` 包，使 tests 可以注入 fake application，而不构造 Seele runtime。公开能力分为：
+Bridge 导出 **135** 个方法（按方法名去重，跨 `gui/*.go` 统计，不含 `_test.go`）。**本节不再逐条抄方法表**：方法一多，写死的清单下一次改动就立刻再次漂移。完整清单有两个事实源：
 
-| 类别 | 方法 |
-|------|------|
-| 状态 | `Snapshot`、`Subscribe`、`Info` |
-| 对话 | `Submit`、`CancelChat`、`LoadMoreHistory`、`LoadLatestHistory` |
-| 交互 | `ResolveInteraction` |
-| Runtime | `SelectAccount`、`SwitchEffort`、`SwitchPlugin` |
-| 账号 | `SelectAccount`、`SetAccountWindow`、`AddAccount`、`AccountBalance`（加账号写账号档 + 热注册，返回生效账号名；余额点一次查一次，是快照不是缓存） |
-| 指令 | `Suggestions` |
+- [`../api/frontend-ports.md`](../api/frontend-ports.md)：Bridge 方法 / 事件 / Snapshot 字段三表，附缺失与漂移说明；
+- `gui/frontend/dist/port-census.html`：由 `python scripts/port_census.py` 生成的验收页（同一脚本 `--check` 可核对页面是否过期）。
+
+代表性示例（说明接口形态，方法名与位置以代码为准）：
+
+| 类别 | 方法 | 位置 |
+|------|------|------|
+| 状态 | `Snapshot`、`Info` | `gui/bridge.go:729`、`gui/bridge.go:712` |
+| 对话 | `Submit`、`CancelChat`、`LoadMoreHistory`、`LoadLatestHistory` | `gui/bridge_session.go:12`、`gui/bridge.go:757`、`gui/bridge_session.go:312`、`:316` |
+| 交互 | `ResolveInteraction` | `gui/bridge_session.go:275` |
+| Runtime | `SwitchEffort`、`SetReasoningEffort`、`SetLoopLimit`、`PerfStats`、`PromptLayers` | `gui/bridge.go:795`、`:804`、`:809`、`:952`、`:957` |
+| 插件 / 权限 | `SwitchPlugin`、`SetFullAccess`、`SetPermissionProfile`、`SetAllowDesktop` | `gui/bridge_policy.go:75`、`:100`、`:108`、`:116` |
+| 账号 | `AccountRoles`、`AccountDetails`、`AccountBalance` | `gui/bridge_policy.go:35`、`:52`、`:71` |
+| 会话 / 团队 | `ListSessions`、`ResumeSession`、`SubagentSessionDetail`、`WorkItemExecution` | `gui/bridge_session.go:258`、`:59`、`gui/bridge_team.go:20`、`:94` |
+| 工作区 / Git | `WorkspaceTree` | `gui/bridge_workspace.go:27` |
+| 终端 | `TerminalOpen` | `gui/terminal_bridge.go:33` |
+
+接口定义在使用方 `gui` 包，使 tests 可以注入 fake application，而不构造 Seele runtime。
+
+关于"最窄接口"：窄化发生在**消费方端口**（各前端自己声明的接口，见 `application/README.md`），不在 Bridge 的方法数量上——桌面端需要会话、团队、工作区、Git、终端、账号、插件、计划任务一整片能力面。
 
 新增 GUI 功能时只有 Core 已存在稳定业务动作才扩展此接口。
 
 ## 3. 生命周期
 
-实现位置：`gui/bridge.go:109-162`。
+实现位置：`gui/bridge.go`（`Start` 在 `:252`、`Stop` 在 `:493`）。
 
 ### start
 
@@ -56,7 +68,7 @@ Bridge 不解释 Chat、Plugin、Session 或审批业务，不缓存业务 Snaps
 
 ## 4. Wails 组装
 
-实现位置：`gui/run_wails.go:15-55`。
+实现位置：`gui/run_wails.go`（`//go:build gui` 在 `:1`，`Run` 在 `:50`）。
 
 - `//go:build gui` 选择真实桌面入口；
 - embedded FS 子目录 `frontend/dist` 作为 AssetServer；
@@ -65,11 +77,11 @@ Bridge 不解释 Chat、Plugin、Session 或审批业务，不缓存业务 Snaps
 - `OnShutdown` 停止并等待；
 - `Bind` 只暴露 Bridge。
 
-无 `gui` tag 时，`gui/run_stub.go:7-12` 返回明确的 tags 构建提示。这样默认 TUI 构建不需要桌面 WebView 链接环境。
+无 `gui` tag 时，`gui/run_stub.go:10`（`Run`）返回明确的 tags 构建提示。这样默认 TUI 构建不需要桌面 WebView 链接环境。
 
 ### 4.1 Headless 冒烟接口（headlessUI 设计）
 
-实现位置：`headless/headless.go`；装配点 `gui/run_wails.go` 的 `Run` 开头。
+实现位置：`headless/headless.go`（`Run` 在 `:63`、`StartIfRequested` 在 `:81`）；装配点 `boot/frontendapp/entry/split_headless.go:77`（`headless.Run`）。
 
 桌面 GUI 在真实窗口之外提供一个**默认关闭、仅回环**的本地控制面，让外部驱动
 像前端一样驱动同一份 Application Core，用于多会话/长会话冒烟与时间线热力
@@ -97,7 +109,7 @@ Bridge 不解释 Chat、Plugin、Session 或审批业务，不缓存业务 Snaps
 
 ## 5. 项目资料发现
 
-实现位置：`gui/bridge.go:72-107`。
+实现位置：`gui/bridge.go:224`（`discoverProject`）。
 
 `discoverProject` 只检查固定候选项：README、CHANGELOG、seele.yaml、账户模板、plugins 和 docs。它不会读取文件内容，不遍历用户目录，也不会把真实账户配置列为资料源。
 
@@ -105,7 +117,7 @@ Bridge 不解释 Chat、Plugin、Session 或审批业务，不缓存业务 Snaps
 
 ## 6. 请求 context
 
-实现位置：`gui/bridge.go:164-207`。
+实现位置：`gui/bridge.go:275`（`installRequestContext`）与 `:705`（`requestContext`）。
 
 绑定方法使用 Wails 生命周期 context。Bridge 尚未 start 时回退 `context.Background()`，保证单元测试和启动边界调用不会 panic。Shutdown 后新请求不应由 UI 发出；Core 自身仍负责 closed 状态保护。
 
@@ -122,13 +134,13 @@ Bridge 不解释 Chat、Plugin、Session 或审批业务，不缓存业务 Snaps
 
 ## 8. 自动化证据
 
-- `gui/bridge_test.go:47-94`：构造、Info、项目资料发现。
-- `gui/bridge_test.go:96-189`：绑定委托、事件转发、生命周期。
-- `gui/bridge_test.go:191-205`：所有嵌入式前端模块存在。
+- `gui/bridge_test.go:617`（`TestNewBridgeRequiresApplication`）、`:624`（`TestBridgeDiscoversProjectSources`）：构造、Info、项目资料发现。
+- `gui/bridge_test.go:1742`（`TestBridgeRelaysApplicationEvents`）、`:648`（`TestBridgeStartReturnsWhileHoldingItsOwnLock`）：绑定委托、事件转发、生命周期。
+- `gui/bridge_test.go:1863`（`TestEmbeddedFrontendExists`）：所有嵌入式前端模块存在。
 - `gui/headless_test.go`：healthz、RPC 方法面（含参数/未知方法错误）与
   SSE 事件流契约。
-- `.github/workflows/ci.yml:50-52`：Windows production tags 编译。
-- `.github/workflows/ci.yml:83-110`：Application/Bridge contract job。
+- `.github/workflows/ci.yml:47-49`：Windows production tags 编译。
+- `.github/workflows/ci.yml:176-177`：Application / Bridge 契约测试（`go test ./application ./gui`）。
 
 ## 9. 审查清单
 

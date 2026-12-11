@@ -1,0 +1,971 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seelex · 右栏页面体系预览（草案 v5）</title>
+<style>
+/* 草案预览：自包含 token，不依赖 dist/styles.css。
+   排版遵循 ならべうた 四定式：そろえる（对齐）/ 大きく（强弱）/ あける（留白）/ わける（分区）。 */
+:root {
+  --bg: #0e1116; --panel: #151a21; --surface: #1b212a; --surface-2: #222a35;
+  --line: #28303b; --text: #e8ecf1; --strong: #ffffff; --dim: #94a0b0;
+  --accent: #4c8dff; --accent-ink: #ffffff;
+  --ok: #3fb27f; --warn: #d99a2b; --bad: #e0574c; --info: #5aa2e8;
+  --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px;
+  --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-pill: 999px;
+  --text-xs: 12px; --text-sm: 13px; --text-md: 15px; --text-lg: 18px; --text-xl: 24px;
+  --pages-w: 560px;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+[hidden] { display: none !important; }
+body {
+  background: var(--bg); color: var(--text);
+  font: var(--text-md)/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  display: grid; grid-template-columns: 56px minmax(0, 1fr) var(--pages-w); min-height: 100vh;
+}
+body.is-pane-wide { --pages-w: 760px; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+.rail { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding: var(--sp-3) 0; }
+.rail .spacer { flex: 1; }
+.icon-btn { width: 36px; height: 36px; border-radius: var(--r-md); display: grid; place-items: center; color: var(--dim); }
+.icon-btn:hover { background: var(--surface-2); color: var(--text); }
+.icon-btn.is-active { background: var(--accent); color: var(--accent-ink); }
+
+.chat { position: relative; display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--line); }
+.chat-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--line); }
+.chat-title { font-size: var(--text-lg); font-weight: 600; color: var(--strong); }
+.grow { flex: 1; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: var(--r-pill); background: var(--surface); color: var(--dim); font-size: var(--text-xs); }
+.chat-body { flex: 1; padding: var(--sp-5) var(--sp-5) 140px 56px; display: flex; flex-direction: column; gap: var(--sp-4); overflow: auto; }
+.msg { max-width: 78%; padding: 10px 14px; border-radius: var(--r-lg); background: var(--surface); }
+.msg.user { align-self: flex-end; background: var(--accent); color: var(--accent-ink); }
+.msg .tool { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); font-size: var(--text-sm); color: var(--dim); }
+.msg-time { margin-top: 6px; color: var(--dim); font-size: var(--text-xs); }
+.statusline { display: flex; align-items: center; gap: var(--sp-4); color: var(--dim); font-size: var(--text-sm); }
+
+.wheel { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); z-index: 5; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 6px; border-radius: var(--r-md); }
+.wheel:hover { background: var(--panel); }
+.wheel-dash { width: 10px; height: 2px; border-radius: 2px; background: var(--dim); opacity: .55; }
+.wheel-dash.is-active { width: 18px; background: var(--accent); opacity: 1; }
+.wheel-more { color: var(--dim); font-size: 10px; line-height: 1; }
+
+.queue { margin: 0 var(--sp-5) 0 56px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); }
+.queue-head { display: flex; align-items: center; gap: var(--sp-2); width: 100%; padding: 10px 14px; color: var(--dim); font-size: var(--text-sm); }
+.queue-head .count { color: var(--text); font-weight: 600; }
+.queue-list { display: grid; gap: 6px; padding: 0 10px 10px; }
+.queue-item { display: flex; align-items: center; gap: var(--sp-2); padding: 8px 10px; border-radius: var(--r-md); background: var(--surface); }
+.queue-item .grip { color: var(--dim); cursor: grab; }
+.queue-item .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-item .act { color: var(--dim); width: 26px; height: 26px; border-radius: var(--r-sm); display: grid; place-items: center; }
+.queue-item .act:hover { background: var(--surface-2); color: var(--text); }
+.queue.is-collapsed .queue-list { display: none; }
+
+.composer { margin: var(--sp-4) var(--sp-5) var(--sp-5) 56px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); }
+.composer textarea { width: 100%; height: 76px; padding: 14px; border: 0; outline: 0; resize: none; background: transparent; color: var(--text); font: inherit; }
+.composer-bar { display: flex; align-items: center; gap: var(--sp-2); padding: 8px 10px; border-top: 1px solid var(--line); }
+.project-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: var(--r-pill); background: var(--surface); color: var(--text); font-size: var(--text-sm); }
+.send { width: 34px; height: 34px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; }
+
+.island { position: absolute; left: 50%; bottom: 104px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 6px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel); }
+.island button { width: 38px; height: 38px; border-radius: var(--r-pill); display: grid; place-items: center; color: var(--dim); }
+.island button:hover { background: var(--surface-2); color: var(--text); }
+.island button.is-active { background: var(--accent); color: var(--accent-ink); }
+.island .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+
+.pages { display: flex; flex-direction: column; min-width: 0; background: var(--panel); }
+.page-tabs { display: flex; align-items: center; gap: 4px; padding: 10px 12px 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.page-tab { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 6px 0 12px; border-radius: var(--r-md) var(--r-md) 0 0; color: var(--dim); font-size: var(--text-sm); white-space: nowrap; cursor: pointer; }
+.page-tab.is-active { background: var(--surface); color: var(--strong); box-shadow: inset 0 -2px 0 var(--accent); }
+.tab-close { width: 18px; height: 18px; border-radius: 4px; display: grid; place-items: center; color: var(--dim); font-size: 14px; line-height: 1; }
+.tab-close:hover { background: var(--surface-2); color: var(--text); }
+.page-stack { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.page { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.page-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--line); }
+.page-head .title { font-size: var(--text-xl); font-weight: 600; color: var(--strong); }
+.page-body { flex: 1; padding: var(--sp-5); display: grid; gap: var(--sp-4); align-content: start; overflow: auto; }
+
+.card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); padding: var(--sp-4); display: grid; gap: var(--sp-3); }
+.card > h3 { margin: 0; font-size: var(--text-md); font-weight: 600; color: var(--strong); display: flex; align-items: center; gap: var(--sp-2); }
+.kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px var(--sp-4); font-size: var(--text-sm); }
+.kv dt { color: var(--dim); } .kv dd { margin: 0; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
+.stat { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-3); background: var(--panel); }
+.stat b { display: block; font-size: var(--text-xl); color: var(--strong); }
+.stat span { color: var(--dim); font-size: var(--text-xs); }
+.row { display: flex; align-items: center; gap: var(--sp-3); padding: 10px 12px; border-radius: var(--r-md); background: var(--panel); cursor: pointer; }
+.row:hover { background: var(--surface-2); }
+.row.is-selected { background: var(--surface-2); box-shadow: inset 2px 0 0 var(--accent); }
+.row .name { font-weight: 600; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); } .dot.info { background: var(--info); }
+.tag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--dim); font-size: var(--text-xs); }
+.note { border: 1px dashed var(--line); border-radius: var(--r-md); padding: var(--sp-3); color: var(--dim); font-size: var(--text-sm); }
+.entry { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); height: 34px; padding: 0 14px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-ink); font-size: var(--text-sm); }
+.entry:hover { filter: brightness(1.08); }
+
+.graph-host { min-height: 300px; border-radius: var(--r-md); background: var(--panel); display: grid; place-items: center; overflow-x: hidden; overflow-y: auto; }
+.graph-host canvas { display: block; }
+.controls { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.controls button { height: 28px; padding: 0 10px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--dim); font-size: var(--text-xs); }
+.controls button.is-active { background: var(--accent); color: var(--accent-ink); }
+
+/* 会话页：与主对话同构 */
+.chat-page { flex: 1; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-5); overflow: auto; }
+.chat-page .turns { flex: 1; display: flex; flex-direction: column; gap: var(--sp-3); }
+.chat-page .msg { max-width: 92%; }
+.chat-page .composer { margin: 0; }
+.pager { display: flex; align-items: center; gap: var(--sp-3); }
+.pager .grow { flex: 1; }
+.pager-btn { height: 30px; padding: 0 14px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--text); font-size: var(--text-xs); }
+.pager-btn:disabled { opacity: .35; cursor: default; }
+.pager-info { color: var(--dim); font-size: var(--text-xs); }
+
+/* 起始引导页 */
+.guide-list { display: grid; gap: 6px; }
+.guide-row { display: flex; align-items: center; gap: var(--sp-3); padding: 10px 12px; border-radius: var(--r-md); background: var(--panel); cursor: pointer; }
+.guide-row:hover { background: var(--surface-2); }
+kbd { font: var(--text-xs)/1 ui-monospace, Consolas, monospace; padding: 3px 6px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--dim); }
+
+/* 打点表 */
+.trace-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.trace-table th { text-align: left; color: var(--dim); font-weight: 500; padding: 6px 8px; }
+.trace-table td { padding: 6px 8px; border-top: 1px solid var(--line); }
+.trace-table td.time { color: var(--dim); width: 64px; }
+
+/* VS Code 式预览（文件 / 提交 diff） */
+.code-view { font: var(--text-sm)/1.6 ui-monospace, "Cascadia Code", Consolas, monospace; background: var(--panel); border-radius: var(--r-md); padding: var(--sp-3); overflow: auto; }
+.code-line { display: flex; gap: var(--sp-3); white-space: pre; }
+.code-line .ln { width: 34px; text-align: right; color: var(--dim); flex: none; }
+.code-line.is-add { background: rgba(63, 178, 127, .14); }
+.code-line.is-del { background: rgba(224, 87, 76, .14); }
+.diff-files { display: grid; gap: 4px; }
+/* 资源页：左大半内容详情 + 右侧 VS Code 式文件导航（可收起） */
+.res-split { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: var(--sp-4); align-items: stretch; }
+.res-split.is-rail-collapsed { grid-template-columns: minmax(0, 1fr) 34px; }
+.res-rail { display: flex; flex-direction: column; gap: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); padding: var(--sp-3); min-height: 0; }
+.res-rail-head { display: flex; align-items: center; gap: var(--sp-2); }
+.rail-search { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); color: var(--text); font: var(--text-xs)/1 inherit; }
+.rail-list { display: grid; gap: 2px; overflow: auto; align-content: start; flex: 1; }
+.rail-item { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: var(--r-sm); font-size: var(--text-sm); cursor: pointer; }
+.rail-item:hover { background: var(--surface-2); }
+.rail-item.is-selected { background: var(--surface-2); box-shadow: inset 2px 0 0 var(--accent); }
+.rail-item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res-split.is-rail-collapsed .rail-list,
+.res-split.is-rail-collapsed .rail-search { display: none; }
+.res-empty { display: grid; place-items: center; gap: var(--sp-2); padding: var(--sp-5); color: var(--dim); text-align: center; }
+.res-caption { color: var(--dim); font-size: var(--text-xs); word-break: break-all; }
+.diff-file { padding: 6px 10px; border-radius: var(--r-sm); background: var(--panel); font-size: var(--text-sm); }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-status" viewBox="0 0 24 24"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 16v-5"/><path d="M12 16V8"/><path d="M16 16v-8"/></symbol>
+    <symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M9 10v10"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-git" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7"/><path d="M18 10.5c0 4-6 3.5-6 7.5"/></symbol>
+    <symbol id="i-agent" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><circle cx="9" cy="14" r="1.2"/><circle cx="15" cy="14" r="1.2"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 13h10l1-13"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.2"/><circle cx="15" cy="6" r="1.2"/><circle cx="9" cy="12" r="1.2"/><circle cx="15" cy="12" r="1.2"/><circle cx="9" cy="18" r="1.2"/><circle cx="15" cy="18" r="1.2"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 4h5v5"/><path d="M9 20H4v-5"/><path d="M20 4l-7 7"/><path d="M4 20l7-7"/></symbol>
+    <symbol id="i-dock" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3"/><path d="M13 15h4"/></symbol>
+    <symbol id="i-attach" viewBox="0 0 24 24"><path d="M20 11l-8 8a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></symbol>
+  </defs>
+</svg>
+
+<nav class="rail" aria-label="主导航">
+  <button class="icon-btn is-active" title="任务"><svg><use href="#i-board"/></svg></button>
+  <button class="icon-btn" title="搜索"><svg><use href="#i-search"/></svg></button>
+  <button class="icon-btn" title="终端"><svg><use href="#i-terminal"/></svg></button>
+  <span class="spacer"></span>
+  <button class="icon-btn" title="通知"><svg><use href="#i-bell"/></svg></button>
+  <button class="icon-btn" title="账户"><svg><use href="#i-user"/></svg></button>
+</nav>
+
+<main class="chat">
+  <header class="chat-head">
+    <span class="chat-title">整理后端端口并推进前端重构</span>
+    <span class="grow"></span>
+    <span class="pill"><svg><use href="#i-agent"/></svg>4 子代理</span>
+  </header>
+
+  <nav class="wheel" id="wheel" aria-label="用户输入刻度"></nav>
+
+  <div class="chat-body">
+    <article class="msg user">继续最近三日工作审查</article>
+    <article class="msg">
+      四个勘察任务在跑，我等它们收敛。
+      <div class="tool"><svg><use href="#i-terminal"/></svg>bash · 子代理 Worker 正在执行</div>
+    </article>
+    <article class="msg">端口清单已落盘，子代理页重构等端口定稿后再开。</article>
+  </div>
+
+  <section class="queue" id="queue">
+    <button class="queue-head" id="queue-toggle" aria-expanded="true">
+      <span class="count">2</span><span>条排队中</span>
+      <span class="grow"></span>
+      <svg><use href="#i-chevron"/></svg>
+    </button>
+    <div class="queue-list">
+      <article class="queue-item" draggable="true">
+        <span class="grip" title="拖拽排序"><svg><use href="#i-grip"/></svg></span>
+        <span class="text">把子代理页改成工作台副页面</span>
+        <button class="act" title="上移"><svg><use href="#i-up"/></svg></button>
+        <button class="act" title="编辑"><svg><use href="#i-edit"/></svg></button>
+        <button class="act" title="删除"><svg><use href="#i-trash"/></svg></button>
+      </article>
+      <article class="queue-item" draggable="true">
+        <span class="grip" title="拖拽排序"><svg><use href="#i-grip"/></svg></span>
+        <span class="text">消息队列支持拖拽排序条目</span>
+        <button class="act" title="上移"><svg><use href="#i-up"/></svg></button>
+        <button class="act" title="编辑"><svg><use href="#i-edit"/></svg></button>
+        <button class="act" title="删除"><svg><use href="#i-trash"/></svg></button>
+      </article>
+    </div>
+  </section>
+
+  <div class="composer">
+    <textarea placeholder="继续输入，Enter 加入队列"></textarea>
+    <div class="composer-bar">
+      <button class="icon-btn" title="附件"><svg><use href="#i-attach"/></svg></button>
+      <span class="project-chip"><svg><use href="#i-folder"/></svg>flashMaker</span>
+      <span class="grow"></span>
+      <span class="pill">M4</span>
+      <button class="send" title="发送队列"><svg><use href="#i-up"/></svg></button>
+    </div>
+  </div>
+
+  <nav class="island" aria-label="页面导航">
+    <button data-page="status" title="状态"><svg><use href="#i-status"/></svg></button>
+    <button data-page="workbench" title="工作台"><svg><use href="#i-board"/></svg></button>
+    <button data-page="files" title="资源"><svg><use href="#i-folder"/></svg></button>
+    <button data-page="git" title="Git"><svg><use href="#i-git"/></svg></button>
+    <span class="sep"></span>
+    <button data-page="subagent" title="子代理"><svg><use href="#i-agent"/></svg></button>
+    <button title="设置"><svg><use href="#i-settings"/></svg></button>
+  </nav>
+</main>
+
+<aside class="pages" id="pages">
+  <div class="page-tabs" id="page-tabs" role="tablist">
+    <span class="grow"></span>
+    <button class="icon-btn" id="btn-new" title="起始引导"><svg><use href="#i-plus"/></svg></button>
+    <button class="icon-btn" id="btn-wide" title="展开让位"><svg><use href="#i-expand"/></svg></button>
+    <button class="icon-btn" title="停靠"><svg><use href="#i-dock"/></svg></button>
+  </div>
+  <div class="page-stack" id="page-stack"></div>
+</aside>
+
+<script type="module">
+/* ── 队列折叠 ─────────────────────────────────────────────────────── */
+document.getElementById("queue-toggle").addEventListener("click", (event) => {
+  const queue = document.getElementById("queue");
+  const collapsed = queue.classList.toggle("is-collapsed");
+  event.currentTarget.setAttribute("aria-expanded", String(!collapsed));
+});
+
+/* ── 刻度导航：左边、垂直居中、固定、最多 12 条 ─────────────────────── */
+const WHEEL_MAX = 12;
+const wheel = document.getElementById("wheel");
+const TOTAL_INPUTS = 26;
+const ACTIVE = 21;
+function renderWheel() {
+  const start = Math.max(0, Math.min(TOTAL_INPUTS - WHEEL_MAX, ACTIVE - Math.floor(WHEEL_MAX / 2)));
+  wheel.innerHTML = "";
+  if (start > 0) {
+    const more = document.createElement("span");
+    more.className = "wheel-more";
+    more.textContent = "⋯";
+    wheel.appendChild(more);
+  }
+  for (let i = start; i < Math.min(TOTAL_INPUTS, start + WHEEL_MAX); i += 1) {
+    const dash = document.createElement("button");
+    dash.className = "wheel-dash" + (i === ACTIVE ? " is-active" : "");
+    dash.title = "输入 " + (i + 1);
+    wheel.appendChild(dash);
+  }
+  if (start + WHEEL_MAX < TOTAL_INPUTS) {
+    const more = document.createElement("span");
+    more.className = "wheel-more";
+    more.textContent = "⋯";
+    wheel.appendChild(more);
+  }
+}
+renderWheel();
+
+/* ── 动效：弹簧只动 opacity / transform ─────────────────────────────── */
+const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+let forceReduced = false;
+function springIn(el, direction = 1) {
+  if (!el || reduced() || forceReduced) return;
+  el.animate(
+    [
+      { opacity: 0, transform: "translateX(" + (direction * 8) + "px) scale(.99)" },
+      { opacity: 1, transform: "translateX(0) scale(1)" }
+    ],
+    { duration: 250, easing: "cubic-bezier(.2,0,0,1)", fill: "both" }
+  );
+}
+document.getElementById("btn-wide").addEventListener("click", () => {
+  document.body.classList.toggle("is-pane-wide");
+  springIn(document.getElementById("pages"), 1);
+});
+
+/* ── 子页模型：每个页面是一个可开可关的子页；全关后回到起始引导 ─────── */
+const tabBar = document.getElementById("page-tabs");
+const pageStack = document.getElementById("page-stack");
+const openPages = new Map();
+let activePage = "";
+
+function activatePage(id) {
+  activePage = id;
+  for (const [key, page] of openPages) {
+    const on = key === id;
+    page.tab.classList.toggle("is-active", on);
+    page.body.hidden = !on;
+  }
+  for (const btn of document.querySelectorAll("[data-page]")) btn.classList.toggle("is-active", btn.dataset.page === id);
+  if (id === "subagent") renderStep(currentStep);
+}
+
+function closePage(id) {
+  const page = openPages.get(id);
+  if (!page) return;
+  page.tab.remove();
+  page.body.remove();
+  openPages.delete(id);
+  if (activePage === id) {
+    const next = [...openPages.keys()].pop();
+    if (next) activatePage(next);
+    else openPage("guide", "起始引导", renderGuide);
+  }
+}
+
+let draggingPageId = "";
+
+function reorderPages(fromId, toId) {
+  const entries = [...openPages.entries()];
+  const fromIndex = entries.findIndex(([key]) => key === fromId);
+  const toIndex = entries.findIndex(([key]) => key === toId);
+  if (fromIndex < 0 || toIndex < 0) return;
+  const [moved] = entries.splice(fromIndex, 1);
+  entries.splice(toIndex, 0, moved);
+  openPages.clear();
+  for (const [key, page] of entries) {
+    openPages.set(key, page);
+    tabBar.insertBefore(page.tab, tabBar.querySelector(".grow"));
+  }
+}
+
+function openPage(id, title, render) {
+  if (!openPages.has(id)) {
+    const tab = document.createElement("div");
+    tab.className = "page-tab";
+    tab.dataset.pageId = id;
+    const label = document.createElement("span");
+    label.textContent = title;
+    const close = document.createElement("button");
+    close.className = "tab-close";
+    close.title = "关闭";
+    close.textContent = "×";
+    close.addEventListener("click", (event) => { event.stopPropagation(); closePage(id); });
+    tab.append(label, close);
+    tab.addEventListener("click", () => activatePage(id));
+    // 页签 chips 支持拖拽排序
+    tab.draggable = true;
+    tab.addEventListener("dragstart", (event) => {
+      draggingPageId = id;
+      event.dataTransfer?.setData("text/plain", id);
+    });
+    tab.addEventListener("dragover", (event) => event.preventDefault());
+    tab.addEventListener("drop", (event) => {
+      event.preventDefault();
+      const fromId = draggingPageId || event.dataTransfer?.getData("text/plain");
+      draggingPageId = "";
+      if (fromId && fromId !== id) reorderPages(fromId, id);
+    });
+    const body = document.createElement("section");
+    body.className = "page";
+    body.dataset.pageId = id;
+    tabBar.insertBefore(tab, tabBar.querySelector(".grow"));
+    pageStack.appendChild(body);
+    openPages.set(id, { tab, body, title, render });
+    render(body);
+  }
+  activatePage(id);
+  springIn(openPages.get(id).body, 1);
+}
+
+function pageShell(host, title, pill) {
+  host.innerHTML = "";
+  const head = document.createElement("header");
+  head.className = "page-head";
+  const name = document.createElement("span");
+  name.className = "title";
+  name.textContent = title;
+  const grow = document.createElement("span");
+  grow.className = "grow";
+  head.append(name, grow);
+  if (pill) {
+    const tag = document.createElement("span");
+    tag.className = "pill";
+    tag.textContent = pill;
+    head.appendChild(tag);
+  }
+  const body = document.createElement("div");
+  body.className = "page-body";
+  host.append(head, body);
+  return body;
+}
+
+function card(title, icon) {
+  const box = document.createElement("div");
+  box.className = "card";
+  if (title) {
+    const h3 = document.createElement("h3");
+    h3.innerHTML = '<svg><use href="#' + (icon || "i-board") + '"/></svg>';
+    h3.appendChild(document.createTextNode(title));
+    box.appendChild(h3);
+  }
+  return box;
+}
+
+function rowEl(parts) {
+  const row = document.createElement("div");
+  row.className = "row";
+  for (const part of parts) {
+    const span = document.createElement("span");
+    span.className = part.className || "";
+    span.textContent = part.text;
+    row.appendChild(span);
+  }
+  return row;
+}
+
+/* ── 起始引导页 ───────────────────────────────────────────────────── */
+const PAGE_DEFS = [
+  { id: "status", title: "状态", icon: "i-status", key: "Ctrl+1" },
+  { id: "workbench", title: "工作台", icon: "i-board", key: "Ctrl+2" },
+  { id: "files", title: "资源", icon: "i-folder", key: "Ctrl+3" },
+  { id: "git", title: "Git", icon: "i-git", key: "Ctrl+4" },
+  { id: "subagent", title: "子代理", icon: "i-agent", key: "Ctrl+5" }
+];
+
+function renderGuide(host) {
+  const body = pageShell(host, "起始引导", null);
+  const box = card("页面", "i-plus");
+  const list = document.createElement("div");
+  list.className = "guide-list";
+  for (const def of PAGE_DEFS) {
+    const row = document.createElement("div");
+    row.className = "guide-row";
+    row.innerHTML = '<svg><use href="#' + def.icon + '"/></svg>';
+    const name = document.createElement("span");
+    name.className = "grow";
+    name.textContent = def.title;
+    const key = document.createElement("kbd");
+    key.textContent = def.key;
+    row.append(name, key);
+    row.addEventListener("click", () => openBuiltin(def.id));
+    list.appendChild(row);
+  }
+  box.appendChild(list);
+  body.appendChild(box);
+  const note = document.createElement("div");
+  note.className = "note";
+  note.textContent = "每个子页都能 × 关闭；全关后回到本页。";
+  body.appendChild(note);
+}
+
+/* ── 状态页 ───────────────────────────────────────────────────────── */
+const SESSIONS = [
+  { id: "s-1", name: "整理后端端口", state: "运行中", dot: "ok" },
+  { id: "s-2", name: "总结近三日提交", state: "空闲", dot: "" }
+];
+
+function renderStatus(host) {
+  const body = pageShell(host, "状态", "2 会话");
+  const stats = document.createElement("div");
+  stats.className = "grid-2";
+  for (const [value, label] of [["94%", "缓存命中"], ["1.3M", "上下文"], ["4", "子代理"], ["2", "排队"]]) {
+    const stat = document.createElement("div");
+    stat.className = "stat";
+    stat.innerHTML = "<b>" + value + "</b><span>" + label + "</span>";
+    stats.appendChild(stat);
+  }
+  body.appendChild(stats);
+
+  const box = card("会话", "i-status");
+  for (const session of SESSIONS) {
+    const row = rowEl([
+      { className: "dot " + session.dot, text: "" },
+      { className: "grow name", text: session.name },
+      { className: "tag", text: session.state }
+    ]);
+    row.addEventListener("click", () => openPage("session:" + session.id, session.name + " · 会话", (h) => renderChat(h, session.id, session.name)));
+    box.appendChild(row);
+  }
+  body.appendChild(box);
+}
+
+/* ── 工作台页（含打点表） ─────────────────────────────────────────── */
+function renderWorkbench(host) {
+  const body = pageShell(host, "工作台", "1 目标");
+  const goal = card("目标", "i-board");
+  goal.appendChild(rowEl([{ className: "dot ok", text: "" }, { className: "grow name", text: "修复近三日生产日志暴露的 4 类问题" }, { className: "tag", text: "1/3" }]));
+  body.appendChild(goal);
+
+  const tasks = card("任务", "i-board");
+  tasks.appendChild(rowEl([{ className: "dot warn", text: "" }, { className: "grow name", text: "M2 就绪队列整批 commit" }, { className: "tag", text: "进行中" }]));
+  tasks.appendChild(rowEl([{ className: "dot ok", text: "" }, { className: "grow name", text: "M1 契约与活性判据" }, { className: "tag", text: "完成" }]));
+  body.appendChild(tasks);
+
+  const trace = card("打点表", "i-terminal");
+  const table = document.createElement("table");
+  table.className = "trace-table";
+  table.innerHTML = "<thead><tr><th>时间</th><th>事件</th><th>操作者</th><th>说明</th></tr></thead>";
+  const tbody = document.createElement("tbody");
+  for (const [time, kind, who, text] of [
+    ["16:10", "派发", "main", "M2 就绪队列整批 commit"],
+    ["16:14", "开始", "worker", "读取设计稿"],
+    ["16:21", "工具", "worker", "go test ./application/conversation"],
+    ["16:30", "完成", "worker", "整批保序 + 幂等已落"]
+  ]) {
+    const tr = document.createElement("tr");
+    for (const [value, cls] of [[time, "time"], [kind, ""], [who, ""], [text, ""]]) {
+      const td = document.createElement("td");
+      if (cls) td.className = cls;
+      td.textContent = value;
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  trace.appendChild(table);
+  body.appendChild(trace);
+}
+
+/* ── 资源页（点文件行 → 文件详情子页，VS Code 式预览） ─────────────── */
+const FILES = [
+  { path: "gui/frontend/dist/edit-queue.js", lines: ["// 编辑队列 store（本地事实，不打后端）", "export function editQueueAppend(items, item) {", "  return [...items, item];", "}"] },
+  { path: "application/conversation/queue.go", lines: ["// 就绪队列整批提交：append-only + 幂等", "func (application *QueueApplication) QueueCommit(...) {", "  // 顺序在锁内取样", "}"] }
+];
+
+const DIRS = ["dist", "docker", "docs", "driver"];
+
+function renderFiles(host) {
+  const body = pageShell(host, "资源", FILES.length + " 文件");
+  const detail = card("内容详情", "i-terminal");
+  const caption = document.createElement("div");
+  caption.className = "res-caption";
+  const view = document.createElement("div");
+  view.className = "code-view";
+  detail.append(caption, view);
+
+  const rail = document.createElement("div");
+  rail.className = "res-rail";
+  const railHead = document.createElement("div");
+  railHead.className = "res-rail-head";
+  const search = document.createElement("input");
+  search.className = "rail-search";
+  search.placeholder = "搜索文件";
+  const toggle = document.createElement("button");
+  toggle.className = "icon-btn";
+  toggle.title = "收起 / 展开文件导航";
+  toggle.innerHTML = '<svg><use href="#i-chevron"/></svg>';
+  railHead.append(search, toggle);
+  const list = document.createElement("div");
+  list.className = "rail-list";
+  rail.append(railHead, list);
+
+  const split = document.createElement("div");
+  split.className = "res-split";
+  split.append(detail, rail);
+  body.appendChild(split);
+
+  let selected = null;
+
+  const paint = () => {
+    view.innerHTML = "";
+    caption.textContent = selected ? selected.path : "";
+    if (!selected) {
+      const empty = document.createElement("div");
+      empty.className = "res-empty";
+      empty.innerHTML = '<svg><use href="#i-folder"/></svg>';
+      const title = document.createElement("strong");
+      title.textContent = "文件";
+      const hint = document.createElement("span");
+      hint.textContent = "从工作区目录树中选择文件";
+      empty.append(title, hint);
+      view.appendChild(empty);
+      return;
+    }
+    selected.lines.forEach((line, index) => {
+      const row = document.createElement("div");
+      row.className = "code-line";
+      const ln = document.createElement("span");
+      ln.className = "ln";
+      ln.textContent = String(index + 1);
+      const text = document.createElement("span");
+      text.textContent = line;
+      row.append(ln, text);
+      view.appendChild(row);
+    });
+  };
+
+  const paintRail = (keyword) => {
+    list.innerHTML = "";
+    const needle = String(keyword || "").trim().toLowerCase();
+    for (const file of FILES) {
+      const name = file.path.split("/").pop();
+      if (needle && !file.path.toLowerCase().includes(needle)) continue;
+      const item = document.createElement("div");
+      item.className = "rail-item" + (selected === file ? " is-selected" : "");
+      item.innerHTML = '<svg><use href="#i-terminal"/></svg>';
+      const label = document.createElement("span");
+      label.className = "name";
+      label.textContent = name;
+      item.appendChild(label);
+      item.addEventListener("click", () => { selected = file; paint(); paintRail(search.value); });
+      list.appendChild(item);
+    }
+    for (const dir of DIRS) {
+      if (needle && !dir.toLowerCase().includes(needle)) continue;
+      const item = document.createElement("div");
+      item.className = "rail-item";
+      item.innerHTML = '<svg><use href="#i-folder"/></svg>';
+      const label = document.createElement("span");
+      label.className = "name";
+      label.textContent = dir;
+      item.appendChild(label);
+      list.appendChild(item);
+    }
+  };
+
+  search.addEventListener("input", () => paintRail(search.value));
+  toggle.addEventListener("click", () => split.classList.toggle("is-rail-collapsed"));
+  paintRail("");
+  paint();
+}
+
+/* ── Git 页（点提交 → VS Code 式 diff 预览子页） ──────────────────── */
+const COMMITS = [
+  { hash: "ec145e47", title: "fix(gui): scope queue action indices", files: ["gui/frontend/dist/client-state.js"] },
+  { hash: "92ba2dde", title: "fix(store): persist durable queue recall", files: ["store/queue_consume.go"] }
+];
+
+function renderGit(host) {
+  const body = pageShell(host, "Git", "2 提交");
+  const box = card("提交", "i-git");
+  for (const commit of COMMITS) {
+    const row = rowEl([
+      { className: "dot ok", text: "" },
+      { className: "grow name", text: commit.title },
+      { className: "tag", text: commit.hash }
+    ]);
+    row.addEventListener("click", () => openPage("commit:" + commit.hash, commit.hash, (h) => renderCommit(h, commit)));
+    box.appendChild(row);
+  }
+  body.appendChild(box);
+}
+
+function renderCommit(host, commit) {
+  const body = pageShell(host, commit.hash, commit.files.length + " 文件");
+  const files = document.createElement("div");
+  files.className = "diff-files";
+  for (const file of commit.files) {
+    const item = document.createElement("div");
+    item.className = "diff-file";
+    item.textContent = file;
+    files.appendChild(item);
+  }
+  body.appendChild(files);
+
+  const view = document.createElement("div");
+  view.className = "code-view";
+  const diff = [
+    ["  const baseQueue = chat.input_queue_items;", ""],
+    ["- chat.queued_count = queueItems.length;", "is-del"],
+    ["+ chat.queued_count = chat.queued_count; // 权威面不再被覆盖", "is-add"]
+  ];
+  diff.forEach(([line, cls], index) => {
+    const row = document.createElement("div");
+    row.className = "code-line " + cls;
+    const ln = document.createElement("span");
+    ln.className = "ln";
+    ln.textContent = String(index + 1);
+    const text = document.createElement("span");
+    text.textContent = line;
+    row.append(ln, text);
+    view.appendChild(row);
+  });
+  body.appendChild(view);
+}
+
+/* ── 子代理页：拓扑 + 信息卡；「查看会话」开**另一个子页** ─────────── */
+const SUBAGENTS = {
+  explore: { name: "Explore", role: "general-purpose", state: "在跑 · 内容不在本进程", elapsed: "12:04", total: 38, seed: "read · contract/protocol/chat_queue.go" },
+  worker: { name: "Worker", role: "backend-coding", state: "在跑 · 内容不在本进程", elapsed: "09:41", total: 46, seed: "bash · go test ./application/conversation" },
+  reviewer: { name: "Reviewer", role: "code-reviewer", state: "等待派发", elapsed: "—", total: 0, seed: "" }
+};
+let currentSubagent = "worker";
+
+function renderSubagent(host) {
+  const body = pageShell(host, "子代理", "4 运行中");
+  const topo = card("拓扑", "i-agent");
+  const controls = document.createElement("div");
+  controls.className = "controls";
+  for (const [index, label] of [[0, "运行中"], [1, "含中断"], [2, "全部完成"]]) {
+    const btn = document.createElement("button");
+    btn.dataset.step = String(index);
+    btn.textContent = label;
+    btn.addEventListener("click", () => renderStep(index));
+    controls.appendChild(btn);
+  }
+  const reducedBtn = document.createElement("button");
+  reducedBtn.id = "btn-reduced";
+  reducedBtn.textContent = "降动效";
+  reducedBtn.addEventListener("click", () => {
+    forceReduced = !forceReduced;
+    reducedBtn.classList.toggle("is-active", forceReduced);
+    renderStep(currentStep);
+  });
+  controls.appendChild(reducedBtn);
+  const graph = document.createElement("div");
+  graph.className = "graph-host";
+  graph.id = "graph-host";
+  topo.append(controls, graph);
+  body.appendChild(topo);
+
+  const detail = card("Worker", "i-status");
+  detail.id = "detail-card";
+  const dl = document.createElement("dl");
+  dl.className = "kv";
+  for (const [key, id] of [["状态", "detail-state"], ["角色", "detail-role"], ["会话", "detail-session"], ["耗时", "detail-elapsed"]]) {
+    const dt = document.createElement("dt");
+    dt.textContent = key;
+    const dd = document.createElement("dd");
+    dd.id = id;
+    dl.append(dt, dd);
+  }
+  const detailTitle = detail.querySelector("h3");
+  detailTitle.innerHTML = '<svg><use href="#i-status"/></svg>';
+  const name = document.createElement("span");
+  name.id = "detail-name";
+  detailTitle.appendChild(name);
+  detail.appendChild(dl);
+  const open = document.createElement("button");
+  open.className = "entry";
+  open.innerHTML = '<svg><use href="#i-terminal"/></svg>';
+  open.appendChild(document.createTextNode("查看会话"));
+  open.addEventListener("click", () => {
+    const sub = SUBAGENTS[currentSubagent];
+    openPage("chat:" + currentSubagent, sub.name + " · 会话", (h) => renderChat(h, currentSubagent, sub.name));
+  });
+  detail.appendChild(open);
+  body.appendChild(detail);
+  selectSubagent(currentSubagent);
+}
+
+function selectSubagent(id) {
+  const key = SUBAGENTS[id] ? id : "worker";
+  const sub = SUBAGENTS[key];
+  currentSubagent = key;
+  const set = (elementId, value) => { const el = document.getElementById(elementId); if (el) el.textContent = value; };
+  set("detail-name", sub.name);
+  set("detail-state", sub.state);
+  set("detail-role", sub.role);
+  set("detail-session", "sa-" + key);
+  set("detail-elapsed", sub.elapsed);
+}
+
+/* ── 会话子页（子代理会话 / 主会话详情共用，形状与主对话同构） ─────── */
+const LIVE_PAGE_SIZE = 8;
+let livePage = 0;
+
+function liveTurns(sub) {
+  const turns = [{ role: "user", text: "派发：" + sub.seed, tools: [], time: "16:10" }];
+  for (let i = 1; i < sub.total; i += 1) {
+    const time = "16:" + String(10 + (i % 50)).padStart(2, "0");
+    if (i % 7 === 0) { turns.push({ role: "user", text: "继续", tools: [], time }); continue; }
+    turns.push({ role: "assistant", text: "第 " + i + " 步完成。", tools: [i % 2 === 0 ? sub.seed : "read · plan.md"], time });
+  }
+  return turns;
+}
+
+function renderChat(host, key, title) {
+  const sub = SUBAGENTS[key] || { name: title, role: "main", state: "运行中", total: 12, seed: "read · plan.md" };
+  host.innerHTML = "";
+  const head = document.createElement("header");
+  head.className = "page-head";
+  head.innerHTML = '<span class="title"></span><span class="grow"></span><span class="pill"></span>';
+  head.querySelector(".title").textContent = title;
+  head.querySelector(".pill").textContent = sub.state;
+  const page = document.createElement("div");
+  page.className = "chat-page";
+  const turns = document.createElement("div");
+  turns.className = "turns";
+  const pager = document.createElement("div");
+  pager.className = "pager";
+  pager.innerHTML = '<button class="pager-btn" data-nav="prev">上一页</button><span class="pager-info"></span><button class="pager-btn" data-nav="next">下一页</button><span class="grow"></span><span class="tag" data-total></span>';
+  const composer = document.createElement("div");
+  composer.className = "composer";
+  composer.innerHTML = '<textarea placeholder="给 ' + sub.name + ' 发消息"></textarea><div class="composer-bar"><button class="icon-btn" title="附件"><svg><use href="#i-attach"/></svg></button><span class="project-chip"><svg><use href="#i-folder"/></svg>flashMaker</span><span class="grow"></span><button class="send" title="发送"><svg><use href="#i-up"/></svg></button></div>';
+  page.append(turns, pager, composer);
+  host.append(head, page);
+
+  const all = liveTurns(sub);
+  const pages = Math.max(1, Math.ceil(all.length / LIVE_PAGE_SIZE));
+  livePage = 0;
+  const paint = () => {
+    turns.innerHTML = "";
+    const slice = all.slice(livePage * LIVE_PAGE_SIZE, (livePage + 1) * LIVE_PAGE_SIZE);
+    if (!slice.length) {
+      const empty = document.createElement("div");
+      empty.className = "note";
+      empty.textContent = "还没有内容。";
+      turns.appendChild(empty);
+    }
+    for (const turn of slice) {
+      const article = document.createElement("article");
+      article.className = "msg" + (turn.role === "user" ? " user" : "");
+      article.appendChild(document.createTextNode(turn.text));
+      for (const tool of turn.tools || []) {
+        const row = document.createElement("div");
+        row.className = "tool";
+        row.innerHTML = '<svg><use href="#i-terminal"/></svg>';
+        row.appendChild(document.createTextNode(tool));
+        article.appendChild(row);
+      }
+      const time = document.createElement("div");
+      time.className = "msg-time";
+      time.textContent = turn.time;
+      article.appendChild(time);
+      turns.appendChild(article);
+    }
+    if (slice.length) {
+      const line = document.createElement("div");
+      line.className = "statusline";
+      line.innerHTML = '<span>已执行 49 秒</span><span class="grow"></span><span>241 token/s</span>';
+      turns.appendChild(line);
+    }
+    pager.querySelector(".pager-info").textContent = (livePage + 1) + " / " + pages;
+    pager.querySelector("[data-total]").textContent = all.length + " 轮";
+    pager.querySelector('[data-nav="prev"]').disabled = livePage === 0;
+    pager.querySelector('[data-nav="next"]').disabled = livePage >= pages - 1;
+  };
+  pager.querySelector('[data-nav="prev"]').addEventListener("click", () => { livePage -= 1; paint(); });
+  pager.querySelector('[data-nav="next"]').addEventListener("click", () => { livePage += 1; paint(); });
+  paint();
+}
+
+/* ── 拓扑：直接复用 dist/subagent-graph.js；载入失败回落静态列表 ──── */
+const STEPS = [
+  { data: { subagentTree: [
+    { id: "explore", label: "Explore", role: "general-purpose", status: "running", elapsed: "12:04" },
+    { id: "worker", label: "Worker", role: "backend-coding", status: "running", elapsed: "09:41",
+      children: [{ id: "worker-m3", label: "M3 前端两段队列", role: "worker", status: "running", elapsed: "03:20" }] },
+    { id: "reviewer", label: "Reviewer", role: "code-reviewer", status: "pending", elapsed: "" }
+  ] } },
+  { data: { subagentTree: [
+    { id: "explore", label: "Explore", role: "general-purpose", status: "done", elapsed: "12:04" },
+    { id: "worker", label: "Worker", role: "backend-coding", status: "interrupted", interrupted: true, elapsed: "09:41" },
+    { id: "reviewer", label: "Reviewer", role: "code-reviewer", status: "failed", elapsed: "02:10" }
+  ] } },
+  { data: { subagentTree: [
+    { id: "explore", label: "Explore", role: "general-purpose", status: "done", elapsed: "12:04" },
+    { id: "worker", label: "Worker", role: "backend-coding", status: "done", elapsed: "09:41" },
+    { id: "reviewer", label: "Reviewer", role: "code-reviewer", status: "done", elapsed: "02:10" }
+  ] } }
+];
+let currentStep = 0;
+let graph = null;
+
+function openSubagent(node) {
+  const raw = node?.node || node || {};
+  selectSubagent(String(raw.rawID || raw.id || "").replace(/^subagent:/, ""));
+}
+
+function fallbackGraph(host, step) {
+  host.innerHTML = "";
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "display:grid;gap:8px;padding:12px;width:100%";
+  for (const node of step.data.subagentTree) {
+    const row = rowEl([
+      { className: "dot " + (node.status === "running" ? "info" : node.status === "done" ? "ok" : node.interrupted ? "warn" : node.status === "failed" ? "bad" : ""), text: "" },
+      { className: "grow name", text: node.label },
+      { className: "tag", text: node.role || "" }
+    ]);
+    row.addEventListener("click", () => openSubagent({ rawID: node.id }));
+    wrap.appendChild(row);
+  }
+  host.appendChild(wrap);
+}
+
+function mountGraph(host, dsl, zoom = 1) {
+  return graph.mountSubagentGraphCanvas(host, dsl, { zoom, reducedMotion: forceReduced, onSelectNode: (payload) => openSubagent(payload) });
+}
+
+function fitGraph(host, dsl) {
+  const canvas = host.querySelector("canvas");
+  if (!canvas) return;
+  const rendered = parseFloat(canvas.style.width || "0");
+  const available = host.clientWidth;
+  if (!rendered || !available || rendered <= available) return;
+  mountGraph(host, dsl, Math.max(0.6, available / rendered));
+}
+
+async function renderStep(idx) {
+  const host = document.getElementById("graph-host");
+  if (!host) return;
+  currentStep = idx;
+  for (const btn of document.querySelectorAll("[data-step]")) btn.classList.toggle("is-active", Number(btn.dataset.step) === idx);
+  const step = STEPS[idx];
+  try {
+    if (!graph) graph = await import("../dist/subagent-graph.js");
+    const dsl = graph.buildSubagentGraphDSL(step.data);
+    mountGraph(host, dsl, 1);
+    fitGraph(host, dsl);
+  } catch (error) {
+    fallbackGraph(host, step);
+  }
+}
+
+/* ── 内置页面注册与初始打开 ───────────────────────────────────────── */
+const BUILTIN = {
+  status: renderStatus,
+  workbench: renderWorkbench,
+  files: renderFiles,
+  git: renderGit,
+  subagent: renderSubagent
+};
+function openBuiltin(id) {
+  const def = PAGE_DEFS.find((d) => d.id === id);
+  openPage(id, def.title, BUILTIN[id]);
+}
+for (const btn of document.querySelectorAll("[data-page]")) {
+  btn.addEventListener("click", () => openBuiltin(btn.dataset.page));
+}
+document.getElementById("btn-new").addEventListener("click", () => openPage("guide", "起始引导", renderGuide));
+window.addEventListener("resize", () => { if (activePage === "subagent") renderStep(currentStep); });
+
+openBuiltin("status");
+openBuiltin("subagent");
+</script>
+</body>
+</html>

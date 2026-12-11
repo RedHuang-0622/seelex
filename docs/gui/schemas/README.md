@@ -24,6 +24,17 @@
 
 对应 payload 位于 `../examples/`；`module_dotting.json` 位于上级目录。`docs_contract_test.go` 会拒绝未登记验证的示例。
 
+## 规划件与退役件
+
+本目录里的 Schema 不是全部都是"当前契约"，读之前先看这张表：
+
+| Schema | 状态 | 说明 |
+|---|---|---|
+| `snapshot.schema.json` | **规划件** | 描述 workbench v2 形状（`scope` / `generation_id` / `captured_at` / `active_session_id` / `open_sessions` / `limits`），**不是当前桌面 wire 契约**。当前快照契约是 `contract/protocol.Snapshot`（`contract/protocol/state.go`）；当前端口事实源见 [`../api/frontend-ports.md`](../api/frontend-ports.md)。 |
+| `work-table.schema.json` | **退役件的 payload** | 描述已退役的 `worktable.changed` 增量 payload。当前工作台增量是 `board.changed`（`board=subagent` / `board=teamwork`）与 `task.changed`，事件词表见 `contract/protocol/event.go`，载荷语义见 [`../api/frontend-ports.md`](../api/frontend-ports.md)。 |
+
+其余 Schema 与 `../examples/` 里的示例一样，按"当前契约"对待。
+
 ## 兼容规则
 
 - 可选字段新增通常向后兼容，但必须说明缺省语义。

@@ -49,6 +49,7 @@
 | [`gui/module_dotting.json`](gui/module_dotting.json) | 模块职责、状态、接口、输入输出和依赖 DAG |
 | [`gui/schemas/`](gui/schemas/) | 对外及跨模块 JSON Schema 契约与维护规则 |
 | [`gui/api/`](gui/api/) | 规划 HTTP API、安全、分页、错误和快照语义 |
+| [`gui/api/frontend-ports.md`](gui/api/frontend-ports.md) | **前端对接的后端端口清单**（Bridge 方法 / 事件 / Snapshot 字段三表 + 缺失与漂移）：前端页面重构子代理的交接件 |
 | [`gui/recipes/`](gui/recipes/) | generation 提交、回滚、重建与故障恢复 |
 | [`gui/architecture-review.md`](gui/architecture-review.md) | 并发、循环依赖、模块边界与解耦审查 |
 | [`gui/decisions.md`](gui/decisions.md) | Wails、协议、reducer、keyed DOM、Markdown 和 CI 决策记录 |
@@ -118,7 +119,7 @@
 | [`2026-09-08-session-storage-architecture/README.md`](2026-09-08-session-storage-architecture/README.md) | 会话存储新架构总览：message 事件行 + metadata 模块化 head、EVENT/compact、历史分页/wire 装配/续跑读取器、lifecycle（draft/queue）、fork session/subagent、LRU/retention/检索/blob GC（M1–M4 已实现并接线为唯一 JSON 链路；my_design.md 为权威明细；impact-map.md 为波及面盘点；implementation-record.md 为实施记录；benchmarks/ 含新链路优越性、冷热切换 pprof 与性能量化成果专档） |
 | [`2026-09-08-interrupted-round-truncation/README.md`](2026-09-08-interrupted-round-truncation/README.md) | 中断轮截断策略更改：残缺工具链轮保留为开放单元、断点续扫不跳 next user；装配层补齐缺失 tool 结果（合成占位、provider-only、幂等）；重启 continue 续跑端到端（三处同构切分 + 装配 seam；字符画表达） |
 | [`2026-10-15-teamwork-defect-audit/README.md`](2026-10-15-teamwork-defect-audit/README.md) | Teamwork 缺陷审计（2026-10-15）：8 条设计缺陷（句柄撞名静默销项、验收闸门判"在册"、读面把"还没组队"当错误、执行壳/白名单/描述三份事实、SKILL 与注册面漂移 …）+ 按性价比的最小修法与证据索引（代码锚点 / 真实会话轨迹 / headless 实调） |
-| [`2026-10-15-teamwork-defect-audit/naming-identity-fix.md`](2026-10-15-teamwork-defect-audit/naming-identity-fix.md) | 作业身份层命名契约（D1 解法，**已落地**）：句柄前缀命名空间 `bt-`/`bs-`/`bteam-`（谁铸造、匹配必须带分隔符、跨表显式报错）、管理工具改名 `job_manage` → `bg_manage`、Seele 侧"命名改为产品注入"的加法选项、与 D2/D5 的同批关系、先红后绿用例与逐行改动清单；§8 记录实际交付与两处与原方案不同的判断（自动销项落在验收、`handleSeq` 同类缺陷） |
+| [`2026-10-15-teamwork-defect-audit/naming-identity-fix.md`](2026-10-15-teamwork-defect-audit/naming-identity-fix.md) | 作业身份层命名契约（D1 解法，**已落地**）：句柄前缀命名空间 `bt-`/`bs-`/`bteam-`（谁铸造、匹配必须带分隔符、跨表显式报错）、管理工具改名 `job_manage` → `job_*`、Seele 侧"命名改为产品注入"的加法选项、与 D2/D5 的同批关系、先红后绿用例与逐行改动清单；§8 记录实际交付与两处与原方案不同的判断（自动销项落在验收、`handleSeq` 同类缺陷） |
 | [`2026-09-15-agent-permission-routing-groups/README.md`](2026-09-15-agent-permission-routing-groups/README.md) | Agent 权限分封：路由组式 Linux 权限模型（主体×组×位+sudo）设计与对 Seele 框架的需求单 R1–R8；落地差异见同目录 `seele-integration-status.md`，长期口径见 [`arch/agent-permission-subjects.md`](arch/agent-permission-subjects.md) |
 | [`2026-09-26-subprocess-contract/README.md`](2026-09-26-subprocess-contract/README.md) | 子进程调用系契约（设计 + 打点表 + 测试用例三件套，2026-10-15 由 docs/ 根迁入）：P0/P1 已落地，P2 未开工 |
 | [`2026-08-07-technical-blog/README.md`](2026-08-07-technical-blog/README.md) | 对外技术博客叙事稿（2026-10-15 由 `docs/blog/` 迁入）：用真实代码回答上下文/编排/扩展/安全四问 |
@@ -135,3 +136,5 @@
 | [`2026-11-23-teammate2subagent-refactor/plan.md`](2026-11-23-teammate2subagent-refactor/plan.md) | Goal 吸收 Teamwork 与唯一执行单元 Subagent（`bound`/`ephemeral`）重构方案（**已实施**，取代早期 `teamwork-subagent-unification` 草案） |
 | [`2026-11-25-narabe-uta-frontend-redesign/plan.md`](2026-11-25-narabe-uta-frontend-redesign/plan.md) | Narabe-uta 前端工作台排版改版方案与验收口径（**已实施**） |
 | [`2026-11-26-thesis-update-materials/README.md`](2026-11-26-thesis-update-materials/README.md) | 毕业论文修正性更新素材包（实拍截图、Goal/Subagent 收敛与异步压缩 v2 替换口径、实测证据；**已应用至 `docs/thesis/`**） |
+| [`2026-12-11-queue-lifecycle-and-subagent-observability/plan.md`](2026-12-11-queue-lifecycle-and-subagent-observability/plan.md) | 队列两段生命周期（编辑队列 queued 本地可排序 / 就绪队列 pending 服务端 append-only）与子代理可观测性如实反馈（live / unobserved / dead）设计稿（**实施中**）；前端重构所需端口见 [`gui/api/frontend-ports.md`](gui/api/frontend-ports.md) |
+| [`2026-12-11-right-pages-refactor/plan.md`](2026-12-11-right-pages-refactor/plan.md) | 右栏页面体系重构（状态 / 工作台 / 资源 / Git / 子代理 / 设置 六页、浮岛直达新页面、旧页面删除、刻度导航左置、composer 显示项目名）设计稿（**未实施**）；子代理任务包见同目录 [`prompts.md`](2026-12-11-right-pages-refactor/prompts.md)，预览稿 `gui/frontend/preview/right-pages-preview.html` |

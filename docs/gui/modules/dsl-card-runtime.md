@@ -347,14 +347,14 @@ Card mutation 追加到 Presentation log，Conversation transcript 保存 card i
 
 | 层 | 文件/目录 | 变更 |
 |----|-----------|------|
-| Schema | `schemas/card-v1.schema.json` | 工具和 fixture 共享 schema |
-| Core contract | `application/state.go`、`event.go`、`ports.go` | ConversationItem、Card DTO/Event/Port |
-| Core service | `application/presentation.go` | mutation、item、revision、action 编排 |
+| Schema | `docs/gui/schemas/card.schema.json` | 工具和 fixture 共享 schema |
+| Contract | `contract/protocol/`、`contract/dto/` | ConversationItem、Card DTO/Event/Port |
+| Application | `application/assembly/` | mutation、item、revision、action 编排 |
 | Domain | `presentation/` | validator、registry metadata、store |
-| Composition | `main.go` | 注入 stores，注册 render_card |
+| Composition | `application/assembly/`、`gui/run_wails.go` | 注入 stores，注册 render_card |
 | Bridge | `gui/bridge.go` | ResolveCardAction |
 | Frontend | `dsl-*.js`、`components.js`、`conversation-view.js` | 对话区 Card 渲染与动作 |
-| Session | `session/` | transcript/presentation bundle |
+| Session | `application/session/`、`store/session/` | transcript/presentation bundle |
 
 ## 15. 测试矩阵
 

@@ -989,6 +989,63 @@ export function createGUIClient(options) {
     options.onIncremental?.(snapshot, "submission.pending", { client_msg_id: id, cancelled: true });
   }
 
+  // beginQueueCommit 登记一条「整批 commit 出去、等回执」的输入：它此刻已经是就绪队列
+  // 的一条，但后端还没回显。乐观队列条只在**这段窗口**里出现（commit 已发出、回执
+  // 未到）——它不是权威队列，撤掉之后这一段就空了，权威队列由后端投影接管。
+  function beginQueueCommit(clientMsgID, text) {
+    const id = String(clientMsgID || "").trim();
+    const content = String(text || "");
+    if (!id || !content.trim()) return false;
+    if (!pendingSubmissions.some(item => item.clientMsgID === id)) {
+      pendingSubmissions.push({
+        clientMsgID: id, text: content,
+        sessionID: snapshot?.session?.id || "",
+        submittedAt: Date.now(),
+        // queued=true：commit 出去的输入进的就是就绪队列（append-only），不再有
+        // "它到底排不排队"的中间态。
+        queued: true,
+        queuedConfirmed: false,
+        queueCommit: true
+      });
+    }
+    if (!snapshot) return true;
+    snapshot = projectOptimisticSubmissions(snapshot);
+    options.onIncremental?.(snapshot, "submission.pending", { client_msg_id: id, content, queued: true });
+    return true;
+  }
+
+  // confirmQueueCommit 回执到了：窗口关闭，乐观队列条撤掉（就绪队列交给后端投影）。
+  // 这条身份进 claimedSubmissions 记忆——回合合并成用户行时还要靠它接回身份链。
+  function confirmQueueCommit(clientMsgID) {
+    const id = String(clientMsgID || "").trim();
+    if (!id) return false;
+    const index = pendingSubmissions.findIndex(entry => entry.clientMsgID === id);
+    if (index < 0) return false;
+    const [entry] = pendingSubmissions.splice(index, 1);
+    claimedSubmissions.push({ clientMsgID: entry.clientMsgID, text: entry.text, sessionID: entry.sessionID });
+    if (claimedSubmissions.length > CLAIMED_SUBMISSIONS_LIMIT) {
+      claimedSubmissions = claimedSubmissions.slice(-CLAIMED_SUBMISSIONS_LIMIT);
+    }
+    if (!snapshot) return true;
+    snapshot = projectOptimisticSubmissions(snapshot);
+    options.onIncremental?.(snapshot, "submission.pending", { client_msg_id: id, queued: true, confirmed: true });
+    return true;
+  }
+
+  // cancelQueueCommit commit 失败：撤掉这条乐观行（它没进就绪队列）。调用方负责把
+  // 正文放回编辑队列，用户可以改完重发。
+  function cancelQueueCommit(clientMsgID) {
+    const id = String(clientMsgID || "").trim();
+    if (!id) return false;
+    const before = pendingSubmissions.length;
+    pendingSubmissions = pendingSubmissions.filter(item => item.clientMsgID !== id);
+    if (pendingSubmissions.length === before) return false;
+    if (!snapshot) return true;
+    snapshot = projectOptimisticSubmissions(snapshot);
+    options.onIncremental?.(snapshot, "submission.pending", { client_msg_id: id, cancelled: true });
+    return true;
+  }
+
   // pendingQueued 判定一笔提交该在**哪个表面**展示：queued=true 走队列条，
   // false 走对话乐观行。唯一权威是提交回执（confirmSubmission 写入）；回执
   // 未到时用提交瞬间冻结的乐观值（beginSubmission 写入）。
@@ -1013,11 +1070,16 @@ export function createGUIClient(options) {
       for (const id of message?.client_msg_ids || []) conversationIDs.add(String(id));
     }
     const chat = { ...(base.chat || {}) };
+    // 权威队列（服务端就绪队列）：两段队列落地后前端不再往这里塞乐观行，它就是后端
+    // 投影本身（带 client_msg_ids 的那些条）。
     const baseQueue = Array.isArray(chat.input_queue_items)
-      ? chat.input_queue_items.filter(item => !item?.optimistic)
+      ? chat.input_queue_items
       : (Array.isArray(chat.input_queue) ? chat.input_queue : [])
         .filter(Boolean)
         .map(content => ({ content: String(content) }));
+    // 形状归一：权威队列字段永远是数组（后端没给就是空表），内容一律来自后端——
+    // 前端只补形状，不改写它的一条。
+    chat.input_queue_items = baseQueue;
     const queueIDs = new Set();
     for (const item of baseQueue) {
       for (const id of item?.client_msg_ids || []) queueIDs.add(String(id));
@@ -1142,10 +1204,14 @@ export function createGUIClient(options) {
         optimistic_client_msg_id: pending.clientMsgID
       });
     }
-    const queueItems = [...baseQueue, ...optimisticQueue];
-    chat.input_queue_items = queueItems;
-    chat.input_queue = queueItems.map(item => String(item.content || ""));
-    chat.queued_count = queueItems.length;
+    // 权威面（chat.input_queue_items / chat.input_queue / chat.queued_count）**原样保留**：
+    // 就绪队列是服务端事实，前端不得回写（设计稿缺陷 D2）。徽标数字与"排队中 N 条"
+    // 因此恒等于后端就绪队列条数。
+    //
+    // 乐观投影只落在**本地字段** optimistic_queue_items 上：它是「commit 已发出、回执
+    // 未到」这一小段窗口的桥接行（无下标、无编辑动作），窗口一关就空，权威队列由
+    // 后端投影接管。
+    chat.optimistic_queue_items = optimisticQueue;
     return { ...base, conversation, chat };
   }
 
@@ -1174,6 +1240,7 @@ export function createGUIClient(options) {
   return {
     refresh, handleEvent, acceptSnapshot, acceptBaseline, loadMoreHistory,
     beginSubmission, cancelSubmission, confirmSubmission,
+    beginQueueCommit, confirmQueueCommit, cancelQueueCommit,
     current: () => snapshot,
     messageWindow: () => computeMessageWindow(snapshot),
     appliedSeq: () => lastEventSeq

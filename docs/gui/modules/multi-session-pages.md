@@ -34,8 +34,8 @@
 
 ### 2.1 M1 落地（2026-08-23，会话保护粒度收窄）
 
-已完成（代码事实，见 `application/core/session_scope.go`、
-`wiring/adapters/engine_port.go`、`middle/protocol/event/hub.go`、
+已完成（代码事实，见 `application/assembly/session_scope.go`、
+`internal/host/engine_port.go`、`middle/protocol/event/hub.go`、
 `gui/bridge.go`）：
 
 - 聊天保护从全局单例收窄为**会话级**：每会话独立 `ChatState`/cancel/
@@ -59,9 +59,10 @@
   只读基线（`resident=false`），`ListSessions`/`GetSessionTranscript` 提供
   headless 枚举与事件区间读，均不要求引擎加载。
 - 双轨 trace 桥（2026-09-03 G7 收口）：统一事件读回按需 `QueryRange`
-  （EventStore.LoadRange + 实时轨合并）；`seelex:subagent_live` 增加
-  `assistant` 正文增量 kind（节点 ChatStream onChunk），详情会话记录由实时
-  事件驱动，前端不再 2s 轮询。
+  （EventStore.LoadRange + 实时轨合并）。**`seelex:subagent_live` 流式通道已删除**
+  （`gui/README.md`、`gui/frontend/README.md`、`gui/bridge_test.go` 禁流式断言）：
+  跨进程派发下父进程没有事件上行通道，子代理详情改由 `SubagentSessionDetail`
+  数据面在弹窗打开期间低频读取承担。
 - 工作区草稿（2026-09-03 G 收口）：BindWorkspace 后的草稿 record 按绑定
   项目落盘并可跨重启枚举恢复（目录按项目分格枚举即数据源）；物化保持同一
   SID 与项目归属。
@@ -391,11 +392,11 @@ Interaction ID 采用 `session_id + interaction_id` 复合身份，所有 resolv
 
 | 层 | 文件/目录 | 变更 |
 |----|-----------|------|
-| Contracts | `application/workbench.go`、`state.go`、`event.go` | Workbench/Session snapshots、scoped event、API |
+| Contracts | `contract/protocol/`、`contract/dto/` | Workbench/Session snapshots、scoped event、API |
 | Runtime | `application/session_actor.go`、`session_scheduler.go` | actor mailbox、registry、fair permits |
-| Ports | `application/ports.go` | SessionRuntimeFactory、Repository、Workspace binding |
-| Composition | `main.go` | per-session Engine/runtime factory 注入 |
-| Session | `session/` | 独立 bundle generation、layout、checkpoint |
+| Ports | `contract/ports.go` | SessionRuntimeFactory、Repository、Workspace binding |
+| Composition | `application/assembly/` | per-session Engine/runtime factory 注入 |
+| Session | `application/session/`、`store/session/` | 独立 bundle generation、layout、checkpoint |
 | Approval | `application/approval*.go` | session-scoped interaction identity |
 | Bridge | `gui/bridge.go` | explicit session page methods |
 | Frontend state | `session-store.js`、`client-state.js` | per-scope reducer、缓存、viewState |

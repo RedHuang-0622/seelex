@@ -1,33 +1,87 @@
 # Right sidebar（右侧栏）
 
-## 模块定位
+## 生态位
 
-右侧栏与中间主视图共享一套子页停靠布局：对话区子页（**对话 / 轨迹**）与
-右栏子页（**状态 / 工作台 / 资源管理器**）共五个视图，可点击切换、拖拽换序、
-跨栏置换（拖到另一栏某页签上松开即与该页签互换位置）。布局与激活是纯 UI
-状态（`localStorage["seelex.dock.v1"]` 记忆），业务事实全部来自 Application
-Snapshot/Event 权威投影；「资源管理器」子页内另有左「文件预览」抽屉 + 右
-「工作树 / 提交记录 / 工作区更改」三面板（面板可拖拽调换顺序，预览宽度可拖，均
-localStorage 记忆）。历史检索保留在右栏子页之下的「更多」折叠区。
+右侧栏是**页面体系**（2026-12 重构后）：页面是路由单位（一个 id + 标题 + 图标 +
+一个页面模块 + 一组端口），不再是固定子页容器。页面清单只写在
+`gui/frontend/dist/right-pages.js` 的 `BUILTIN_PAGES` 一份里；浮岛直达
+（`data-right-jump`）、`Ctrl+1…7`、页面栏与起始引导都解析同一份注册表。
+内置七页：**状态 / 工作台 / 资源 / Git / 子代理 / 设置 / 终端**。
 
-主要调用方：`app.js` 右侧栏渲染；数据源：`snapshot.runtime`（权威投影）与
-`Bridge.WorkspaceTree` / `Bridge.WorkspaceFileCount` / `Bridge.WorkspaceGitLog` /
-`Bridge.WorkspaceChanges` / `Bridge.WorkspaceGitCommitDetail` /
-`Bridge.WorkspaceFileContent` / `Bridge.WorkspaceGitCommitFileContent`
-（只读元数据/受控读取桥）。
+主要调用方：`app.js` 负责装配控制器、推进快照（`rightPages.setModel({ snapshot })`）
+与浮岛 / 快捷键接线；页面模块只实现 `mount(host, ports)` →
+`{update(model), destroy()}`，不订阅 `seelex:event`、不自建快照、不轮询 `Snapshot`。
+跨页打开只有 `rightPages.requestPage(id, options)` 一个口；页面自己拿不出的详情
+（工作台下钻、节点详情、文件预览）只经各自的单一 document 事件通道交给 `app.js`，
+由 `openDetailPage` / `openFilePreview` 打开。数据源：同一份
+Application Snapshot 与已登记端口（`SnapshotOf` / `PerfStats` / `PromptLayers` /
+`ToolRecordBoard` / `WorkspaceTree` / `WorkspaceFileCount` / `WorkspaceFileContent` /
+`WorkspaceGitRepos` / `WorkspaceGitLog` / `WorkspaceChanges` /
+`WorkspaceGitCommitDetail` / `WorkspaceGitCommitFileContent` /
+`SubagentSessionDetail` 等；端口清单见 [`../api/frontend-ports.md`](../api/frontend-ports.md)）。
 
-## 子页划分
+**终端页（第七页）**：`terminal` 由同一注册表登记（Ctrl+7），页面模块
+`page-terminal.js` 只把既有 `#terminal-panel` 整节点搬进页面宿主（关页归还），
+终端逻辑仍由 `terminal-panel.js` 唯一实现；经浮岛「终端」入口
+（`data-right-terminal`）或 Ctrl+7 打开页面。`#right-tabs` 已恒隐藏（无停靠子页）。
+详见 [`terminal-panel.md`](terminal-panel.md)。
 
-| 子页 | 内容 | 数据源 |
+## 页面体系
+
+| 页面 | id / 快捷键 | 内容 | 数据源 |
+|---|---|---|---|
+| 状态 | `status` / Ctrl+1 | 指标卡、会话列表、上下文用量、L1 缓存、账户、性能 / 前缀注入读数 | `snapshot`；端口 `SnapshotOf` / `PerfStats` / `PromptLayers` |
+| 工作台 | `workbench` / Ctrl+2 | 目标（暂停 / 继续）、Todo / Task / Subagent 摘要、工具记录柱图、团队观察、打点表 | `snapshot.runtime.*`、`task`；端口 `ToolRecordBoard` / `Snapshot` / `UpdateWorkItemStatus` |
+| 资源 | `files` / Ctrl+3 | 左侧内容详情（既有 `#code-split` 文件详情抽屉）+ 右侧文件导航（搜索 + 树，可收起） | `WorkspaceTree` / `WorkspaceFileCount` / `WorkspaceFileContent` |
+| Git | `git` / Ctrl+4 | 多仓库标签栏、提交列表、工作区更改 | `WorkspaceGitRepos` / `WorkspaceGitLog` / `WorkspaceChanges` / `WorkspaceGitCommitDetail` / `WorkspaceGitCommitFileContent` / `WorkspaceFileContent` |
+| 子代理 | `subagent` / Ctrl+5 | 拓扑（`subagent-graph.js`）+ 所选节点信息卡 | `snapshot.runtime.subagent_tree`；端口 `SubagentSessionDetail` |
+| 设置 | `settings` / Ctrl+6 | 既有设置面（分类导航 + 跨分类搜索 + 各设置控件）搬进页面 | 既有设置控制器（本页不新增端口调用） |
+| 终端 | `terminal` / Ctrl+7 | 把既有 `#terminal-panel` 整节点搬进页面（关页归还）；多开标签 / 收起 / 新建 / 关闭由既有控制器负责 | `terminal-panel.js` 唯一实现：Bridge `TerminalOpen/Write/Resize/Close/List` + `seelex:terminal` 事件（本页不重写终端） |
+
+页面栏（`#right-pages-tabs`）的每枚页签带 ×、可拖拽排序；全部关掉或点
+`#right-page-new` 时显示**起始引导页**（列出七页与快捷键，不占页签）。
+`#right-page-wide` 展开让位、`#right-page-dock` 回到常规停靠宽度。
+
+## 页签、起始引导与让位
+
+- **开 / 关 / 激活**：`openPage` 已开则带回前台，`closePage` 关闭并销毁页面句柄
+  （取消定时器 / 订阅），关掉当前页后激活剩余最后一页，全关则落起始引导。
+- **排序**：页签 `draggable`，拖到另一枚页签上按目标位置重排；顺序只在本页控制器
+  内存里，无后端调用。
+- **快捷键**：`Ctrl+1…7` 的键位表从 `BUILTIN_PAGES` 派生（`pageIdForShortcut`），
+  app.js 不持有第二份清单。
+- **让位**：`body.is-pane-wide` 类切换（右栏列宽即时变宽，几何不写过渡）+
+  `animateSpring` 只动 `opacity` / `transform`；reduced-motion 下直接落终态。
+- **未知目标**：`resolvePage` 只接受内置页 id，其余回落 `status`；旧停靠视图
+  （`status` / `workbench` / `code` / `terminal`）经 `pageIdForLegacyView` 单向适配到页面 id。
+
+## 详情子页
+
+详情不再走二级弹窗，由页面用 `openPage(id, { title, mount })` 显式打开：
+
+| 子页 id | 打开方 | 数据源 |
 |---|---|---|
-| **状态** | 项目状态表（键值两列：状态/会话/消息/任务/待审批/文件数）+ 概要 + **上下文压缩**（都在同一个折叠区里，压缩块紧跟概要）+ **上下文用量**（2026-11-07，横向堆叠柱 + 图例表）+ **装配端口 · 请求额度** + **工具记录** + **账户栏**（状态一栏之下）+ **Agent Team（已随 2026-10-12 J-1a 退场，见下）** | `snapshot.chat/task/conversation`、`runtime`（含 `runtime.accounts` / `runtime.account`、`runtime.context_usage`） |
-| **工作台** | 「目标」面板 + 工作表格入口 + 定时任务面板 | `runtime.goal_skill_active`、`runtime.active_skills`、`task`、`work_table`、`scheduled_tasks` |
-| **资源管理器** | 左：文件预览抽屉（点工作树或工作区更改的文件行打开）；右：三个平级子页 工作树 / 提交记录 / 工作区更改（页签切换、激活态持久化，各自滚动、各自刷新按钮）；提交记录可再下钻两层（提交详情 → 该提交内的文件内容） | `Bridge.WorkspaceFileContent`、`Bridge.WorkspaceTree/FileCount`、`Bridge.WorkspaceGitLog`、`Bridge.WorkspaceChanges`、`Bridge.WorkspaceGitCommitDetail`、`Bridge.WorkspaceGitCommitFileContent` |
+| `session:<id>` | 状态页会话行 | 同一份快照（当前会话）或 `SnapshotOf` 一次 |
+| `chat:<subID>` | 子代理页「查看会话」 | `SubagentSessionDetail`（≥1.5s 轮询） |
+| `commit:<hash>` | Git 页提交行 | `WorkspaceGitCommitDetail` / `WorkspaceGitCommitFileContent` |
+| `file:<path>` | Git 页工作区更改行 | `WorkspaceFileContent` |
+| `goal-detail` | 工作台页目标卡 | `index.html` 的 `.right-detail-source` 源节点 |
+| `team:<kind>:<id>` | 工作台页里程碑 / Work Item / 成员 | 同上 |
+| `role:<role>` | 工作台页「当前会话」chip | 同上（`AgentTeamRoleSnapshot`） |
+| `node:<key>` | 计划 / 子代理节点详情入口 | 同上（`SubagentSessionDetail`） |
 
-项目标题（`project-heading`）与「历史检索」折叠区跨子页常驻，不属于任何子页。
-状态子页自上而下：`状态`（折叠区里依次是状态表 / 概要 / **上下文压缩**）→ `账户` → `Agent Team`。
+`goal-detail` / `team:*` / `role:*` / `node:*` 的内容都是 `index.html` 的
+`.right-detail-source` 常驻源节点，`app.js` 的 `openDetailPage` 在页面挂载时把整个
+节点搬入、关页归还；同一时刻只保留一个详情页。`node:*` 的页面 id 由
+`nodeDetailPageId` 从节点 key 稳定生成。
 
-### 上下文用量（状态子页，2026-11-07）
+## 状态页
+
+自上而下：指标卡 → 会话列表（行点击经 `requestPage` 打开 `session:<id>`）→
+上下文用量 → L1 缓存 → 账户 → 性能 / 前缀注入读数。项目名称显示在输入框下方
+按钮栏，状态页不画项目标题、**不显示项目根路径**。
+
+### 上下文用量（状态页，2026-11-07）
 
 横向堆叠柱 + 图例表（部分｜颜色｜占比｜tokens）：一眼看清会话上下文花在哪。
 数据随快照到达（`runtime.context_usage`，会话粒度回合级投影，owner =
@@ -38,10 +92,10 @@ localStorage 记忆）。历史检索保留在右栏子页之下的「更多」�
   （`safety_gap`）由渲染件从 Window 推导，不进 zones。
 - board 段未注入时斜纹渲染、图例占比为「—」（粗估可见，不计占用与触发线判定）。
 - 缓存命中读数本期不展示（2026-11-07 裁决），渲染件留预留位。
-- 同子页的「工具记录」与它同会话同时间窗：柱状图看上下文花在哪，工具记录看
-  调用与失败原因。设计与裁决：`docs/2026-11-07-context-usage-panel/plan.md`。
+- 「工具记录」现属工作台页（同会话同时间窗的柱状图）：上下文用量看花在哪，
+  工具记录看调用与失败原因。设计与裁决：`docs/2026-11-07-context-usage-panel/plan.md`。
 
-### 上下文压缩（状态子页）
+### 上下文压缩（状态页）
 
 > **状态（2026-12：前端已下线）**：压缩栈表格、逐关耗时清单与「压缩帧正文」弹框
 > （含 `context-summary.js`、`#compaction-frame-modal` 与按 ref 分页读取）已从前端
@@ -54,15 +108,15 @@ localStorage 记忆）。历史检索保留在右栏子页之下的「更多」�
 > 推帧与按 (会话, ref) 读回；需要按压缩栈检索时走后端，不再经前端渲染。
 
 
-### 账户栏（状态子页）
+### 账户栏（状态页）
 
-账户从左侧栏底部搬到「状态」子页的状态一栏之下：状态区显示的就是当前账户的
-provider/model，账户列表贴在它下面，一眼对得上"现在是谁在跑"。切换经
-`Bridge.SelectAccount(name)`；条目化单列表格行（○/● 当前标记 + 名字 +
-provider · model + 不可用标记），点击走 `#account-list` 容器委托（列表刷新不
-重建行级监听）。渲染见 `app.js: renderAccounts`。
+账户从左侧栏底部搬到「状态」页：状态区显示的就是当前账户的 provider/model，
+账户列表贴在它下面，一眼对得上「现在是谁在跑」。**本页只读**——条目化列表显示
+名字、provider · model 与「当前」标记，数据来自 `runtime.accounts` /
+`runtime.account`；切账户与余额读数不在本页（余额读数面已随 R9 删除，账户增删改
+仍在设置页 / 账号管理面）。渲染在 `page-status.js` 的 `buildAccountsCard`。
 
-### Agent Team（状态子页）
+### Agent Team（历史：已退场，2026-10-12）
 
 > **状态（2026-10-12 J-1a：已退场）**：本节描述的 Agent Team 面板（员工库 / 团队库 / 员工栏 /
 > 发言调度）连同它的桥接（`Bridge.AgentTeam*`）、headless `team.*`、前端 `agent-team-view.js`
@@ -125,220 +179,96 @@ provider · model + 不可用标记），点击走 `#account-list` 容器委托�
 draft 文件删除）。所以「本轮完成」= 草稿变成已发布行、「本轮取消」= 草稿按未同步
 原样留着——前端只渲染这份权威投影，不做回写。
 
-### 页签停靠与置换
+## 主视图停靠与页面体系的分工
 
-- 布局模型：主视图固定两个页签、右栏固定三个页签，五个视图 id 恰好各出现一次；
-  纯函数见 `gui/frontend/dist/dock-layout.js`（`normalizeDockState`/`swapViews`），
-  DOM 归属、页签渲染与 localStorage 由 `app.js` 的 `applyDockState` 收敛。
-- 同栏拖到另一页签 = 换序；跨栏拖到另一页签 = 置换（被拖入页成为目标栏激活页，
-  原栏激活页由移入页接管）。跨栏拖到页签条空白处 = 与该栏当前激活页置换，
-  避免拖进目标栏却落不到页签上成为空操作。
-- 会话类页面在主视图激活时显示底部输入框；其它主视图（工作台/状态/资源管理器）
-  全宽展示时隐藏输入框，避免遮挡内容。
-- 布局变化只写 `seelex.dock.v1`，不触发后端调用；会话局部状态（滚动、轨迹过滤、
-  展开）随对应 DOM 一起迁移。
+- 主视图（`对话 / 轨迹`）仍由 `dock-layout.js` 管理停靠布局（`seelex.dock.v1`）；
+  右栏的状态 / 工作台 / 资源 / 终端读面已迁入页面体系，旧停靠视图 id 经
+  `pageIdForLegacyView` 单向适配，不再维护第二份右栏页签表。
+- `terminal` 也是页面体系的第七页（`page-terminal.js`，Ctrl+7）：dock 布局的
+  `VIEW_META` / 默认布局已移除 terminal，页面模块只搬 `#terminal-panel` 节点；
+  浮岛「终端」入口与 `Ctrl+7` 都经 `showRightPage("terminal")` 打开页面。
+- 页面切换不写 localStorage；打开哪一页由 `rightPages.activeId()` 唯一持有。
 
-## 目标面板（工作台子页）
+## 工作台页
 
-「目标」面板展示当前任务的工程目标证据面：
+「目标」分区展示当前任务的工程目标证据面：
 
 - **目标文本**：会话最近一条非空用户消息（本地派生，截断 120 字展示，title 全文）。
 - **任务状态**：`snapshot.task.status` + `summary`（权威 TaskState）。
 - **激活 skill**：`runtime.active_skills`（任务级 skill 激活权威投影）+ GOAL badge
   （`runtime.goal_skill_active`）。
 
-无目标文本、无任务且无激活 skill 时整个 section 隐藏。数据在
-`middle/view/state` 收集投影（锁内快照），`runtime.changed` 增量携带，
-不需要额外 Bridge 调用。
+无目标文本、无任务且无激活 skill 时整个分区隐藏；暂停 / 继续按钮由本页接线。
+同页还有 Todo / Task / Subagent 内联摘要（`workbench-summary.js`）、工具记录柱图
+（端口 `ToolRecordBoard`，按需拉取、不进快照）、团队观察（`team-board-view.js`）
+与打点表（`runtime.work_table[].trace`）。下钻（目标 / 里程碑 / Work Item / 成员 /
+「当前会话」chip）只发 `seelex:workbench-detail-open`，由 `app.js` 唯一转调详情子页。
 
-## 资源管理器子页：三个平级子页（工作树 / 提交记录 / 工作区更改）+ 文件预览
+## 资源页
 
-子页 3 内部左右分栏（`.code-split`）：左「内容详情」抽屉（`.file-preview-pane`，
-默认收起、点击文件自动展开），右栏是**三个平级子页**——上方一条内嵌页签（点击切换、
-激活态高亮并持久化），一次只显示一个子页的内容区；每个子页头部一枚刷新按钮
-（`icon-button` + `data-icon`），内容区自己就是滚动容器（`overflow-y: auto`，滚轮
-只滚本子页，不滚整栏；内容不溢出时不出滚动条）。左抽屉与右栏之间是宽度拖拽分隔条
-（`--preview-w`，`localStorage["seelex.preview-pane-width"]`，默认 380px）。宽度
-**无固定上限**：只按子页可视宽封顶（`calc(100% - 6px)`，拖动时 JS 与容器宽对齐），
-内容详情与工作树谁宽谁窄完全由拖动决定；左/右主栏同理（`--left-w`/`--right-w` 上界
-按视口宽动态计算）。形态四态由 `.code-split` 的类切换：收起 `.is-closed`、展开
-`.is-preview-open`、详情收成竖轨 `.is-preview-open.is-preview-collapsed`、
-隐蔽 `.is-preview-open.is-panes-hidden`。
+整页是既有 `.code-split` 四态（预览 / 分隔 / 副页独占 / 28px 竖轨）：左侧内容详情
+（`#code-split` 整节点搬入页面详情格，`page-files.js` 用模块级引用保住节点、关页
+归还），右侧文件导航（搜索框 + 工作树，可收起为 28px 竖轨）。导航数据源
+`Bridge.WorkspaceTree` / `Bridge.WorkspaceFileCount`（惰性目录展开）；搜索只遍历
+已加载的树，目录不进入结果。树点击不读正文，只分发 `seelex:open-file-preview`
+（唯一事件通道），由 `app.js` 转调既有 `openFilePreview`；聊天里点文件引用也走同一个
+入口，且先 `showRightPage("files")` 让详情位就位。宽度记忆仍是
+`seelex.preview-pane-width`（无固定上限，只受页面宽封顶），最后一个文件详情关闭后
+详情位显示空态提示。旧的「隐藏工作树 / 提交记录」动作随三面板删除。文件预览的
+渲染分派、沙箱 HTML、编辑面与 Ctrl+S 落盘仍归 `gui/frontend/dist/file-preview.js`
+（模块说明见 [`../../../gui/frontend/README.md`](../../../gui/frontend/README.md)）。
 
-- **文件预览（多文件详情容器）**：点击工作树文件行 → `Bridge.WorkspaceFileContent(relPath, limit)`
-  拉取受控字节（后端 workspace 域 containment/敏感过滤/上限/二进制探测；默认
-  文本 4 MiB、文档/图片 24 MiB、后端硬钳 64 MiB，分页类超限放弃渲染并提示）→
-  按扩展名分派渲染（markdown=marked→DOMPurify→highlight.js；**HTML（`.html/.htm`）
-  =沙箱 iframe 页面，只读态渲染为页面、点「编辑」才切到源码**；代码/文本=
-  highlight.js 高亮或纯文本；PDF=PDF.js canvas 分页；图片=blob img；
-  **office（docx/xlsx/pptx 及旧格式）不内嵌渲染**——面板只显示说明与
-  「用 Office 打开」按钮，经 `Bridge.OpenWorkspaceFile` 调
-  `plugins/office/open/open_office.py` 起本机套件的可见窗口；无套件时脚本显式
-  报错并给安装/替代指引）。组件全部本地 vendor（`dist/vendor/`，随 embed 离线
-  打包；docx-preview 已于 2026-12-03 删除）。实现见 `file-preview.js`；预览内容
-  不进入 Snapshot/业务状态，工作区切换时抽屉随树清空。
-  **HTML 预览走沙箱 iframe（2026-10-12，F-7）**：`.html/.htm` 从 `CODE_EXTENSIONS`
-  移出，`previewKindForPath` 新增预览类型 `html`；只读分派 `renderReadOnlyContent`
-  的 `html` 分支复用 `html-embed.js` 的沙箱口径（`renderSandboxFrame`）——正文只进
-  `<iframe srcdoc>`，`sandbox="allow-scripts"` 且**不给** `allow-same-origin`，srcdoc
-  内嵌 CSP `default-src 'none'`（外链 css/js 不加载、connect/img 网络出口关闭），
-  不给 `allow-forms/popups/top-navigation`（表单/弹窗/跳转全无效）。**不走**
-  `renderMarkdown` 的 `purify.sanitize` + `innerHTML` 那条路（其 `FORBID_TAGS` 含
-  `style/iframe`，会把页面样式与结构抹掉）。预览是「结构 + 内联样式」级——srcdoc
-  取不到同目录的 css/js，UI 上以 `.file-preview-html-note` 如实说明。`html` 纳入
-  `EDITABLE_PREVIEW_KINDS`：编辑态仍是源码、Ctrl+S 才落盘。截断按既有口径加横幅
-  （html 不是分页类，不要求整份文件）。
-  **代码高亮是 token 级的**（2026-10-12 修）：`styles.css` 里一份 `--code-*` 映射
-  就地声明在 `.file-preview-content` 段，`.hljs-keyword` / `.hljs-string` /
-  `.hljs-comment` 等 token 逐一配色，颜色只由中性基座 token 与皮肤主信号
-  （`--accent` / `--accent-strong`）派生——六套皮肤 × 深浅两轴自动跟随，皮肤
-  不必各自再写一份 hljs 配色；文件预览代码块与 markdown 代码块**共用这一份**。
-  **md 里的 ```mermaid 围栏渲染成图**（同批）：容器
-  `.mermaid-diagram[data-mermaid-diagram]` 先放一份源码代码块、再放一枚初始 hidden
-  的空画布；`mermaid-diagram.js: hydrateMermaid` 经既有懒加载通道
-  `vendor-loader.js: ensureVendorScript` 注入本地 `vendor/mermaid/mermaid.min.js`
-  （离线、无 CDN），产出的 SVG **再经 DOMPurify 的 SVG 白名单放行**后才写进画布，
-  失败/未就绪/净化器缺席一律退回源码代码块（不白屏）。图表容器可横滚也可纵滚。
-  抽屉是**多文件详情容器**：每个打开的文件一枚 chip（`renderPreviewTabsHTML`）+
-  一个独立面板（切换只切显隐，不重读、不丢滚动位置）。抽屉**头部就是 chip 标签
-  条本身**——没有独立标题 / 元信息行（2026-09-17 删掉了「文件详情 · path · size」
-  那一行，文件身份直接由 chip 承担，动作按钮贴右）。点 chip 切换当前详情；点 chip
-  尾部 ✕ 关闭单个详情；再次点开同一文件只是激活，不重复读盘。**生命周期以「有文件
-  详情」为前提**：最后一个 chip 关闭（容器为空）时抽屉自动收起（`onEmpty`）、子页
-  恢复原来大小（工作树/提交记录重新占满）；因此不再记忆展开态（只记忆宽度与
-  `seelex.preview-panes-hidden`）。标签生命周期是纯函数：
-  `previewTabLabel`/`normalizePreviewTab`/`openPreviewTab`/`closePreviewTab`。
-  头部右侧「隐蔽工作树/提交记录」按钮（`data-icon="expand"`）让内容详情独占整个
-  子页，再次点击或关闭全部详情即恢复。
-  反向的「**收起详情，让出内容页**」（2026-09-17，`data-icon="chevron-left"`）把
-  抽屉折成一条 28px 竖轨（`.is-preview-collapsed`：`preview panes` 两列，分隔条不再
-  占位），工作树 + 提交记录独占子页；点竖轨（或按钮）还原。它与「隐蔽工作树/提交
-  记录」互斥（收起时复位隐蔽态），因此不会出现两侧都隐蔽的空子页。收起态是**会话内
-  状态、不落盘**：打开文件会解除它（点文件树必须能看见详情），关闭全部详情也归零。
-  提交记录里的文件内容**不走这个抽屉**：抽屉按路径认身份、且带编辑面（Ctrl+S 直接写
-  工作区文件），而历史版本与工作区同名文件会是同一枚 chip——一次保存就能把某个历史
-  版本写回工作区。那一层在提交记录面板内只读渲染，渲染分派仍共用
-  `file-preview.renderReadOnlyContent`。
-  **Agent 驱动打开（J-2，前后端已落）**：主 agent 调 `show_files`（`backend/engine/assemble/review_files.go`）请求
-  "请 GUI 打开这些待审阅文件"，一次调用 = 一次批处理召唤、单次上限 10 份（超限显式报错）。它不是事件而是
-  **会话作用域的可重放请求**（`Snapshot.ReviewRequest` / `SessionSnapshot.ReviewRequest`，契约
-  `dto.ReviewRequest`），前端起来或切回该会话时按快照补放：**只有第一枚成为当前显示的详情**、其余只出
-  chip（不抢视线、不为每一枚读盘——内容仍按路径走 `Bridge.WorkspaceFileContent`）。
-  后端已按 workspace 域统一裁决 containment/敏感/二进制/存在性，并回契约（`requested` / `opened` /
-  `skipped[].reason` ∈ sandbox|sensitive|binary|missing|duplicate）。失效语义与既有口径一致：**工作区切换 /
-  解绑时随树清空**（清单是工作区相对路径），**会话切换各持一份**（结构性清帧态），不落盘（冷加载后为空）。
-  **前端消费端（J-2b）**：`app.js:applyReviewRequest` 在快照渲染路径上按 `review-request.js`（纯逻辑，
-  含 `decideReviewApply` / `reviewRequestEntries`）幂等补放——不重复开 tab、不重读盘（同路径只激活，由
-  `openPreviewTab` 去重语义保证），抽屉为空时自动收起（`onEmpty`）。**chip 条溢出**：`PREVIEW_CHIP_VISIBLE_LIMIT`
-  （=5）枚以外折叠成「还有 N 个」可展开入口，当前显示的详情落在折叠区时换进可见区。**不抢视线（§7.2 保守
-  默认）**：apply 路径不切子页（不调 `revealView`）、抽屉里已有正在看的文件就保留它（不拽向请求第一份）、
-  用户正在编辑（预览编辑器开着）时整轮不抢、等下一次快照补放。
-- **工作树**：`Bridge.WorkspaceTree(relPath, depth)` / `Bridge.WorkspaceFileCount()`
-  （后端权威元数据：名称/路径/类型/大小/直接文件计数，不含文件内容）；目录行
-  惰性展开，文件行是可点击按钮（打开预览）；层级连线用 `tree-fork` 的树轨
-  （祖先续行轨 + 末子弯头，零额外 DOM），行点击走容器委托。实现见
-  `worktree-view.js`。
-- **提交记录**：`Bridge.WorkspaceGitLog(limit)`（最近 20 条：按 `--topo-order`
-  的提交行 + 每个提交的 `parents` 父 hash + hash/作者/时间/标题；只读，不含
-  diff/文件内容）；分叉由前端算泳道并画 SVG（直线/合并曲线 + 提交点，
-  `tree-fork.layoutCommitGraph`），短 hash 可点击复制完整 hash。**这份面板是三层
-  的**（2026-09-29 起）：点开某一条提交 → 这次提交改了哪些文件
-  （`Bridge.WorkspaceGitCommitDetail(hash, limit)`：状态字母/路径/重命名原路径/
-  ±行数，删除的行不可下钻）；再点开清单里的一行 → 该文件**在那个提交时**的内容
-  （`Bridge.WorkspaceGitCommitFileContent(hash, path, limit)`，字节来自 git 对象库，
-  只读）。返回键逐层退回（文件清单 → 提交列表），刷新（chat 结束 / 手动刷新）只换
-  列表数据、不把用户从已打开的提交里踢出去，工作区切换才整块清空（`reset`）。
-  实现见 `git-log-view.js`。
-  两层下钻的数据源就是 `workspace.GitCommitDetail` / `workspace.GitCommitFileContent`
-  （见下「提交详情数据面」）——面板不解释 git 语义，状态字母与中文标签全部来自后端
-  的 `Kind`/`Letter`，只有"怎么渲染一份字节"复用文件详情抽屉的
-  `file-preview.renderReadOnlyContent`。
-- **工作区更改**：`Bridge.WorkspaceChanges(limit)`（最近 200 条未提交改动：
-  行内是状态字母/路径/重命名原路径/暂存标记，头上是「分支 · 暂存 x · 未暂存 y ·
-  未跟踪 z · 冲突 w」统计；只读元数据，**不含 diff 与文件内容**）。点文件行打开
-  预览（与工作树同一个抽屉）；已删除的文件没有字节可读，行不可点（title 说明）。
-  实现见 `workspace-changes.js`。
+## Git 页
 
-### 子页页签、顺序与刷新
+提交列表 + 工作区更改常驻本页（不是子页、不弹窗）；一个工作区有多棵仓库时共用
+一条仓库标签栏（`#git-repo-tabs`，模型与选中收敛在 `git-repos.js` 的
+`buildRepoTabs` / `resolveSelectedRepo`；选择按工作区 ID 记忆、工作区切换即重置）。
+提交行打开 `commit:<hash>` 详情子页（改动文件列表 + 每个文件的增删行数，只读，
+不伪造行级 patch）；工作区更改行打开 `file:<path>` 只读预览子页；已删除文件不可点。
+`WorkspaceChanges` 的唯一拉取方是本页，成功后广播 `seelex:workspace-changes`
+（detail = `{repo, view}`），右栏概览的「变更」读数与文件详情 chip 的「看 diff」
+只消费这一条事件；diff 渲染仍只有 `app.js` 的 `diff-view` 一条路。
 
-三个子页是同一层级的页签，不再上下堆叠：顺序与激活页是纯 UI 状态，落盘在
-`localStorage["seelex.right.explorer.v1"]`（`{"order":[...],"active":"worktree"}`；
-收敛函数在 `explorer-pages.js`：`normalizeExplorerState` / `resolveExplorerState` /
-`legacyPaneOrder` / `serializeExplorerState`）。旧版面板堆叠的拖拽顺序记忆
-`localStorage["seelex.right.codePanes"]` 一次性迁移：恰好是三个子页的一次排列就沿用
-其顺序（旧的首块面板成为激活页），旧的两项版本与任何脏值一律安全回退默认顺序；迁移
-（含回退）后旧键即删除，存储里不留第二种事实。页签切换只切显隐，不触发 Bridge 调用。
+## 子代理页
 
-**旧键只剩一份事实（2026-10-12 复核）**：`seelex.right.codePanes` 全仓只有三处——常量
-声明 `explorer-pages.js` 的 `LEGACY_PANE_ORDER_KEY`、`app.js` 读取一次
-（`storageGet(LEGACY_PANE_ORDER_KEY)`）、迁移后删除一次
-（`storageRemove(LEGACY_PANE_ORDER_KEY)`）。**没有任何写回路径**，旧版拖拽换序的写入方
-已不存在，因此存储里不会再有第二种顺序事实。新键是唯一落盘面
-（`seelex.right.explorer.v1`，形状 `{order, active}`，落盘前一律过
-`serializeExplorerState` 收敛）。
+拓扑复用 `subagent-graph.js`；点节点只选中并更新信息卡（不跳转），信息卡上的
+「查看会话」才经 `requestPage` 打开 `chat:<subID>` 会话详情子页（按轮分页、
+自己的输入框、项目名 chip；端口 `SubagentSessionDetail` ≥1.5s 轮询，destroy 清理）。
+不恢复子代理实时流式端口。
 
-#### 页签与行密度（B0 同族，2026-10-12）
+## 设置页
 
-子页页签与右栏页签（`.right-tab`）是**同一个页签族**：半径 `--r-md`、内边距
-`5px 12px`、选中态用既有信号色 `--hl-fill`（当前皮肤色系的一层薄底）+ `--hl-ink`
-（同色系重字），不描边、不投影。旧的 `.code-pane-tab.is-active`（`--surface` 底 +
-`--border-strong` 内描边）已下线——那是全站第二套"选中色"，浅色皮肤下读起来就是一只深色外框。
+`page-settings.js` 把 `index.html` 既有设置面（`#settings-page` 源节点，`.right-detail-source`）
+搬进页面宿主；控制器装配由 `app.js` 的 `ensureSettingsView` 在页面挂载完成后经
+`rightPages` 的 `onChange` 触发（唯一初始化点），页面模块不点击顶栏入口、不新建设置
+控制器、不复制 DOM、不新增端口调用。页面剥离遮罩与 dialog 角色，`destroy` 归还节点
+并恢复原状。
 
-内容详情的 chip（`#file-preview-tabs`）的**当前项**与子页页签同义（都是 tablist 的当前项），
-因此视觉也收进同一套：`.code-pane-head .file-preview-chip.is-active` 取 `--hl-fill` /
-`--hl-ink`（唯一例外是脏标记 `is-dirty` 仍保留 `--status-running` 边色——"有未保存改动"
-比"当前项"更该被看见）。工作树行本身**没有**选中态（`.tree-row` 无 `.is-active` 规则），
-所以不存在"树里选中的文件 vs 详情里正在看的文件"两套高亮需要区分或合并：选中语义全站只有
-`.is-active` 一套。
+## 已退场的旧结构（历史）
 
-三页的行壳走 B0 规则 3 的行密度口径 `--row-min-h`（`min-height: var(--row-min-h)` +
-`--r-md`，一行一条）。实测值（2026-10-12，改前 → 改后）：行高
-`.tree-row` / `.git-commit-row` / `.changes-row` 24px → 30px，`.git-log-line`
-22px → 30px；行圆角 `--r-sm`(6px) → `--r-md`(8px)；纵向内边距保持 2px 不动——它不参与
-行高（`min-height` 独占），补到左栏壳的 6px 反而会让行高变成 ≈31.25px 而越过口径；
-行间距维持 `.worktree-view` 2px / `.changes-view` 0 / `.git-log-view` 0（`git-log-view`
-的 0 是几何要求），已 ≤ 左栏 `.stack-list` gap 3px / `.session-group-body` gap 1px。
-树行的**横向**内边距不归本口径：它属于 `tree-fork` 的树轨几何（`--tf-pad` +
-`--tf-indent`，末子弯头要对准文字起点），改动会让弯头与文字脱钩。
-提交列表行（`.git-log-line`）是**固定行高**，因为它还有第二个读者：
-泳道 SVG 的行高（`git-log-view.js` 的 `ROW_HEIGHT`）——两者必须逐像素相等，否则泳道会在
-行与行之间断开（`dist/style-baseline.test.mjs` 把这两个数对起来断言）。`.code-pane-body`
-是子页内容区的**唯一滚动源**：行容器（`.worktree-view` / `.git-log-view` /
-`.git-commit-files` / `.changes-view`）一律不开 `overflow`（两处滚动会互相抢滚轮）。
+- 旧 `right-tabpanel` 三面板（`status` / `workbench` / `code`）与旧
+  `code-pane-tabs` 三平级页签（工作树 / 提交记录 / 工作区更改）**已删除**；
+  零引用门禁：`legacy-status-page-zero-reference.test.mjs` /
+  `legacy-workbench-page-zero-reference.test.mjs` /
+  `legacy-code-page-zero-reference.test.mjs`。
+- 旧二级弹窗（`goal-detail-modal` / `team-page-modal` / `role-session-modal`）已删除，
+  三份内容改为 `.right-detail-source` 详情子页；门禁
+  `legacy-detail-pages-zero-reference.test.mjs`。
+- `#node-detail-modal` 与 `#settings-modal` 也已退场：节点详情改为 `node:<key>` 详情
+  子页，设置改为设置页（`#settings-page` 源节点）；门禁
+  `legacy-node-detail-and-settings-zero-reference.test.mjs` 钉住旧 id 在
+  `index.html` / `app.js` / `styles.css` / `page-settings.js` 中零引用。
 
-行容器**按内容高度排**（`align-content: start` + `grid-auto-rows: max-content`，收口在
-`styles.css` 的 F-3 段落：`.code-pane-body.worktree-view` / `.code-pane-body.git-log-view` /
-`.code-pane-body.changes-view`）：三页自己就是 grid，而 `align-content` 的默认值是
-`stretch` —— 行数不足时，隐式行轨被摊平分掉面板剩下的高度；规律是**行距 = 面板高 ÷ 行数**
-（613.86 ÷ 3 = 204.61），所以条目撑满面板时看不出来。实测（无窗口 headless Chrome，真
-`index.html` + 真渲染件，面板高 613.86 / 633.86px，改前取同资产的 CSS 沙箱；探针
-`_tmp/gitlog-compact/probe.mjs`，`PROBE_BASE` 切沙箱）：
+### 数据面刷新与仓库选择
 
-| 面板 | 改前 | 改后 |
-| --- | --- | --- |
-| 提交记录 3 条 | 行距 204.61px、泳道 SVG 断开 174.61px | 行距 30px、断开 0 |
-| 提交详情 3 / 12 文件 | 头部 295.55 / 160.55px，文件行距 106.09 / 37.77px | 头部 67.25px，行距 30px |
-| 工作树 4 项 | `.tree-node` 201.95 / 141.97px，行距 203.95 / 143.97px | node 90 / 30px，行距 92 / 32px |
-| 工作区更改 4 项 | `.changes-summary` 115.56px、`.changes-row` 124.56px | 21px / 30px |
-
-被拉伸的盒子随网格子项而定：`.git-log-line` 是定高行壳，所以拉伸的是行轨；工作树的网格
-子项是 `.tree-node` 外层（`.tree-row` 自身恒 30px，症状表现为行距摊平 + 树轨断开）；工作区
-更改的网格子项就是行（`.changes-row` 自身被拉长）。提交详情的 `.git-commit-head` 与
-`.git-commit-files` 是同一个 grid 的两条行轨，因此 `.git-commit-files` 不需要自己再写规则。
-这与左栏会话列表 `.stack-list` 是同一类故障、同一处解法（`styles.css` 第 4 节「现场 A」）。
-
-刷新是**原子能力**（`gui/frontend/dist/explorer-refresh.js`）：
-
-- **single-flight**：同一时刻只有一次在飞的刷新；重复触发（重复点页签 / 连点刷新）
-  复用同一 promise，不叠加请求。飞行期间到来的新页请求在同一批内补齐，已在本次批里
-  加载过的页不重拉；
-- **根 + 代次提交**：结果按「工作区根 + generation」判定，根已变（切换工作区）或已有
-  更新代次时过期响应直接丢弃；一次刷新是一批页，整批一起提交——三个面板绝不新旧混搭；
-- **失败整批保留**：任一页失败则整批不落地（已拿到的页也不提交），只提示一次，旧数据
-  与旧计数留在面板上，不清空；
-- **触发时机**：切到「资源管理器」子页（由非激活变激活）、**再次点击已激活的
-  「资源管理器」页签**、各子页头部的刷新按钮（只刷该子页）、绑定/切换工作区、
-  一轮 chat 结束。切换子页页签本身不拉数据。
+- 资源页导航与 Git 页在**工作区切换**时重置并按需重拉；会话切换 / 快照刷新不重拉
+  仓库清单（`WorkspaceGitRepos` 是 BFS + git 子进程，不挂在会话切换链上）。
+- Git 页的提交列表与工作区更改由页面自己的刷新入口拉取；结果按「工作区根 + 代次」
+  提交，过期响应不回写；失败保留旧数据并提示，不清空。
+- 仓库选择按工作区 ID 记忆，工作区切换即重置；下钻（提交详情 / 提交内文件内容）
+  沿用同一个选中仓库，四条 git 查询都带 `repo` 参数（`""`=工作区根）。
+- 资源页文件详情按路径去重（同一文件重复点开只是激活，不重复读盘），工作区切换时
+  随树清空。
 
 ### 提交记录数据面（后端）
 
@@ -357,7 +287,7 @@ error），避免 GUI toast 噪音。limit 默认 20、钳制上限 200。
 `workspace.GitCommitDetail(root, hash, limit)` 回答"这次提交改了哪些文件"，
 `workspace.GitCommitFileContent(root, hash, relPath, limit)` 回答"这个文件在这个
 提交时是什么内容"。两者共用同一组收敛（路径基准、hash 形状校验、超时与失败文案、
-可见性边界），所以放在同一个文件（`workspace/gitcommit.go`）里：
+可见性边界），所以放在同一个文件（`store/workspace/gitcommit.go`）里：
 
 - **清单**由三条固定 argv 查询拼出：头部事实（`show --no-patch
   --pretty=format:` + 提交列表同一条字段口径）+ `show --format= --name-status -z
@@ -418,34 +348,50 @@ branch)`）都归一化成可展示的分支名。
 
 ## 历史检索
 
-历史检索保留在 `#side-more` 折叠区（跨子页常驻），不并入任何子页：它是低频
-检索操作，不应占据子页主空间。数据源 `Bridge.SearchHistory`（压缩栈索引 →
+历史检索保留在 `#side-more` 折叠区（跨页面常驻），不并入任何页面：它是低频
+检索操作，不应占据页面主空间。数据源 `Bridge.SearchHistory`（压缩栈索引 →
 真实记录）。
 
 ## 依赖方向
 
 ```text
-app.js（停靠布局渲染）
-  ├── dock-layout.js（分区/排序/置换纯函数）
-  ├── snapshot.runtime.*（状态/工作台子页，权威投影）
-  ├── worktree-view.js ──► Bridge.WorkspaceTree / WorkspaceFileCount
-  ├── git-log-view.js ──► Bridge.WorkspaceGitLog / WorkspaceGitCommitDetail /
-  │                        WorkspaceGitCommitFileContent ──► file-preview.renderReadOnlyContent
-  ├── workspace-changes.js ──► Bridge.WorkspaceChanges
+app.js（装配 + 快照推进 + 浮岛/快捷键接线）
+  ├── right-pages.js（唯一注册表 / 路由 / 页签栏 / 起始引导 / 让位）
+  │     ├── page-status.js ──► SnapshotOf / PerfStats / PromptLayers ──► requestPage("session:<id>")
+  │     ├── page-workbench.js ──► ToolRecordBoard / Snapshot / UpdateWorkItemStatus
+  │     │     └── seelex:workbench-detail-open ──► app.js ──► goal-detail / team:* / role:*
+  │     ├── page-files.js ──► WorkspaceTree / WorkspaceFileCount
+  │     │     └── seelex:open-file-preview ──► app.js ──► file-preview（#code-split）
+  │     ├── page-git.js ──► WorkspaceGit* / WorkspaceChanges
+  │     │     ├── requestPage("commit:<hash>" / "file:<path>")
+  │     │     └── seelex:workspace-changes ──► 概览「变更」/ 文件 chip「看 diff」
+  │     ├── page-subagent.js ──► SubagentSessionDetail ──► requestPage("chat:<subID>")
+  │     ├── page-settings.js（搬运既有设置面，不新增端口）
+  │     └── page-terminal.js（搬 #terminal-panel 节点；终端逻辑在 terminal-panel.js）
+  ├── bridge-api.js（Bridge 的唯一出口）
+  ├── dock-layout.js（主视图 对话/轨迹 的停靠分区/排序/置换）
   └── history-search.js ──► Bridge.SearchHistory
 ```
 
-子页切换/停靠布局/面板顺序都是本地 UI 状态（localStorage），不进入 Snapshot；
-数据面全部来自后端权威源。
+页面模块不反向 import app.js，也不互相 import；跨页打开只经 `requestPage`，
+页面 → 宿主动作只经各自的单一 document 事件通道。让位与入场只经 `animateSpring`。
+页面切换是本地 UI 状态，不进入 Snapshot；数据面全部来自后端权威源。
 
 ## Review 指南
 
-- 子页切换与拖拽置换不得触发后端调用之外的副作用；`seelex.dock.v1` 布局与
-  `code-panes` 顺序变化只写 localStorage。
-- 停靠布局必须保持“每个视图恰好属于一栏、激活页属于所在栏”不变量；脏存储回退
-  默认布局（`normalizeDockState` 契约测试覆盖）。
-- 会话类页面在主视图之外时，空态/历史按钮/输入框的显隐由
-  `syncSessionChrome` 统一收敛，避免隐藏容器渲染把会话专属悬浮件带出来。
+- 页面清单是否仍只有 `right-pages.js` 一份；`data-right-jump` / 快捷键 / 起始引导
+  是否都解析同一注册表，未知 id 是否回落 `status`。
+- 新页面是否遵守 `mount(host, ports)` → `{update(model), destroy()}`；有没有订阅
+  `seelex:event`、自建快照或轮询 `Snapshot`；`destroy` 是否取消定时器 / 订阅。
+- 终端页是否只搬 `#terminal-panel` 节点、不重建 xterm 或复制会话状态；terminal
+  是否仍不在 `dock-layout.js` 的视图表里（复活的停靠子页即回归）。
+- 跨页打开是否只走 `requestPage`；页面是否 import 了 app.js 或别的页面模块。
+- 让位是否仍是类切换 + 几何即时更新；页面/页面段样式是否写了 `width` / `height` /
+  `margin` 过渡（必须为零，弹簧只动 `opacity` / `transform`）。
+- 主视图停靠布局必须保持“每个视图恰好属于一栏、激活页属于所在栏”不变量；脏存储
+  回退默认布局（`normalizeDockState` 契约测试覆盖）。
+- 页面不激活时不得继续拉数据；`destroy` 之后迟到的端口结果不得写回 DOM。
+- 旧面板 / 旧弹窗是否真的零引用（`legacy-*-zero-reference.test.mjs` 全绿）。
 - git log 查询是只读元数据：不得暴露 diff/补丁/文件内容；参数必须固定 argv。
 - 提交详情（点开某条提交）同样是只读元数据：不得暴露补丁；hash 必须按形状校验
   （修订表达式与选项形状一律拒绝，进程侧叠加 `--end-of-options`）；提交内文件内容
@@ -462,26 +408,32 @@ app.js（停靠布局渲染）
   内嵌 CSP `default-src 'none'`；**不得**经 `purify.sanitize` + `innerHTML` 注入宿主
   DOM（会抹掉页面样式，也不再是沙箱）。编辑态仍是源码（`html` 在
   `EDITABLE_PREVIEW_KINDS` 里）。
-- Agent Team 两栏别混：人员档案进「员工栏」，装配/顺序/调度进「Team 栏」。
-- 工作区切换 / chat 结束时工作树、提交记录与工作区更改都应按需刷新，避免陈旧数据。
-- 子页未激活时数据面缓存、激活时按需拉取，避免无谓请求。
+- Agent Team 的旧两栏口径是历史：面板已退场，现行团队面只有工作台页的 teamwork 看板
+  与 `role:<role>` 只读观察面。
+- 工作区切换 / chat 结束时资源页导航与 Git 页提交 / 更改按需刷新；会话切换不重拉
+  仓库清单，避免与 `ResumeSession` 抢宿主调用链。
+- Git 页「工作区更改」只允许一个拉取方（`page-git.js`），其它读者只消费
+  `seelex:workspace-changes`；不得新增第二次 `WorkspaceChanges` 调用。
 
 ## 测试
 
 ```text
-node --test gui/frontend/dist/dock-layout.test.mjs
-node --test gui/frontend/dist/git-log-view.test.mjs
-node --test gui/frontend/dist/file-preview.test.mjs
-node --test gui/frontend/dist/file-preview-render.test.mjs
-node --test gui/frontend/dist/file-preview-controller.test.mjs
-node --test gui/frontend/dist/mermaid-diagram.test.mjs
-node --test gui/frontend/dist/workspace-changes.test.mjs
-node --test gui/frontend/dist/tree-fork.test.mjs
-go test ./workspace ./gui ./application/core -count=1
+node --test gui/frontend/dist/right-pages.test.mjs
+node --test gui/frontend/dist/page-status.test.mjs gui/frontend/dist/page-workbench.test.mjs
+node --test gui/frontend/dist/page-files.test.mjs gui/frontend/dist/page-git.test.mjs
+node --test gui/frontend/dist/page-subagent.test.mjs gui/frontend/dist/page-settings.test.mjs
+node --test gui/frontend/dist/legacy-*-zero-reference.test.mjs
+node --test gui/frontend/dist/git-log-view.test.mjs gui/frontend/dist/file-preview.test.mjs
+node --test gui/frontend/dist/workspace-changes.test.mjs gui/frontend/dist/tree-fork.test.mjs
+go test ./store/workspace ./gui ./application/assembly/... -count=1
 ```
 
-关键测试：`dock-layout.test.mjs`（默认分区/同栏换序/跨栏置换/脏存储收敛/
-持久化 round-trip）、`git-log-view.test.mjs`（归一化/parents 泳道/SVG 渲染/
+关键测试：`right-pages.test.mjs`（七页注册表 / 未知 id 回落 / Ctrl+1…7 映射 /
+页签可关 / 全关起始引导 / 让位是类切换且无宽度过渡）、各 `page-*.test.mjs`
+（页面消费端口、不订阅事件流、详情子页在页面内渲染、`destroy` 清理）、
+`legacy-*-zero-reference.test.mjs`（旧面板 / 旧弹窗在 `index.html` / `app.js` /
+`styles.css` 中零引用；`legacy-terminal-page-zero-reference.test.mjs` 钉住 terminal
+已从 dock 视图移除、作为第七个内置页由 `page-terminal.js` 承载）、`git-log-view.test.mjs`（归一化/parents 泳道/SVG 渲染/
 escape/截断/复制回调 + 提交详情归一化与渲染、三层下钻与返回、迟到结果丢弃、
 没有加载器时不产生死链接）、`file-preview-render.test.mjs`（共用只读渲染入口：
 分派、空/二进制/截断提示、认调用方给的 kind，mermaid 围栏换容器 + 库缺席时降级为
@@ -490,9 +442,10 @@ escape/截断/复制回调 + 提交详情归一化与渲染、三层下钻与返
 CODE_EXTENSIONS 且 `canEditPreview` 收 html**）、`file-preview-controller.test.mjs`
 （Ctrl+S 是唯一写入、编辑态是源码），`mermaid-diagram.test.mjs`（mermaid 库缺席/渲染抛错/净化器缺席都降级为
 源码代码块不白屏；在位时写入净化后的 SVG 并收起源码块）、`tree-fork.test.mjs`（树轨几何 +
-泳道算法）、`workspace/gitlog_test.go`（解析、%P 父提交、非 git 仓库、limit 钳制、
-集成）、`workspace/gitcommit_test.go`（名状态/numstat 解析、hash 形状、提交详情集成、
+泳道算法）、`store/workspace/gitlog_test.go`（解析、%P 父提交、非 git 仓库、limit 钳制、
+集成）、`store/workspace/gitcommit_test.go`（名状态/numstat 解析、hash 形状、提交详情集成、
 对象库读取与截断、目录与敏感路径拒绝）、`gui/bridge_test.go`（Bridge 转发 +
 前端契约断言，含提交记录下钻接线）、
-`application/core/workspace_tree_usecase_test.go` 与 `workspace_file_usecase_test.go`
+`application/assembly/integration/workspace_tree_usecase_test.go` 与
+`application/assembly/integration/workspace_file_usecase_test.go`
 （用例转发与后端能力缺失时的显式报错）。

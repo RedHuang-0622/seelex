@@ -89,20 +89,27 @@ test("empty role falls back to the stable subagent id on every surface", () => {
   assert.equal(graph.nodes.find(node => node.id === "subagent:n1").avatarKey, "n1", "拓扑 fallback 与列表同一键");
 });
 
-test("background subagent section sits right after the topology and before the team board", async () => {
-  const html = await readFile(new URL("./index.html", import.meta.url), "utf8");
-  const graph = html.indexOf('id="subagent-graph-section"');
-  const list = html.indexOf('id="subagent-list-section"');
-  const team = html.indexOf('id="team-board-section"');
-  assert.ok(graph > 0 && list > graph, "后台子代理 section 必须排在 Subagent 拓扑之后");
-  assert.ok(team > list, "后台子代理 section 必须排在团队看板之前");
-  assert.match(html, /id="subagent-list-section"[^>]*data-workbench-section="subagent"/, "保留右栏跳转锚点");
-  assert.match(html, /id="subagent-list-view"/);
-  assert.match(html, /<span>后台子代理<\/span>/);
-
-  const app = await readFile(new URL("./app.js", import.meta.url), "utf8");
-  assert.match(app, /createSubagentListView/, "app.js 必须注册独立列表视图");
-  assert.match(app, /subagentListView\.render\(rows\)/, "renderWorkTable 路径必须同时渲染列表（task.changed 会刷新）");
+test("工作台与子代理读面迁进页面模块：旧 section 不再挂在 index.html", async () => {
+  const [html, page, subagent] = await Promise.all([
+    readFile(new URL("./index.html", import.meta.url), "utf8"),
+    readFile(new URL("./page-workbench.js", import.meta.url), "utf8"),
+    readFile(new URL("./page-subagent.js", import.meta.url), "utf8")
+  ]);
+  for (const retired of [
+    'id="subagent-graph-section"',
+    'id="subagent-list-section"',
+    'id="team-board-section"',
+    'id="work-section"',
+    'id="workbench-summary-view"'
+  ]) {
+    assert.equal(html.includes(retired), false, `旧工作台面板的宿主已随 R9 删除：${retired}`);
+  }
+  // 接替面：任务/目标/团队由工作台页渲染，拓扑与信息卡由子代理页复用图渲染件。
+  assert.match(page, /renderWorkbenchSummary\(/, "工作台页必须渲染任务摘要");
+  assert.match(page, /renderTeamBoard\(/, "工作台页必须渲染团队看板");
+  assert.match(subagent, /from "\.\/subagent-graph\.js"/, "子代理页必须复用图拓扑渲染件");
+  assert.match(subagent, /mountSubagentGraphCanvas/, "子代理页必须复用拓扑画布挂载件");
+  assert.match(subagent, /mountGraph\(/, "子代理页必须真正挂载拓扑画布");
 });
 
 test("empty workbench rows leave the subagent list empty", () => {

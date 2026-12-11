@@ -1,5 +1,10 @@
 // 设置作用域必须能从结构上区分：应用设置、账户新增二级窗口。
 // 这些断言钉住 DOM 归属，不替代 Go 侧的 scope/权限判据。
+//
+// R6（docs/2026-12-11-right-pages-refactor/plan.md §4.2）：设置不再是二级弹窗，
+// 而是右栏「设置页」。页面模块**移动**同一份既有设置 DOM（节点身份不变），不复制
+// 第二份设置面；因此按 #settings-page 解析 index.html 的归属断言仍然有效，
+// 只是弹窗抬头在页面内退场。
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -13,7 +18,7 @@ function modal(html, id) {
 test("设置中心升级为五分类白名单；旧 application 与角色权限分类已退场", async () => {
   const html = await read("index.html");
   const app = await read("app.js");
-  const settings = modal(html, "settings-modal");
+  const settings = modal(html, "settings-page");
   assert.match(settings, /id="settings-nav"/);
   assert.match(settings, /id="settings-search-input"/);
   assert.match(settings, /class="settings-search-clear"/);
@@ -55,9 +60,9 @@ test("添加账户是独立二级弹窗，凭据字段只在弹窗内", async ()
 
 test("项目环境管理与 SSH 设置已整体退场", async () => {
   const html = await read("index.html");
-  const settings = modal(html, "settings-modal");
+  const settings = modal(html, "settings-page");
   for (const gone of [
-    "project-settings-modal", "project-settings-button", "ssh-env-list", "ssh-env-add",
+    "project-settings-page", "project-settings-button", "ssh-env-list", "ssh-env-add",
     "environment-editor-modal", "ssh-userspace-modal", "session-environment-select",
     "session-ssh-allowed",
   ]) {
@@ -69,7 +74,7 @@ test("项目环境管理与 SSH 设置已整体退场", async () => {
 test("角色权限面板与其渲染模块已退场（权限 v2 S3c）", async () => {
   const html = await read("index.html");
   const app = await read("app.js");
-  const settings = modal(html, "settings-modal");
+  const settings = modal(html, "settings-page");
   assert.doesNotMatch(settings, /id="role-settings-section"/, "角色设置段已删除");
   assert.doesNotMatch(settings, /id="role-settings-status"/, "角色设置状态行已删除");
   assert.doesNotMatch(html, /id="perm-toggle"/, "主代理权限向量芯片已删除");
@@ -84,7 +89,22 @@ test("角色权限面板与其渲染模块已退场（权限 v2 S3c）", async (
   assert.match(app, /rolePluginOptionsHTML/);
 });
 
-test("弹窗关闭按钮固定在弹窗上沿，不随内容滚动", async () => {
-  const css = await read("styles.css");
-  assert.match(css, /\.settings-card > \.modal-header,[\s\S]*?position: sticky;[\s\S]*?top: 0;/);
+test("设置以页面渲染：页面模块移动既有设置节点，不复制第二份设置 DOM", async () => {
+  const [html, page, pages] = await Promise.all([read("index.html"), read("page-settings.js"), read("right-pages.js")]);
+
+  // 单一事实源：设置面、分类导航与五块面板在 index.html 里仍然只有一份。
+  assert.equal((html.match(/id="settings-page"/g) || []).length, 1, "设置面只能有一份");
+  assert.equal((html.match(/id="settings-nav"/g) || []).length, 1, "分类导航只能有一份");
+  assert.equal((html.match(/data-settings-page-panel=/g) || []).length, 5, "五块设置面板必须仍在");
+
+  // 页面注册进右栏唯一注册表；页面模块按 id 找到并移动同一节点。
+  assert.match(pages, /id: "settings", title: "设置"/);
+  assert.match(page, /getElementById\("settings-page"\)/);
+  assert.ok(!page.includes("cloneNode"), "不得复制一份设置 DOM");
+  assert.ok(!page.includes("settings-nav"), "不得在页面里重建设置分类导航");
+
+  // 页面内旧弹窗抬头退场：不再有浮在弹窗上沿的关闭键，改用页面自己的抬头。
+  assert.match(page, /\.modal-header\s*\{[^}]*display:\s*none/);
+  assert.match(page, /right-page-settings-head/);
+  assert.match(page, /icon\("settings"/);
 });

@@ -46,9 +46,15 @@ test("context cache names invalidation and empty state", () => {
   });
 });
 
-test("status panel delegates to telemetry panel (Cache Hit replaces legacy L1 cache row)", () => {
+test("状态读面的 Cache Hit 落在状态页（旧遥测面板已随 R9 删除）", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const app = fs.readFileSync(path.join(here, "app.js"), "utf8");
-  assert.match(app, /import \{ .*renderStatusTelemetryPanel.* \} from "\.\/telemetry-panel\.js"/);
-  assert.match(app, /renderStatusTelemetryPanel\(/);
+  const page = fs.readFileSync(path.join(here, "page-status.js"), "utf8");
+  // 旧状态子页的遥测卡（含它那份 Cache Hit 行）已删：app.js 不再持有该渲染链。
+  assert.doesNotMatch(app, /renderStatusTelemetryPanel/);
+  // 读数没有消失，而是成了「状态」页的指标块：只读 context_usage.cache_hit_ratio，
+  // 读不到显示 —（不做前端估算）——判据同 context-cache.js 的 L1 口径。
+  assert.match(page, /function cacheHitValue\(snapshot\)/);
+  assert.match(page, /context_usage\?\.cache_hit_ratio/);
+  assert.match(page, /label: "缓存命中"/);
 });

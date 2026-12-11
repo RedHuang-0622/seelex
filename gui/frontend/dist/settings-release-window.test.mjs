@@ -16,8 +16,8 @@ const read = (name) => readFile(new URL(`./${name}`, import.meta.url), "utf8");
 
 test("设置弹窗里有「会话驻留」一段：下拉框由前端填，另有一行读数说明", async () => {
   const html = await read("index.html");
-  const modal = html.match(/<div id="settings-modal"[\s\S]*?\n  <\/div>/);
-  assert.ok(modal, "要找得到 #settings-modal");
+  const modal = html.match(/<div id="settings-page"[\s\S]*?\n  <\/div>/);
+  assert.ok(modal, "要找得到 #settings-page");
   const body = modal[0];
   assert.match(body, /<div class="section-title">会话驻留<\/div>/, "段落标题要在");
   assert.match(body, /<select id="release-window"><\/select>/, "下拉框是空的（选项由 release-window.js 的选项表填）");

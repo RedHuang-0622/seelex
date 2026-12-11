@@ -129,7 +129,7 @@ test("接线：形态切换、三页签、运维保存与窗口切换都在 app.
   // 右栏形态判据唯一。
   assert.ok(app.includes("function applyDotDock("), "applyDotDock 唯一判据");
   assert.ok(app.includes('host.classList.toggle("hidden", dots)'), "dots 形态隐藏 workeragent 右栏");
-  assert.ok(app.includes('agentTabs?.classList.toggle("hidden", dots)'), "dots 形态连 workeragent 页签条一起隐藏");
+  assert.ok(!app.includes('agentTabs?.classList.toggle("hidden", dots)'), "旧的右栏停靠页签条已随 dock 退役，不得再有它的显隐接线");
   // 三页签。
   for (const page of ["group-todo", "dot-todo", "workers"]) {
     assert.ok(html.includes(`data-dot-dock-page="${page}"`), `缺少 ${page} 页签`);

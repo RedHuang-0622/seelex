@@ -14,9 +14,10 @@ composer 的运行参数是**两条独立拉条**：思考强度（"想多深"�
 运行状态弹窗（`#runtime-modal` 的 `.runtime-knobs`）里，旁边带一个「无限循环」勾选。
 输入框底部**不再**有并排两条拉条的那一行。
 
-业务真值仍在 Core：`Service.SetReasoningEffort` / `Service.SetLoopLimit`，
-调用路径 `Bridge.SetReasoningEffort` / `Bridge.SetLoopLimit →
-Service.*`（`gui/bridge.go`、`application/core/service_knobs.go`）。
+业务真值仍在 Core：`SetReasoningEffort` / `SetLoopLimit` 的判据与状态本体归
+`kernel/limit.Knobs`；调用路径 `Bridge.SetReasoningEffort` / `Bridge.SetLoopLimit →
+Switches.* → kernel/limit.Knobs.*`（`gui/bridge.go`、`gui/driver_switches.go`）。
+`application/assembly/service_knobs.go` 只提供宿主适配 `serviceKnobsHost`，不含判据。
 前端只有一次操作中的临时预览状态，下一份 Runtime Snapshot 始终可以覆盖它。
 
 主要实现：
@@ -30,7 +31,7 @@ Service.*`（`gui/bridge.go`、`application/core/service_knobs.go`）。
 - 装配与 Bridge 端口：`gui/frontend/dist/app.js`（`createComposerKnobs`）；
 - 视觉状态：`gui/frontend/dist/styles.css` 的 `.effort-control` / `.syringe-*` 段、
   `.effort-inline`（贴发送键）与 `.runtime-knobs`（运行状态弹窗）段；
-- 命中区归位：`styles.css` 的 `12.9 Pico 的 role 组件归位` 段（见第 6 节）。
+- 命中区归位：`gui/frontend/dist/styles.css` 的 `12.9 Pico 的 role 组件归位` 段（见第 6 节）。
 
 ## 2. 两条拉条的取值模型
 
@@ -45,11 +46,11 @@ range 的 `value` 一律是 **index** 而不是值本身：两条停位表的长
 例如冷加载中的空 runtime）。
 
 **有限循环次数的上界是 max 档默认 loops（768）**，来自
-`application/prompt/effort.go` 的 `effortProfiles["max"].maxLoops`——拉条只在"有限"
-这一段里走。**「无限循环」不另造后端字段**，而是复用既有哨兵
-`limits.input_loop_limit`（默认 9999，就是 goal skill 用的"≈无上限"）：勾上就以哨兵
-下发，取消则回到最后一份有限值。后端 `validateLoopLimit` 的上界仍是
-`limits.input_loop_limit`（哨兵不变）。
+`kernel/limit/loop/loop.go` 的 `profiles["max"].MaxLoops`（`application/prompt/effort.go`
+的 `MaxLoops` 只做转调）——拉条只在"有限"这一段里走。**「无限循环」不另造后端字段**，
+而是复用既有哨兵 `limits.input_loop_limit`（默认 9999，就是 goal skill 用的"≈无上限"）：
+勾上就以哨兵下发，取消则回到最后一份有限值。后端 `ValidateLoopLimit`
+（`kernel/limit/knobs.go`）的上界仍是 `limits.input_loop_limit`（哨兵不变）。
 
 ## 3. 交互状态机
 
@@ -155,9 +156,9 @@ Controller 不持久化业务状态。
 
 ## 8. 自动化证据
 
-- `knob-slider.test.mjs`：线性刻度的 index↔value 与非法读数、四档停位、预览/提交一次、
+- `gui/frontend/dist/knob-slider.test.mjs`：线性刻度的 index↔value 与非法读数、四档停位、预览/提交一次、
   采纳权威值、失败回滚、运行中上锁、快照覆盖不打回 0、构造期 range 量纲；
-- `composer-knobs.test.mjs`：拖一条不动另一条、快照把两条一起铺下、运行中两处一起上锁、
+- `gui/frontend/dist/composer-knobs.test.mjs`：拖一条不动另一条、快照把两条一起铺下、运行中两处一起上锁、
   后端归一化时按返回值渲染，以及「无限循环」的四条链（勾选下发哨兵 / 取消回到有限值 /
   快照 ≥ 哨兵切无限态 / 提交失败回滚勾选）；
 - `gui/bridge_test.go::TestEmbeddedLoopLimitBounds`：有限上限 768 / range `max=767` /
@@ -167,13 +168,14 @@ Controller 不持久化业务状态。
   仍是 `input.syringe-input`；删掉归位规则即红；
 - `gui/bridge_test.go` 嵌入布局用例：思考强度先于 `id="runtime-modal"`、循环次数与
   「无限循环」落在 modal 内、`id="effort-control"` 归零；
-- `application/core/service_knobs_test.go`：各改一项、范围校验、词表校验、运行中拒绝且
+- `application/assembly/integration/service_knobs_test.go`：各改一项、范围校验、词表校验、运行中拒绝且
   不触碰引擎/账号池；
-- `application/core/service_knobs_smoke_test.go`（**全链路冒烟**）：装配期播种 → 拖循环
+- `application/assembly/integration/service_knobs_smoke_test.go`（**全链路冒烟**）：装配期播种 → 拖循环
   次数 → 拖推理强度 → **强制一次 runtime 投影重建**（读数必须还在）→ 切档位 = 两条一起
   落 → 档位重放不吃掉用户值 → 运行中被拒；
-- `application/core/service_interaction_guard_test.go::TestEffortCommandUsesGuardedServicePath`：
-  `/effort` 命令必须走 `Service.SwitchEffort`（同一道运行守卫）；
+- `kernel/limit/knobs_test.go`：取值判据本体（`ValidateLoopLimit` / 词表校验）；
+- `application/assembly/integration/service_interaction_guard_test.go::TestEffortCommandUsesGuardedServicePath`：
+  `/effort` 命令必须走 `SwitchEffort`（同一道运行守卫）；
 - `gui/bridge_test.go`：Bridge 对 `SetReasoningEffort` / `SetLoopLimit` / `SwitchEffort`
   的透传（含整数参数类型）。
 
@@ -207,7 +209,7 @@ ReAct 预算三项，是**多件事的预设**，不是"某一项读数"。把�
 控制思考强度和循环次数的滑杆"，说的就是这一条。
 
 口径（2026-10-08 用户裁决）：**档位从 composer 下线，不再有界面入口**；它只经
-`/effort` 命令切换（CLI/TUI，`application/core/command.go` → `Service.SwitchEffort`，
+`/effort` 命令切换（CLI/TUI，`application/input/command/command.go` → `SwitchEffort`，
 同一道 G0b/INV-G7 运行守卫），界面上的运行参数只剩那两条各自独立的拉条。
 切档位仍会把两条读数一起带进该档（快照里 `runtime.reasoning_effort` /
 `runtime.loop_limit` 随之更新），所以两条拉条会跟着动——但那是"命令改了读数"，

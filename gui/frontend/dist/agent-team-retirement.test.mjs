@@ -51,16 +51,22 @@ test("app.js 里不留半条退场通道：没有 AgentTeam* 面板 RPC、没有
   }
 });
 
-test("index.html：Agent Team 折叠块整块退场，团队看板原样保留", async () => {
+test("index.html：Agent Team 折叠块整块退场，团队看板迁进工作台页", async () => {
   const html = await read("./index.html");
   for (const id of ["team-section", "team-view", "team-count"]) {
     assert.equal(html.includes(`id="${id}"`), false, `「状态」页的 Agent Team 块必须整块删除：${id}`);
   }
-  // 保留面：团队看板的三件套（id 与数据源都不许动）。
-  for (const id of ["team-board-section", "team-board-view", "team-board-badge"]) {
-    assert.ok(html.includes(`id="${id}"`), `团队看板挂载点必须保留：${id}`);
+  // R9：旧工作台面板的 #team-board-view 宿主已删，团队看板改由工作台页渲染；
+  // 团队详情仍是保留面（R9 第四步把它从弹窗改成右栏详情子页的源节点），
+  // 不许跟着面板一起走。
+  for (const retired of ["team-board-section", "team-board-view", "team-board-badge"]) {
+    assert.equal(html.includes(`id="${retired}"`), false, `旧工作台面板的团队看板宿主必须删除：${retired}`);
   }
-  assert.ok(html.includes('id="team-board-section" class="hidden"'), "团队看板仍必须默认 hidden（无计划不留空壳）");
+  assert.ok(html.includes('id="team-page"'), "团队详情页源节点必须保留");
+  assert.ok(html.includes('class="right-detail-source hidden"'), "团队详情是右栏详情子页，不是弹窗");
+  const page = await read("./page-workbench.js");
+  assert.match(page, /renderTeamBoard\(/, "团队看板仍必须由工作台页渲染（数据源 runtime.teamwork_board 不变）");
+  assert.match(page, /from "\.\/team-board-view\.js"/, "工作台页仍必须引团队看板渲染件");
 });
 
 test("空态与 placeholder 不再提「@ 手动召唤团队」", async () => {
@@ -81,8 +87,11 @@ test("空态与 placeholder 不再提「@ 手动召唤团队」", async () => {
 
 test("团队看板的渲染件与接线不许被退场改动带走", async () => {
   const app = await read("./app.js");
+  const page = await read("./page-workbench.js");
   assert.ok(app.includes('import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE') && app.includes('from "./team-board-view.js"'), "app.js 仍必须引团队看板渲染件");
-  assert.ok(app.includes("function bindTeamBoardActions()") && app.includes('elements["team-board-view"]'), "看板入口的委托仍必须绑在 #team-board-view 上");
-  assert.ok(app.includes("renderTeamBoard("), "看板渲染调用不得被删");
+  // 旧看板宿主（#team-board-view）的入口委托随面板删除；看板渲染与钩子由工作台页承接。
+  assert.match(page, /renderTeamBoard\(/, "看板渲染调用不得被删（迁到工作台页）");
+  assert.match(page, /data-team-ms-open|renderTeamBoard/, "看板的入口钩子仍由渲染件产出");
   assert.ok(app.includes("teammateSessionEntry"), "看板的 teammate 会话判定面必须保留（角色会话读面的唯一判定）");
+  assert.equal(app.includes("bindTeamBoardActions"), false, "旧看板入口委托必须随宿主一起删除，不留半条通道");
 });

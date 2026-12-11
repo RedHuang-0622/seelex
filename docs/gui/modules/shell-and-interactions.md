@@ -16,16 +16,16 @@ Shell 模块组装页面布局、调用 Bridge、路由客户端状态到各视�
 
 ## 2. 页面信息架构
 
-实现位置：`gui/frontend/dist/index.html:10-126`。
+实现位置：`gui/frontend/dist/index.html`（app-shell 三栏骨架与各 modal 挂载点：顶栏 / 左栏 `#session-list` / 中区 `#conversation` 与 `#composer` / 右栏概览胶囊与抽屉）。
 
 | 区域 | 内容 | 数据源 |
 |------|------|-------|
 | Topbar | 应用版本、常驻 Effort、连接、provider/model、token | Info + Runtime |
 | 左栏 | Sessions（条目 = 标题段 + ⋯ 段） | Snapshot |
 | 中区 | 历史分页、Conversation、Composer | Snapshot/Event |
-| 右栏 | Project 状态（键值表）、概要、账户栏、Agent Team、资料来源 | Info + Snapshot |
+| 右栏 | Project 状态（键值表）、概要、账户栏、团队看板、资料来源 | Info + Snapshot |
 | Runtime modal | Runtime、Plugins、Plan、Skills | Runtime |
-| Command modal | `/`、`#`、`$`、`@` 搜索与选择 | Suggestions |
+| Command modal | `/`、`#`、`$` 前缀搜索与选择（`@` 是文件引用，不是前缀） | Suggestions |
 | Interaction modal | 审批/选择问题与选项 | Interaction |
 
 Plugin/Skill 不常驻右栏：它们在输入框同生态位的 runtime button 中打开；右栏保留项目事实。账号是进程级事实，落在右栏「状态」子页的状态一栏之下（模块文档见
@@ -58,7 +58,7 @@ Plugin/Skill 不常驻右栏：它们在输入框同生态位的 runtime button 
 
 ## 3. Composition root
 
-实现位置：`gui/frontend/dist/app.js:1-50`。
+实现位置：`gui/frontend/dist/app.js`（`createConversationView` / `createChatView` / `createGUIClient` / `createComposerKnobs` 的构造点）。
 
 app.js 在启动时构造：
 
@@ -71,7 +71,7 @@ app.js 在启动时构造：
 
 ## 4. 全量与增量渲染
 
-实现位置：`gui/frontend/dist/app.js:75-105`。
+实现位置：`gui/frontend/dist/app.js`（`render` / `renderIncremental` / `renderIncrementalBuffered` / `handleIncremental`）。
 
 全量 render 更新 sessions、project、runtime、plugins、accounts、chat、plan、skills 和 interaction。
 
@@ -115,9 +115,9 @@ chip 不是块）。块与块之间是"融合成一块"还是"两枚块圆角相
 
 实现位置：
 
-- 会话列表：`gui/frontend/dist/app.js:128-159`；
-- 提交：`gui/frontend/dist/app.js:363-374`；
-- cancel/history/new：`gui/frontend/dist/app.js:407-421`。
+- 会话列表：`gui/frontend/dist/app.js`（`renderSessions` / `rerenderSessions` / `sessionListSnapshot`）；
+- 提交：`gui/frontend/dist/app.js`（提交分支按 `composerSubmitPlan` 选 RPC，普通对话走 `SubmitToSessionWithReceipt`）；
+- cancel/history/new：`gui/frontend/dist/app.js`（`CancelChat` / `ResumeSession` / `BeginNewSession` 调用点）。
 
 选择旧会话统一提交 `/resume <id>`，由 Core 完成 Engine history replacement。加载更多历史调用专用 Bridge 方法并使用 anchor scroll。提交完成后清空输入（只移除**已发送的那段**——`Submit` 是异步 RPC，往返期间用户可能已继续输入；整框清空会把这段新输入一起吞掉）；运行中提交由 Core 加入队列。
 
@@ -130,22 +130,19 @@ chip 不是块）。块与块之间是"融合成一块"还是"两枚块圆角相
 
 为什么必须有归属这一条：`composerSubmitPlan` 只认「当前视图会话」。正文要是没跟着视图切，在运行中的 A 里写下的插话（或撤回的 A 的排队消息）就会被当成空闲 B 的内容提交出去——「运行中会话污染了空闲会话的输入框内容提交」；而跨会话延续的脏位又会把 B 自己的草稿回填挡在门外（B 的框里显示的是 A 的字）。顺序也有讲究：先归属、后回填（`render` 里 `syncComposerSession` 在 `restoreComposerDraft` 之前）。
 
-草稿的**生命周期与页面可见性**集中在 `gui/frontend/dist/draft-lifecycle.js`（纯函数 + `draft-lifecycle.test.mjs`，不碰 DOM / Bridge）：
+草稿的**输入框侧规则**集中在 `gui/frontend/dist/composer-input.js`（纯函数 + `composer-input.test.mjs`，不碰 DOM / Bridge）：`clearSubmittedText`（提交成功后只切掉已发送那段）/ `shouldRestoreDraft`（整份快照要不要回填草稿正文）/ `composerViewSwitch`（正文按会话归属）/ `isComposingEnter`（输入法合成期不发送）。壳层接线在 `app.js`：`markComposerEdited`（置脏位）、`syncComposerSession`（正文按视图会话归属）、`restoreComposerDraft`（整份快照渲染时回填后端草稿正文，仅在"没有本地未落盘输入"时回填）。
 
-- `draftLifecycleFromSnapshot({sessionID, draft, composer})`：由后端权威快照派生本地草稿状态 `{sessionID, attached, text, phase}`。`attached` = 这份草稿挂在"尚未物化的草稿会话"上（只有这种会话的正文允许落盘，见 `application/core/composer_draft.go` `SaveComposerDraft`）；已物化会话不构成草稿归属。
-- `draftLifecycle(state, event)`：状态迁移的唯一入口。`append`（框内正文变化）→ `submit`（一轮提交，正文被带走，`remaining` 由 `clearSubmittedText` 算好）→ **`materialize`**（一轮完成/物化提交：已发送的正文归消息、未发送的剩余部分仍是草稿）/ **`cancel`**（一轮被取消：正文按未发送保留，不吞字）→ `clear`（权威清空）。在途（`sending`）期间继续敲字不打断轮次，收尾才回到 `unsent`/`idle`。
-- `composerDraftRows({conversation, state})`：会话页要渲染的行 = **既定 message + 本会话当前未发送的草稿行**（末尾一条 `kind: "draft"` / `draft: true` / `unsent: true`）。空草稿不出行；没有草稿归属时不会把别的会话的字留在这里。渲染层用 `kind`/`draft` 区分，不靠文本猜。
-- `draftRoundEvent({wasRunning, isRunning, cancelled})`：一轮结束翻译成收敛事件（完成 → `materialize`，被取消 → `cancel`；`cancelled` 由壳层给出——用户点了停止/取消，壳层知道这次结束不是正常收尾）。
+> **`gui/frontend/dist/draft-lifecycle.js` 已退役**：那套 `draftLifecycle` / `draftLifecycleFromSnapshot` / `composerDraftRows` / `draftRoundEvent` 状态机随草稿语义撤回一并删除（见 `docs/devlog/2026-09-22-draft-semantics-retraction.md`）。`app.js` 的 `composerDraftPageText` 恒返回空串——**未发送输入不再作为对话区的草稿行出现**，草稿语义改由「未完成会话」承担。
 
-后端侧对应：`clearComposerDraft`（`application/core/composer_draft.go`）在草稿物化成功后清空内存 + 落盘，并按**残留状态**收敛掉所有仍以 `Status=draft` 标记该会话的项目键（草稿态改绑工作区会让旧项目键留下幽灵草稿，重启后 `DraftCandidates` 会把已物化会话当草稿槽恢复回页面）。首份未发送正文落盘时登记草稿槽位，会话树里那一行才是"草稿"（目录行的草稿身份只由槽位判定，否则会被叠成 `idle`）。
+后端侧对应：草稿正文就是会话记录的 `Composer` 字段（`application/session/state/ports.go`，随 record 持久化、跨重启恢复，提交成功后清空；slot 级写入点 `SessionUnit.SetComposerText`，`application/session/state/runtime_slot.go`）。`SaveComposerDraft` / `clearComposerDraft` 两个专用桥面方法与 `application/core/composer_draft.go` 已删除，不要再按它们写文档或代码。
 
 ## 6. 指令模式
 
-实现位置：`gui/frontend/dist/app.js:268-354`、`gui/frontend/dist/app.js:425-473`。
+实现位置：`gui/frontend/dist/app.js`（`INLINE_TRIGGERS` / `SIGIL_PATTERN` / `renderSuggestionList` 与提交分支里的 sigil 路由）。
 
 输入前缀（sigil）契约 = 一条前缀一条含义，前端只消费、后端是唯一事实源
-（`application/core/completion.go` 的 `SigilCommand/SigilPlugin/SigilSkill`
-与路由表 `application/core/input_router/router.go`）。三个 trigger：
+（`contract/dto/suggestion.go` 的 `SigilCommand/SigilPlugin/SigilSkill`
+与路由表 `backend/engine/input/router.go`）。三个 trigger：
 
 - `/`：补全列表只列命令与 Skill（Skill 也可用 `$<name>`），但**当前会话可见工具**
   可按 `/tool <JSON参数>` 显式执行。工具执行仍由 Application InputRouter 准入，
@@ -159,8 +156,8 @@ chip 不是块）。块与块之间是"融合成一块"还是"两枚块圆角相
   引用因此留在正文里给 agent 看，agent 自己 `read_file` / `grep`。
   前端多做两件事：给候选（来自已加载的工作区树索引，不逐键读盘）与渲染 chip
   （`gui/frontend/dist/file-reference.js`）。**不登记成 sigil** 的三条理由（引用必须留在
-  正文、无需后端分派、三入口同一载体）写在 `application/core/completion.go` 的前缀契约
-  注释里。随 J-1a 退场的是 Agent Team 的召唤面 / 团队库 / 员工库 / 全局母本 / 面板 /
+  正文、无需后端分派、三入口同一载体）写在 `gui/frontend/dist/app.js` 的 sigil 契约
+  注释里（后端权威词表只有 `contract/dto/suggestion.go` 的三个常量，`@` 不在其中）。随 J-1a 退场的是 Agent Team 的召唤面 / 团队库 / 员工库 / 全局母本 / 面板 /
   `team.*` RPC；退场前的口径（`@<团队>` 只装配、`@<团队> <附言>` = 召唤即干活）
   见 `docs/devlog/2026-09-17-input-sigils-and-manual-team-summon.md` 与 J-1a 的 CHANGELOG 条目。
 - `+` 加号（J-1b）：composer 工具条上的「添加文件引用」按钮（`index.html` 的
@@ -183,33 +180,29 @@ chip 不是块）。块与块之间是"融合成一块"还是"两枚块圆角相
 Command modal 和 inline suggestions 都调用 Bridge.Suggestions，并共享 `renderSuggestionList/acceptSuggestion`。输入内容不在前端执行，选中项只写回 composer，最终仍走 Submit。**唯一例外是 `@`**（J-1b）：它不是前缀，后端建议面里没有它，候选由前端从已加载的工作区树索引里筛（`fileReferenceCandidates`），命中后经 `applyFileReference` 插成 `@路径 `——与 `+` 选择器走的是同一段插入代码（面板行、键盘规则、`renderSuggestionList` 都复用）。
 
 前缀改名后旧肌肉记忆（`#review` = 曾经召回 Skill）由后端在"未命中"时补一句迁移
-提示（`sigilMigrationHint`），不静默兜底：`#review` 报"未知 Plugin"并指出 `$review`。
+提示（`SigilMigrationHint`，`application/input/suggestions.go`；由 `application/assembly/input.go` 的 `submitPluginSwitch` 转发成 notice），不静默兜底：`#review` 报"未知 Plugin"并指出 `$review`。
 
 键盘规则：ArrowUp/Down 移动，Tab 接受内联建议，Enter 提交或接受面板项，Escape 关闭，Ctrl/Cmd+K 打开命令面板。
 
 异步 inline suggestions 使用 `inlineRequest` 序号拒绝旧请求结果，避免快速输入时结果倒序覆盖。
 
-团队面板的更新由后端的 `team.changed` 事件驱动（会话级、载荷为空、revision=0）：面板数据
-（成员表/顺序/调度）不在会话快照里，两个前端都按需 RPC 拉取并按会话键缓存，所以后端在
-装配/顺序/入职/编辑成员后发一条通告，前端作废缓存并在面板可见时重取（`invalidateAgentTeam`），
-不可见时只置脏位、等下次展开。此前 GUI 靠 composer 文本以 `@` 开头来猜，漏掉 goal 自动装配、
-面板收起时的召唤等来路；TUI 只能靠用户再按一次 Alt+T。
+`team.changed` 事件仍在（`contract/protocol/event.go`，会话级、载荷为空、revision=0），但**消费面已经换过**：Agent Team 面板随 J-1a 退场，前端不再有 `invalidateAgentTeam` 这类面板缓存函数；现在 `team.changed` 的消费点是角色会话详情重取（`app.js` 的 `refreshRoleSessionDetail`）。面板数据仍不在会话快照里，后端在装配/顺序/入职/编辑成员后发一条通告，前端按会话键缓存后按需 RPC 拉取。
 
 ## 7. Runtime 运行参数与审批交互
 
 实现位置：
 
-- Runtime/account/plugin/plan：`gui/frontend/dist/app.js:166-235`；
+- Runtime/account/plugin/plan：`gui/frontend/dist/app.js`（`renderRuntime` / `renderAccounts`）；
 - 两条运行参数拉条：`gui/frontend/dist/knob-slider.js` + `composer-knobs.js`；
-- Interaction：`gui/frontend/dist/app.js:237-254`。
+- Interaction：`gui/frontend/dist/app.js`（`renderInteraction` / `renderInteractionDiff`）。
 
 Runtime controls 调用 Bridge 后显式 refresh，确保非增量 Core 动作也得到完整状态。两条拉条不在 modal 内，拖动只预览、松开才提交且失败回滚；档位只经 `/effort` 命令切换，界面上没有能同时改两项的滑杆。审批选项提交 interaction ID + option ID；UI 不自行判断审批结果。
 
 ## 8. 启动与重试
 
-实现位置：`gui/frontend/dist/app.js:480-500`。
+实现位置：`gui/frontend/dist/app.js`（`initialise`）。
 
-启动顺序：hydrate icons → Bridge.Info → initial Snapshot → 注册 Wails events。Bridge 尚未注入或调用失败时 toast 显示错误，并在 600ms 后重试初始化。
+启动顺序：hydrate icons → 恢复停靠布局 → 量 composer 高度 → 主题与图标偏好 → 绑定 Wails 事件（`bindRuntimeEvents` 与终端面板）→ Bridge.Info → initial Snapshot。任何一步失败都 toast 显示原文，并在 600ms 后重试初始化。
 
 `seelex:ready` 与 initial Snapshot 可能交错，由 GUIClient 的 revision 检查处理；`seelex:event` 直接传入 handleEvent，不触发无条件全量刷新。
 

@@ -172,18 +172,20 @@ test("每个被引用的 token 都在阶梯里（写错名字会静默变成 aut
 test("曾经判反的三处：光标提示在模态之上、toast 最高、悬停提示高于就地浮层", () => {
   const tooltip = layerOf(tokenOfDeclaration(zIndexOf(STYLES, ".ui-tooltip")));
   const modal = layerOf(tokenOfDeclaration(zIndexOf(STYLES, ".modal")));
-  const nested = layerOf(tokenOfDeclaration(zIndexOf(STYLES, "#role-session-modal")));
   const toast = layerOf(tokenOfDeclaration(zIndexOf(STYLES, ".toast")));
   const menu = layerOf(tokenOfDeclaration(zIndexOf(STYLES, ".session-menu")));
   const inflow = layerOf(tokenOfDeclaration(zIndexOf(STYLES, ".inline-suggestions")));
 
   assert.ok(tooltip > modal, `光标提示(${tooltip}) 必须在模态(${modal}) 之上：模态里的 title 也要看得见`);
-  assert.ok(tooltip > nested, "光标提示也在二级模态之上");
   assert.ok(toast > tooltip, "一次性反馈是应用内最高层：不许被提示压住");
   assert.ok(menu < modal, "下拉菜单在模态之下：模态开着时菜单先关，不能穿到上面");
   // 导览轨自 2026-10-31 起是流内固定宽列（.conversation-body 的 flex 兄弟），不再覆盖在
   // 对话之上，因此不参与层叠、也没有 z-index：旧的 absolute + --layer-hint 口径随浮层一起
   // 废弃。这里守住新口径——导轨在流内（relative），且整组规则没有 z-index。
+  // 2026-12-11 右栏页面体系重构 D6 显式改变定位语义：导览轨改为工作区左侧、
+  // 垂直居中、位置固定（.conversation-wheel 用 position:absolute；fixed 同样
+  // 认可），旧“必须是 relative 流内列”的断言随旧形态退场；层叠口径不变——
+  // 整组规则仍不得出现 z-index。
   assert.ok(inflow < menu, "就地浮层（队列面板 / 输入建议 / 权限菜单）低于下拉菜单与模态");
   const wheelRules = cssRules(STYLES).filter(rule => /\.conversation-wheel\b/.test(rule.selector));
   assert.ok(wheelRules.length > 0, "找不到导览轨的 CSS 规则");
@@ -194,8 +196,8 @@ test("曾经判反的三处：光标提示在模态之上、toast 最高、悬�
     );
   }
   assert.ok(
-    wheelRules.some(rule => /position\s*:\s*relative/.test(rule.body)),
-    "导览轨应为流内 relative，而不是 absolute 浮层"
+    wheelRules.some(rule => /position\s*:\s*(?:absolute|fixed|relative)/.test(rule.body)),
+    "导览轨必须是定位宿主（position: absolute / fixed，允许 relative），且整组规则不得有 z-index"
   );
 });
 

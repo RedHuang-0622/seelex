@@ -1758,6 +1758,19 @@ export function formatEventTime(at) {
   return match ? match[1] : (text ? truncate(text, 11) : "—");
 }
 
+// teamEventStamp 把审计行的 unix 秒转成本地 "YYYY-MM-DDTHH:MM"（解析不出来 → ""，
+// 渲染件据此写 "—"）。契约 dto.TeamworkEventView 写明时间格式留给消费方，因此两个
+// 消费方（app.js 的团队详情投影、page-workbench 的团队观察）共用这一份，不再各写一遍。
+export function teamEventStamp(at) {
+  const seconds = Number(at || 0);
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  const date = new Date(seconds * 1000);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = value => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    + `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 function truncate(text, limit) {
   const value = String(text ?? "");
   return value.length > limit ? `${value.slice(0, limit - 1)}…` : value;

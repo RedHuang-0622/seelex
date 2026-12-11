@@ -71,7 +71,7 @@ docs/gui/
 
 | Schema | 示例 | 用途 |
 |---|---|---|
-| [`snapshot`](schemas/snapshot.schema.json) | [`snapshot.json`](examples/snapshot.json) | Workbench 权威快照 |
+| [`snapshot`](schemas/snapshot.schema.json) | [`snapshot.json`](examples/snapshot.json) | **规划件**（workbench v2 形状）；当前快照契约是 `contract/protocol.Snapshot`，端口事实源见 [`api/frontend-ports.md`](api/frontend-ports.md) |
 | [`session snapshot`](schemas/session-snapshot.schema.json) | [`session-snapshot.json`](examples/session-snapshot.json) | 单 session 权威快照与历史窗口 |
 | [`event`](schemas/event.schema.json) | [`event.json`](examples/event.json) | scoped 有序增量 |
 | [`page`](schemas/page.schema.json) | [`workspace-page.json`](examples/workspace-page.json) | 大结果 cursor 分页 |
@@ -84,7 +84,7 @@ docs/gui/
 | [`interaction resolution`](schemas/interaction-resolution.schema.json) | [`interaction-resolution.json`](examples/interaction-resolution.json) | session-scoped 审批决议 |
 | [`evidence assessment`](schemas/evidence-assessment.schema.json) | [`evidence-assessment.json`](examples/evidence-assessment.json) | 原子主张、证据绑定与门禁结果 |
 | [`dev iteration`](schemas/dev-iteration.schema.json) | [`dev-iteration.json`](examples/dev-iteration.json) | 需求到 Dev/E2E 自迭代运行状态 |
-| [`work table`](schemas/work-table.schema.json) | [`work-table.json`](examples/work-table.json) | `worktable.changed` 增量 payload（工作表格行 + 任务打点） |
+| [`work table`](schemas/work-table.schema.json) | [`work-table.json`](examples/work-table.json) | **退役件**（`worktable.changed` 增量 payload）；现行工作台增量是 `board.changed` + `task.changed` |
 | [`module registry`](schemas/module-dotting.schema.json) | [`module_dotting.json`](module_dotting.json) | 模块登记与依赖 |
 
 `common.schema.json` 只提供共享 `$defs`，不对应独立 payload。

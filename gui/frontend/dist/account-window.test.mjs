@@ -36,8 +36,8 @@ test("取值面：短标签 / 挡位选项 / 自定义输入归一", () => {
 test("每账号上下文窗口的界面入口随角色权限面板退场（权限 v2 S3c）", async () => {
   const html = await read("index.html");
   const app = await read("app.js");
-  const modal = html.match(/<div id="settings-modal"[\s\S]*?\n  <\/div>/);
-  assert.ok(modal, "要找得到 #settings-modal");
+  const modal = html.match(/<div id="settings-page"[\s\S]*?\n  <\/div>/);
+  assert.ok(modal, "要找得到 #settings-page");
   const body = modal[0];
   assert.doesNotMatch(body, /id="role-settings-section"/, "角色页已退场");
   assert.doesNotMatch(body, /id="permission-role-board"/, "角色卡（账户行宿主）已退场");

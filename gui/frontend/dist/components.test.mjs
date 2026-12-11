@@ -188,10 +188,12 @@ test("renders queued inputs as one-line rows", () => {
     input_queue: ["**follow up**", "<script>alert(1)</script>"]
   });
 
-  // 一行一条（Qoder 形状）：拖拽把手 + 折返箭头 + 单行正文 + 右侧动作；序号进可访问名，不占纸面。
+  // 一行一条（Qoder 形状）：单行正文 + 折返箭头；序号进可访问名，不占纸面。
+  // 就绪段是服务端权威队列、append-only：条目上**没有**拖拽把手与动作按钮
+  // （可编辑的那一段是编辑队列，见 edit-queue.js）。
   assert.equal((html.match(/class="queued-message-text"/g) || []).length, 2);
   assert.equal((html.match(/class="queued-message-lead"/g) || []).length, 2);
-  assert.equal((html.match(/class="queued-drag-handle"/g) || []).length, 2);
+  assert.equal((html.match(/class="queued-drag-handle"/g) || []).length, 0);
   assert.match(html, /aria-label="排队 01，等待发送"/);
   assert.match(html, /aria-label="排队 02，等待发送"/);
   // 正文是纯文本：单行省略号要求这段行内内容属于该元素本身，markdown 的块级 <p> 会让
@@ -207,10 +209,13 @@ test("renders queued inputs as one-line rows", () => {
 test("renders the identity-preserving queue projection without showing client ids", () => {
   const html = renderMessageQueue({
     running: true,
-    queued_count: 2,
-    input_queue: ["server", "optimistic"],
+    queued_count: 1,
+    input_queue: ["server"],
     input_queue_items: [
-      { content: "server", client_msg_ids: ["client-server"] },
+      { content: "server", client_msg_ids: ["client-server"] }
+    ],
+    // 乐观桥接行只在「commit 已发出、回执未到」这一小段窗口里存在。
+    optimistic_queue_items: [
       { content: "optimistic", client_msg_ids: ["client-pending"], optimistic: true }
     ]
   });

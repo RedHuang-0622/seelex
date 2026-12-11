@@ -14,7 +14,7 @@ import {
   diffSubagentGraphTransitions,
 } from "./subagent-graph.js";
 
-test("甘特图五态颜色语义映射与 team-board-view 一致", () => {
+test("甘特图状态颜色语义映射（interrupted 单列一格，与 team-board-view 只在这一格不同）", () => {
   assert.equal(normalizeGanttStatus("done"), "done");
   assert.equal(normalizeGanttStatus("completed"), "done");
   assert.equal(normalizeGanttStatus("success"), "done");
@@ -24,13 +24,21 @@ test("甘特图五态颜色语义映射与 team-board-view 一致", () => {
   assert.equal(normalizeGanttStatus("review"), "review");
   assert.equal(normalizeGanttStatus("failed"), "failed");
   assert.equal(normalizeGanttStatus("killed"), "failed");
-  assert.equal(normalizeGanttStatus("running", true), "failed", "interrupted=true 优先抬成 failed");
+  assert.equal(normalizeGanttStatus("running", true), "interrupted", "interrupted=true 抬成 interrupted（中断 ≠ 失败）");
   assert.equal(normalizeGanttStatus("pending"), "pending");
   assert.equal(normalizeGanttStatus("queued"), "pending");
   assert.equal(normalizeGanttStatus(""), "pending");
 
   assert.equal(ganttStatusMeta("done").colorVar, "--status-done");
   assert.equal(ganttStatusMeta("done").fillVar, "--wi-fill-done");
+
+  // 中断与失败必须可区分（缺陷 D8）：interrupted 不再折成 failed，
+  // 树上的文案/图标各自独立——"已中断" ≠ "失败"。
+  assert.equal(normalizeGanttStatus("interrupted"), "interrupted", "interrupted 状态词不许折成 failed");
+  assert.notEqual(normalizeGanttStatus("interrupted"), "failed");
+  assert.equal(ganttStatusMeta("interrupted").label, "已中断");
+  assert.equal(ganttStatusMeta("failed").label, "失败");
+  assert.notEqual(ganttStatusMeta("interrupted").icon, ganttStatusMeta("failed").icon);
   assert.equal(ganttStatusMeta("running").colorVar, "--status-running");
   assert.equal(ganttStatusMeta("running").fillVar, "--wi-fill-running");
   assert.equal(ganttStatusMeta("review").colorVar, "--status-info");
@@ -39,7 +47,7 @@ test("甘特图五态颜色语义映射与 team-board-view 一致", () => {
   assert.equal(ganttStatusMeta("failed").fillVar, "--wi-fill-failed");
   assert.equal(ganttStatusMeta("pending").colorVar, "--status-idle");
   assert.equal(ganttStatusMeta("pending").dashed, true);
-  assert.deepEqual(Object.keys(GANTT_STATUS_PALETTE).sort(), ["done", "failed", "pending", "review", "running"]);
+  assert.deepEqual(Object.keys(GANTT_STATUS_PALETTE).sort(), ["done", "failed", "interrupted", "pending", "review", "running"]);
 });
 
 test("空数据时返回 empty 模式，且根节点固定为 Seelex Main Agent", () => {
@@ -148,17 +156,19 @@ test("Goal 里程碑治理图：里程碑外框包含归属 subagent，且支持
   assert.ok(wi2Box.y >= g1.y && wi2Box.y + wi2Box.h <= g1.y + g1.h, "wi-2 垂直位于 M1 框内");
 });
 
-test("术语与宿主接线门禁：不使用 swarm 术语，且已接入 index.html 与 app.js", async () => {
-  const [src, html, app] = await Promise.all([
+test("术语与宿主接线门禁：不使用 swarm 术语，且已接入子代理页", async () => {
+  const [src, html, page] = await Promise.all([
     readFile(new URL("./subagent-graph.js", import.meta.url), "utf8"),
     readFile(new URL("./index.html", import.meta.url), "utf8"),
-    readFile(new URL("./app.js", import.meta.url), "utf8"),
+    readFile(new URL("./page-subagent.js", import.meta.url), "utf8"),
   ]);
   assert.equal(/\bswarm\b/i.test(src), false, "subagent-graph.js 不得使用 swarm 术语");
-  assert.ok(html.includes('id="subagent-graph-section"'), "index.html 必须包含 subagent-graph-section");
-  assert.ok(html.includes('id="subagent-graph-view"'), "index.html 必须包含 subagent-graph-view");
-  assert.match(app, /import \{ buildSubagentGraphDSL, ganttStatusMeta, mountSubagentGraphCanvas \} from "\.\/subagent-graph\.js"/);
-  assert.match(app, /function renderSubagentGraph\(snapshot\)/);
+  // R9：旧工作台面板的 #subagent-graph-section 宿主已删，拓扑的挂载点是子代理页。
+  assert.equal(html.includes('id="subagent-graph-section"'), false, "index.html 不得再有旧拓扑 section");
+  assert.equal(html.includes('id="subagent-graph-view"'), false, "index.html 不得再有旧拓扑宿主");
+  assert.match(page, /import \{[\s\S]*?buildSubagentGraphDSL,[\s\S]*?mountSubagentGraphCanvas[\s\S]*?\} from "\.\/subagent-graph\.js"/);
+  assert.match(page, /mountSubagentGraphCanvas/);
+  assert.match(page, /mountGraph\(/);
 });
 
 test("生命周期动效 diff：覆盖 subagent 添加、workitem 派发、开始工作、等待审查与结束（完成/失败）", () => {

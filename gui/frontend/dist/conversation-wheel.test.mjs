@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import {
   activeInputIndex,
   inputAtOffset,
+  inputDashWindow,
   inputDashes,
   inWindowInput,
   isUserWheelKind,
@@ -17,7 +18,8 @@ import {
   wheelInputSource,
   tickBaseScale,
   wheelSignature,
-  WHEEL_STEP
+  WHEEL_STEP,
+  WHEEL_WINDOW
 } from "./conversation-wheel.js";
 
 // indexItems 构造后端 SessionInputIndex 载荷（只含用户输入刻度）。
@@ -184,6 +186,56 @@ test("wheel index: a crowded rail scrolls its window instead of compressing the 
   assert.equal(span, 59 * WHEEL_STEP);
   assert.equal(contentHeight, span + rounds[0].height);
   assert.ok(contentHeight > 200, "刻度尺总高必须能超过窗口高度（窗口才需要滚）");
+});
+
+test("wheel window: at most 12 visible ticks, folded with ellipsis markers", () => {
+  const rounds = Array.from({ length: 30 }, (_, index) => ({
+    round: index + 1, top: index * WHEEL_STEP, height: 2, loaded: true, summary: `q${index}`
+  }));
+  // R7/D6：可见刻度最多 12 条；超出部分折叠成上/下省略标记。
+  assert.equal(WHEEL_WINDOW, 12);
+  const head = inputDashWindow(rounds, 0);
+  assert.equal(head.items.length, 12);
+  assert.equal(head.start, 0);
+  assert.equal(head.moreAbove, false);
+  assert.equal(head.moreBelow, true);
+  // 窗口内从 0 重新等距排布：尺子只画当前这 12 格。
+  assert.deepEqual(head.items.map(item => item.top), Array.from({ length: 12 }, (_, index) => index * WHEEL_STEP));
+  assert.equal(head.contentHeight, 11 * WHEEL_STEP + 2);
+
+  const middle = inputDashWindow(rounds, 15);
+  assert.equal(middle.items.length, 12);
+  assert.equal(middle.start, 9);
+  assert.equal(middle.moreAbove, true);
+  assert.equal(middle.moreBelow, true);
+  assert.equal(middle.items[0].round, 10);
+  assert.equal(middle.items[6].round, 16, "当前刻度保持在窗口中部");
+
+  const tail = inputDashWindow(rounds, 29);
+  assert.equal(tail.items.length, 12);
+  assert.equal(tail.items[tail.items.length - 1].round, 30);
+  assert.equal(tail.moreAbove, true);
+  assert.equal(tail.moreBelow, false);
+  assert.equal(tail.start, 18);
+
+  // 不足 12 条：全量显示、无折叠标记。
+  const small = inputDashWindow(rounds.slice(0, 5), 2);
+  assert.equal(small.items.length, 5);
+  assert.equal(small.moreAbove, false);
+  assert.equal(small.moreBelow, false);
+  // 空表 / 非法 active 不抛错。
+  assert.deepEqual(inputDashWindow([], -1).items, []);
+  assert.equal(inputDashWindow(rounds, -1).items.length, 12);
+  assert.equal(inputDashWindow(rounds, 999).start, 18);
+});
+
+test("wheel window: the rail renderer consumes the 12-tick projection", async () => {
+  const src = await readFile(new URL("./conversation-wheel.js", import.meta.url), "utf8");
+  // 反孤立门禁：投影只有被 renderRounds 真正消费才算实现。
+  assert.match(src, /inputDashWindow\(nextRounds, active, WHEEL_WINDOW\)/);
+  assert.match(src, /className = "wheel-more"/);
+  assert.match(src, /moreAbove\.hidden = !view\.moreAbove/);
+  assert.match(src, /moreBelow\.hidden = !view\.moreBelow/);
 });
 
 test("wheel index: empty geometry or an empty index hides the rail", () => {
@@ -403,12 +455,39 @@ test("wheel index: 后端索引为空时必须退回 DOM 用户行，而不是�
   assert.equal(wheelInputSource(undefined, []).inputs.length, 0);
 });
 
-test("wheel guide: the rail is the conversation column right sibling", async () => {
+test("wheel guide: the rail host is anchored to the workspace's left edge", async () => {
   const src = await readFile(new URL("./conversation-wheel.js", import.meta.url), "utf8");
-  assert.match(src, /parent\.appendChild\(rail\)/, "导轨必须挂在对话列之后（右列）");
-  assert.doesNotMatch(src, /insertBefore\(rail, container\)/, "不得留在左列");
+  // 导轨仍挂在对话宿主上（不插进对话列之前）；左右位置由 CSS 绝对定位决定，
+  // 不再靠 flex 兄弟列顺序（R7：左侧、垂直居中、位置固定）。
+  assert.match(src, /parent\.appendChild\(rail\)/, "导轨必须挂在对话宿主上");
+  assert.doesNotMatch(src, /insertBefore\(rail, container\)/, "不得插进对话列之前");
   // 轨道可视高三层兜底：track → rail → container，避免 trackHeight=0 判空。
   assert.match(src, /trackHeight:\s*track\.clientHeight \|\| rail\.clientHeight \|\| container\.clientHeight/);
+});
+
+test("wheel guide: the host sits on the left, vertically centered and position-locked", async () => {
+  const css = await readFile(new URL("./styles.css", import.meta.url), "utf8");
+  const sectionStart = css.indexOf("对话导航刻度轨");
+  const sectionEnd = css.indexOf("12. 组件库桥接");
+  assert.ok(sectionStart > 0 && sectionEnd > sectionStart, "刻度导航段必须可定位");
+  const section = css.slice(sectionStart, sectionEnd);
+  const host = section.match(/\.conversation-shell \.conversation-wheel \{[^}]*\}/);
+  assert.ok(host, "要找得到刻度宿主基础规则");
+  // 宿主：相对工作区（.conversation-shell）左侧固定、垂直居中。
+  assert.match(host[0], /position:\s*absolute/);
+  assert.match(host[0], /left:\s*12px/);
+  assert.match(host[0], /top:\s*50%/);
+  assert.match(host[0], /translateY\(calc\(-50%\s*-\s*28px\)\)/);
+  // 浮岛（island）与右栏规则不得覆盖刻度定位：任何 .conversation-wheel 选择器
+  // 都不许挂在浮岛/右栏命名空间下。
+  for (const block of css.matchAll(/([^{}]+)\{/g)) {
+    if (!block[1].includes(".conversation-wheel")) continue;
+    assert.doesNotMatch(block[1], /island|right-host|right-panel|right-pages|right-overview|data-right-mode/);
+  }
+  // 动效只许 opacity / transform，不得动画宽度或布局（宪法 §4.3 规则 6）。
+  assert.doesNotMatch(section, /transition:[^;}]*\b(?:width|height|left|top|margin|padding)\b/);
+  // 折叠标记必须有可见样式，且不得参与宽度动画。
+  assert.match(section, /\.wheel-more\s*\{[^}]*color:\s*var\(--faint\)/);
 });
 
 test("wheel index: a dash the index window excludes is loaded when the DOM has its row", async () => {

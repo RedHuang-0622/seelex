@@ -293,14 +293,13 @@ test("app.js：每个面板的 innerHTML 写入都经 writePanelHTML（签名判
   // 单点：DOM 写入只有 writePanelHTML 一处实现，其它面板调它。
   assert.match(functionBody(app, "writePanelHTML"), /signature/,
     "writePanelHTML 必须以签名判定是否写 DOM");
+  // 旧状态面板（project-status / context-usage / account-list）的三条写入随 R9 删除；
+  // 剩余面板仍必须全部走签名幂等出口。
   for (const pattern of [
-    /writePanelHTML\(\s*elements\["project-status"\],\s*projectStatusRenderSignature\(/,
     /writePanelHTML\(elements\["runtime-details"\], runtimeSignature/,
     /writePanelHTML\(group, runtimeSignature/,
-    /writePanelHTML\(\s*host,\s*contextUsageRenderSignature\(snapshot\)/,
     /writePanelHTML\(elements\["plugin-list"\], pluginSignature/,
     /writePanelHTML\(elements\["skill-list"\], pluginSkillsRenderSignature\(/,
-    /writePanelHTML\(elements\["account-list"\], accountsRenderSignature\(/,
     /writePanelHTML\(host, signature, accounts\.map/,
     /writePanelHTML\(elements\["interaction-card"\], interactionSignature/,
     /writePanelHTML\(elements\["interaction-options"\], interactionSignature/
@@ -326,7 +325,7 @@ test("整页 / 增量 / 流式 / 视图激活四条渲染路径都经过统一�
   const surfaceCalls = app.match(/renderConversationSurface\(/g) || [];
   assert.ok(surfaceCalls.length >= 5,
     `四条渲染路径都要调 renderConversationSurface（定义 1 + 调用 4），现状 ${surfaceCalls.length} 处`);
-  for (const name of ["render", "renderIncremental", "renderStreamPhase", "runViewActivation"]) {
+  for (const name of ["render", "renderIncremental", "renderStreamPhase", "applyConversationMode"]) {
     assert.match(functionBody(app, name), /renderConversationSurface\(/,
       `${name}() 必须经统一出口渲染对话区并写回签名`);
   }

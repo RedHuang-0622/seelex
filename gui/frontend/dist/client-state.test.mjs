@@ -202,7 +202,10 @@ test("idle submission paints immediately and authoritative message.added replace
 
 test("running submission appears in the queue immediately and authority clears the optimistic marker", async () => {
   const client = createGUIClient({
-    loadSnapshot: async () => makeSnapshot(1, "streaming"),
+    loadSnapshot: async () => ({
+      ...makeSnapshot(1, "streaming"),
+      chat: { running: true, request_id: "chat-1", queued_count: 0, input_queue_items: [] }
+    }),
     onSnapshot() {},
     onIncremental() {},
     onError: error => { throw error; }
@@ -210,10 +213,13 @@ test("running submission appears in the queue immediately and authority clears t
   await client.refresh();
 
   client.beginSubmission("client-queued-1", "next");
-  assert.deepEqual(client.current().chat.input_queue_items, [{
+  // 乐观队列条只落在**本地字段** optimistic_queue_items 上：权威队列面（input_queue_items /
+  // queued_count）是后端事实，前端不得回写（设计稿缺陷 D2）。
+  assert.deepEqual(client.current().chat.optimistic_queue_items, [{
     client_msg_ids: ["client-queued-1"], content: "next", optimistic: true
   }]);
-  assert.equal(client.current().chat.queued_count, 1);
+  assert.deepEqual(client.current().chat.input_queue_items, [], "权威队列不得被本地投影覆盖");
+  assert.equal(client.current().chat.queued_count, 0, "权威计数不得被本地长度改写");
 
   await client.handleEvent({
     protocol_version: 1, seq: 2, delivery_seq: 1, revision: 2,
@@ -228,11 +234,15 @@ test("running submission appears in the queue immediately and authority clears t
     client_msg_ids: ["client-queued-1"], content: "next"
   }]);
   assert.equal(client.current().chat.input_queue_items[0].optimistic, undefined);
+  assert.deepEqual(client.current().chat.optimistic_queue_items, [], "权威认领后乐观条必须撤掉");
 });
 
 test("failed submission withdraws only its optimistic row", async () => {
   const client = createGUIClient({
-    loadSnapshot: async () => makeSnapshot(1, "streaming"),
+    loadSnapshot: async () => ({
+      ...makeSnapshot(1, "streaming"),
+      chat: { running: true, request_id: "chat-1", queued_count: 0, input_queue_items: [] }
+    }),
     onSnapshot() {},
     onIncremental() {},
     onError: error => { throw error; }
@@ -241,13 +251,51 @@ test("failed submission withdraws only its optimistic row", async () => {
 
   client.beginSubmission("client-failed-1", "retry me");
   client.cancelSubmission("client-failed-1");
+  assert.deepEqual(client.current().chat.optimistic_queue_items, []);
   assert.deepEqual(client.current().chat.input_queue_items, []);
   assert.equal(client.current().chat.queued_count, 0);
 });
 
+// 缺陷 D2（设计稿 §3.2）：前端此前把 chat.input_queue_items / chat.queued_count 回写成
+// 「权威队列 + 乐观队列」的拼接结果，徽标数字因此不是后端事实。两段队列落地后权威面
+// 只能由后端写：前端有多少乐观行都不得改动它。
+test("权威 queued_count 与 input_queue_items 不得被前端改写", async () => {
+  const client = createGUIClient({
+    loadSnapshot: async () => ({
+      ...makeSnapshot(1, "streaming"),
+      chat: {
+        running: true,
+        request_id: "chat-1",
+        queued_count: 3,
+        input_queue: ["a", "b", "c"],
+        input_queue_items: [
+          { client_msg_ids: ["srv-1"], content: "a" },
+          { client_msg_ids: ["srv-2"], content: "b" },
+          { client_msg_ids: ["srv-3"], content: "c" }
+        ]
+      }
+    }),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+
+  client.beginSubmission("client-local-1", "本地乐观行");
+  client.beginSubmission("client-local-2", "本地乐观行二");
+
+  assert.equal(client.current().chat.queued_count, 3, "权威计数不得被本地长度改写");
+  assert.equal(client.current().chat.input_queue_items.length, 3, "权威队列不得被前端拼接");
+  assert.deepEqual(client.current().chat.input_queue, ["a", "b", "c"], "权威字符串队列也不得被改写");
+  assert.equal(client.current().chat.optimistic_queue_items.length, 2, "乐观行只落在本地字段上");
+});
+
 test("提交回执的 queued 是唯一权威：本地快照误判空闲时也立刻改走队列", async () => {
   const client = createGUIClient({
-    loadSnapshot: async () => ({ ...makeSnapshot(1, "streaming"), chat: { running: false } }),
+    loadSnapshot: async () => ({
+      ...makeSnapshot(1, "streaming"),
+      chat: { running: false, queued_count: 0, input_queue_items: [] }
+    }),
     onSnapshot() {},
     onIncremental() {},
     onError: error => { throw error; }
@@ -268,10 +316,11 @@ test("提交回执的 queued 是唯一权威：本地快照误判空闲时也立
     ["assistant:streaming"],
     "回执判定排队后，对话里不得留下乐观用户行"
   );
-  assert.deepEqual(client.current().chat.input_queue_items, [{
+  assert.deepEqual(client.current().chat.optimistic_queue_items, [{
     client_msg_ids: ["client-auth-1"], content: "next", optimistic: true
   }]);
-  assert.equal(client.current().chat.queued_count, 1);
+  assert.deepEqual(client.current().chat.input_queue_items, []);
+  assert.equal(client.current().chat.queued_count, 0, "权威计数不得被前端改写");
 });
 
 test("权威队列项认领后不重复：队列条只留权威那一行", async () => {
@@ -297,6 +346,7 @@ test("权威队列项认领后不重复：队列条只留权威那一行", async
   assert.deepEqual(client.current().chat.input_queue_items, [{
     client_msg_ids: ["client-dup-1"], content: "next"
   }]);
+  assert.deepEqual(client.current().chat.optimistic_queue_items, [], "权威认领后不得留乐观条");
 });
 
 test("提升窗口内排队项不消失：队列清空到合并用户行之间保持可见", async () => {
@@ -330,10 +380,11 @@ test("提升窗口内排队项不消失：队列清空到合并用户行之间�
     }
   });
   assert.deepEqual(
-    client.current().chat.input_queue_items.map(item => item.content),
+    client.current().chat.optimistic_queue_items.map(item => item.content),
     ["A"],
     "清队列与合并用户行之间必须保持可见（否则就是吞输入）"
   );
+  assert.deepEqual(client.current().chat.input_queue_items, [], "权威队列面不得被前端回写");
 
   // 合并用户行到达（多条排队项合并、client_msg_ids 全量保留）：交接成一条消息。
   await client.handleEvent({
@@ -347,6 +398,7 @@ test("提升窗口内排队项不消失：队列清空到合并用户行之间�
       client_msg_ids: ["client-gap-1", "client-gap-2"]
     }
   });
+  assert.equal(client.current().chat.optimistic_queue_items.length, 0);
   assert.equal(client.current().chat.input_queue_items.length, 0);
   const userRows = client.current().conversation.filter(message => message.role === "user");
   assert.equal(userRows.length, 1, "合并只产生一条用户行");
@@ -367,11 +419,11 @@ test("权威快照里既无队列项也无用户行时回收确认过的排队�
   await client.refresh();
   client.beginSubmission("client-drop-1", "gone");
   client.confirmSubmission("client-drop-1", { queued: true });
-  assert.equal(client.current().chat.input_queue_items.length, 1);
+  assert.equal(client.current().chat.optimistic_queue_items.length, 1);
 
   await client.refresh();
   assert.equal(
-    client.current().chat.input_queue_items.length, 0,
+    client.current().chat.optimistic_queue_items.length, 0,
     "权威快照证明这条排队项已不存在（急停两次/清队列）时必须回收，留成幽灵行就是反方向的错"
   );
 });

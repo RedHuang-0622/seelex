@@ -543,9 +543,6 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   border-left: 1px solid var(--border);
   background: var(--bg);
 }
-.right-panel > .project-heading { padding: 16px 14px 10px; flex: none; }
-.project-heading-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.project-heading-bar .section-title { margin: 0; }
 .panel section + section { margin-top: 20px; }
 /* 左栏的高度链：section 只把高度让下去（flex 列 + min-height: 0），会话列表吃掉
    剩余高度自滚——max-height 归零后它才是"吃掉剩余空间"的那一环，否则限高（100%）
@@ -627,9 +624,9 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   text-transform: uppercase;
 }
 .section-actions { display: inline-flex; align-items: center; gap: 6px; }
-.collapse-section { margin-top: 20px; }
-.collapse-section summary { list-style: none; cursor: pointer; user-select: none; }
-.collapse-section summary::-webkit-details-marker { display: none; }
+/* 折叠头与箭头的视觉语言：队列分段头（components.js 的 queue-segment-head）、
+   左栏抽屉与 contacts 折叠都用这一套；旧状态面板的 details 已删除，但这两个类
+   本身仍是共享面，不得随面板一起删。 */
 .collapse-summary {
   display: flex;
   align-items: center;
@@ -651,7 +648,6 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   transform: rotate(-45deg);
   transition: transform var(--duration-normal) var(--ease-out);
 }
-.collapse-section[open] .collapse-chevron { transform: rotate(45deg) translate(-2px, -1px); }
 .badge {
   min-width: 20px;
   padding: 2px 7px;
@@ -1803,7 +1799,8 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .live-diag-badge:hover { color: var(--text); border-color: var(--accent); }
 
 /* ---------- 5b. Conversation tabs / Trajectory ---------- */
-/* 对话区子页 tab（对话 / 轨迹）：固定于 workspace 顶部，不随内容滚动 */
+/* 会话页分段控件（对话 / 轨迹）：固定于 workspace 顶部，不随内容滚动。
+   对话与轨迹是同一个会话页的两种模式，不是可拖拽的停靠页签。 */
 .conversation-tabs {
   position: relative;
   z-index: var(--layer-nav);
@@ -1816,30 +1813,22 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   border-bottom: 1px solid var(--border);
   background: var(--bg);
 }
-/* 子页页签 = 静止胶囊：选中态是同色系薄底（见 27-j）。
-   口径（用户要求）：不要"圆角 + 单边黑条"的组合——顶部页签原先是"上圆角 + 2px 黑下条"，
-   现在描边、下条全部去掉，只留一块同色系薄底。 */
+/* 页内分段按钮 = 静止胶囊：选中态是同色系薄底（见 27-j）。
+   口径（用户要求）：不要"圆角 + 单边黑条"的组合——描边、下条全部去掉，
+   只留一块同色系薄底；分段控件不做拖拽，也就不再有拖拽悬停态。 */
 .conversation-tab {
+  min-width: 64px;
   padding: 5px 12px;
   border: 0;
   border-radius: var(--r-md);
   color: var(--muted);
   background: transparent;
   font-size: var(--text-sm);
+  text-align: center;
   cursor: pointer;
 }
 .conversation-tab:hover { color: var(--text); background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
-/* 拖拽落点：与右栏同一套语义色环（base 已 border: 0，不能只设 border-color）。 */
-.conversation-tab.is-drag-over {
-  color: var(--text-bright);
-  background: var(--tint-info);
-  box-shadow: inset 0 0 0 1px var(--border-info);
-}
 .conversation-tab:focus-visible, .right-tab:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: 0; box-shadow: var(--focus-glow); }
-.conversation-tab[draggable="true"], .right-tab[draggable="true"] { cursor: grab; user-select: none; }
-.conversation-tab.is-dragging, .right-tab.is-dragging { opacity: .55; }
-.conversation-tab.is-drag-over { color: var(--text-bright); border-color: var(--accent); background: var(--surface-3); }
-.right-tab.is-drag-over { color: var(--text-strong); background: var(--tint-info); box-shadow: inset 0 0 0 1px var(--border-info); }
 
 /* 轨迹面板：Network 日志风格（先按响应类型分类，再按时间列出请求/响应） */
 .trajectory {
@@ -2383,48 +2372,12 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   background: var(--surface-2);
 }
 
-/* ── Subagent 与 Goal 里程碑拓扑图（Canvas 2D） ── */
-.subagent-graph-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-left: auto;
-}
-.subagent-graph-fit-btn {
-  height: 22px;
-  padding: 0 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  color: var(--muted);
-  font: 500 11px/1 var(--font-mono);
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
-}
-.subagent-graph-fit-btn:hover,
-.subagent-graph-fit-btn:focus-visible {
-  background: var(--surface-2);
-  color: var(--text-strong);
-}
-.subagent-graph-view {
-  max-height: 440px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--surface);
-}
+/* ── Subagent 与 Goal 里程碑拓扑图的画布（Canvas 2D） ──
+   宿主与缩放控件随旧工作台面板在 R9 删除；画布样式仍被 page-subagent.js
+   （复用 subagent-graph.js）消费，不能跟着宿主一起走。 */
 .subagent-graph-canvas {
   display: block;
   margin: 0 auto;
-}
-.subagent-graph-caption {
-  padding: 4px 2px 0;
-  color: var(--faint);
-  font: 11.5px/1.4 var(--font-ui);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .composer-file-search { width: 100%; padding: 5px 7px; border: 1px solid var(--border); border-radius: var(--r-md); color: var(--text); background: var(--surface); font: 12px var(--font-mono); outline: 0; }
 .composer-file-search:focus { border-color: var(--border-info); }
@@ -2603,19 +2556,11 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   padding: 14px;
   overflow-y: auto;
 }
-.right-tabpanel .collapse-section { margin-top: 0; }
 .right-panel > .side-more {
   flex: none;
   margin-top: 0;
   padding: 0 14px 16px;
   border-top: 1px solid var(--border);
-}
-
-/* 「资源管理器」子页：内容区整体禁用滚动，滚动交给内部工作树/预览各自区域 */
-.right-tabpanel[data-right-panel="code"] {
-  display: flex;
-  overflow: hidden;
-  padding: 10px;
 }
 
 /* 子页3：代码（资源管理器）—— 左「内容详情」抽屉 + 右「工作树/提交记录」。
@@ -2664,22 +2609,12 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .code-split.is-preview-collapsed .file-preview-pane { padding: 0; }
 .code-split.is-preview-collapsed .file-preview-pane > :not(.file-preview-rail) { display: none; }
 .code-split.is-preview-collapsed .file-preview-rail { display: flex; }
-.code-split.is-panes-hidden .file-split-divider,
-.code-split.is-panes-hidden .code-panes { display: none; }
+.code-split.is-panes-hidden .file-split-divider { display: none; }
 .code-split #file-preview-divider {
   display: none;
 }
 .code-split.is-preview-open #file-preview-divider {
   display: block;
-}
-.code-split .code-panes {
-  grid-area: panes;
-  min-width: 0;
-  min-height: 0;
-  /* 滚动交给子页内容区自己（`.code-pane-body`）：这里不再整栏滚动，滚轮只滚
-     当前子页的内容，页签条与页头始终留在原位。 */
-  overflow: hidden;
-  padding-right: 2px;
 }
 .file-preview-pane {
   grid-area: preview;
@@ -2823,50 +2758,21 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 }
 .file-split-divider:hover::after, .file-split-divider.is-dragging::after { background: var(--accent); }
 
-/* 右侧「工作树/提交记录/工作区更改」三块平级子页：上方一条内嵌页签（点击切换、
-   激活态高亮，顺序与激活由 app.js 按 explorer-pages.js 收敛并持久化），下方是
-   当前子页的面板。容器自己不滚动——滚动交给 `.code-pane-body`。
+/* 资源页 / Git 页共用的行壳与页头。旧 code 面板的三个平级子页（工作树 /
+   提交记录 / 工作区更改）已在 R9 删除：`.code-panes` 与页签条容器不再有宿主，
+   但 `.code-pane-tab` 仍被 Git 页的仓库标签按钮复用（见下方 `.git-repo-tabs`）。
 
    B0 同族收口（2026-10-12，F-3）：
    · 页签（`.code-pane-tab`）与右栏页签（`.right-tab`）是同一个组件族：半径走
      `--r-md`、内边距 5px 12px、选中态用**既有信号色** `--hl-fill`(薄底) /
      `--hl-ink`(重字)——不再自己画 `--surface` 底 + `--border-strong` 内描边
      （那是全站第二套"选中色"，浅色皮肤下读起来就是一只深色外框）。
-   · 行密度走 `--row-min-h`（B0 规则 3）：三页的行壳（`.tree-row` /
-     `.git-log-line` / `.git-commit-row` / `.changes-row`）统一 `min-height:
-     var(--row-min-h)` + `--r-md`，一行一条。纵向内边距保持各类行自己的值
-     （2px / 0）：min-height 是行高的唯一决定项时，行高恰好 = 30px；若补到左栏
-     壳的 6px，行高会变成 2 + 12 + 17.25 ≈ 31.25px，反而越过口径 1.25px。
-   · 选中语义只有一套：`.is-active`（页签族）。详情 chip 的"当前项"与子页页签
-     是同一件事（都是 tablist 的当前项），视觉也收进同一套 `--hl-fill` /
-     `--hl-ink`；工作树行本身没有选中态（没有 `.is-active` 行），因此不存在
-     "树行选中 vs chip 当前项"两套高亮要合并。
-   · `.code-pane-body` 是本节唯一的滚动源（行容器一律不开 overflow）。 */
-.code-panes {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 8px;
-  min-width: 0;
-  min-height: 0;
-}
-/* 多仓库 git：仓库标签栏在场时是「子页页签 / 仓库页签 / 内容」三行；标签栏隐藏
-   （只有一个仓库、或当前不在 git 子页）时仍是两行，内容区照旧吃满剩余高度。 */
-.code-panes.has-git-repos { grid-template-rows: auto auto minmax(0, 1fr); }
-.code-pane-tabs {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-  /* 窄栏里页签宁可横向滚（滚轮经 .scroll-edges-x 翻译成横向拨动），也不逐字换行。 */
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-}
-.code-pane-tabs::-webkit-scrollbar { height: 0; width: 0; }
+   · 行密度走 `--row-min-h`（B0 规则 3）：行壳（`.tree-row` / `.git-log-line` /
+     `.git-commit-row` / `.changes-row`）统一 `min-height: var(--row-min-h)` +
+     `--r-md`，一行一条。纵向内边距保持各类行自己的值（2px / 0）。
+   · 选中语义只有一套：`.is-active`（页签族）。详情 chip 的"当前项"与页签是
+     同一件事（都是 tablist 的当前项），视觉也收进同一套 `--hl-fill` / `--hl-ink`。
+   · `.code-pane-body` 是本节唯一滚动源（行容器一律不开 overflow）。 */
 .code-pane-tab {
   flex: 0 0 auto;
   padding: 5px 12px;              /* 同 .right-tab（页签族的同一档内边距） */
@@ -2900,8 +2806,6 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   background: var(--surface);
   padding: 10px;
 }
-/* 一次只显示一个子页：未激活的面板整块不参与布局（不是隐藏内容区）。 */
-.code-pane.is-hidden { display: none; }
 .code-pane-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex: none; }
 .code-pane-title { color: var(--text-strong); font-size: 12px; font-weight: 600; }
 .code-pane-head .badge { margin-left: 0; }
@@ -2917,22 +2821,42 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .code-pane-refresh {
   margin-left: auto;
   flex: none;
+  /* 裸 button 必须重置 Pico 的深色底/大内边距（2026-12-11 用户现场：资源页搜索旁的
+     收起键被画成又黑又大的块）。图标键的几何由这里唯一决定。 */
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
   color: var(--faint);
 }
-.code-pane-refresh:hover { color: var(--accent); }
+.code-pane-refresh:hover { color: var(--accent); background: var(--surface-2); }
 
-/* ── 多仓库 git：仓库标签栏（子页页签之下、内容之上）────────────────
-   外观整套复用页签族的 `.code-pane-tabs` / `.code-pane-tab`（同一档内边距、
-   同一套选中态 token），这里只补三件事：
-     · 隐藏态（只有一个仓库 / 不在 git 子页）；
-     · 与子页页签条的层次差（仓库是"页中的页"，底色降一档、字号小半号）；
+/* ── 多仓库 git：仓库标签栏（Git 页内、内容之上）────────────────────
+   外观整套复用页签族的 `.code-pane-tab`（同一档内边距、同一套选中态 token），
+   容器与隐藏态归这里：
+     · 隐藏态（只有一个仓库）；
+     · 与页头的层次差（仓库是"页中的页"，底色降一档、字号小半号）；
      · 分支名的小字（读不到分支时整片段不渲染）。 */
 .git-repo-tabs.is-hidden { display: none; }
 .git-repo-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--r-md);
   background: var(--surface);
-  border-color: transparent;
-  margin-top: calc(-1 * 2px);
+  /* 窄栏里页签宁可横向滚（滚轮经 .scroll-edges-x 翻译成横向拨动），也不逐字换行。 */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
+.git-repo-tabs::-webkit-scrollbar { height: 0; width: 0; }
 .git-repo-tab { font-size: 12px; padding: 3px 10px; }
 .git-repo-tab .git-repo-branch {
   margin-left: 6px;
@@ -3517,15 +3441,10 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .changes-error { padding: 6px 8px; border: 1px solid var(--border-failed); border-radius: var(--r-sm); color: var(--status-failed); font-size: 12px; background: var(--tint-failed); }
 .changes-empty, .changes-limit { padding: 6px 8px; color: var(--faint); font-size: 12px; }
 
-/* 「目标」面板（工作台子页）：看板 / 激活 skill 的标签。
-   面板与它的标签都归 goal 状态机：目标结束（栈上没有 active 帧）→ 整块退场，
-   所以这里不再有"目标文本壳 / 任务状态行"这两个非看板面的样式（它们只在
-   "目标在跑"状态之外出现，而那正是要退场的空壳）。任务状态在「状态」子页。 */
-.goal-view { display: grid; gap: 8px; }
+/* 「目标」激活 skill 的标签（看板本体样式在 goal-board-view.js 的模块 CSS 里；
+   旧工作台面板的 #goal-view 容器规则随面板删除）。 */
 .goal-skills { display: flex; flex-wrap: wrap; gap: 5px; }
 
-.project-heading h2 { margin: 0 0 7px; color: var(--text-bright); font-size: 16px; font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere; }
-.project-root { color: var(--faint); font: 12px/1.5 var(--font-mono); overflow-wrap: anywhere; }
 /* 状态：键值两列表格（条目化，窄栏也不错位） */
 .status-table {
   display: grid;
@@ -3797,16 +3716,22 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .workspace.is-task-schedule > #conversation-tabs,
 .workspace.is-task-schedule > #main-host,
 .workspace.is-task-schedule > #message-queue,
+.workspace.is-task-schedule > #agent-tree-host,
+.workspace.is-task-schedule > #agent-conversation-host,
 .workspace.is-task-schedule > #composer {
   display: none !important;
 }
 .workspace.is-plugin-manager > #conversation-tabs,
 .workspace.is-plugin-manager > #main-host,
 .workspace.is-plugin-manager > #message-queue,
+.workspace.is-plugin-manager > #agent-tree-host,
+.workspace.is-plugin-manager > #agent-conversation-host,
 .workspace.is-plugin-manager > #composer,
 .workspace.is-dot-ops > #conversation-tabs,
 .workspace.is-dot-ops > #main-host,
 .workspace.is-dot-ops > #message-queue,
+.workspace.is-dot-ops > #agent-tree-host,
+.workspace.is-dot-ops > #agent-conversation-host,
 .workspace.is-dot-ops > #composer {
   display: none !important;
 }
@@ -5401,7 +5326,7 @@ input[type="checkbox"].ui-switch:disabled {
 .instrumentation-row.is-failed, .instrumentation-row.is-error { background: var(--tint-failed); }
 .instrumentation-empty { padding: 10px 9px; color: var(--faint); font-size: 12px; }
 
-.node-detail-card { display: flex; flex-direction: column; width: min(1040px, calc(100vw - 48px)); height: min(84dvh, 860px); max-height: min(86dvh, 900px); padding: 0; overflow: hidden; }
+.node-detail-card { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 .node-detail-card .modal-header { flex: none; padding: 12px 24px; margin-bottom: 0; border-bottom: 1px solid var(--border-hairline); background: var(--surface); }
 .node-detail-card #node-detail-content { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .node-detail { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 0; background: var(--surface); }
@@ -5688,7 +5613,7 @@ input[type="checkbox"].ui-switch:disabled {
 /* ---------- 16. Motion & accessibility ---------- */
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; }
-  .syringe-piston, .plan-board-bar, .reasoning-chevron, .side-more-summary::before, .collapse-chevron, .session-group-chevron, .plan-dot, .plan-node-card, .perm-profile-chip, .perm-selector-trigger, .composer-picker-upload-btn, .subagent-graph-fit-btn { transition: none !important; }
+  .syringe-piston, .plan-board-bar, .reasoning-chevron, .side-more-summary::before, .collapse-chevron, .session-group-chevron, .plan-dot, .plan-node-card, .perm-profile-chip, .perm-selector-trigger, .composer-picker-upload-btn { transition: none !important; }
 }
 
 /* ---------- 17. Responsive ---------- */
@@ -6416,15 +6341,14 @@ input[type="checkbox"].ui-switch:disabled {
   overflow-wrap: anywhere;
 }
 
-/* ---------- 对话导航刻度轨（对话列右侧的问答索引） ----------
-   一条刻度 = 一条用户输入。导轨是对话列的**兄弟列**（.conversation-body 这个水平
-   flex 容器的后一个子项，因此排在对话列右侧）：它占固定宽度、在流内排布，不用
-   position:absolute 盖住消息。刻度按固定步长等距排布（第 i 条 y = i * WHEEL_STEP），
-   刻度总高超过列高时轨道自己是滑动窗口，当前刻度变化时把它滚到窗口中央。
-   指针靠近时按**可视距离**形成连续波浪，刻度通过 transform 伸长/回缩，不改变
-   位置和布局。摘要卡分两层：用户问题用主文本色，该轮最后 LLM 回复开头用次要文本
-   色——卡片从导轨左侧向对话区展开，不覆盖轨道本身。
-   静止时全部刻度等长；只有指针进入轨道才按距离形成波浪。 */
+/* ---------- 对话导航刻度轨（工作区左侧的会话内用户输入索引） ----------
+   一条刻度 = 一条用户输入。R7 起导轨**脱离列流**：它以 position:absolute 相对
+   .conversation-shell（工作区列）左侧固定、垂直居中，因此不随浮岛或右栏宽度变化
+   移动。可见刻度最多 12 条（WHEEL_WINDOW），超出部分在上下折叠成 ⋯ 标记；刻度
+   仍按固定步长等距排布（第 i 条 y = i * WHEEL_STEP）。指针靠近时按**可视距离**
+   形成连续波浪，刻度通过 transform 伸长/回缩，不改变位置和布局。摘要卡分两层：
+   用户问题用主文本色，该轮最后 LLM 回复开头用次要文本色——卡片从导轨向对话区
+   一侧（右）展开。静止时全部刻度等长；只有指针进入轨道才按距离形成波浪。 */
 .conversation-body {
   display: flex;
   flex: 1 1 auto;
@@ -6434,20 +6358,23 @@ input[type="checkbox"].ui-switch:disabled {
   min-height: 0;
 }
 .conversation-shell .conversation-wheel {
-  /* 导轨列：流内固定宽度的兄弟列（不再覆盖对话内容）。
-     高度口径在这里是"活的痛点"：旧写法只靠父级 align-items:stretch + height:100%
-     的子树，一旦底部让位 margin 超过可用高度（--composer-h 偏大、窗口变矮），
-     轨道就被压成 0 高，刻度被 overflow 裁掉而提示卡（absolute）仍可见——表现为
-     "刻度一个都看不见"。所以这里改成：自己就是 flex 列、显式 align-self:stretch、
-     底部让位 clamp 到 30vh，轨道用 flex 撑满并带 min-height 兜底。 */
-  position: relative;
+  /* 宿主：相对工作区左侧固定、垂直居中（绝对定位，脱流）。
+     旧的列内让位 margin 仍保留：--dock-gutter 尾距口径由 trajectory 门禁钉住。
+     绝对定位下 margin-top 会把盒子推低 28px，所以居中位移把这段再减掉——
+     两处读同一个 28px，视觉上仍是严格居中；它也不再占对话列宽度，浮岛让位与
+     右栏伸缩都不会挪动它。 */
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  margin: 28px 0 clamp(0px, var(--dock-gutter), 30vh);
+  transform: translateY(calc(-50% - 28px));
   display: flex;
   flex-direction: column;
-  align-self: stretch;
-  flex: 0 0 60px;
-  width: 60px;
-  min-height: 0;
-  margin: 28px 0 clamp(0px, var(--dock-gutter), 30vh);
+  align-items: flex-start;
+  gap: 4px;
+  width: 44px;
+  padding: 6px 4px;
+  border-radius: var(--r-md);
   opacity: .94;
   transition: opacity var(--dur-fast) var(--ease-out);
 }
@@ -6458,12 +6385,26 @@ input[type="checkbox"].ui-switch:disabled {
    "分隔线/蒙版边缘"而不是导航。轨道现在只由刻度本身构成，没有刻度就什么都不画。 */
 /* 空态：导轨容器保持存在（opacity 不为 0、不 display:none），但不再画基线。 */
 .conversation-shell .conversation-wheel.is-empty { opacity: 1; }
+/* 折叠标记：窗口上下还有刻度时出现的省略号（纯视觉，不进波浪也不可点）。 */
+.wheel-more {
+  flex: none;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--faint);
+  font: 600 10px/1 var(--font-ui);
+  letter-spacing: .08em;
+  user-select: none;
+  pointer-events: none;
+}
+.wheel-more[hidden] { display: none; }
 .wheel-track {
   position: relative;
-  /* 撑满导轨列：flex 代替 height:100%（后者在父级高度不确定时退化成 0），
-     min-height 是兜底——宁可溢出被看见，也不要静默裁掉全部刻度。 */
-  flex: 1 1 auto;
-  min-height: 96px;
+  /* 窗口高度由 lane 决定（最多 12 条刻度）；超过可视上限时轨道自己滚。 */
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: min(52vh, 360px);
   height: auto;
   width: 100%;
   overflow-x: hidden;
@@ -6485,10 +6426,12 @@ input[type="checkbox"].ui-switch:disabled {
   min-height: 100%;
 }
 .wheel-track:focus-visible { box-shadow: 0 0 0 1px var(--border-info); border-radius: var(--r-md); }
-/* 刻度是贴着基线向左伸出的细线；波浪只通过 transform 改变长度与横向位移。 */
+/* 刻度是贴着导轨左缘向内容侧（右）伸出的细线；波浪只通过 transform 改变长度
+   与横向位移，不改变布局。 */
 .wheel-dash {
   position: absolute;
-  right: 6px;
+  left: 4px;
+  right: auto;
   /* Codex 那种线性刻度量尺：细（2px）、等距、静止等长。
      --wheel-scale 只在指针进入后由 paintWave 改写，离开即回到 1。 */
   height: 2px;
@@ -6500,7 +6443,8 @@ input[type="checkbox"].ui-switch:disabled {
      过去这里是 .9，配着余弦基线一起读成"装饰性波浪"。 */
   opacity: var(--wheel-wave-opacity, .5);
   cursor: pointer;
-  transform-origin: 100% 50%;
+  /* 导轨在工作区左侧：刻度从左边长出、向内容侧（右）伸长。 */
+  transform-origin: 0% 50%;
   transform: translateX(var(--wheel-wave-shift, 0px)) scaleX(var(--wheel-scale, 1));
   transition:
     transform var(--dur-fast) var(--ease-out),
@@ -6521,14 +6465,13 @@ input[type="checkbox"].ui-switch:disabled {
   background: var(--tick-hot);
   opacity: 1;
 }
-/* 摘要卡向对话列一侧展开（导轨在右侧），不覆盖正在起波的刻度。 */
+/* 摘要卡向对话区一侧展开（导轨在工作区左侧），不覆盖正在起波的刻度。 */
 .wheel-tip {
   position: absolute;
-  /* 导轨在对话列右侧，所以提示卡贴在导轨列左侧外沿向对话区展开。
-     旧写法 left:0;right:0;width:100% 把它画在 60px 的导轨列里面，悬停时正好
-     盖住正在起波的那几条刻度——刻度是这列唯一的视觉，被盖就等于没了。 */
-  left: auto;
-  right: calc(100% + 8px);
+  /* 导轨在工作区左侧，所以提示卡贴在导轨右缘向对话区展开。
+     旧写法 right: calc(100% + 8px) 是给右侧导轨准备的，左移后会飞出工作区。 */
+  left: calc(100% + 8px);
+  right: auto;
   width: 236px;
   max-width: none;
   padding: 6px 6px 5px;
@@ -6725,8 +6668,6 @@ input[type="checkbox"].ui-switch:disabled {
   background: var(--tick-hot);
   opacity: .8;
 }
-.project-heading h2 { letter-spacing: -.01em; }
-.project-root { color: var(--faint); }
 
 /* ---------- 12.4 列表与卡片 ---------- */
 .session-row {
@@ -6753,7 +6694,6 @@ input[type="checkbox"].ui-switch:disabled {
   background: var(--surface-2);
   font-variant-numeric: tabular-nums;
 }
-.collapse-section,
 .side-more { border-radius: var(--r-lg); }
 .collapse-summary:hover,
 .side-more-summary:hover { color: var(--text); }
@@ -7694,66 +7634,8 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 }
 .ui-tooltip.hidden { display: none; }
 
-/* ============================================================
-   21. 账户栏（右栏「状态」子页 · 状态一栏之下）
-   ------------------------------------------------------------
-   账户从左侧栏底部搬到状态一栏之下（用户口径）：条目化单列行
-   「○/● 当前标记 + 名字 + provider · model（+ 不可用）」，行即按钮，
-   点行切换账户；不再用两行卡片堆叠，也不再逐个绑监听（容器委托）。
-   ============================================================ */
-.account-list { display: grid; gap: 1px; }
-.account-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: var(--row-min-h, 30px);
-  padding: 4px 6px;
-  border: 1px solid transparent;
-  border-radius: var(--r-sm);
-  color: var(--text-soft);
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
-}
-.account-row:hover { border-color: var(--border); background: var(--surface); }
-.account-row.is-active { color: var(--text-strong); background: var(--surface-2); }
-.account-row[disabled] { cursor: not-allowed; opacity: .5; }
-.account-mark { flex: none; color: var(--faint); font: 700 12px var(--font-mono); }
-.account-row.is-active .account-mark { color: var(--accent); }
-.account-name { flex: 1 1 auto; min-width: 0; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.account-meta {
-  flex: 0 0 auto;
-  max-width: 46%;
-  overflow: hidden;
-  color: var(--faint);
-  font: 12px var(--font-mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.account-lock { flex: none; color: var(--status-failed); font: 700 12px var(--font-mono); }
-/* 账户级联：先选供应商，再选它下面的模型（一个模型一行账户）。 */
-.account-providers { display: flex; flex-wrap: wrap; gap: 3px; padding: 0 0 4px; }
-.account-provider {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 7px;
-  color: var(--text-mid);
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  cursor: pointer;
-  font: 12px var(--font-mono);
-}
-.account-provider:hover { color: var(--text-strong); border-color: var(--border-strong); }
-.account-provider.is-active { color: var(--accent); border-color: var(--border-running); background: var(--tint-info); }
-.account-provider-count { color: var(--faint); font-size: 12px; }
-.account-models { display: grid; gap: 1px; }
-.account-mark { display: inline-flex; align-items: center; }
-.account-mark .icon { display: block; }
+/* 第 21 节「账户栏（右栏状态子页 · 供应商 / 模型级联）」随旧状态面板在 R9 删除：
+   账户展示只剩设置页的 .settings-account-card。编号不复用，免得旧注释指错节。 */
 
 /* ============================================================
    22. 拟物交互（北欧家居式极简 + 锤子式短促回弹）
@@ -7765,7 +7647,6 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
    - 位移只有 1~2px、时长走 --dur-*，不做弹跳；reduced-motion 全关。
    ============================================================ */
 .app-shell button,
-.app-shell .account-row,
 .app-shell .text-button,
 .app-shell .icon-button,
 .composer .icon-button,
@@ -7778,8 +7659,7 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
     background-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
 }
-.app-shell button:active:not(:disabled),
-.app-shell .account-row:active:not(:disabled) {
+.app-shell button:active:not(:disabled) {
   transform: translateY(1px) scale(.985);
   box-shadow: var(--press-shadow);
   transition-duration: var(--duration-micro);
@@ -7806,7 +7686,6 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .app-shell button,
-  .app-shell .account-row,
   .app-shell .text-button,
   .app-shell .icon-button,
   .composer .icon-button,
@@ -7814,7 +7693,6 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
   .app-shell .perm-desktop-toggle,
   .ui-tooltip { transition: none; animation: none; }
   .app-shell button:active:not(:disabled),
-  .app-shell .account-row:active:not(:disabled),
   .app-shell .icon-button:active:not(:disabled),
   .composer .icon-button:active:not(:disabled) { transform: none; }
 }
@@ -8225,10 +8103,11 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 .goal-detail-mark-text { grid-column: 3; min-width: 0; color: var(--text-strong); line-height: 1.6; }
 
 /* ============================================================
-   25. 右栏终端面板（VS Code 式）
+   25. 右栏终端面板（VS Code 式，第七个内置页）
    ------------------------------------------------------------
-   终端是右栏停靠子页，激活时占满右栏内容区；它不再参与主栏排版，也不改变
-   会话可视高度。顶部栏保留多开/关闭/收起动作；xterm 配色继续从语义 token 读取。
+   终端是页面体系里的一个页面（2026-12-11 从停靠子页迁来）：page-terminal.js 把
+   本节点整块搬进 .right-page，占满页面内容区；它不参与主栏排版，也不改变会话
+   可视高度。顶部栏保留多开/关闭/收起动作；xterm 配色继续从语义 token 读取。
    ============================================================ */
 #terminal-panel {
   position: relative;
@@ -8368,8 +8247,6 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
    单层滚动。再套一层 320px 限高会把第 10 个之后的插件（例如 office）
    藏到首屏外，且视觉上看不出下面还有内容。
    ============================================================ */
-#account-list,
-#goal-view,
 #scheduled-task-view,
 #history-search-view {
   max-height: min(38vh, 320px);
@@ -8393,10 +8270,8 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
    ============================================================ */
 .modal.is-closing { pointer-events: none; }
 
-/* 详情浮层永远压在工作表格之上：从表格里点"详情"时表格留在下层不退场，
-   关掉详情即回到表格——不必先关表格才能看详情。 */
-#node-detail-modal { z-index: var(--layer-modal-deep); }
-#role-session-modal { z-index: var(--layer-modal-nested); }
+/* 节点详情已迁成右栏详情子页（.right-detail-source）：与目标 / 团队 / 角色会话
+   同一套页面形态，不再有遮罩层，也没有层级规则。 */
 
 /* 工作表页签：选中的那片微抬一点（不阴影、不描边——统一口径见第 27 节 o）。 */
 .excel-sheet {
@@ -9211,11 +9086,7 @@ html[data-has-wallpaper="true"] .right-overview-capsule {
 .right-overview-meta { font-size: 12px; color: var(--faint); flex: none; }
 .right-overview-chevron { display: inline-flex; color: var(--faint); flex: none; }
 
-/* 右栏去卡片嵌套：状态/工作台/资源管理器统一单层扁平 + hairline 分隔 */
-.right-tabpanel .collapse-section { border: 0; border-radius: 0; background: transparent; padding: 8px 0; border-top: 1px solid var(--border); }
-.right-tabpanel .collapse-section:first-of-type { border-top: 0; padding-top: 2px; }
-.workbench-pane-tabs { margin-bottom: 10px; }
-.is-wb-filtered { display: none !important; }
+/* 右栏去卡片嵌套：资源管理器（旧工作台面板的扁平规则随 R9 删除） */
 html[data-workspace-mode="agent"] .dot-only { display: none; }
 
 /* ── v30 M4/D13：双形态界面切分（CSS 兜底）────────────────────────────────
@@ -9438,11 +9309,6 @@ html[data-workspace-mode="dots"][data-dot-empty="true"] #conversation,
 html[data-workspace-mode="dots"][data-dot-empty="true"] #composer,
 html[data-workspace-mode="dots"][data-dot-empty="true"] #message-queue { display: none !important; }
 html[data-workspace-mode="dots"][data-dot-empty="true"] #empty-state { display: grid !important; }
-.right-tabpanel[data-right-panel="code"] .code-pane { border: 0; border-radius: 0; background: transparent; padding: 6px 0 0; }
-.right-tabpanel[data-right-panel="code"] .code-pane-tabs,
-#workbench-pane-tabs { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; padding: 0 0 6px; }
-
-/* 概览浮岛与缩略胶囊（三态互斥：capsule 胶囊 ↔ island 浮岛 ↔ docked 展开侧边栏） */
 .right-overview-popover { position: absolute; top: 10px; right: 14px; width: 280px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); z-index: var(--layer-menu); overflow: hidden; box-shadow: var(--shadow-sm); }
 .right-overview-pop-sec { padding: 6px; display: flex; flex-direction: column; gap: 1px; }
 .right-overview-pop-sec + .right-overview-pop-sec { border-top: 1px solid var(--border); }
@@ -9516,6 +9382,24 @@ html[data-right-mode="island"] .message-queue-host {
   align-items: center;
   gap: 4px;
 }
+/* 项目名 chip：项目身份的唯一入口（状态页顶部名称/地址已删）。图标走内联 flex，
+   否则 .icon{display:block} 会把 folder 图标挤到文字上一行。 */
+.composer-project-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  max-width: 14em;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.composer-project-chip [data-project-chip-label] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-project-chip .icon,
+.composer-project-chip svg { width: 12px; height: 12px; flex: none; }
 .composer-icon {
   flex: none;
   width: var(--control-h);
@@ -11027,3 +10911,459 @@ html[data-workspace-mode="dots"] .empty-state-dots { display: flex; }
   font-size: 13px;
   background: var(--surface-2);
 }
+
+/* right-pages:begin ── 右栏页面体系（可开可关的子页）───────────────────────
+   页面宿主接替旧 status / workbench / code 三个 tabpanel 的容器角色：
+   #right-host.is-right-pages 时显示页面栏与堆栈，旧面板隐藏（旧内容 R9 删）。
+   让位 = body.is-pane-wide 类切换 + 几何即时更新：这里不写 width / height /
+   margin 过渡；弹簧只动 opacity / transform（FRONTEND-CONSTITUTION §4.3.6）。
+   圆角与间距只走 token；页签选中态用静止底色 + 内阴影，不做下划线动画。 */
+.right-pages-host { display: none; }
+#right-host.is-right-pages > .right-pages-host {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+/* 页面模式只隐藏被页面接替的旧面板。终端已是第七个内置页（2026-12-11）：它不再
+   以 .right-tabpanel 身份参与 dock，挂页时整节点进 .right-page，关页由
+   page-terminal.js 归还本宿主并恢复 hidden。 */
+#right-host.is-right-pages > .right-tabpanel { display: none; }
+/* 让位：右栏列宽即时变宽（无过渡），主视图由 minmax(0,1fr) 自行收缩。 */
+body.is-pane-wide .app-shell { --right-w: min(760px, max(360px, 46vw)); }
+
+.right-pages-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 8px 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.right-pages-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+}
+.right-pages-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex: none;
+}
+.right-page-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.right-page-tab:hover { color: var(--text); background: var(--surface-2); }
+/* 选中态只由皮肤派生（--hl-fill / --hl-ink），不画单边下条、不写硬编码半径。 */
+.right-page-tab.is-active {
+  color: var(--hl-ink);
+  background: var(--hl-fill);
+}
+.right-page-tab.is-dragging { opacity: .55; }
+.right-page-tab-icon,
+.right-page-tab-icon svg { width: 14px; height: 14px; flex: none; }
+.right-page-tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.right-page-tab-close {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  /* Pico 给裸 button 加了深色底与边框（页面体系之前没有裸 button），页签 × 必须
+     先重置外观，否则 × 会被画成一块深色方块；颜色只从页签自身文字色派生。 */
+  border: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.right-page-tab-close:hover { color: var(--text); background: var(--surface-3); }
+/* 选中页签（--hl-fill / --hl-ink）：× 跟随页签文字色，不落回 --muted。 */
+.right-page-tab.is-active .right-page-tab-close { color: var(--hl-ink); opacity: .65; }
+.right-page-tab.is-active .right-page-tab-close:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--hl-ink) 12%, transparent);
+}
+
+.right-page-stack {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.right-page {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.right-page[hidden] { display: none; }
+/* 终端页：整节点搬进页面宿主后填满页面。头 / 标签条 / 正文滚动仍归终端自身的
+   #terminal-panel 与 .terminal-body，这里只接管页面几何（不做布局属性过渡）。 */
+.right-page > #terminal-panel { flex: 1 1 auto; height: 100%; min-height: 0; }
+
+/* 起始引导页：全关后列出七个内置页面与快捷键（Ctrl+1…7）。 */
+.right-pages-guide {
+  display: grid;
+  flex: 1 1 auto;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px;
+  overflow: auto;
+}
+.right-pages-guide[hidden] { display: none; }
+.right-pages-guide-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.right-pages-guide-row:hover { background: var(--surface-2); }
+.right-pages-guide-icon,
+.right-pages-guide-icon svg { width: 16px; height: 16px; flex: none; }
+.right-pages-guide-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.right-pages-guide-key {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  color: var(--muted);
+  font: 12px var(--font-mono);
+}
+
+/* 详情子页源节点（目标 / 团队 / 角色会话）：**不是弹窗**，是右栏页面宿主里的整页
+   内容。源节点常驻 index.html 并 hidden；app.js 的 openDetailPage 在挂载时把节点
+   搬进 .right-page，由这里接管几何——填满页面、卡片宽度自适应、正文内部滚动
+   （页面本身不滚，否则页签栏会被一起带走）。层级 / 遮罩 / 圆角阴影都是浮层语义，
+   在这里一律不出现；要复原节点时由 openDetailPage 的 destroy 归还父节点。 */
+.right-detail-source {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.right-detail-source > .modal-card {
+  flex: 1 1 auto;
+  width: 100%;
+  /* 弹窗卡片各自写死了宽高（goal-detail / role-session / team-page），页面里必须
+     交还给 flex 分配：这里用更高特异性把它们收敛成"填满宿主 + 内部滚动"。 */
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* right-pages:end */
+
+/* ============================================================
+   代理树索引 / swarm 左页 / 主区子代理会话（M2）
+   ------------------------------------------------------------
+   主区左上角是可收起的文件系统式代理树（project / mainagent / 里程碑 /
+   subagent）；swarm 时左栏多一页纯拓扑（画布本身由 subagent-graph.js 绘制）；
+   点节点在中间主区打开子代理会话（内容由 page-subagent.js 渲染）。
+   层级轨的几何仍由 tree-fork 的 .tf-row--* 负责，这里只做行外观。
+   ============================================================ */
+.agent-tree-host {
+  position: absolute;
+  top: 44px;
+  left: 10px;
+  z-index: var(--layer-nav);
+  display: flex;
+  flex-direction: column;
+  width: min(280px, 34vw);
+  max-height: 42vh;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-sm);
+}
+.agent-tree-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 10px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.agent-tree-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--faint);
+  font: 700 11px var(--font-mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.agent-tree-toggle { flex: none; }
+.agent-tree-host.is-collapsed .agent-tree-toggle { transform: rotate(180deg); }
+.agent-tree-host.is-collapsed .agent-tree-body { display: none; }
+.agent-tree-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 3px 5px;
+}
+.agent-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  padding-right: 6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  color: var(--text-dim);
+  background: transparent;
+  font: 12px/1.45 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.agent-tree-row:not(.tf-row--child) { padding-left: 8px; }
+.agent-tree-row:hover { color: var(--text-strong); background: var(--surface-2); }
+.agent-tree-row:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
+.agent-tree-row[aria-current="true"] { color: var(--text-strong); background: var(--surface-2); }
+.agent-tree-row.is-mainagent { color: var(--text); }
+.agent-tree-icon { flex: none; display: inline-flex; color: var(--faint); }
+.agent-tree-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-tree-status {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-idle);
+}
+.agent-tree-status.is-running { background: var(--status-running); }
+.agent-tree-status.is-review { background: var(--status-info); }
+.agent-tree-status.is-done { background: var(--status-done); }
+.agent-tree-status.is-failed,
+.agent-tree-status.is-interrupted { background: var(--status-failed); }
+.agent-tree-status.is-pending { background: var(--status-idle); }
+
+/* swarm 左页：只提供宿主；canvas 由 subagent-graph.js 创建（宽度按宿主 fit）。 */
+.left-swarm-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 2px 8px;
+}
+.left-swarm-host canvas.subagent-graph-canvas { display: block; }
+
+/* 中间主区的子代理会话：覆盖会话页、让出 composer（层级低于 --layer-inflow）。 */
+.agent-conversation-host {
+  position: absolute;
+  top: 44px;
+  left: 10px;
+  right: 10px;
+  bottom: calc(20px + var(--composer-h, 56px) + 12px);
+  z-index: var(--layer-nav);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.agent-conversation-host-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-solid);
+}
+.agent-conversation-host-title {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+.agent-conversation-host-title strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-conversation-host-actions { flex: none; display: flex; gap: 5px; }
+.agent-conversation-host-actions .chip { cursor: pointer; }
+.agent-conversation-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.agent-conversation-body .agent-conversation-panel {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+/* Dots 形态是另一张工作台：代理树与子代理会话只属于 SeelexAgent 形态。 */
+html[data-workspace-mode="dots"] .agent-tree-host,
+html[data-workspace-mode="dots"] .agent-conversation-host { display: none !important; }
+
+/* ── 技能页 / 内置浏览器页 / 对话技能 chip（M4）─────────────────────────────
+   页面骨架只吃语义 token；对话 chip 是行内按钮，不改变正文排版节奏。
+   技能文档本身仍由 plugin-doc-view 的既有样式渲染，这里只给页面外壳。 */
+[data-page-skill], [data-page-web] {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.skill-page,
+.web-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+}
+.skill-page-head,
+.web-page-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.skill-page-icon,
+.web-page-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+.skill-page-heading,
+.web-page-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.skill-page-name,
+.web-page-title {
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.skill-page-plugin,
+.web-page-url {
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.skill-page-doc {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+.web-page-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--surface-2);
+}
+.web-page-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--surface);
+}
+.web-page-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+}
+.web-page-refresh:hover { color: var(--text); background: var(--surface-2); }
+.web-page-refresh:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.web-page-error {
+  margin: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--status-failed);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--status-failed);
+  font-size: 12px;
+}
+.chat-skill-chip {
+  display: inline-flex;
+  align-items: baseline;
+  margin: 0 1px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--accent-strong);
+  font: inherit;
+  font-weight: 600;
+  line-height: inherit;
+  cursor: pointer;
+}
+.chat-skill-chip:hover { background: var(--surface-3); }
+.chat-skill-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

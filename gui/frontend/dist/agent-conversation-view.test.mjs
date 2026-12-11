@@ -99,6 +99,21 @@ test("one shared panel renders the conversation body and a per-session composer"
   assert.match(renderAgentConversationPanel(null, { ref: SUBAGENT_REF, loading: true }), /conversation-switch-loading/);
 });
 
+test("unobserved 如实说「在跑 · 内容不在本进程」，不冒充「已中断」", () => {
+  // 跨进程派发的子代理：内容通道不在本进程，但它还在跑。
+  // 旧词表没有 unobserved，于是界面回退成英文原词（甚至被当成"已中断"）。
+  const html = renderAgentConversationPanel({
+    status: "running",
+    recovery: "unobserved",
+    total: 0,
+    records: []
+  }, { ref: SUBAGENT_REF });
+  assert.match(html, /在跑 · 内容不在本进程/);
+  assert.doesNotMatch(html, /已中断/);
+  // 状态那一格照实说"运行中"——在跑这件事不许被藏掉。
+  assert.match(html, /运行中/);
+});
+
 test("main and child composers come from one template rather than copied markup", () => {
   const index = read("index.html");
   const app = read("app.js");

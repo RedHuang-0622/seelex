@@ -125,7 +125,7 @@ test("authoritative user row does not claim by text when two same-text submissio
   await client.refresh();
   assert.equal(client.beginSubmission(CLIENT_MSG_ID, USER_TEXT), true);
   assert.equal(client.beginSubmission("client-pending-ack-2", USER_TEXT), true);
-  assert.equal(client.current().chat.input_queue_items.length, 2, "同文两条提交各自留在队列");
+  assert.equal(client.current().chat.optimistic_queue_items.length, 2, "同文两条提交各自留在队列");
 
   await client.handleEvent(event(1, 2, "message.added", {
     id: "message-a",
@@ -134,7 +134,7 @@ test("authoritative user row does not claim by text when two same-text submissio
   }));
 
   assert.equal(
-    client.current().chat.input_queue_items.length,
+    client.current().chat.optimistic_queue_items.length,
     2,
     "同文多条时一对一边界不成立，权威行不得认领任何一条 pending"
   );
@@ -160,10 +160,40 @@ test("an authoritative row with foreign client ids never claims by text either",
   }));
 
   assert.equal(
-    client.current().chat.input_queue_items.length,
+    client.current().chat.optimistic_queue_items.length,
     1,
     "载荷已带别的 client 身份时退回 ID 认领，正文不参与认领"
   );
+});
+
+// 乐观投影只允许出现在 **commit 回执窗口**（设计稿 §4.2：乐观投影收窄为
+// 「commit 已发出、回执未到」）：窗口之前没有桥接行，回执一到窗口就关——之后
+// 就绪队列由后端投影接管，前端不再自己画。
+test("乐观投影只出现在 commit 回执窗口", async () => {
+  const client = createGUIClient({
+    loadSnapshot: async () => ({
+      ...snapshot(1),
+      chat: { running: true, queued_count: 0, input_queue_items: [] }
+    }),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+
+  await client.refresh();
+  assert.deepEqual(client.current().chat.optimistic_queue_items, [], "commit 还没发出时不得有乐观投影");
+
+  // commit 已发出、回执未到：桥接行出现（它在就绪段里只读：无下标、无编辑动作）。
+  client.beginQueueCommit(CLIENT_MSG_ID, "整批提交");
+  assert.deepEqual(client.current().chat.optimistic_queue_items, [{
+    client_msg_ids: [CLIENT_MSG_ID], content: "整批提交", optimistic: true
+  }]);
+  assert.equal(client.current().chat.queued_count, 0, "权威计数始终是后端的事实");
+
+  // 回执到了：窗口关闭，桥接行撤掉。
+  client.confirmQueueCommit(CLIENT_MSG_ID);
+  assert.deepEqual(client.current().chat.optimistic_queue_items, [], "回执到了窗口就必须关");
+  assert.deepEqual(client.current().chat.input_queue_items, [], "权威队列面不得被前端回写");
 });
 
 test("buffered deltas revealed to target a user row are dropped, not flushed into its text", async () => {

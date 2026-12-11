@@ -1,14 +1,19 @@
 # 右栏终端面板（Terminal panel）详细设计
 
-> 状态：已实现（2026-09-17；2026-11-05 迁入右栏停靠子页）
+> 状态：已实现（2026-09-17；2026-11-05 迁入右栏；2026-12-11 改为右栏第七个内置页）
 > 总体架构：[`../architecture.md`](../architecture.md)
 > 后端模块：[`../../../gui/terminal/README.md`](../../../gui/terminal/README.md)
 
 ## 1. 目标与边界
 
-在右侧栏提供 VS Code 式的本地终端：作为“终端”页签，激活时占满右栏内容区；
-可**多开**、可**收起**，不再从主栏底部占用会话高度。它是**用户的** shell，
-不是 Agent 能力。
+在右侧栏提供 VS Code 式的本地终端：**它是右栏页面体系的第七个内置页**
+（`page-terminal.js`，Ctrl+7），激活时占满右栏内容区；可**多开**、可**收起**，
+不再从主栏底部占用会话高度。它是**用户的** shell，不是 Agent 能力。
+
+页面只负责换宿主：`page-terminal.js` 的 `mount(host)` 把既有 `#terminal-panel`
+整节点搬进页面宿主，关页时归还 `#right-host`；xterm / vendor / 会话 / 事件 /
+resize / 退出码仍由 `gui/frontend/dist/terminal-panel.js` 唯一实现，页面不重写
+终端逻辑。入口见 §5。
 
 边界（刻意不做）：
 
@@ -26,8 +31,9 @@
 | 后端会话管理 | `gui/terminal/terminal.go` | `Manager`（注册表）+ `session`（读泵/终态）+ 纯函数 |
 | 后端 PTY | `gui/terminal/pty.go`、`shell*.go` | `go-pty` 适配 + 平台 shell 解析 |
 | 桥接 | `gui/terminal_bridge.go` | `Terminal*` 方法、`seelex:terminal` 外投、cwd 取后端工作区 |
-| 前端布局 | `gui/frontend/dist/terminal-panel.js` | dock 可见性回调、收起态/当前标签 + xterm 实例 |
-| 前端外壳 | `dist/index.html`、`dist/styles.css` | 右栏 `data-right-panel="terminal"` 停靠页与填充布局 |
+| 前端布局 | `gui/frontend/dist/terminal-panel.js` | 终端逻辑唯一实现：xterm 实例、收起态/当前标签、`reveal`/`dismiss`/`isActive` 回调 |
+| 前端页面 | `gui/frontend/dist/page-terminal.js` | 第七个内置页：把 `#terminal-panel` 整节点搬进页面宿主，关页归还；不重写终端 |
+| 前端外壳 | `dist/index.html`、`dist/styles.css` | `#terminal-panel` 节点与填充布局；`#right-tabs` 恒隐藏（无停靠子页） |
 | vendor | `dist/vendor/xterm/` | xterm.js 5.3.0 + @xterm/addon-fit 0.10.0（MIT，落盘登记） |
 
 ## 3. 契约
@@ -75,14 +81,30 @@ Open ──► 读泵 goroutine（pty.Read → base64 → output 事件）
 ## 5. 前端布局状态
 
 `seelex.terminal.v1`（localStorage，仅布局）：`{open, collapsed, height}`；
-右栏模式下 dock 拥有页签可见性，终端控制器通过 `reveal` / `dismiss` 请求切换，
-`height` 只保留旧状态兼容，不再参与主栏排版。
+页面可见性归页面体系，终端控制器通过 `reveal`（`showRightPage("terminal")`）/
+`dismiss` / `isActive` 请求与跟随，`height` 只保留旧状态兼容，不再参与主栏排版。
 `terminalTabItems` 给同名 shell 编号（`powershell` / `powershell 2`），
 `nextActiveTerminal` 定义关标签后的落点（右邻 → 左邻 → 空态）。
 
-dock 默认把 `terminal` 放在 `right` 区最后一个页签。顶栏按钮/`` Ctrl+` `` 切换到
-终端页；收起态（`.is-collapsed`）只留 30px 头带。`terminal-right-dock.test.mjs`
-钉住 DOM 归属与不占主栏高度。
+dock 布局（`dock-layout.js` 的 `VIEW_META` / 默认布局）**不再包含 terminal**：
+terminal 由 `right-pages.js` 的 `BUILTIN_PAGES` 注册为第七个内置页（Ctrl+7）。
+顶栏按钮 / `` Ctrl+` `` / 浮岛「终端」入口都经 `terminalPanel` 打开页面；收起态
+（`.is-collapsed`）只留 30px 头带。`terminal-right-dock.test.mjs` 与
+`legacy-terminal-page-zero-reference.test.mjs` 钉住既有 DOM 归属、不占主栏高度
+以及"终端已不是 dock 视图"。
+
+**终端是右栏页面（2026-12-11 用户要求，原"停靠子页"口径作废）**：
+
+- 页面宿主给 `#right-host` 加 `is-right-pages`、给 `<html>` 加
+  `data-right-pages="true"`；`#right-tabs` 已没有停靠子页，**恒隐藏**，只切 dock
+  页签进不去终端。
+- 入口：浮岛「终端」行（`data-right-terminal`）→ `showRightPage("terminal")`；
+  Ctrl+7（页面快捷键）；`` Ctrl+` `` 切到终端页或返回、`` Ctrl+Shift+` `` 新建
+  （经 `terminalPanel`，均为页面打开，不再切回停靠面）；顶栏 `#terminal-button`
+  同一条路径。
+- 终端面板节点 `#terminal-panel` 原样保留：页面模块 `page-terminal.js` 的
+  `mount` 把它整节点搬进页面宿主，`destroy` 归还原父节点并恢复 `hidden`；节点身份
+  不变，已有监听、xterm 实例与 localStorage 记忆继续有效。
 
 前端只持有布局与 xterm 实例：会话 ID、shell、cwd、尺寸、退出码一律来自后端；尺寸
 的唯一来源是 xterm `fit()` 的 `onResize`（前端像素 → 后端 PTY）。
@@ -90,12 +112,12 @@ dock 默认把 `terminal` 放在 `right` 区最后一个页签。顶栏按钮/``
 `TerminalOpen` 返回前到达的输出按 `id` 暂存在 `pending`，会话登记后按序补投（首屏
 提示符不丢）。
 
-## 6. 与「资源管理器」详情的关系
+## 6. 与「资源」页详情的关系
 
-同一轮还补了资源管理器子页的**详情收起**：内容详情抽屉可折成 28px 竖轨
-（`.code-split.is-preview-collapsed`），让工作树 + 提交记录独占子页（"让出内容页"）；
-点竖轨还原，打开文件自动解除。它是抽屉的会话内状态（不落盘），与「隐藏工作树/提交
-记录」（详情独占）互斥。见 [`right-sidebar.md`](right-sidebar.md)。
+同一轮还补了文件详情抽屉的**详情收起**：内容详情抽屉可折成 28px 竖轨
+（`.code-split.is-preview-collapsed`），让资源页导航列独占页面；点竖轨还原，
+打开文件自动解除。它是抽屉的会话内状态（不落盘）。旧的「隐藏工作树 / 提交记录」
+动作随 `code-pane-tabs` 三面板退场删除。见 [`right-sidebar.md`](right-sidebar.md)。
 
 ## 7. 验证
 
@@ -108,6 +130,10 @@ node --test gui/frontend/dist/*.test.mjs # 纯函数 + 控制器级契约（假 
   `exit` 退出码 0"（真机用例，无 shell 时跳过）。
 - `terminal-panel-controller.test.mjs`：多开/切标签/关标签、收起与拖高的持久化、
   早到输出补投、退出封输入、`TerminalOpen` 失败的清理。
+- `page-terminal.test.mjs`：页面只搬 `#terminal-panel` 节点（不重建终端）、
+  关页归还宿主；`legacy-terminal-page-zero-reference.test.mjs`：terminal 不再是
+  dock 视图，`revealView("terminal")` 与停靠回调零引用，`BUILTIN_PAGES` 注册
+  `terminal` + `Ctrl+7`。
 
 ## 8. Review 要点
 

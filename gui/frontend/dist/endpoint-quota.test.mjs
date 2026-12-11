@@ -123,36 +123,15 @@ test("面板：一条账号一张卡、两枚动作按钮；没有账号时不�
   assert.match(empty, /还没有账号/);
 });
 
-test("C3 护栏：面板只用 AccountDetails / AccountBalance，前端没有新协议方法", async () => {
-  const app = await read("app.js");
-  const block = app.match(/async function handleEndpointQuotaClick\(event\)[\s\S]*?\n}/);
-  assert.ok(block, "找不到 handleEndpointQuotaClick");
-  assert.doesNotMatch(block[0], /invoke\(/, "事件处理函数里不许直接 invoke（拉数各走 readEndpoint / queryAccountBalance）");
-
-  const reader = app.match(/async function readEndpoint\(name\)[\s\S]*?\n}/);
-  assert.ok(reader, "找不到 readEndpoint");
-  const invoked = [...reader[0].matchAll(/invoke\("([^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(invoked, ["AccountDetails"], "读装配端口只能走现成的 AccountDetails");
-
-  const quotaHandler = app.match(/async function queryAccountBalance\(name\)[\s\S]*?\n}/);
-  assert.ok(quotaHandler, "找不到 queryAccountBalance");
-  assert.match(quotaHandler[0], /invoke\("AccountBalance", name\)/, "请求额度只能走现成的 AccountBalance");
-  assert.match(quotaHandler[0], /renderEndpointQuota\(\)/, "请求完要重画端口面板");
-});
-
-test("面板落点：index.html 有面板容器，app.js 把它登记进 elements 且与账户栏同源重画", async () => {
+test("面板宿主已退场（R9 删除旧状态子页）：DOM / elements / 接线零引用", async () => {
+  // 面板的读数判据仍由 endpoint-quota.js 承载（上面各条），但**宿主**随旧状态子页删除：
+  // 留一处登记或一次重画调用，就等于在页面体系之外又长回第二个状态面。
   const [html, app] = await Promise.all([read("index.html"), read("app.js")]);
   for (const id of ["endpoint-quota-section", "endpoint-quota-view", "endpoint-quota-count"]) {
-    assert.match(html, new RegExp(`id="${id}"`), `index.html 缺 #${id}`);
+    assert.equal(html.includes(`id="${id}"`), false, `index.html 不得再有 #${id}`);
   }
-  assert.match(
-    html,
-    /id="endpoint-quota-section"[^>]*class="[^"]*hidden|class="[^"]*hidden[^"]*"[^>]*id="endpoint-quota-section"/,
-    "端口的开发诊断读数不得默认占据「状态」页；账户区保持紧凑",
-  );
-  assert.match(app, /"endpoint-quota-view", "endpoint-quota-count"/, "两个 id 必须登记进 elements 注册表");
-  assert.match(app, /renderEndpointQuotaPanel\(\{/, "面板必须由渲染件出 HTML，app.js 不自己拼");
-  const accounts = app.match(/function renderAccounts\(runtime\)[\s\S]*?\n}/);
-  assert.ok(accounts, "找不到 renderAccounts");
-  assert.match(accounts[0], /renderEndpointQuota\(\)/, "账户栏一刷新，端口面板要跟着重画");
+  assert.equal(app.includes('elements["endpoint-quota-view"]'), false, "app.js 不得再登记端口面板宿主");
+  assert.equal(app.includes("renderEndpointQuota("), false, "app.js 不得再重画端口面板");
+  assert.equal(app.includes("renderEndpointQuotaPanel("), false, "app.js 不得再拼装端口面板 HTML");
+  assert.equal(app.includes("queryAccountBalance"), false, "逐账号余额查询接线已随面板删除");
 });

@@ -258,114 +258,90 @@ export function renderConversationLoading(mode = "switching") {
   </section>`;
 }
 
-// queueAuthoritativeLength 数「后端队列里真的有」的条目数。聊天投影把两套来源拼在一起：
-// 权威队列（服务端 input_queue_items，带 client_msg_ids 与真实下标）与客户端乐观提交
-// （optimistic: true，见 client-state.js projectOptimisticSubmissions）。乐观行在后端没有
-// 身份，而 queue.reorder / queue.recall 只认自己队列里的下标——所以**任何下标的定义域只
-// 能是权威那一段**：按钮发的下标、判边界用的 length 都必须走这里，否则末尾的乐观行会把
-// 下标顶出后端队列（现场：index=0 / from=1 to=0 全报 queued input index out of range）。
-export function queueAuthoritativeLength(chat = {}) {
-  const items = Array.isArray(chat.input_queue_items)
-    ? chat.input_queue_items
-    : (Array.isArray(chat.input_queue) ? chat.input_queue : []);
-  let count = 0;
-  for (const item of items) {
-    if (typeof item === "string" || item?.optimistic !== true) count += 1;
-  }
-  return count;
-}
-
-// renderMessageQueue 渲染贴输入框上沿的「排队叠」：一行一条（拖拽把手 + 折返箭头
-// + 单行正文 + 右侧动作）。下标只在**权威段**内递增；乐观行拿不到下标，改由
-// renderOptimisticQueuedMessage 渲染成不可编辑的「排队中」条——下标空间与后端队列同源。
-export function renderMessageQueue(chat = {}) {
-  const items = Array.isArray(chat.input_queue_items)
-    ? chat.input_queue_items
-    : (Array.isArray(chat.input_queue) ? chat.input_queue : []).map(content => ({ content }));
-  const queue = items.map(item => typeof item === "string" ? item : item?.content ?? "");
-  if (!queue.length) return "";
-  const length = queueAuthoritativeLength(chat);
-  let next = 0;
-  const rows = queue.map((input, position) => {
-    const item = items[position];
-    if (typeof item !== "string" && item?.optimistic === true) return renderOptimisticQueuedMessage(input, item);
-    const index = next;
-    next += 1;
-    return renderQueuedMessage(input, index, length, item);
-  });
-  return `<section class="message-queue" aria-label="等待发送的消息">
-    ${rows.join("")}
+// ── 队列区（两段） ────────────────────────────────────────────────────────
+//
+// 两段队列（设计稿 docs/2026-12-11-queue-lifecycle-and-subagent-observability/plan.md
+// §1.2）：**编辑队列**在前端（本地事实：可排序、可退回编辑、可删除，全程不打后端，
+// 由 edit-queue.js 拥有）；**就绪队列**在服务端（权威、append-only：只有 commit 入口
+// 追加，loop 只读并清空）。本模块负责队列区的外框与就绪段；编辑段由 edit-queue.js
+// 渲染好、从 options.editSegmentHTML 接入——两段各有各的主人，判据不重复。
+//
+// 就绪段条目**只读**：没有下标、没有拖拽把手、没有任何动作按钮——服务端权威队列是
+// append-only 的，排序 / 撤回在它上面根本不存在。身份（client_msg_ids）仍带在 data 上。
+export function renderMessageQueue(chat = {}, options = {}) {
+  const editSegmentHTML = String(options.editSegmentHTML || "");
+  const ready = renderReadyQueueSegment(chat, options);
+  if (!editSegmentHTML && !ready) return "";
+  const { authority, optimistic } = readyQueueItems(chat);
+  return `<section class="message-queue" aria-label="等待发送的消息" data-queue-edit-count="${Number(options.editCount || 0)}" data-queue-ready-count="${authority.length + optimistic.length}">
+    ${editSegmentHTML}
+    ${ready}
   </section>`;
 }
 
-// queueDragTarget 把一次拖拽落点折算成后端 ReorderQueuedInput 要的 (from, to)。
-// 后端口径是"条目最终落在 to 位置"（application/core/service_queue.go；测试钉住
-// [second,third,fourth] --(0,2)--> [third,fourth,second]），而纸面上的落点是**插入缝**：
-// 第 hoverIndex 条的上半 = 插到它前面，下半 = 插到它后面。两套口径差一层换算——
-// 后端要的是"先把条目抽出去、再插回"的最终下标，抽出这一步会让缝之后的序号前移
-// 一位，所以 from 在缝前面时 to 要减 1（否则会把条目往回多送一格）。
-// 换算成缝的前一条（to === from，即原地落下）返回 null：不必产生一次真实搬家。
-export function queueDragTarget(from, hoverIndex, length, after = false) {
-  if (!Number.isInteger(from) || !Number.isInteger(hoverIndex) || !Number.isInteger(length)) return null;
-  if (from < 0 || from >= length || hoverIndex < 0 || hoverIndex >= length) return null;
-  const seam = after ? hoverIndex + 1 : hoverIndex;
-  const to = from < seam ? seam - 1 : seam;
-  if (to < 0 || to >= length || to === from) return null;
-  return { from, to };
+// readyQueueItems 收集就绪段的两个来源：服务端权威队列（input_queue_items /
+// input_queue）与前端乐观桥接行（optimistic_queue_items，只在「commit 已发出、回执
+// 未到」这一小段窗口里存在，撤掉之后这一段就空了）。
+function readyQueueItems(chat = {}) {
+  const authority = Array.isArray(chat.input_queue_items)
+    ? chat.input_queue_items
+    : (Array.isArray(chat.input_queue) ? chat.input_queue : []).map(content => ({ content: String(content) }));
+  const optimistic = Array.isArray(chat.optimistic_queue_items) ? chat.optimistic_queue_items : [];
+  return { authority, optimistic };
 }
 
-// renderQueuedMessage 渲染一条排队输入：**单行条**（用户口径：形状照 Qoder 的队列
-// 做法——一行一条：拖拽把手 + 折返箭头 + 单行正文 + 右侧动作），不再是带表头与正文区的卡片。
-// 把手（data-queue-drag）承担"拖拽换序"，两侧的 ↑/↓ 动作保留为键盘/无拖拽环境的
-// 等价入口——两条路都汇到同一次 ReorderQueuedInput（见 app.js）。
-// 正文走纯文本而非 markdown：单行省略号要求这段内容属于该元素本身，块级 <p> 会让
-// text-overflow 失效；完整原文挂在 data-tip 上（悬停/聚焦出应用自己的提示，\n 会被
-// paintTip 换成 <br>），撤回后原文回到输入框继续编辑。
-// 动作按钮只携带纯数据（data-queue-action/index），由渲染层（app.js）统一委托到
-// Bridge，组件本身不持有 invoke 依赖。
-function renderQueuedMessage(input, index, length, item = null) {
+// renderReadyQueueSegment 渲染就绪段：折叠头（N 条排队中）+ 只读条目。
+export function renderReadyQueueSegment(chat = {}, options = {}) {
+  const { authority, optimistic } = readyQueueItems(chat);
+  const count = authority.length + optimistic.length;
+  if (!count) return "";
+  const collapsed = options.collapsed === true;
+  const rows = [
+    ...authority.map((item, index) => renderReadyQueueRow(item, index, false)),
+    ...optimistic.map((item, index) => renderReadyQueueRow(item, authority.length + index, true))
+  ].join("");
+  return `<div class="message-queue-segment" data-queue-segment="ready">
+    ${renderQueueSegmentHead({ segment: "ready", count, label: "条排队中", collapsed })}
+    <div class="message-queue-rows" data-queue-rows="ready"${collapsed ? " hidden" : ""}>${rows}</div>
+  </div>`;
+}
+
+// renderReadyQueueRow 渲染一条就绪队列条目：单行正文 + 身份，**没有任何动作入口**。
+// 乐观桥接行（optimistic）多一个 is-optimistic 记号：它还没被后端确认，但同样没有
+// 下标、没有编辑动作（编辑队列才是可编辑的那一段）。
+function renderReadyQueueRow(item, index, optimistic) {
   const label = String(index + 1).padStart(2, "0");
-  const row = queueRowText(input);
+  const row = queueRowText(item?.content);
   const clientIDs = Array.isArray(item?.client_msg_ids) ? item.client_msg_ids.join(" ") : "";
-  if (item?.optimistic === true) return renderOptimisticQueuedMessage(input, item);
-  const move = (action, disabled) => `<button type="button" class="queue-action" data-queue-action="${action}" data-queue-index="${index}"
-        title="${action === "up" ? "上移" : "下移"}" aria-label="${action === "up" ? "上移" : "下移"}排队 ${label}"${disabled ? " disabled" : ""}>${icon(action === "up" ? "arrow-up" : "arrow-down", 13)}</button>`;
-  return `<article class="queued-message" data-queue-index="${index}"${clientIDs ? ` data-client-msg-ids="${escapeHtml(clientIDs)}"` : ""} aria-label="排队 ${label}，等待发送">
-      <span class="queued-drag-handle" draggable="true" data-queue-drag="${index}" title="拖拽调整排队顺序" aria-label="拖拽调整排队 ${label} 的顺序">${icon("grip", 13)}</span>
+  return `<article class="queued-message${optimistic ? " is-optimistic" : ""}" data-queue-segment="ready"${optimistic ? ' data-optimistic="true"' : ""}${clientIDs ? ` data-client-msg-ids="${escapeHtml(clientIDs)}"` : ""} aria-label="排队 ${label}，等待发送">
       <span class="queued-message-lead" aria-hidden="true">${icon("corner-down-right", 14)}</span>
       <span class="queued-message-text"${row.tip ? ` data-tip="${escapeHtml(row.tip)}"` : ""}>${escapeHtml(row.line)}</span>
-      <span class="queued-message-actions">
-        ${move("up", index === 0)}
-        ${move("down", index === length - 1)}
-        <button type="button" class="queue-action" data-queue-action="recall" data-queue-index="${index}"
-          title="撤回编辑" aria-label="撤回排队 ${label} 到输入框">${icon("recall", 13)}</button>
-      </span>
     </article>`;
 }
 
-// renderOptimisticQueuedMessage 渲染「已提交、权威队列还没回显」的排队条：它只活在前端
-// 投影里（optimistic: true），后端队列没有这一条，所以**不给**拖拽把手与 ↑/↓/撤回编辑
-// ——那三颗都按下标打后端，只会拿到 queued input index out of range。留给用户的是本地
-// 撤回：把正文取回输入框重发，并撤掉这条未确认的投影（现场「队列卡住、消息不发送、
-// 按钮全部越界」的出口）。
-function renderOptimisticQueuedMessage(input, item = null) {
-  const row = queueRowText(input);
-  const clientMsgID = Array.isArray(item?.client_msg_ids) ? String(item.client_msg_ids[0] ?? "") : "";
-  return `<article class="queued-message is-optimistic" data-optimistic="true"${clientMsgID ? ` data-client-msg-ids="${escapeHtml(clientMsgID)}"` : ""} aria-label="排队中，等待会话确认">
-      <span class="queued-message-lead" aria-hidden="true">${icon("corner-down-right", 14)}</span>
-      <span class="queued-message-text"${row.tip ? ` data-tip="${escapeHtml(row.tip)}"` : ""}>${escapeHtml(row.line)}</span>
-      <span class="queued-message-flag">排队中</span>
-      <span class="queued-message-actions">
-        <button type="button" class="queue-action" data-queue-action="recall-local"${clientMsgID ? ` data-queue-client-msg-id="${escapeHtml(clientMsgID)}"` : ""}
-          title="撤回到输入框" aria-label="撤回未确认的排队消息到输入框">${icon("recall", 13)}</button>
+// renderQueueSegmentHead 渲染队列区两段共用的折叠头（N 条 + 折叠箭头）。折叠状态由
+// 宿主（chat-view.js）持有：头是一个按钮，点了就收起 / 展开对应那段。
+export function renderQueueSegmentHead({ segment = "", count = 0, label = "", collapsed = false } = {}) {
+  const name = String(segment || "");
+  const text = `${Number(count || 0)} ${label}`;
+  // 两枚箭头都在 DOM 里，折起 / 展开只切 hidden：折叠状态是宿主的 DOM 状态，不靠
+  // 重画推导，也不需要额外动效（动效只走 opacity / transform 白名单）。
+  // 类名：text-button 负责"抹掉组件库的按钮皮"（透明底、无描边，见
+  // text-button-chrome.test.mjs），collapse-summary 复用全站折叠头的既有视觉语言
+  // （灰字、小号、字距与箭头位），queue-segment-head 是本模块的钩子。
+  return `<button type="button" class="text-button collapse-summary queue-segment-head" data-queue-collapse="${escapeHtml(name)}" aria-expanded="${collapsed ? "false" : "true"}" aria-controls="queue-rows-${escapeHtml(name)}">
+      <span class="queue-segment-title">${escapeHtml(text)}</span>
+      <span class="queue-segment-chevron" data-queue-chevron="${escapeHtml(name)}" aria-hidden="true">
+        <span data-queue-chevron-open"${collapsed ? " hidden" : ""}>${icon("chevron-down", 13)}</span>
+        <span data-queue-chevron-closed"${collapsed ? "" : " hidden"}>${icon("chevron-up", 13)}</span>
       </span>
-    </article>`;
+    </button>`;
 }
 
 // queueRowText 把排队正文压成单行条要的两份文本：line 是条上显示的那一行（连续
 // 空白压缩成单个空格，免得换行把一行撕出空洞），tip 是完整原文（保留换行，交给
 // data-tip）。两份都原样交给 escapeHtml，正文里的标签不会被当成 HTML。
-function queueRowText(value) {
+export function queueRowText(value) {
   const original = String(value ?? "");
   return { line: original.replace(/\s+/g, " ").trim(), tip: original.trim() };
 }
@@ -383,17 +359,6 @@ function renderDraftMessage(text, key) {
       <span class="queued-message-text"${row.tip ? ` data-tip="${escapeHtml(row.tip)}"` : ""}>${escapeHtml(row.line)}</span>
       <span class="queued-message-flag">待发送</span>
     </article>`;
-}
-
-// queueMoveTarget 把队列条目的 ↑/↓ 动作映射为一次调换（from → to）。边界
-// 动作（首行上移 / 末行下移）与非法下标返回 null——与渲染层按钮 disabled
-// 的判定同源，渲染层与测试共用这一份规则。
-export function queueMoveTarget(action, index, length) {
-  if (action !== "up" && action !== "down") return null;
-  if (!Number.isInteger(index) || index < 0 || index >= length) return null;
-  const to = action === "up" ? index - 1 : index + 1;
-  if (to < 0 || to >= length) return null;
-  return { from: index, to };
 }
 
 // settledToolStatus 是"没有结果的工具调用什么时候必须停止转圈"的唯一判据，

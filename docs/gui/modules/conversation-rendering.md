@@ -100,32 +100,41 @@ HTML 只进入离屏 `<template>` 创建单个 renderer 已生成节点，不接
 与轮轴拖拽会「飘」、跟不住手）。跨消息跳转仍由 `scrollIntoView({behavior:
 "smooth"})` 显式声明。
 
-scroll listener 只更新 `followsTail` 本地状态与轮轴滑柄几何，不写 Core。
+scroll listener 只更新 `followsTail` 等本地状态，不写 Core。
 
-## 5.1 时间线轮轴（conversation-wheel.js）
+## 5.1 用户输入刻度（conversation-wheel.js）
 
 实现位置：`gui/frontend/dist/conversation-wheel.js`（纯函数可单测，见
 `conversation-wheel.test.mjs`）。
 
-- 每个容器直接子项（`[data-conversation-key]`）测量真实 `offsetTop/height`，
-  映射为轨道上的一条线：位置按内容比例、线高按条目占比并钳制到
-  `[2,48]px`（上限默认 `min(max(轨道高度 × 0.25, 12), 48)`）；类型来自渲染层写入的 `data-wheel-kind`（user / agent / think /
-  tools / system / other），摘要来自 `data-wheel-label`。
-- 视口滑柄（`wheel-viewport`）表示当前可视区间，拖拽 1:1 映射回 `scrollTop`；
-  轨道空白处点击把视口中心对到点击位置；悬停出类型摘要标签；点击线条跳转到
-  该条消息并闪烁定位；键盘支持 ↑/↓/PageUp/PageDown/Home/End（`role=scrollbar`
-  + `aria-valuenow`）。
-- 线表在每次渲染与容器缩放时重建（几何指纹相同则不重写 DOM），因此加载更早
-  历史、增量新消息、换行重排后都自动与内容一致——不存在「线条加载」状态。
-- 空态只做视觉隐藏（`opacity: 0; pointer-events: none`）：`display: none` 会让
-  轨道高度量成 0，轮轴随后永远判空。
-- **F-1（2026-10-12）可发现性**：轨道从"隐形的线"升级为可发现的导航件——
-  基础规则默认 `opacity: .92`（不再只靠 `.conversation-shell:hover` 点亮），
-  轨道/刻度走 `--r-md` + `--surface`/`--border` 的可点/可悬停刻度件形态（命中区
-  仍留 34px 宽，可见要素放大），悬停出**带轮次号**的摘要浮窗，当前刻度与定位
-  高亮用与左栏 `.session-row.is-active` 同族的 `--tick-hot`/`--border-running`。
-  刻度来源（仅用户输入）与几何算法（`planInputLocate`/`offsetTop` 比例）不变；
-  回归见 `style-baseline.test.mjs`「F-1 对话轴默认可见」。
+- **刻度 = 用户输入**：一条刻度 = 会话里的一条用户输入（助手步骤 / 思考 / 工具 /
+  系统行不产生刻度）。刻度来源是后端全量索引 `Bridge.SessionInputIndex`（含尚未加载
+  到窗口的早期轮次），`app.js` 推入，点击未加载轮次时经宿主注入的 `locateInput` 按页
+  回读；定位判据是 `planInputLocate`（看 DOM 事实，不看索引的 `loaded`）。
+- **宿主固定**：导轨以 `position: absolute` 挂在 `.conversation-shell` 里，由 CSS 放在
+  **工作区左侧、垂直居中**；DOM 仍挂在对话宿主上，位置只由样式决定。它不再占据对话列
+  的流内宽度，因此浮岛让位与右栏伸缩都不会挪动它。
+- **最多 12 条可视窗口**：第 i 条刻度的 y 恒为 `i * WHEEL_STEP`（等距才是「尺子」）。
+  `inputDashWindow` 把全量刻度投影成以当前刻度为中心、最多 `WHEEL_WINDOW`（12）条的
+  窗口；窗口上下还有刻度时渲染 `⋯` 折叠标记（`.wheel-more`，纯视觉、不可点、不进
+  键盘 / 读屏顺序）。
+- **点击与键盘**：点击刻度跳到对应输入并闪烁定位；未加载的目标先按页回读再定位。
+  键盘 ↑/↓ 在用户输入刻度间移动、PgUp/PgDn 跨 5 条、Home/End 到首/末条、
+  Enter/Space 跳到当前条，只作用于用户输入刻度。
+- **波浪与命中区**：静止时全部刻度等长；只有指针进入轨道后才按距离用 `transform`
+  伸长 / 回缩形成波浪，`requestAnimationFrame` 合并指针更新，指针离开立即回正；
+  reduced-motion 下静止。每枚刻度是真实按钮，命中区由 `::after` 外扩（约 42–50px），
+  刻度可见面只占其中一部分。摘要卡从导轨向对话列一侧展开，第一层显示用户问题，
+  第二层显示该轮最后一条非空 assistant 回复开头。
+- **当前刻度**：保持 `--tick-hot`；窗口滑动后折叠标记与当前刻度一起更新。
+- **空态**：不渲染刻线，但导轨容器保留几何（`opacity` 维持可见、不 `display: none`），
+  避免轨道高度量成 0 后永远判空。
+- **F-1（2026-10-12）可发现性**：轨道默认 `opacity: .92`（不再只靠
+  `.conversation-shell:hover` 点亮），刻度走 `--r-md` + `--surface`/`--border` 的
+  可点 / 可悬停形态，悬停出带轮次号的摘要浮窗；当前刻度与定位高亮用与左栏
+  `.session-row.is-active` 同族的 `--tick-hot`/`--border-running`。回归见
+  `style-baseline.test.mjs`「F-1 对话轴默认可见」与 `conversation-wheel.test.mjs`
+  （窗口上限 12 / 折叠标记 / 宿主定位断言）。
 
 ## 6. Chat 控件与活动尾部
 

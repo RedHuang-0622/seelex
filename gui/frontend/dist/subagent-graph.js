@@ -21,12 +21,16 @@ import { subagentAvatarSeed } from "./work-table.js";
 export const MAIN_AGENT_ROOT_ID = "root:main";
 export const MAIN_AGENT_ROOT_LABEL = "Seelex Main Agent";
 
-// 甘特图五态颜色语义（与 team-board-view.js / styles.css 唯一同源）：
+// 甘特图状态颜色语义（与 team-board-view.js / styles.css 唯一同源）：
 //   done    → --status-done    / --wi-fill-done
 //   running → --status-running / --wi-fill-running
 //   review  → --status-info    / --wi-fill-review
 //   failed  → --status-failed  / --wi-fill-failed
 //   pending → --status-idle    / --wi-fill-pending（虚线框）
+//   interrupted → 沿用失败色（没跑成一族），但**图标、虚线与文案独立**：
+//     中断 ≠ 失败（缺陷 D8，2026-12-11）——文案说"已中断"，图标与失败不是同一个，
+//     框线是虚线（可重派的现场），一眼能与"失败"分开。
+//     （前端目前只有五个状态色槽；等拿到独立的 --status-interrupted 色槽再换色。）
 export const GANTT_STATUS_PALETTE = Object.freeze({
   done: Object.freeze({
     eff: "done",
@@ -98,6 +102,21 @@ export const GANTT_STATUS_PALETTE = Object.freeze({
     fallbackTint: "rgba(113, 128, 150, 0.10)",
     dashed: true,
   }),
+  interrupted: Object.freeze({
+    eff: "interrupted",
+    label: "已中断",
+    icon: "close",
+    colorVar: "--status-failed",
+    fillVar: "--wi-fill-failed",
+    borderVar: "--border-failed",
+    tintVar: "--tint-failed",
+    fallbackColor: "#c53030",
+    fallbackFill: "#e53e3e",
+    fallbackBorder: "#f56565",
+    fallbackTint: "rgba(229, 62, 62, 0.12)",
+    // 虚线：中断的现场还在，可以重派——与"失败"的实线框一眼分开。
+    dashed: true,
+  }),
 });
 
 const ROLE_FALLBACK = Object.freeze({
@@ -109,17 +128,21 @@ const ROLE_FALLBACK = Object.freeze({
   5: "#6b6a66",
 });
 
-// normalizeGanttStatus 将任意里程碑 / 工作项 / subagent 状态归一到甘特图五态。
-// 与 team-board-view.js 的 effStatus / milestoneEff 保持完全一致。
+// normalizeGanttStatus 将任意里程碑 / 工作项 / subagent 状态归一到甘特图状态面。
+//
+// 与 team-board-view.js 的 effStatus / milestoneEff **只在 interrupted 这一格不同**：
+// 中断不再折成失败（缺陷 D8，2026-12-11）——"已中断"与"失败"必须能分开看，
+// 否则用户分不清"这件事还留着现场、可以重派"与"这件事彻底跑砸了"。
 export function normalizeGanttStatus(status, interrupted = false) {
-  if (interrupted === true) return "failed";
+  if (interrupted === true) return "interrupted";
   const s = String(status ?? "").trim().toLowerCase();
   if (s === "done" || s === "completed" || s === "success" || s === "skipped") return "done";
   if (s === "running" || s === "active" || s === "doing" || s === "retry" ||
       s === "worktree_creating" || s === "rebasing" || s === "merging") return "running";
   if (s === "review") return "review";
+  if (s === "interrupted") return "interrupted";
   if (s === "failed" || s === "killed" || s === "error" || s === "aborted" ||
-      s === "canceled" || s === "cancelled" || s === "interrupted" || s === "panicked") return "failed";
+      s === "canceled" || s === "cancelled" || s === "panicked") return "failed";
   return "pending";
 }
 
@@ -380,6 +403,8 @@ export function buildSubagentGraphDSL({
   const allStatuses = [...childNodes.map(n => n.status), ...groups.map(g => g.status)];
   if (allStatuses.some(s => s === "running")) rootNode.status = "running";
   else if (allStatuses.some(s => s === "failed")) rootNode.status = "failed";
+  // 中断单列一格（与后端 subagentMainStatus 同一口径）：全是中断的树不许显示"待命"。
+  else if (allStatuses.some(s => s === "interrupted")) rootNode.status = "interrupted";
   else if (allStatuses.some(s => s === "review")) rootNode.status = "review";
   else if (allStatuses.length > 0 && allStatuses.every(s => s === "done")) rootNode.status = "done";
   else rootNode.status = "pending";

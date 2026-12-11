@@ -238,7 +238,10 @@ test("turn.started claims a queued submission when it is promoted to active", as
 
   await client.refresh();
   assert.equal(client.beginSubmission("client-promoted-1", "轮到我了"), true);
-  assert.equal(client.current().chat.input_queue_items.length, 1);
+  // 本地乐观投影只落在 optimistic_queue_items（commit 回执窗口）；权威面
+  // chat.input_queue_items 由后端独占，前端不得回写。
+  assert.equal(client.current().chat.optimistic_queue_items.length, 1);
+  assert.deepEqual(client.current().chat.input_queue_items, [], "权威队列面此时为空");
 
   await client.handleEvent({
     protocol_version: 1,
@@ -255,9 +258,14 @@ test("turn.started claims a queued submission when it is promoted to active", as
     "the promoted queued input becomes the active live user row"
   );
   assert.deepEqual(
-    client.current().chat.input_queue_items,
+    client.current().chat.optimistic_queue_items,
     [],
     "the same local submission must not remain visible in the queue after promotion"
+  );
+  assert.deepEqual(
+    client.current().chat.input_queue_items,
+    [],
+    "权威队列面不得被本地投影污染"
   );
 });
 

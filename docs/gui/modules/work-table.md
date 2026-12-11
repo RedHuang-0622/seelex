@@ -16,10 +16,9 @@
 角标」，点开按钮弹出完整多维表格弹窗
 （工作台窄，详情在弹窗内看全）；未读 = 新增或状态/retry 变化的条目
 （`workTableSignatures`/`countUnread`，纯 UI 态，打开详情后清零）。节点
-详情弹窗（会话记录/上下文/打点/时间线/工具活动）保留并复用。
+详情弹窗只有**三块数据面**（会话记录 / 上下文 / 功能打点），保留并复用。
 
-主要调用方：`gui/frontend/dist/app.js`（渲染入口）、`seelebridge` 与
-`application/core`（投影与事件数据源）。
+主要调用方：`gui/frontend/dist/app.js`（渲染入口）、`gui/frontend/dist/plan-dsl.js`（详情弹窗）、`kernel/worktable`（行投影纯函数）与 `application/execution/table`（装配与事件数据源）。
 
 ### 作用域（粒度）
 
@@ -29,8 +28,8 @@
 
 - 全局读面 `RuntimePort.TaskSnapshot()` 合并实时注册表（当前会话）与各
   会话 scope 分区，按跨会话身份（幂等键优先、否则行 ID）去重后投影成表；
-  `buildWorkTable` / `worktable.changed` / 会话快照里的 `runtime.work_table`
-  都取自它。
+  `kernel/worktable.BuildWorkTable` / `board.changed` / 会话快照里的
+  `runtime.work_table` 都取自它。
 - **会话筛选轴**（全局口径不牺牲可判定性）：每条行带**归属会话** `session_id`
   ——实时注册表的记录=当前会话，切换保存的分区记录=分区键；GUI 表格因此既
   能"默认全部会话"看项目全貌，也能一键切「仅本会话」收窄到当前会话（行内另有
@@ -50,24 +49,27 @@
   `session_id`——归属由容器 `SessionRecord` 表达，落盘不必把会话号写进每条
   记录。
 - 行 ID 仍是 `plan:<node_id>` / `subagent:<id>` / `todo:<n>` / `task:<n>`；其中
-  自动号（`todo:<n>` / `task:<n>`）由 seelebridge 的**进程级**分配器给出，
+  自动号（`todo:<n>` / `task:<n>`）由 task 注册表（`backend/tool/task/task.go`）的**进程级**分配器给出，
   进程内唯一（同 ID 在台账里是同一行，注册表也以 ID 为行键）；去重身份不能
   只按 ID——同一 plan 节点/子代理/待办文本在实时注册表、会话分区、磁盘记录
   里是多来源，靠幂等键认同。
 - 已知问题（未修）：`todo:<n>` 的号不是待办清单索引，而三态回写按 ID 里的
-  数字当索引（`parseWorkItemID` → `SetTodoStatus(index)`），见
+  数字当索引（`application/execution/work_item.go:83` 的 `parseWorkItemID` →
+  `SetTodoStatus(index)`），见
   `docs/devlog/2026-09-19-worktable-global-scope.md` §7.5。
 
 ## 职责与非职责
 
 职责：
 
-- 后端 `application/core/work_table.go` 把 `PlanState` + `TodoItems` +
-  `SubAgentTree` 投影为扁平 `WorkItem` 行，并派生批次分片头
-  `WorkTableBatches`（CQRS 读模型，纯函数、有界）。
-- 后端以 `worktable.changed` 轻量增量发布表格、批次头与子代理树增量
-  （不整份 runtime）：树只在内容变化时附带（清空时显式空数组），保证
-  前端解析详情节点的数据面与表格行同源同帧到达。
+- `kernel/worktable/projection.go`（纯函数 owner）把 `PlanState` + task 注册表 +
+  后台作业登记表 + `SubAgentTree` 投影为扁平 `WorkItem` 行，并派生批次分片头
+  `WorkTableBatches`（CQRS 读模型，纯函数、有界；`BuildWorkTable` 在
+  `kernel/worktable/projection.go:41`，`BuildWorkTableBatches` 在 `:139`）。
+- 后端**不再**发布统一 `worktable.changed`。表格增量按领域拆成
+  `board.changed`（`board=subagent` 携树、`board=teamwork`）与 `task.changed`
+  （单行增量），由 `application/execution/board/boardset` 的四个领域 Board actor
+  产出（`application/execution/board/boardset/set.go:45`）。
 - 前端 `gui/frontend/dist/work-table.js` 渲染表格、筛选、展开与行内交互；
   以 `<table class="excel-grid">` 渲染（固定表头、行 keyed reconciliation、
   表头吸顶），批次维度是**表头内的批次筛选行**（`activeBatch` 纯 UI 态；
@@ -95,29 +97,31 @@
    （`TaskSnapshotFor`）。`startChat` 写入当前批次（`SetCurrentTaskBatch`
    = requestID），新建条目自动盖章 `BatchID`（显式 spec.BatchID 优先；
    恢复/旧数据保留原值，空批次归入「早期任务」）。
-2. 子代理生命周期是**被动触发**：`fork_subagents` 注册/节点完成时，
-   `seelebridge` 树 observer（`SetSubagentTreeObserver`，main 组合根装配到
-   `Service.RefreshWorkTableSnapshot`）自动发布 `worktable.changed`，不依赖
-   模型调用任何工具。
-3. 事件按责任链拆分（B2）：task 内部变更 → `task.changed`（逐任务增量，
-   脏标记驱动，直发 hub 不丢）；worktable 结构 → `worktable.changed`（整表，
-   CSP 汇聚 latest-wins）。
+2. 子代理生命周期是**被动触发**：`subagents_dispatch` 注册/节点完成时，
+   `application/execution/table/runtime.go` 的子代理来源同步驱动 Subagent
+   Board actor，产出 `board.changed`（`board=subagent`，携带树），不依赖
+   模型调用任何工具。旧的 `Service.RefreshWorkTableSnapshot` 与
+   `SetSubagentTreeObserver` 均已退役（退役名单见
+   `application/service_method_retirement_test.go`）。
+3. 事件按责任链拆分：task 内部变更 → `task.changed`（逐任务增量，直发 hub
+   不丢）；表格结构 → `board.changed`（按领域 Board upsert/remove，前端合成
+   `WorkTableView`）。两个事件词的权威面是 `contract/protocol/event.go:29-30`。
 4. 前端 reducer（`protocol.js`）：`task.changed` 按 task_id 单行 upsert
-   （结构共享）；`worktable.changed` 整表替换并附加 `batches`、`subagent_tree`
-   （可选增量，缺失/null 保留既有值，空数组表示树已清空）；不克隆 plan。
+   （结构共享）；`board.changed` 按领域 Board upsert/remove 行与批次
+   （语义由 `gui/frontend/dist/board-domains.test.mjs` 钉住）；不克隆 plan。
    子代理树的解析面因此与表格行同帧到达，详情入口不会出现"行可见、点开
    无反应"（工作表格行兜底见 `app.js` `resolveNodeForDetail`）。
 5. `work-table.js` keyed reconcile：批次维度通过**表头内的批次筛选行**切换
    （`activeBatch` 是纯 UI 态；批次失效自动回退「全部」），行在 tbody 内
    按 `data-work-row` keyed 重建，trace 展开行（`data-work-trace`）紧随
-   主行并随主行内容变化重建；行详情复用 `SubagentSessionDetail`（上下文/
-   会话/工具活动）。分页与滚动是纯 UI 态：筛选/批次/每页条数变化时页码
+   主行并随主行内容变化重建；行详情复用 `SubagentSessionDetail`（会话记录 /
+   上下文 / 功能打点）。分页与滚动是纯 UI 态：筛选/批次/每页条数变化时页码
    重置，数据收缩时页码钳制，行数据永远来自后端权威 JSON。
-6. 子代理详情弹窗实时分类（2026-09-07）：打开详情后
-   `SubagentSessionDetail` 返回按 tab 分类的数据面（会话记录/第一视角阶段
-   历史/上下文/功能打点 trace/事件时间线/工具活动/输出，来源含
-   SubAgentTree 与工作台行兜底）；前端低频权威刷新 + `seelex:subagent_live`
-   即时行双通道，各 tab 独立更新，不再只在打开瞬间取一次快照。
+6. 子代理详情弹窗只有**三块数据面**：会话记录 / 上下文 / 功能打点
+   （tab 定义见 `gui/frontend/dist/plan-dsl.js:726-728`）。`SubagentDetail` 已删除
+   Timeline / Output / Stages 字段（`contract/protocol/state.go:677`），
+   `seelex:subagent_live` 流式通道也已删除；弹窗改为打开期间每 1.5s 低频权威
+   刷新（`gui/frontend/dist/app.js:6229`），内容签名不变就不重建。
 
 ### 类型轴（Kind 权威）与工具命名
 
@@ -164,13 +168,14 @@ Assignee 不是 AI 提供的自由文本，而是系统按「执行角色 + 会�
 ### retry（B3）
 
 `status=retry` 时 `RetryCount` 自增，重跑 `running` 保留计数；前端展示
-`RETRY n`；`task.changed` 携带最新 retry_count。重试状态由
-`seelebridge` 生命周期写入：`fork_subagents` 重新命中既有 task（同 goal）
+`RETRY n`；`task.changed` 携带最新 retry_count。重试状态由 task 注册表的
+状态机写入（`backend/tool/task/task.go:495` 终态 → `retry` 重开，`:415`
+`RetryCount` 自增）：`subagents_dispatch` 重新命中既有 task（同 goal）
 时，终态（completed/failed）重开为 `retry`，节点真正启动时转 `running`
 （计数保留）；转换约束允许终态 → retry、禁止 retry 回退 queued/pending。
 
 结果返回失败需要重试时（`final_output` 被截断 / `read_tool_result` 失败），
-`fork_subagents` 先检查子代理树是否保留完整输出：全部命中则直接读回已保存
+`subagents_dispatch` 先检查子代理树是否保留完整输出：全部命中则直接读回已保存
 输出返回（`reused:true`，task 经 retry 计数后回到 completed），不再重新
 执行——省 token；未命中才真正重跑。
 
@@ -188,12 +193,14 @@ task 快照随 `SessionRecord.Tasks` 复用 session stack 存储通道（与 Pla
 - Snapshot：`runtime.work_table: WorkItem[]`（有界，行上限
   `limits.work_table_rows`，默认 200）+ `runtime.work_table_batches:
   WorkTableBatch[]`（批次头，按 CreatedAt 升序，早期会话置底）。
-- 增量事件：`worktable.changed`，payload 见
+- 增量事件：`board.changed`（`contract/protocol/event.go:29`）与
+  `task.changed`（`:30`）；载荷形状与字段语义见
+  [`../api/frontend-ports.md`](../api/frontend-ports.md) §4。
   [`schemas/work-table.schema.json`](../schemas/work-table.schema.json)
-  （`items` + 可选 `batches` + 可选 `subagent_tree`；树仅在内容变化时下发，
-  发送侧按内容签名去重，避免运行期树把表格增量撑大）。
+  描述的是**已退役**的 `worktable.changed` payload（`items` + 可选 `batches` +
+  可选 `subagent_tree`），只作历史参考，不是当前契约。
 - WorkItem ID 稳定键：`plan:<id>` / `subagent:<id>` / `todo:<n>` / `task:<n>`
-  （自动号由 seelebridge 进程级分配器给出、进程内唯一）；Dependency 引用同
+  （自动号由 task 注册表的进程级分配器给出、进程内唯一）；Dependency 引用同
   命名空间的 WorkItem ID；BatchID 引用批次头 ID（空串 = 早期会话）。已知
   问题：`todo:<n>` 的号不是清单索引，GUI 三态回写却按索引解析它，见
   `docs/devlog/2026-09-19-worktable-global-scope.md` §7.5。plan 行的
@@ -211,7 +218,7 @@ task 快照随 `SessionRecord.Tasks` 复用 session stack 存储通道（与 Pla
 
 | 关注点 | 模式 |
 |---|---|
-| 三态/清单资源并发安全 | Actor + Mailbox（`seelebridge/todo_tool.go`，单消费者串行，请求-应答走 channel） |
+| 三态/清单资源并发安全 | Actor + Mailbox（`backend/tool/task/task.go:20`，单一 registry actor，单消费者串行，请求-应答走 channel；todo 工具面在 `backend/tool/task/tools.go:51`） |
 | 高并发事件流转 | CSP 汇聚发布器（channel cap=1，drain latest-wins，生产者阻塞背压） |
 | 多源归一 | 读模型投影（纯函数，锁内构建，无 I/O） |
 | 多维分片 | 批次 = chat 请求；`buildWorkTableBatches` 派生批次头（最早 CreatedAt 为批次时间），前端在**表头内**以 sheet 页签行切换维度（类 Excel 工作表；与表格同宽同源、不再是底部独立条） |
@@ -231,9 +238,9 @@ task 快照随 `SessionRecord.Tasks` 复用 session stack 存储通道（与 Pla
 
 ## Review 指南
 
-- `worktable.changed` 是否只带表格/批次/树增量（不整份 runtime）；revision
-  与内容是否在同一临界区生成；树增量是否只在内容变化时下发、清空时是否
-  显式空数组。
+- `board.changed` 是否只带该领域的行/批次增量（不整份 runtime）；envelope
+  revision 与 Board 本地序号是否被混用（两者不可互换）；树增量是否只在内容
+  变化时下发、清空时是否显式空数组。
 - 行 ID 与 Dependency 引用是否稳定、是否有环/悬垂。
 - 批次盖章是否一致：新条目是否归属当前 chat 请求批次；跨请求同步（plan/
   subagent 异步生命周期晚到）是否造成批次串写（v1 接受展示层偏差，批次
@@ -246,13 +253,14 @@ task 快照随 `SessionRecord.Tasks` 复用 session stack 存储通道（与 Pla
 ## 测试与验证
 
 ```text
-go test ./application/core -run "WorkTable|UpdateWorkItemStatus|WorkTablePublisher" -count=1
-go test -race ./application/core -run "TestWorkTableRace|TestWorkTablePublisher" -count=1
+go test ./application/execution/table ./application/execution/board/... -count=1
+go test ./application/assembly/integration -run "WorkTable|Board" -count=1
+go test -race ./application/assembly/integration -run "WorkTable" -count=1
 node --test gui/frontend/dist/work-table.test.mjs gui/frontend/dist/protocol.test.mjs
-go test ./docs... 2>/dev/null; go test . -run TestGUIDocumentContracts -count=1
+go test ./e2e -run TestGUIDocumentContracts -count=1
 ```
 
 批次相关新增测试：`TestBuildWorkTableBatches`、
-`TestTaskRecordToWorkItemCarriesBatch`（application/core）、
+`TestTaskRecordToWorkItemCarriesBatch`（`application/assembly/integration`）、
 `TestTaskRegistryDefaultBatchStampsNewTasks`、
-`TestTaskRegistryTodoKindRestrictsStateMachine`（backend/tool/task）。
+`TestTaskRegistryTodoKindRestrictsStateMachine`（`backend/tool/task`）。

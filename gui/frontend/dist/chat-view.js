@@ -1,37 +1,56 @@
 import { renderConversationLoading, renderConversationModel, renderMessageQueue } from "./components.js";
+import { renderEditQueueSegment } from "./edit-queue.js";
 import { deriveActivityStatus, renderActivityBanner } from "./activity-status.js";
 import { conversationCompactionAnchor } from "./compaction-format.js";
 import { historyWindowed } from "./protocol.js";
 
-// queueItemIdentity 把一条排队项的**形态与身份**折进签名。乐观行与权威行必须算出不同
-// 的签名：同一条正文从「排队中（后端没有它，因此没有下标）」翻成「权威队列项（有真实
-// 下标）」时，可操作的下标空间变了，队列叠必须重画——签名不变就会停在旧 DOM 上，按钮
-// 仍然按旧形态发动作（旧形态要么没下标，要么下标对不上后端队列）。
-function queueItemIdentity(item) {
-  const kind = item?.optimistic === true ? "optimistic" : "authoritative";
-  const ids = Array.isArray(item?.client_msg_ids) ? item.client_msg_ids.join(",") : "";
-  return `${kind}:${ids || item?.id || item?.client_msg_id || ""}`;
-}
-
-// messageQueueSignature 是"这条队列的内容有没有变"的判据（唯一实现）。
-//
-// 覆盖 renderMessageQueue 读到的全部输入：条数 + 每条正文 + 每条身份字段。它与
-// 对话区签名（conversation-view 的 conversationRenderSignature）同一条纪律：
-// 内容一致就不重画，也不重新量高度。
-export function messageQueueSignature(chat = {}) {
-  const items = Array.isArray(chat.input_queue_items)
+// readyQueueSignature 是**就绪段**（服务端权威队列 + 乐观桥接行）的签名部分。
+// 权威行与乐观行必须算出不同的签名：同一条正文从「乐观桥接（还没被后端确认）」翻成
+// 「权威队列项」时，条目形态变了，队列叠必须重画——签名不变就会停在旧 DOM 上。
+function readyQueueSignature(chat = {}) {
+  const authority = Array.isArray(chat.input_queue_items)
     ? chat.input_queue_items
     : (Array.isArray(chat.input_queue) ? chat.input_queue : []);
+  const optimistic = Array.isArray(chat.optimistic_queue_items) ? chat.optimistic_queue_items : [];
   const parts = [];
-  for (const item of items) {
+  for (const item of authority) {
     const content = typeof item === "string" ? item : (item?.content ?? "");
-    const identity = typeof item === "string" ? "" : queueItemIdentity(item);
-    parts.push(`${identity}:${String(content).length}:${String(content)}`);
+    const ids = typeof item === "string" ? "" : (Array.isArray(item?.client_msg_ids) ? item.client_msg_ids.join(",") : "");
+    parts.push(`a:${ids}:${String(content).length}:${String(content)}`);
   }
-  return `${items.length}|${parts.join("\u0001")}`;
+  for (const item of optimistic) {
+    const content = String(item?.content ?? "");
+    const ids = Array.isArray(item?.client_msg_ids) ? item.client_msg_ids.join(",") : "";
+    parts.push(`o:${ids}:${String(content).length}:${String(content)}`);
+  }
+  return `${parts.length}|${parts.join("\u0001")}`;
 }
 
-export function createChatView(elements, conversationView) {
+// messageQueueSignature 是"队列区有没有变"的判据（唯一实现）。
+//
+// 覆盖**两段**：编辑段（前端本地队列，见 edit-queue.js）与就绪段（服务端权威队列 +
+// 乐观桥接行）。它与对话区签名（conversation-view 的 conversationRenderSignature）同
+// 一条纪律：内容一致就不重画，也不重新量高度。
+export function messageQueueSignature(chat = {}, editItems = []) {
+  const edit = (Array.isArray(editItems) ? editItems : []).map(item => {
+    const content = String(item?.content ?? "");
+    return `${String(item?.clientMsgID || "")}:${content.length}:${content}`;
+  });
+  return `edit:${edit.length}|${edit.join("\u0001")}#ready:${readyQueueSignature(chat)}`;
+}
+
+export function createChatView(elements, conversationView, options = {}) {
+  // 编辑队列（前端本地事实，见 edit-queue.js）是队列区的第一段：它不在快照里，由宿主
+  // 把 store 交给视图，视图只读它、不持有它。
+  const editQueueItems = () => {
+    const items = options.editQueue?.items;
+    return Array.isArray(items) ? items : [];
+  };
+  // collapsedQueueSegments 记着两段各自折没折（宿主 DOM 的状态，跟着宿主走）。
+  const collapsedQueueSegments = new Set();
+  // lastChat 留一份最近一次渲染的 chat：本地改动（编辑队列换序 / 删除）不需要整份
+  // 快照，只要用同一份 chat 重画队列区。
+  let lastChat = {};
   // stopping：用户已按下红色停止键、后端尚未发来 turn.interrupted 的窗口。
   // 它只影响**呈现**（把“执行中”改成“正在急停…”），不改任何权威状态；回合真正
   // 结束（chat.running=false）时在这里自动复位。
@@ -51,7 +70,9 @@ export function createChatView(elements, conversationView) {
   function renderConversation(messages, chat, scrollMode = "auto", hasMoreHistory = false, restoring = false, switching = false, draft = "", compactions = [], revision = 0, streamPhase = "receiving", activityContext = null) {
     const draftText = String(draft ?? "");
     const active = messages.length > 0 || draftText.trim() !== "" || chat.running ||
-      chat.activation_pending || (chat.input_queue || []).length > 0 || restoring || switching;
+      chat.activation_pending || (chat.input_queue || []).length > 0 ||
+      (chat.input_queue_items || []).length > 0 || restoring || switching;
+    lastChat = chat || {};
     elements["empty-state"].classList.toggle("hidden", active);
     elements["empty-state"].hidden = active;
     if (elements["empty-state"].style) elements["empty-state"].style.display = active ? "none" : "";
@@ -90,7 +111,7 @@ export function createChatView(elements, conversationView) {
         loading: restoring || switching
       }
     );
-    renderMessageQueueHost(chat);
+    renderMessageQueueHost(chat, editQueueItems());
     return renderResult;
   }
 
@@ -108,16 +129,47 @@ export function createChatView(elements, conversationView) {
   // 这里用**内容签名**（队列条数与每条正文/身份）做变更检测：签名没变就一格都不动；
   // 变了才写 DOM 并重算高度。签名只覆盖 renderMessageQueue 的输入，不参与业务状态。
   let lastQueueSignature = "";
-  function renderMessageQueueHost(chat = {}) {
+  function renderMessageQueueHost(chat = {}, editItems = []) {
     const host = elements["message-queue"];
     if (!host) return;
-    const signature = messageQueueSignature(chat);
+    const signature = messageQueueSignature(chat, editItems);
     if (signature === lastQueueSignature) return;
     lastQueueSignature = signature;
-    const html = renderMessageQueue(chat);
+    const html = renderMessageQueue(chat, {
+      editSegmentHTML: renderEditQueueSegment(editItems, { collapsed: collapsedQueueSegments.has("edit") }),
+      editCount: editItems.length,
+      collapsed: collapsedQueueSegments.has("ready")
+    });
     if (host.innerHTML !== html) host.innerHTML = html;
     document.documentElement.style.setProperty("--queue-h", `${host.offsetHeight}px`);
   }
+
+  // toggleQueueSegment 折起 / 展开队列区的一段。折叠状态是这个宿主的 DOM 状态，
+  // 跟着宿主走：重画时按它恢复，不必每帧重新推导。
+  function toggleQueueSegment(segment) {
+    const host = elements["message-queue"];
+    const name = String(segment || "");
+    if (!host || !name) return;
+    const head = host.querySelector(`[data-queue-collapse="${name}"]`);
+    if (!head) return;
+    const collapsed = !collapsedQueueSegments.has(name);
+    if (collapsed) collapsedQueueSegments.add(name);
+    else collapsedQueueSegments.delete(name);
+    head.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    const rows = host.querySelector(`[data-queue-rows="${name}"]`);
+    if (rows) rows.hidden = collapsed;
+    const open = head.querySelector("[data-queue-chevron-open]");
+    const closed = head.querySelector("[data-queue-chevron-closed]");
+    if (open) open.hidden = collapsed;
+    if (closed) closed.hidden = !collapsed;
+  }
+
+  elements["message-queue"]?.addEventListener("click", event => {
+    const head = event.target?.closest?.("[data-queue-collapse]");
+    if (!head) return;
+    event.preventDefault();
+    toggleQueueSegment(head.dataset.queueCollapse);
+  });
 
   // renderControls 是输入区锁的唯一落点：restoring（目标会话恢复中）= 整块
   // composer 只读壳；switching（切换在途）= 只锁输入，不动停止/历史栏（切换
@@ -141,6 +193,8 @@ export function createChatView(elements, conversationView) {
       return;
     }
     const inputLocked = switching;
+    // 徽标里的 N 是**后端就绪队列**的条数（chat.queued_count，服务端权威）：前端不再
+    // 回写它。编辑队列的条数在队列区自己的折叠头上单独呈现，不混进这个 N。
     const queued = Number(snapshot.chat?.queued_count || 0);
     elements["composer-status"].textContent = inputLocked
       ? "正在切换会话…"
@@ -189,6 +243,8 @@ export function createChatView(elements, conversationView) {
     },
     renderConversation,
     renderControls,
+    // renderQueue 只重画队列区：编辑队列是前端本地事实，改它不需要整份快照。
+    renderQueue() { renderMessageQueueHost(lastChat, editQueueItems()); },
     // markStopping 是红色停止键按下后的**即时呈现**入口：后端受理到 turn.interrupted
     // 之间可能有几百毫秒到数秒，期间必须让人看见“正在急停”，而不是继续“执行中”。
     markStopping(value = true) { stopping = Boolean(value); }

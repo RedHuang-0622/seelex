@@ -32,14 +32,13 @@ test("添加账户：失败显示后端原话（不把「已落盘、重启生�
   assert.match(app, /添加失败：\$\{error\?\.message \|\| error\}/);
 });
 
-test("余额：按账号名查（不是「当前选中账号」），读数按名字缓存后重画", async () => {
+test("余额读数面已退场（随旧状态子页删除）：前端不再持有逐账号余额缓存", async () => {
+  // 逐账号「查余额 → 按名字缓存 → 重画面板」的唯一宿主是旧「状态」子页的装配端口面板，
+  // 已随 R9 删除。留一份 accountBalances 缓存即第二份事实（写进去也没人读）。
+  // 余额文案与行模型的纯判据仍在 account-admin.js（下一条用例钉住）。
   const app = await read("app.js");
-  const handler = app.match(/async function queryAccountBalance\(name\)[\s\S]*?\n}/);
-  assert.ok(handler, "找不到 queryAccountBalance");
-  assert.match(handler[0], /invoke\("AccountBalance", name\)/);
-  // 成功与失败分别记进 accountBalances（失败不当成「余额为 0」）。
-  assert.match(handler[0], /accountBalances\.set\(name, \{ balance \}\)/);
-  assert.match(handler[0], /accountBalances\.set\(name, \{ error:/);
+  assert.equal(app.includes("queryAccountBalance"), false, "逐账号余额查询接线已随面板删除");
+  assert.equal(app.includes("accountBalances"), false, "前端不得再留余额读数缓存");
 });
 
 test("余额读数文案仍在纯模块里；角色卡行渲染随面板退场", async () => {

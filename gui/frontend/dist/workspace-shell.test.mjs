@@ -63,23 +63,23 @@ test("left navigation is a standalone rail beside the task list", () => {
   assert.doesNotMatch(app, /seelex\.left-nav\.collapsed/, "导航已固定为图标窄轨，不再记忆折叠状态");
 });
 
-test("conversation and trajectory tabs are restored above the middle workspace", () => {
-  const tabs = html.match(/<nav[^>]+id="conversation-tabs"[^>]*><\/nav>/)?.[0] || "";
-  assert.ok(tabs, "中栏顶部必须恢复「对话 / 轨迹」页签宿主");
+test("会话页分段控件挂在主区顶部：对话 / 轨迹 是页内模式", () => {
+  const tabs = html.match(/<nav[^>]+id="conversation-tabs"[^>]*>[\s\S]*?<\/nav>/)?.[0] || "";
+  assert.ok(tabs, "中栏顶部必须保留会话页分段控件宿主");
   assert.match(tabs, /role="tablist"/);
-  assert.match(tabs, /aria-label="对话区视图"/);
+  assert.match(tabs, /aria-label="会话页视图"/);
+  assert.match(tabs, /data-conversation-mode="chat"/);
+  assert.match(tabs, /data-conversation-mode="trajectory"/);
+  assert.doesNotMatch(tabs, /draggable=/, "页内分段不可拖拽");
   const workspaceStart = html.indexOf('<main class="workspace">');
   const tabsStart = html.indexOf(tabs);
   const mainHostStart = html.indexOf('id="main-host"');
   assert.ok(workspaceStart >= 0 && tabsStart > workspaceStart && tabsStart < mainHostStart,
-    "页签宿主必须在 workspace 顶部、主视图内容之前");
+    "分段控件必须在 workspace 顶部、主视图内容之前");
 
-  assert.match(app, /"conversation-tabs"/, "app.js 必须取得中栏页签宿主");
-  assert.match(app, /region === "main" \? elements\["conversation-tabs"\] : elements\["right-tabs"\]/,
-    "主区域页签必须真正接回 dockTabBar");
-  assert.doesNotMatch(app, /dockState\.active\.main = "conversation"/,
-    "不能在入口强制把主视图锁死为对话，否则轨迹页签仍切不过去");
-  assert.match(app, /bindDockTabs\("main"\)/, "主区域页签必须绑定点击与键盘切换");
+  assert.match(app, /"conversation-tabs"/, "app.js 必须取得会话页分段控件宿主");
+  assert.match(app, /function bindConversationModes\(/, "分段按钮必须绑定点击与键盘切换");
+  assert.doesNotMatch(app, /bindDockTabs/, "停靠页签绑定已随 dock 布局退役");
 });
 
 test("left navigation stays mode-owned black or white, not skin-owned", () => {
@@ -127,8 +127,15 @@ test("plugin page refresh rescans the plugin roots instead of only repainting", 
   assert.match(app, /invoke\("ReloadPlugins"\)/, "刷新键必须重扫插件根");
   assert.match(app, /showToast\(error\)/, "刷新失败要把后端错误原样提示");
   // 插件清单吃满左栏剩余高度：不再属于"320px 块内限高"那一组。
-  const capped = css.slice(css.indexOf("#account-list,"), css.indexOf("#history-search-view"));
-  assert.doesNotMatch(capped, /#plugin-list/, "插件清单不再套块内限高（office 会被藏到首屏外）");
+  // 判据直接取 styles.css 里含 max-height: min(38vh, 320px) 的那条规则块（分块限高的
+  // 唯一口径），断言它的选择器列表不含 #plugin-list；不拿任何会被后续批次删除的
+  // 选择器当切片锚点（旧锚点 #account-list 已随 R9 删除，切片会退化成空串）。
+  const capBlock = css.match(/([^{}]+)\{[^{}]*max-height:\s*min\(38vh,\s*320px\)[^{}]*\}/);
+  assert.ok(capBlock, "「第 24 节分块限高」规则块必须存在（max-height: min(38vh, 320px)）");
+  // 只判选择器列表（去掉紧挨着的段注释），注释里提到插件不算命中。
+  const capSelectors = capBlock[1].replace(/\/\*[\s\S]*?\*\//g, "").trim();
+  assert.ok(capSelectors.length > 0, "限高块必须带选择器列表");
+  assert.doesNotMatch(capSelectors, /#plugin-list/, "插件清单不再套块内限高（office 会被藏到首屏外）");
   assert.match(css, /\.left-page-section > \.stack-list \{ flex: none; max-height: none; overflow: visible; \}/);
   assert.match(css, /\.plugin-refresh \{[^}]*color: var\(--faint\)/, "刷新键空闲时是低对比");
 });
@@ -146,11 +153,14 @@ test("scheduled task editing lives inside the middle session workspace", () => {
   assert.match(app, /classList\.remove\("is-task-schedule"\)/);
 });
 
-test("workbench renders inline and separates todo from task and subagent", () => {
+test("workbench renders in its page module and separates todo from task and subagent", async () => {
+  const page = await readFile(new URL("./page-workbench.js", import.meta.url), "utf8");
   assert.doesNotMatch(html, /id="work-table-open"/, "工作台不再保留打开表格按钮");
   assert.doesNotMatch(html, /id="work-table-modal"/, "工作台不再保留表格弹窗");
-  assert.match(html, /id="workbench-summary-view"/, "工作台必须有内联摘要宿主");
-  assert.match(app, /createWorkbenchSummaryView\(/);
+  // R9：旧内联摘要宿主随工作台面板删除，摘要由工作台页模块渲染。
+  assert.doesNotMatch(html, /id="workbench-summary-view"/, "旧工作台摘要宿主必须删除");
+  assert.match(page, /renderWorkbenchSummary\(/, "工作台页必须渲染任务摘要");
+  assert.match(page, /renderTeamBoard\(/, "工作台页必须渲染团队看板");
   assert.match(summary, /renderWorkbenchSummary\(/);
   assert.match(summary, /暂时没有 todo 项/);
   assert.doesNotMatch(app, /function openWorkTable\(/);

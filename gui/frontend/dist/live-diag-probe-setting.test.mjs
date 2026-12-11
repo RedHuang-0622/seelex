@@ -23,7 +23,7 @@ test("探针显隐只认探针构建，默认显示，可持久关闭", () => {
 test("设置弹窗提供探针开关，app 接线即时移除/重新挂载角标", async () => {
   const html = await read("index.html");
   const app = await read("app.js");
-  const modal = html.match(/<div id="settings-modal"[\s\S]*?\n  <\/div>/)?.[0] || "";
+  const modal = html.match(/<div id="settings-page"[\s\S]*?\n  <\/div>/)?.[0] || "";
 
   assert.match(modal, /id="live-diag-probe-setting-section"/);
   assert.match(modal, /id="live-diag-probe-enabled-setting"[^>]*type="checkbox"/);

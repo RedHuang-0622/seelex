@@ -43,6 +43,7 @@ import {
 
 const SRC = readFileSync(new URL("./team-board-view.js", import.meta.url), "utf8");
 const APP = readFileSync(new URL("./app.js", import.meta.url), "utf8");
+const PAGE = readFileSync(new URL("./page-workbench.js", import.meta.url), "utf8");
 const INDEX = readFileSync(new URL("./index.html", import.meta.url), "utf8");
 const STYLES = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
 
@@ -1316,21 +1317,29 @@ test("(w) 接线：三个入口都有钩子，且 app.js 真的挂上了监听",
   assert.match(SRC, /data-team-tab=/);
   assert.match(SRC, /data-team-page-back=/);
   assert.match(SRC, /is-openable/);
-  // app.js 绑监听（写在渲染件上却不绑 = 点不动的按钮，比没有入口更坏）。
-  for (const hook of ["data-team-ms-open", "data-team-member-open", "data-team-page-open", "data-team-tab", "data-team-page-back", "data-team-role-open"]) {
+  // 详情弹窗绑监听（写在渲染件上却不绑 = 点不动的按钮，比没有入口更坏）。
+  // 旧看板宿主 #team-board-view 的入口委托随工作台面板在 R9 删除；看板的渲染与
+  // 入口钩子由 page-workbench.js 承接，详情页自己的四个钩子仍由 app.js 处理。
+  for (const hook of ["data-team-page-open", "data-team-tab", "data-team-page-back", "data-team-role-open"]) {
     assert.ok(APP.includes(hook), `app.js 必须处理 ${hook}`);
   }
-  assert.match(APP, /elements\["team-board-view"\]/);
-  assert.match(APP, /bindTeamBoardActions\(/);
+  assert.match(PAGE, /renderTeamBoard\(/, "看板渲染必须迁到工作台页");
+  assert.match(PAGE, /from "\.\/team-board-view\.js"/, "工作台页必须引看板渲染件");
+  assert.equal(APP.includes('elements["team-board-view"]'), false, "旧看板宿主引用必须删除");
+  assert.equal(APP.includes("bindTeamBoardActions"), false, "旧看板入口委托必须删除");
   assert.match(APP, /elements\["team-page-view"\]\?\.addEventListener/);
   assert.match(APP, /renderTeamPage\(/);
   assert.match(APP, /openRoleSessionDetail\(openRole\.dataset\.teamRoleOpen/, "会话入口复用同一个 openRoleSessionDetail");
   assert.match(APP, /currentTeamBoardInput = input/, "详情页读的是同一份只读投影");
-  assert.match(APP, /\["team-page-modal", closeTeamPage\]/, "点遮罩要能关");
-  assert.match(APP, /"team-page-modal", "team-page-close", "team-page-modal-title", "team-page-view"/, "新弹窗的 id 必须登记进 elements");
-  for (const id of ["team-page-modal", "team-page-close", "team-page-modal-title", "team-page-view"]) {
+  // R9 第四步：团队详情从弹窗改成右栏详情子页——关闭走 closePage（不再有遮罩可点），
+  // 壳仍是同一套（同一个 renderTeamPage 画进同一个 #team-page-view）。
+  assert.match(APP, /function closeTeamPage\(\)[\s\S]{0,400}?rightPages\.closePage\(teamPagePageId\(top\)\)/, "关页走页面控制器");
+  assert.match(APP, /elements\["team-page-close"\]\?\.addEventListener\("click", closeTeamPage\)/, "✕ 关闭仍必须挂上");
+  assert.match(APP, /"team-page", "team-page-close", "team-page-title", "team-page-view"/, "详情页的 id 必须登记进 elements");
+  for (const id of ["team-page", "team-page-close", "team-page-title", "team-page-view"]) {
     assert.ok(INDEX.includes(`id="${id}"`), `index.html 缺少详情页挂载点 ${id}`);
   }
+  assert.match(INDEX, /id="team-page" class="right-detail-source hidden"/, "详情页源节点由 openDetailPage 搬进页面宿主");
 });
 
 test("(w2) 工作项行可点：整行（左列编号 + 右列格子）都是热区，走详情页同一条下钻钩子", () => {
@@ -1341,7 +1350,7 @@ test("(w2) 工作项行可点：整行（左列编号 + 右列格子）都是热
   // 「该开哪一页」只有 parseTeamPageRef 一处判据：看板行与详情页里的下钻链走同一个钩子、同一个函数。
   assert.match(SRC, /data-team-page-open="\$\{escapeHtml\(teamPageRef\("item", id\)\)\}"/);
   assert.match(APP, /\[data-team-page-open\]/);
-  assert.match(APP, /parseTeamPageRef\(openItem\.dataset\.teamPageOpen\)/);
+  assert.match(APP, /parseTeamPageRef\(open\.dataset\.teamPageOpen\)/);
 });
 
 // ── ⑧ 装配契约（2026-10-05 冻结）：声明面 chips + 生效读数 + 黄牌 / 失灵 ──────────

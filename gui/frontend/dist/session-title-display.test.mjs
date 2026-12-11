@@ -135,12 +135,14 @@ test("非 id 形态的认领人（人名）原样展示", () => {
 
 // ── app.js 三处展示点（源码断言式，参照 turn-unsettled-banner 先例）──
 
-test("状态面板已重构为遥测面板，不裸显 session id", () => {
-  const bodies = app.match(/function renderProjectStatus\([\s\S]*?\n\}/g) || [];
-  assert.equal(bodies.length, 1, "renderProjectStatus 只有一份定义");
-  const body = bodies[0] || "";
-  assert.match(body, /renderStatusTelemetryPanel\(/, "状态面板由 telemetry-panel.js 统一渲染");
-  assert.doesNotMatch(body, /shortSessionID/, "状态面板不得回退裸 session id");
+test("旧状态面板已删除；状态读面仍不裸显 session id", async () => {
+  // 旧右栏「状态」子页（renderProjectStatus + 遥测卡）随 R9 删除，状态读数改由
+  // page-status.js 的「状态」页承担。判据不变：展示面只写标题，不写裸 id。
+  assert.equal((app.match(/function renderProjectStatus\(/g) || []).length, 0,
+    "renderProjectStatus 已随旧状态面板删除，不得留第二份状态渲染链");
+  const page = await readFile(new URL("./page-status.js", import.meta.url), "utf8");
+  assert.match(page, /session\.name/, "状态页会话行展示取会话名");
+  assert.doesNotMatch(page, /shortSessionID/, "状态页不得回退裸 session id");
 });
 
 test("删除确认框用「标题」文案，不带裸 id", () => {
@@ -165,9 +167,19 @@ test("切走不回退：renderSessions 先喂标题记忆，sessionRow 展示吃
   assert.doesNotMatch(rowBody, /shortSessionID\(session\.id\)/);
 });
 
-test("工作台摘要装配把标题记忆注入认领人解析", () => {
-  assert.match(app, /sessionTitle: sessionTitleFromMemory/,
-    "createWorkbenchSummaryView 装配必须给 sessionTitle 解析源");
+test("工作台行投影的认领人解析来自注入的标题记忆（唯一实现）", () => {
+  // 旧工作台面板的 createWorkbenchSummaryView 装配随 R9 删除；标题解析仍由
+  // workbench-summary.js 的 assigneeDisplay 统一消费注入的 resolver，不再是
+  // app.js 里那个视图实例。
+  const html = renderSubagentList([
+    { id: "subagent:n1", kind: "subagent", assignee: "subagent:s2", task: "核对发布清单", status: "running", session_id: "s-main" }
+  ], {
+    viewSessionID: "s-main",
+    sessionTitle: id => (id === "s2" ? "测试助手" : "")
+  });
+  assert.match(html, /class="workbench-agent-name">测试助手<\/span>/, "认领人展示必须查标题记忆");
+  assert.doesNotMatch(app, /sessionTitle: sessionTitleFromMemory/,
+    "旧面板视图装配必须删除，不在 app.js 留第二份");
 });
 
 // 侧栏组内顺序（用户批注：没有遵循时间顺序排序）。

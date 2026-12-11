@@ -16,14 +16,22 @@ const KIND_LABEL = {
   subagent: "子代理"
 };
 
-const RECOVERY_LABEL = {
+// RECOVERY_LABEL 是会话恢复态的**词表**（与 contract/dto 的 SessionRecoveryState 同源）。
+//
+// unobserved（2026-12-11 补的一态）：记录说在跑，但本进程没有它的内容通道，
+// 且没有任何"已停"证据。它**不是**中断——文案必须说清"在跑、只是内容不在这儿"，
+// 否则用户会把正在跑的事当成已经停了。
+// 词表只导出这一份：右栏子代理页（page-subagent.js）的信息卡与会话页也读它，
+// 不各自再写一遍状态短标签——两份词表会一起漂移，最后还是用户先发现。
+export const RECOVERY_LABEL = {
   live: "实时",
   cold: "冷恢复",
   interrupted: "已中断",
+  unobserved: "在跑 · 内容不在本进程",
   missing: "无记录"
 };
 
-const STATUS_LABEL = {
+export const STATUS_LABEL = {
   live: "实时",
   idle: "空闲",
   running: "运行中",

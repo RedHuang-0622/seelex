@@ -31,7 +31,7 @@ Workspace 不承载任意 DSL 卡片。DSL 卡片始终在 Conversation；`FileL
 
 已实现（2026-08-23，工作树工作包）：
 
-- `workspace/tree.go` 提供 `ListTree`/`CountFiles`（只读元数据；忽略目录与
+- `store/workspace/tree.go` 提供 `ListTree`/`CountFiles`（只读元数据；忽略目录与
   敏感文件名过滤、containment、预算截断；不跟随符号链接，绝不返回文件内容）；
 - `contract/workspace_tree.go` 定义 optional `WorkspaceTreePort`，
   `gui.Bridge.WorkspaceTree/WorkspaceFileCount` 暴露给 Wails；
@@ -401,10 +401,10 @@ Conversation Card FileLink click
 
 | 层 | 文件/目录 | 变更 |
 |----|-----------|------|
-| Core contract | `application/state.go`、`ports.go`、`event.go` | Workspace summary/queries/event |
-| Core service | `application/workspace.go` | query、navigation、revision 编排 |
-| Domain | `workspace/` | Manager、PathGuard、providers、artifact registry |
-| Composition | `main.go` | canonical root/policy/options 注入 |
+| Contract | `contract/protocol/`、`contract/workspace_tree.go` | Workspace summary/queries/event |
+| Application | `application/workspace/` | query、navigation、revision 编排 |
+| Domain | `store/workspace/`、`application/workspace/switch/` | Manager、PathGuard、providers、artifact registry |
+| Composition | `application/assembly/` | canonical root/policy/options 注入 |
 | Bridge | `gui/bridge.go` | typed Workspace query bindings |
 | Frontend | `workspace-view.js`、`workspace-controller.js` | tabs、cache、tree、preview |
 | Shell | `index.html`、`app.js`、`styles.css` | 右栏替换、drawer、响应式 |

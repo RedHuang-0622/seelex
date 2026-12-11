@@ -77,6 +77,12 @@
           <span class="left-nav-icon" data-icon="team" data-icon-size="16"></span>
           <span class="left-nav-copy">Agent 工作台</span>
         </button>
+        <!-- swarm 页只在存在 subagent/里程碑时出现（app.js 用代理树的唯一判据切 hidden）；
+             拓扑画布复用 subagent-graph.js，不在这里写第二份布局。 -->
+        <button id="left-nav-swarm" class="left-nav-item hidden" type="button" data-left-page="swarm" title="子代理拓扑">
+          <span class="left-nav-icon" data-icon="subagents" data-icon-size="16"></span>
+          <span class="left-nav-copy">子代理拓扑</span>
+        </button>
       </nav>
     </aside>
 
@@ -199,10 +205,32 @@
           <div id="plugin-list" class="stack-list"></div>
         </section>
       </div>
+
+      <!-- swarm 左页：子代理拓扑。画布由 subagent-graph.js 的 mountSubagentGraphCanvas
+           挂载（含 zoom / onSelectNode / reducedMotion / playbackRate），本页只提供宿主。 -->
+      <div id="left-page-swarm" class="left-page hidden" role="tabpanel" data-left-page-panel="swarm">
+        <section class="left-page-section swarm-panel" data-swarm-panel>
+          <div class="section-title"><span>子代理拓扑</span><span class="section-actions"><span id="left-swarm-count" class="badge">0</span></span></div>
+          <p class="left-page-note">点节点在中间主区打开该子代理会话；拖动/缩放画布查看全貌。</p>
+          <div id="left-swarm-host" class="left-swarm-host"></div>
+        </section>
+      </div>
     </aside>
 
     <main class="workspace">
-      <nav class="conversation-tabs scroll-edges-x" id="conversation-tabs" role="tablist" aria-label="对话区视图"></nav>
+      <!-- 主区左上角代理树索引（project / mainagent / 里程碑 / subagent）。
+           绝对定位、默认展开、内部滚动；节点由 snapshot 投影，点击打开中间会话。 -->
+      <div id="agent-tree-host" class="agent-tree-host hidden" role="region" aria-label="代理树索引">
+        <div class="agent-tree-head">
+          <span class="agent-tree-title">代理树</span>
+          <button id="agent-tree-toggle" class="icon-button subtle agent-tree-toggle" type="button" title="收起/展开代理树" aria-label="收起/展开代理树" aria-expanded="true" data-icon="chevron-up"></button>
+        </div>
+        <div id="agent-tree-body" class="agent-tree-body"></div>
+      </div>
+      <nav class="conversation-tabs scroll-edges-x is-segmented" id="conversation-tabs" role="tablist" aria-label="会话页视图">
+        <button class="conversation-tab is-active" type="button" role="tab" data-conversation-mode="chat" aria-selected="true" aria-controls="conversation-shell">对话</button>
+        <button class="conversation-tab" type="button" role="tab" data-conversation-mode="trajectory" aria-selected="false" aria-controls="trajectory">轨迹</button>
+      </nav>
       <div id="main-host" class="dock-host main-host">
         <div id="conversation-shell" class="conversation-shell">
           <div id="branch-origin" class="branch-origin hidden" role="status"></div>
@@ -236,6 +264,21 @@
         </div>
         <div id="worker-jump-host" class="worker-jump-host hidden"></div>
       <div id="trajectory" class="trajectory hidden" aria-live="polite"></div>
+      </div>
+      <!-- 中间主区的子代理会话面板：覆盖会话页、让出 composer。内容由 page-subagent.js
+           的 mountSubagentConversation 挂载（唯一对话渲染），这里只提供抬头与宿主。 -->
+      <div id="agent-conversation-host" class="agent-conversation-host hidden" role="region" aria-label="子代理会话">
+        <div class="agent-conversation-host-bar">
+          <div class="agent-conversation-host-title">
+            <span class="agent-conversation-kind">子代理会话</span>
+            <strong id="agent-conversation-host-label">—</strong>
+          </div>
+          <div class="agent-conversation-host-actions">
+            <button id="agent-conversation-detail" class="chip" type="button">详细对话查看</button>
+            <button id="agent-conversation-back" class="chip" type="button">返回主会话</button>
+          </div>
+        </div>
+        <div id="agent-conversation-body" class="agent-conversation-body"></div>
       </div>
       <section id="scheduled-editor" class="scheduled-editor hidden" aria-labelledby="scheduled-task-modal-title" role="region">
         <header class="scheduled-editor-head">
@@ -407,6 +450,11 @@
                 </label>
               </div>
             </div>
+            <!-- 项目名 chip：输入框下方按钮栏只显示 workspace.name（缺省「未选择项目」），
+                 **绝不**渲染 root_path；状态页顶部的名称/地址展示已随旧状态面板删除。
+                 图标与文案由 app.js 的 renderComposerProjectChip 唯一写入（只写标签节点），
+                 不读第二份快照。 -->
+            <span id="composer-project-chip" class="chip composer-project-chip" data-project-chip title="当前项目"><span class="composer-project-chip-icon" data-icon="folder" data-icon-size="12"></span><span data-project-chip-label>未选择项目</span></span>
           </div>
           <span id="composer-status">READY</span>
           <span id="composer-compact-status" class="composer-compact-status hidden" role="status" aria-live="polite"></span>
@@ -457,10 +505,10 @@
           <div id="right-overview-summary" class="right-overview-summary"></div>
         </div>
         <div class="right-overview-pop-sec">
-          <button class="right-overview-row" type="button" data-right-jump="code:changes"><span class="right-overview-icon" data-icon="branch" data-icon-size="14"></span><span class="right-overview-label">变更</span><span id="right-ov-changes-meta" class="right-overview-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
-          <button class="right-overview-row" type="button" data-right-jump="code:worktree"><span class="right-overview-icon" data-icon="file" data-icon-size="14"></span><span class="right-overview-label">文件</span><span id="right-ov-files-meta" class="right-overview-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
-          <button class="right-overview-row" type="button" data-right-jump="code:gitlog"><span class="right-overview-icon" data-icon="clock" data-icon-size="14"></span><span class="right-overview-label">提交记录</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
-          <button class="right-overview-row" type="button" data-right-jump="terminal"><span class="right-overview-icon" data-icon="terminal" data-icon-size="14"></span><span class="right-overview-label">终端</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <button class="right-overview-row" type="button" data-right-jump="git"><span class="right-overview-icon" data-icon="branch" data-icon-size="14"></span><span class="right-overview-label">变更</span><span id="right-ov-changes-meta" class="right-overview-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <button class="right-overview-row" type="button" data-right-jump="files"><span class="right-overview-icon" data-icon="file" data-icon-size="14"></span><span class="right-overview-label">文件</span><span id="right-ov-files-meta" class="right-overview-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <button class="right-overview-row" type="button" data-right-jump="git"><span class="right-overview-icon" data-icon="clock" data-icon-size="14"></span><span class="right-overview-label">提交记录</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <button class="right-overview-row" type="button" data-right-terminal><span class="right-overview-icon" data-icon="terminal" data-icon-size="14"></span><span class="right-overview-label">终端</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
         </div>
         <div class="right-overview-pop-sec">
           <div class="right-overview-pop-head"><span>工作台与管辖</span></div>
@@ -470,11 +518,11 @@
                两者刻意不共用：聊天页不出现 Dot 指针，Agent 工作台页不出现
                子代理/后台任务（那是 workeragent 的活）。「状态与用量」只在右栏
                状态页提供，不在概览里占位。 -->
-          <button class="right-overview-row" type="button" data-overview-scope="tasks" data-right-jump="workbench:todo"><span class="right-overview-icon" data-icon="table" data-icon-size="14"></span><span class="right-overview-label">Todo</span><span id="right-ov-todo-meta" class="right-overview-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
-          <button class="right-overview-row" type="button" data-overview-scope="tasks" data-right-jump="workbench:subagent"><span class="right-overview-icon" data-icon="subagents" data-icon-size="14"></span><span class="right-overview-label">子代理</span><span id="right-ov-subagent-meta" class="right-overview-meta right-ov-subagent-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
-          <button class="right-overview-row" type="button" data-overview-scope="tasks" data-right-jump="workbench:task"><span class="right-overview-icon" data-icon="command" data-icon-size="14"></span><span class="right-overview-label">后台任务</span><span id="right-ov-jobs-meta" class="right-overview-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
-          <button class="right-overview-row" type="button" data-overview-scope="dots" data-right-jump="dot-workers"><span class="right-overview-icon" data-icon="link" data-icon-size="14"></span><span class="right-overview-label">Dot 指针</span><span class="right-overview-meta">workeragent 会话</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
-          <button class="right-overview-row" type="button" data-overview-scope="dots" data-right-jump="dot-todo"><span class="right-overview-icon" data-icon="table" data-icon-size="14"></span><span class="right-overview-label">Todo</span><span id="right-ov-dot-todo-meta" class="right-overview-meta">本 Dot</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <button class="right-overview-row" type="button" data-overview-scope="tasks" data-right-jump="workbench"><span class="right-overview-icon" data-icon="table" data-icon-size="14"></span><span class="right-overview-label">Todo</span><span id="right-ov-todo-meta" class="right-overview-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <button class="right-overview-row" type="button" data-overview-scope="tasks" data-right-jump="subagent"><span class="right-overview-icon" data-icon="subagents" data-icon-size="14"></span><span class="right-overview-label">子代理</span><span id="right-ov-subagent-meta" class="right-overview-meta right-ov-subagent-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <button class="right-overview-row" type="button" data-overview-scope="tasks" data-right-jump="workbench"><span class="right-overview-icon" data-icon="command" data-icon-size="14"></span><span class="right-overview-label">后台任务</span><span id="right-ov-jobs-meta" class="right-overview-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <button class="right-overview-row" type="button" data-overview-scope="dots" data-dot-jump="dot-workers"><span class="right-overview-icon" data-icon="link" data-icon-size="14"></span><span class="right-overview-label">Dot 指针</span><span class="right-overview-meta">workeragent 会话</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <button class="right-overview-row" type="button" data-overview-scope="dots" data-dot-jump="dot-todo"><span class="right-overview-icon" data-icon="table" data-icon-size="14"></span><span class="right-overview-label">Todo</span><span id="right-ov-dot-todo-meta" class="right-overview-meta">本 Dot</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
         </div>
       </div>
     </main>
@@ -484,116 +532,32 @@
         <button id="right-dock-to-island" class="icon-button subtle panel-toggle" type="button" data-right-mode-btn="island" title="切换为浮岛概览" aria-label="切换为浮岛概览"><span data-icon="board" data-icon-size="13"></span></button>
         <button id="toggle-right-panel" class="icon-button subtle panel-toggle" type="button" title="收起/展开右栏 (Ctrl+J)" aria-label="收起/展开右栏" aria-pressed="false"><span class="panel-toggle-open" data-icon="chevron-right" data-icon-size="14"></span><span class="panel-toggle-closed" data-icon="chevron-left" data-icon-size="14"></span></button>
       </div>
-      <section class="project-heading">
-        <div class="project-heading-bar">
-          <div class="section-title">项目</div>
-        </div>
-        <h2 id="project-name">当前工作区</h2>
-        <div id="project-root" class="project-root"></div>
-      </section>
-
-      <nav class="right-tabs scroll-edges-x" id="right-tabs" role="tablist" aria-label="右侧栏视图">
-      </nav>
 
       <div id="right-host" class="dock-host right-host">
-        <div class="right-tabpanel" data-right-panel="status" role="tabpanel">
-        <details class="collapse-section" id="status-panel" open>
-          <summary class="collapse-summary"><span class="collapse-chevron" aria-hidden="true"></span><span>状态</span></summary>
-          <div id="project-status" class="status-grid"></div>
-        </details>
-        <details class="collapse-section" id="accounts-section">
-          <summary class="collapse-summary"><span class="collapse-chevron" aria-hidden="true"></span><span>账户</span><span id="account-count" class="badge">0</span></summary>
-          <div id="account-list" class="account-list"></div>
-        </details>
-        <!-- 装配端口 · 请求额度（D26 / wi-m4-quota-ui）：链路 = 模型 → 端口 → 额度。
-             数据只取现成端口——运行时快照给模型/供应商，AccountDetails 给账号档条目上的
-             base_url（装配端口），AccountBalance 给"请求端口"的额度读数。**没有来源的读数
-             一律标「未接线」摆在面板里**（请求数/token 配额/端口连通性…），不拿近似值充数；
-             面板不给快照缓存加字段，也没有新协议方法（C3）。渲染件 = endpoint-quota.js，
-             app.js 只做拉数 + innerHTML + 事件委托。 -->
-        <details class="collapse-section hidden" id="endpoint-quota-section">
-          <summary class="collapse-summary"><span class="collapse-chevron" aria-hidden="true"></span><span>装配端口 · 请求额度</span><span id="endpoint-quota-count" class="badge">0</span></summary>
-          <div id="endpoint-quota-view" class="endpoint-quota-view muted"></div>
-        </details>
-        <!-- 会话上下文用量（2026-11-07）：数据随快照到达（runtime.context_usage，
-             会话粒度回合级投影，owner = kernel/context；裁决与口径见
-             docs/2026-11-07-context-usage-panel/plan.md）。横向堆叠柱 + 图例表：
-             分段顺序是契约（system → compacted → tool_schema → history →
-             current_input → board）；board 段未注入时斜纹粗估、不计占用；
-             压缩触发线与幻觉缓冲由渲染件从 Window/HardLine 推导。缓存命中读数
-             本期不展示（裁决），渲染件留预留位。未装配（快照无此键）→ 整块
-             hidden，不留空壳。渲染件 = context-usage-bar.js，app.js 只搬运。
-             下面的「工具记录」与它同会话同时间窗（遥相呼应：柱状图看上下文
-             花在哪，工具记录看调用与失败原因）。 -->
-        <details class="collapse-section hidden" id="context-usage-section">
-          <summary class="collapse-summary"><span class="collapse-chevron" aria-hidden="true"></span><span>上下文用量</span><span id="context-usage-share" class="badge">—</span></summary>
-          <div id="context-usage-view" class="context-usage-view muted"></div>
-        </details>
-        <!-- 工具记录（2026-10-15）：读数按会话存在会话自己的存储里（<会话目录>/tool-record.jsonl，
-             一回合批量写一次），与 TUI 的 Alt+T 面板同源（同一份 ToolRecordBoard DTO）。
-             柱形图一根柱子一个工具（上成功下失败），点柱子出失败原因饼图；**看板只读**——
-             计数开关在「设置 → 工具记录」里。
-             计数关着 / 一次都没记过 → 整块 hidden（不留空壳）；数据按需拉取（理由见
-             gui/bridge.go 的 ToolRecordBoard：它是跨会话的进程级事实，不进会话快照）。 -->
-        <details class="collapse-section hidden" id="tool-record-section">
-          <summary class="collapse-summary"><span class="collapse-chevron" aria-hidden="true"></span><span>工具记录</span><span id="tool-record-total" class="badge">0</span></summary>
-          <div id="tool-record-view" class="tool-record-view muted"></div>
-        </details>
-        </div>
-
-        <div class="right-tabpanel hidden" data-right-panel="workbench" role="tabpanel">
-        <div class="code-pane-tabs workbench-pane-tabs" id="workbench-pane-tabs" role="tablist" aria-label="工作台分页">
-          <button class="code-pane-tab is-active" type="button" role="tab" aria-selected="true" data-workbench-page="all">全部</button>
-          <button class="code-pane-tab" type="button" role="tab" aria-selected="false" data-workbench-page="work">任务</button>
-          <button class="code-pane-tab" type="button" role="tab" aria-selected="false" data-workbench-page="pointers">指针</button>
-        </div>
-        <section id="goal-section" class="hidden" data-wb-group="work">
-          <div class="section-title"><span>目标</span><span id="goal-badge" class="badge hidden">GOAL</span></div>
-          <div id="goal-view" class="goal-view muted">当前无目标任务</div>
-        </section>
-        <!-- Subagent 与 Goal 里程碑拓扑图（Canvas 2D）：统一承载纯粹 subagent 与
-             Goal 里程碑分组/依赖连线，根节点固定 Seelex Main Agent，颜色沿用甘特图五态。
-             无里程碑且无 subagent 时整块 hidden，不留空壳。 -->
-        <section id="subagent-graph-section" class="hidden" data-wb-group="work">
-          <div class="section-title">
-            <span>Subagent 拓扑</span>
-            <span id="subagent-graph-count" class="badge">0</span>
-            <span class="subagent-graph-controls">
-              <button id="subagent-graph-zoom-out" class="icon-button subtle" type="button" title="缩小" aria-label="缩小拓扑图">-</button>
-              <button id="subagent-graph-zoom-fit" class="subagent-graph-fit-btn" type="button" title="重置缩放" aria-label="重置缩放">100%</button>
-              <button id="subagent-graph-zoom-in" class="icon-button subtle" type="button" title="放大" aria-label="放大拓扑图">+</button>
-            </span>
+        <!-- 页面体系宿主：页面是路由单位，由 right-pages.js 唯一注册表渲染页签与页面堆栈。
+             旧 status / workbench / code 三个 tabpanel 已随 R9 全部删除——状态读面在
+             page-status.js，工作台读面在 page-workbench.js / page-subagent.js，资源与
+             Git 读面在 page-files.js / page-git.js，都不留第二份；资源页的详情位直接
+             复用文件详情抽屉（下方 #code-split）。
+             终端是第七个内置页（2026-12-11）：旧的右栏停靠页签条已随 dock 布局退役删除。 -->
+        <div id="right-pages-host" class="right-pages-host">
+          <div class="right-pages-bar">
+            <div class="right-pages-tabs scroll-edges-x" id="right-pages-tabs" role="tablist" aria-label="右栏页面"></div>
+            <div class="right-pages-actions">
+              <button id="right-page-new" class="icon-button subtle" type="button" title="起始引导" aria-label="起始引导" data-icon="plus" data-icon-size="14"></button>
+              <button id="right-page-wide" class="icon-button subtle" type="button" title="展开让位" aria-label="展开让位" aria-pressed="false" data-icon="expand" data-icon-size="14"></button>
+              <button id="right-page-dock" class="icon-button subtle" type="button" title="停靠" aria-label="停靠" data-icon="maximise" data-icon-size="14"></button>
+            </div>
           </div>
-          <div id="subagent-graph-view" class="subagent-graph-view"></div>
-          <div id="subagent-graph-caption" class="subagent-graph-caption" role="status" aria-live="polite">点击节点查看 subagent 或里程碑详情</div>
-        </section>
-        <!-- 后台子代理（2026-12-09）：从「工作台」摘要里搬出来，紧贴 Subagent 拓扑之下。
-             拓扑看结构与连线，列表看每一行的状态 / 角色 / 目标，是同一份行投影的两种
-             读法。头像 seed 与拓扑同源（role 优先，缺 role 退稳定 id，见
-             work-table.js 的 subagentAvatarSeed），同一角色在两处是同一张几何图案。
-             保留 data-workbench-section="subagent"，右栏概览的「子代理」跳转继续生效；
-             没有后台子代理时整块 hidden，不留空壳。 -->
-        <section id="subagent-list-section" class="hidden" data-wb-group="work" data-workbench-section="subagent">
-          <div class="section-title"><span>后台子代理</span><span id="subagent-list-count" class="badge">0</span></div>
-          <div id="subagent-list-view" class="workbench-summary muted"></div>
-        </section>
-        <!-- 团队看板：数据源 = runtime.teamwork_board（与 TUI Alt+T 面板同源投影）。
-             「状态」页的 Agent Team 块已退场（2026-10-12 J-1a：面板删面，团队手工
-             召唤按用户裁决删除）——团队面只剩这一块，它的 id 与数据源都不许动。
-             注意 id 前缀仍是 team-board-*：与 team-page-*（详情弹窗）区分开，
-             也不要把 team-section / team-view / team-count 这类旧 id 复活。
-             无计划 → 整块 hidden（不留空壳）。 -->
-        <section id="team-board-section" class="hidden" data-wb-group="work">
-          <div class="section-title"><span>团队看板</span><span id="team-board-badge" class="badge hidden">0</span></div>
-          <div id="team-board-view" class="team-board-view muted">当前无团队计划</div>
-        </section>
-        <section id="work-section" data-wb-group="work">
-          <div class="section-title"><span>工作台</span><span id="work-count" class="badge">0</span></div>
-          <div id="workbench-summary-view" class="workbench-summary muted">暂时没有 todo 项</div>
-        </section>
+          <div id="right-page-stack" class="right-page-stack"></div>
         </div>
 
-        <div class="right-tabpanel hidden" data-right-panel="code" role="tabpanel">
+        <!-- 文件详情抽屉的静态宿主。节点身份归 app.js 的 file-preview 控制器
+             （elements 登记 + Ctrl+S 保存 + 脏守卫）；资源页挂载时把 #code-split
+             整节点移进页面详情位，关闭页面后由 page-files.js 的模块引用保住。
+             旧 code 面板（工作树 / 提交记录 / 工作区更改三平级子页）已随 R9 删除：
+             资源导航在 page-files.js，Git 读面在 page-git.js。 -->
+        <div class="right-tabpanel hidden" role="region" aria-label="文件详情宿主">
         <div class="code-split" id="code-split">
           <section class="file-preview-pane is-closed" id="file-preview-pane" aria-label="文件详情">
             <button id="file-preview-rail" class="file-preview-rail" type="button" title="展开文件详情" aria-label="展开文件详情"><span class="file-preview-rail-label">文件详情</span></button>
@@ -607,48 +571,16 @@
                 <button id="file-preview-close" class="icon-button subtle file-preview-close" type="button" title="关闭全部文件详情" aria-label="关闭全部文件详情" data-icon="close"></button>
               </div>
             </div>
-            <div id="file-preview-view" class="file-preview-view muted">从工作树选择文件后在此查看详情</div>
+            <div id="file-preview-view" class="file-preview-view muted">从文件列表选择文件后在此查看详情</div>
           </section>
           <div id="file-preview-divider" class="file-split-divider" role="separator" aria-orientation="vertical" aria-label="调整文件预览宽度" tabindex="0"></div>
-          <!-- 三个平级子页（工作树 / 提交记录 / 工作区更改）：上方页签条由
-               app.js 按 explorer-pages.js 的顺序/激活渲染并持久化，一次只显示
-               一个子页内容；每页头部一枚刷新按钮（只刷新该子页数据面），内容区
-               自己就是滚动容器（滚轮只滚本页，不滚整栏）。 -->
-          <div class="code-panes" id="code-panes">
-            <div class="code-pane-tabs scroll-edges-x" id="code-pane-tabs" role="tablist" aria-label="资源管理器子页"></div>
-            <!-- 仓库标签栏（多仓库 git）：只列仓库，选中哪个就只显示那个仓库的
-                 git；提交记录与工作区更改共用同一个选中仓库。只有一个仓库（或
-                 当前激活的不是 git 子页）时由 app.js 加 is-hidden 隐藏。 -->
-            <div class="code-pane-tabs git-repo-tabs scroll-edges-x is-hidden" id="git-repo-tabs" role="tablist" aria-label="仓库"></div>
-            <section class="code-pane" id="code-pane-worktree" role="tabpanel" aria-label="工作树">
-              <div class="code-pane-head">
-                <span class="code-pane-title">工作树</span><span id="file-count" class="badge">0</span>
-                <button class="icon-button subtle code-pane-refresh" type="button" data-page-refresh="worktree" title="刷新工作树" aria-label="刷新工作树" data-icon="refresh"></button>
-              </div>
-              <div id="worktree-view" class="code-pane-body worktree-view muted">绑定工作区后显示项目文件树</div>
-            </section>
-            <section class="code-pane" id="code-pane-gitlog" role="tabpanel" aria-label="提交记录">
-              <div class="code-pane-head">
-                <span class="code-pane-title">提交记录</span><span id="git-log-count" class="badge">0</span>
-                <button class="icon-button subtle code-pane-refresh" type="button" data-page-refresh="gitlog" title="刷新提交记录" aria-label="刷新提交记录" data-icon="refresh"></button>
-              </div>
-              <div id="git-log-view" class="code-pane-body git-log-view muted">绑定工作区后显示提交记录</div>
-            </section>
-            <section class="code-pane" id="code-pane-changes" role="tabpanel" aria-label="工作区更改">
-              <div class="code-pane-head">
-                <span class="code-pane-title">工作区更改</span><span id="changes-count" class="badge">0</span>
-                <button class="icon-button subtle code-pane-refresh" type="button" data-page-refresh="changes" title="刷新工作区更改" aria-label="刷新工作区更改" data-icon="refresh"></button>
-              </div>
-              <div id="changes-view" class="code-pane-body changes-view muted">绑定工作区后显示未提交改动</div>
-            </section>
-          </div>
         </div>
         </div>
 
-        <!-- 终端是右栏的停靠子页：激活“终端”页签时占满右栏内容区，
-             不再从主栏底部挤压会话。终端会话与输出仍由后端 gui/terminal
-             和 seelex:terminal 事件拥有。 -->
-        <div id="terminal-panel" class="right-tabpanel terminal-panel hidden" data-right-panel="terminal" role="tabpanel" aria-label="终端">
+        <!-- 终端是第七个内置页（2026-12-11 从停靠子页迁来）：本节点是页面源节点，
+             id 是 terminal-panel.js 控制器绑定的身份（会话 / 读写 / resize 全归它）。
+             page-terminal.js 在页面挂载时整节点搬进 .right-page，关页归还本宿主。 -->
+        <div id="terminal-panel" class="terminal-panel hidden" data-right-panel="terminal" role="region" aria-label="终端">
           <div class="terminal-head">
             <button id="terminal-collapse" class="icon-button subtle terminal-collapse" type="button" title="收起终端" aria-label="收起终端" aria-expanded="true"><span class="terminal-collapse-open" data-icon="chevron-down" data-icon-size="14"></span><span class="terminal-collapse-closed" data-icon="chevron-up" data-icon-size="14"></span></button>
             <div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="终端会话"></div>
@@ -734,9 +666,13 @@
     </div>
   </div>
 
-  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+  <!-- 设置页源节点（R9）：不再是弹窗，而是右栏「设置页」的内容源。节点常驻本文件
+       并保持 hidden；page-settings.js 在页面挂载时把整个节点搬进 rightPages 的页面
+       宿主，关页时归还。这里没有遮罩定位、没有 role="dialog" / aria-modal——页面是
+       路由单位，不是浮层。控制器唯一实现仍在 app.js（settings-view）。 -->
+  <div id="settings-page" class="right-detail-source hidden">
     <div class="modal-card settings-card settings-card--wide">
-      <div class="modal-header"><div><span class="eyebrow">设置</span><h2 id="settings-modal-title">设置</h2></div><button id="settings-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
+      <div class="modal-header"><div><span class="eyebrow">设置</span><h2 id="settings-page-title">设置</h2></div><button id="settings-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
       <div class="settings-layout">
         <nav id="settings-nav" class="settings-nav" aria-label="设置分类">
           <div class="settings-search">
@@ -923,7 +859,7 @@
                 <div class="settings-row" data-settings-keywords="工具记录 诊断 日志 tool record jsonl diagnostics">
                   <div class="settings-row-copy">
                     <div class="settings-row-title">记录工具调用（成功与失败）</div>
-                    <div class="settings-row-desc">开启后每次工具调用（含失败）都累加进会话自己的 <code>tool-record.jsonl</code>，供「状态 → 工具记录」看；关掉不删已记读数。</div>
+                    <div class="settings-row-desc">开启后每次工具调用（含失败）都累加进会话自己的 <code>tool-record.jsonl</code>（与 TUI 的 Alt+T 面板同源）；关掉不删已记读数。</div>
                     <div id="tool-record-setting-status" class="muted"></div>
                   </div>
                   <div class="settings-row-control">
@@ -1101,34 +1037,40 @@
     </div>
   </div>
 
-  <div id="node-detail-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="node-detail-title">
-    <div class="modal-card node-detail-card" data-resizable>
+  <!-- 节点 / 子代理详情页源节点（R9）：与目标 / 团队 / 角色会话同一套详情子页形态。
+       节点常驻本文件并保持 hidden；app.js 的唯一助手 openDetailPage 在页面挂载时把
+       整个节点搬进 rightPages 的页面宿主，关页时归还。没有遮罩、role="dialog" /
+       aria-modal，也没有弹窗专用的拉伸句柄。 -->
+  <div id="node-detail-page" class="right-detail-source hidden">
+    <div class="modal-card node-detail-card">
       <div class="modal-header"><div class="node-detail-title-slot" id="node-detail-title"></div><button id="node-detail-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
       <div id="node-detail-content"></div>
-      <div class="modal-resize-handle" aria-hidden="true"></div>
     </div>
   </div>
 
-  <div id="role-session-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="role-session-modal-title">
-    <div class="modal-card role-session-card" data-resizable>
-      <div class="modal-header"><div class="role-session-title-slot" id="role-session-modal-title"></div><button id="role-session-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
+  <!-- 详情源节点（R9 第四步）：目标 / 团队 / 角色会话三种详情**不再是弹窗**，而是
+       右栏的详情子页。这三个节点常驻本文件并保持 hidden；app.js 的唯一助手
+       openDetailPage 在页面挂载时把整个节点搬进 rightPages 的页面宿主，关页时
+       归还给原父节点。因此这里没有遮罩定位、没有 role="dialog" / aria-modal、
+       也没有拉伸句柄——页面是路由单位，不是浮层。 -->
+  <div id="role-session-page" class="right-detail-source hidden">
+    <div class="modal-card role-session-card">
+      <div class="modal-header"><div class="role-session-title-slot" id="role-session-title"></div><button id="role-session-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
       <div id="role-session-view" class="role-session-view muted">从团队看板点「当前会话」查看这位员工此刻的会话</div>
-      <div class="modal-resize-handle" aria-hidden="true"></div>
     </div>
   </div>
 
-  <div id="team-page-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="team-page-modal-title">
+  <div id="team-page" class="right-detail-source hidden">
     <div class="modal-card team-page-card">
-      <div class="modal-header"><div class="team-page-title-slot" id="team-page-modal-title"></div><button id="team-page-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
+      <div class="modal-header"><div class="team-page-title-slot" id="team-page-title"></div><button id="team-page-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
       <div id="team-page-view" class="team-page-view muted">从团队看板点里程碑 / Work Item / teammate 打开详情页</div>
     </div>
   </div>
 
-  <div id="goal-detail-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="goal-detail-title">
-    <div class="modal-card goal-detail-card" data-resizable>
+  <div id="goal-detail-page" class="right-detail-source hidden">
+    <div class="modal-card goal-detail-card">
       <div class="modal-header"><div class="goal-detail-title-slot" id="goal-detail-title"></div><button id="goal-detail-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
       <div id="goal-detail-view" class="goal-detail-view muted">当前无可查看的目标</div>
-      <div class="modal-resize-handle" aria-hidden="true"></div>
     </div>
   </div>
 
