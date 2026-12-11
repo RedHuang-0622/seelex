@@ -158,16 +158,20 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 
 ### composer_document.go
 
-- `func DocumentMIMETypeOf(format DocumentFormat) string` — DocumentMIMETypeOf 返回一种文档格式的**规范 MIME**（未知格式返回空串）。
-- `func DocumentExtensionOf(format DocumentFormat) string` — DocumentExtensionOf 返回一种文档身份的规范扩展名（`other` / 认不出时返回空串，落盘保留原名）。
-- `func DocumentFormatOf(name, mimeType string) DocumentFormatSpec` — DocumentFormatOf 按文件名与 MIME 判**身份**并给出两条大小线；**永不失败、不按格式拒绝**（2026-12-11：md / 代码 / 任意扩展名都收下，认不出落 `other`）。
-- `func (s DocumentFormatSpec) SizeNotice(size int) string` — 软线（32 MiB）提示的唯一文案，未超线返回空串。
-- `func (s DocumentFormatSpec) TooLarge(size int) bool` — 硬线（100 MiB）判定，是唯一的按大小拒绝。
+- `func (s DocumentFormatSpec) SizeNotice(size int) string` — SizeNotice 是软线的**唯一**文案实现：未超过软线时返回空串。
+- `func (s DocumentFormatSpec) TooLarge(size int) bool` — TooLarge 判硬线：超过即拒（唯一的按大小拒绝）。
+- `func (s DocumentFormatSpec) textFamily() bool` — textFamily 判该身份属于官网的"纯文本 / 表格 / 电子书"那一档（软线文案用）。
+- `func DocumentMIMETypeOf(format DocumentFormat) string` — DocumentMIMETypeOf 返回一种文档身份的**规范 MIME**（落盘用）。
+- `func DocumentExtensionOf(format DocumentFormat) string` — DocumentExtensionOf 返回该身份**归一后的落盘扩展名**；空串 = 保留原扩展名。
+- `func DocumentFormatOf(name, mimeType string) DocumentFormatSpec` — DocumentFormatOf 判一份文件的展示身份与两条大小线。
 - `func normalizeDocumentMIME(mimeType string) string` — normalizeDocumentMIME 去掉 MIME 参数（charset 等）与大小写差异。
+- `func documentFormatSpec(format DocumentFormat) DocumentFormatSpec` — documentFormatSpec 是"身份 → 两条大小线"的唯一换算点。
+- `func humanBytes(size int) string` — humanBytes 把字节数写成人话（只服务软线文案，MiB 精度足够）。
 
 ### composer_document_test.go
 
 - `func TestDocumentMIMETypeOfMatchesFormatTables(t *testing.T)`
+- `func TestDocumentFormatsByExtensionTableSanity(t *testing.T)` — TestDocumentFormatsByExtensionTableSanity 钉住扩展名表的自洽：小写、不带点、
 
 ### context_snapshot.go
 
@@ -478,6 +482,7 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 - `func TestGoalStatusEnumWire(t *testing.T)` — 格 J：goal 状态（goal 栈每层一态；看板视图与 goal 存档同格）。
 - `func TestUnitStatusEnumWire(t *testing.T)` — 格 L：恢复单元状态（恢复模板里的粗分三桶；由记录状态折一次）。
 - `func TestRecordStatusReadsOldShapedRecords(t *testing.T)` — 落盘那一格：老形状（字符串）的记录必须能读回，认不得的词**不炸**、也不被当成终态。
+- `func TestSessionRecoveryStateVocabularyIncludesUnobserved(t *testing.T)` — 格 K：会话恢复态词表（live \| cold \| interrupted \| missing \| unobserved）。
 
 ### subagent.go
 

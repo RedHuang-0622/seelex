@@ -269,4 +269,18 @@ package hub
 //     `session.input_index` 隧道方法落到归属 sessiond 的
 //     `application/session/query.InputIndexApplication`（唯一实现）。
 //     **只加不删**：既有方法、帧字段、13 个错误码零改动。
-const ProtoVersion = 32
+//
+//   - v33：**会话从属关系**（docs/2026-12-11-a2a-agent-actions/plan.md）。
+//     不新增方法名：复用 `session.create` 与 `turn.on` 表达「开子会话」与「给子会话
+//     发消息」。只加四个可选字段：
+//     ① `SessionEntry.parent_session_id`（索引行的所属对象）；
+//     ② `SessionCreateParams.parent_session_id`（建档时写父；父不存在或每父配额
+//     超限显式拒绝）；
+//     ③ `TurnOnParams.requester_session_id`（非空时校验调用方是目标会话的祖先；
+//     为空保持旧驱动路径）；
+//     ④ `DotDispatchCreateParams.owner_session_id`（Dot 派工把 master 会话写成
+//     Worker 的父）。
+//     升版理由与 v6 同一把尺：旧板子读不懂这些字段，会把「有父/有子」静默渲染成
+//     「没有从属关系」，越权校验也无从谈起；半懂状态比显式拒绝更难查。
+//     **只加不删**：方法表、帧头、身份与 13 个错误码零改动。
+const ProtoVersion = 33

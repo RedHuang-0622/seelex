@@ -75,8 +75,18 @@ type MessageEdit interface {
 // Queue 是排队输入的编辑面（唯一 owner：`application/conversation` 的
 // QueueApplication）：只作用于回合运行期间排队的输入，不触碰正在跑的回合。
 type Queue interface {
+	// ReorderQueuedInput / RecallQueuedInput 是**已登记的废弃面**（旧编辑端口）：
+	// 就绪队列 append-only，排序与撤回属于前端那一段（编辑队列）。
+	// 旧面 = queue.reorder / queue.recall；新面 = QueueCommit；调用方 = GUI 与 TUI；
+	// 删除里程碑 = M3 前端停用后删除；
+	// 归零验证命令 = go test ./driver/... ./gui -count=1。
 	ReorderQueuedInput(ctx context.Context, sessionID string, from, to int) error
 	RecallQueuedInput(ctx context.Context, sessionID string, index int) (string, error)
+	// QueueCommit 整批提交到就绪队列（两段队列的第二段入口）。
+	//
+	// 形状与协议层逐字一致（protocol.QueueCommitItem 只带附件 ref，附件由目标
+	// 宿主按 ref 解析）：条目按入参顺序追加到队尾，同 client_msg_id 幂等跳过。
+	QueueCommit(ctx context.Context, sessionID string, items []protocol.QueueCommitItem) (protocol.QueueCommitReceipt, error)
 }
 
 // ConversationSessions 是统一主/子代理会话读写面（唯一 owner：

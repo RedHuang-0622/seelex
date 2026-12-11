@@ -403,10 +403,16 @@ type HostDeregisterParams struct {
 }
 
 // TurnOnParams 是驱动 `turn.on` 的参数（§4.2）。
+//
+// RequesterSessionID 是调用方自己的会话 id（v33 新增，可选）：非空时板子校验它
+// 是目标会话的祖先（从属判据唯一在 application/hub.IsDescendant）；为空 = 旧驱动
+// 路径，语义逐字不变（不校验）。投递仍是受理即返回的 fire-and-forget：Wake +
+// DeliverTurn 后立刻回执，不等回合完成。
 type TurnOnParams struct {
-	SessionID   string    `json:"session_id"`
-	ClientMsgID string    `json:"client_msg_id,omitempty"`
-	Input       HostInput `json:"input"`
+	SessionID          string    `json:"session_id"`
+	ClientMsgID        string    `json:"client_msg_id,omitempty"`
+	RequesterSessionID string    `json:"requester_session_id,omitempty"`
+	Input              HostInput `json:"input"`
 }
 
 // TurnOnResult 是 `turn.on` 的回执。

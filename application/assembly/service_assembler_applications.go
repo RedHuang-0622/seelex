@@ -180,14 +180,10 @@ func (service *Service) assembleConversationQueueApplication() {
 			return service.closed, service.draining
 		},
 		ResolveUnit: func(sessionID string) (string, applicationconversation.QueueUnit, error) {
-			viewID := service.Core.Snapshot.Session.ID
-			resolvedID := switching.QueueTargetSession(sessionID, viewID)
-			unit := service.sessions.Unit(resolvedID)
-			running := unit != nil && unit.ChatState().Running
-			if err := switching.QueueTargetError(resolvedID, viewID, unit != nil, running); err != nil {
-				return "", nil, err
-			}
-			return resolvedID, unit, nil
+			return applicationconversation.ResolveQueueEditTarget(sessionID, service.Core.Snapshot.Session.ID, service.sessions.Unit)
+		},
+		ResolveCommitTarget: func(sessionID string) (string, applicationconversation.QueueUnit, error) {
+			return applicationconversation.ResolveQueueCommitTarget(sessionID, service.sessions.Unit)
 		},
 		IsActive: service.isActiveSessionLocked,
 		MirrorChatState: func(sessionID string, chat model.ChatState) {
@@ -208,6 +204,9 @@ func (service *Service) assembleConversationQueueApplication() {
 		},
 		DurableReorder: func(sessionID string, orderedClientMsgIDs []string) error {
 			return service.components.sessions.QueueReorderInput(service.components.sessions.LocateSession(sessionID), sessionID, orderedClientMsgIDs)
+		},
+		DurableEnqueueBatch: func(sessionID string, items []dto.QueueCommitItem) error {
+			return service.components.sessions.QueueAppendBatchInput(service.components.sessions.LocateSession(sessionID), sessionID, items)
 		},
 		Debug:      runChatDebug,
 		NewRequest: service.components.conversationTurnState.NewRequest,

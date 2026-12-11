@@ -86,15 +86,18 @@ var methodHandlers = map[string]methodHandler{
 	contracthub.MethodGoalContinue: handleGoalContinue,
 
 	// v10 P1 pure reads routed through host.invoke.
-	contracthub.MethodToolRecordBoard:     handleToolRecordBoard,
-	contracthub.MethodReferenceResult:     handleReferenceResult,
-	contracthub.MethodRoleSessionRead:     handleRoleSessionRead,
-	contracthub.MethodAccountList:         handleAccountList,
-	contracthub.MethodAccountSelect:       handleAccountSelect,
-	contracthub.MethodAccountBalance:      handleAccountBalance,
-	contracthub.MethodWorkspaceRead:       handleWorkspaceRead,
-	contracthub.MethodQueueReorder:        handleQueueReorder,
-	contracthub.MethodQueueRecall:         handleQueueRecall,
+	contracthub.MethodToolRecordBoard: handleToolRecordBoard,
+	contracthub.MethodReferenceResult: handleReferenceResult,
+	contracthub.MethodRoleSessionRead: handleRoleSessionRead,
+	contracthub.MethodAccountList:     handleAccountList,
+	contracthub.MethodAccountSelect:   handleAccountSelect,
+	contracthub.MethodAccountBalance:  handleAccountBalance,
+	contracthub.MethodWorkspaceRead:   handleWorkspaceRead,
+	contracthub.MethodQueueReorder:    handleQueueReorder,
+	contracthub.MethodQueueRecall:     handleQueueRecall,
+	// 就绪队列整批提交（两段队列的第二段入口）：板只做路由与形状校验，
+	// 真正的追加/幂等/保序在归属宿主的应用层（就绪队列是服务端权威事实）。
+	contracthub.MethodQueueCommit:         handleQueueCommit,
 	contracthub.MethodMessageEdit:         handleMessageEdit,
 	contracthub.MethodHistorySearch:       handleHistorySearch,
 	contracthub.MethodConversationView:    handleConversationView,
@@ -298,6 +301,24 @@ func handleSessionCreate(ctx context.Context, s *Server, _ *connState, frame con
 		return nil, protocolError(LocalCodeBadFrame, fmt.Sprintf("state=%q 不在状态机词表内", params.State),
 			"合法取值见 contract/hub.SessionStates()（dormant/starting/active/idle/crashed/stopping）")
 	}
+	// 从属关系（v33）：parent_session_id 是「所属对象」。非空时先校验父会话存在，
+	// 再按每父配额放行——**在写任何副作用之前**拒绝，否则会留下一条无主的子会话
+	// 或一次已绑定的工作区。判据（计数）唯一在 apphub.ChildrenCount。
+	parentSessionID := strings.TrimSpace(params.ParentSessionID)
+	if parentSessionID != "" {
+		if _, err := s.opts.Index.Get(ctx, parentSessionID); err != nil {
+			return nil, protocolError(contracthub.ErrCodeSessionNotFound,
+				fmt.Sprintf("父会话 %q 不在索引里", parentSessionID),
+				"先用 session.list 确认父会话 ID；父会话不存在时不能建子会话（先建父、再建子）")
+		}
+		if quota := s.AgentSpawnMaxPerParent(); quota > 0 {
+			if count := apphub.ChildrenCount(s.opts.Index, parentSessionID); count >= quota {
+				return nil, protocolError(contracthub.ErrCodeSessionBusy,
+					fmt.Sprintf("父会话 %q 名下已有 %d 个子会话，达到上限 %d", parentSessionID, count, quota),
+					"把 agent_spawn_max_per_parent 调大或设为 0（不限），或先收掉已完成的子会话再建新的")
+			}
+		}
+	}
 	if _, err := s.opts.Index.Get(ctx, sessionID); err == nil {
 		// 不做 upsert：静默覆盖会抹掉别人（或上一个里程碑）写的行。
 		return nil, protocolError(contracthub.ErrCodeSessionBusy,
@@ -319,11 +340,12 @@ func handleSessionCreate(ctx context.Context, s *Server, _ *connState, frame con
 	}
 	now := s.opts.Now().UTC()
 	entry := contracthub.SessionEntry{
-		SessionID:    sessionID,
-		State:        state,
-		Title:        strings.TrimSpace(params.Title),
-		UpdatedAt:    now,
-		LastActiveAt: now,
+		SessionID:       sessionID,
+		State:           state,
+		Title:           strings.TrimSpace(params.Title),
+		ParentSessionID: parentSessionID,
+		UpdatedAt:       now,
+		LastActiveAt:    now,
 	}
 	if err := s.opts.Index.Put(ctx, entry); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "写索引失败: "+err.Error(),

@@ -132,6 +132,10 @@ type Options struct {
 	// DispatchSettlement 是 Worker 回合终态的看板回写口（v30 M3，S13/S21）。
 	// nil = 未装配：Worker 终态不回写看板（直读账本仍见 running）。
 	DispatchSettlement apphub.DispatchSettlementSink
+	// AgentSpawnMaxPerParent 是**每个父会话**允许的子会话数上限（v33 会话从属关系）。
+	// 0 = 不限（出厂值与旧装配一致）；>0 时 session.create 超出即显式拒绝
+	// （SESSION_BUSY + remedy 写清怎么调）。计数判据唯一在 apphub.ChildrenCount。
+	AgentSpawnMaxPerParent int
 	// ManageFrontendLifecycle enables hub-owned frontend close/kill and the
 	// sessiond -> frontend -> hub global shutdown order.
 	ManageFrontendLifecycle bool
@@ -385,6 +389,11 @@ func New(opts Options) (*Server, error) {
 	)
 	return s, nil
 }
+
+// AgentSpawnMaxPerParent 返回每个父会话允许的子会话上限（0 = 不限）。
+//
+// 判据只有一处（session.create 的配额分支），这里只是装配读面。
+func (s *Server) AgentSpawnMaxPerParent() int { return s.opts.AgentSpawnMaxPerParent }
 
 // Serve 是 accept 循环，阻塞到 Close。正常关闭返回 nil（不是错误）。
 func (s *Server) Serve() error {

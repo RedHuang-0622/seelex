@@ -73,6 +73,26 @@
 > 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。
 > 刷新方式：`python scripts/gen_core_readme_index.py`。
 
+### account_reads.go
+
+- `func (p AccountRouteParams) Validate() error`
+- `func (p AccountRefParams) Validate() error`
+- `func (p WorkspaceReadParams) Validate() error`
+
+### account_reads_test.go
+
+- `func TestWorkspaceReadValidationCoversEveryOp(t *testing.T)`
+- `func TestAccountWireShapesCarryNoCredentialField(t *testing.T)`
+- `func TestAccountAndWorkspaceRouteValidation(t *testing.T)`
+
+### account_write.go
+
+- `func (p AccountUpsertParams) Validate() error`
+
+### account_write_test.go
+
+- `func TestP5ReadShapesCannotCarryCredentials(t *testing.T)`
+
 ### attach.go
 
 - `func (p SessionAttachParams) Validate() error` — Validate 校验参数形状。
@@ -99,10 +119,55 @@
 - `func (e SessionEntry) Busy() bool` — Busy 判断索引行当前是否不可淘汰（任一 busy 理由或任一 pin 理由）。
 - `func (e SessionEntry) Clone() SessionEntry` — Clone 深拷贝索引行（切片），供实现方在锁外返回。
 
+### document.go
+
+- `func (p MediaAttachDocumentParams) Validate() error` — Validate 校验文档分片：必填、非负 offset、固定 Kind、单帧上限与**按大小**的
+- `func (p MediaResolveDocumentParams) Validate() error` — Validate 校验批量读面：会话必填、refs 非空。
+- `func (p MediaReadDocumentParams) Validate() error` — Validate 校验单份读面：会话与 ref 必填。
+
+### document_test.go
+
+- `func documentAttachParams(name, mime string) hub.MediaAttachDocumentParams`
+- `func TestDocumentFormatOfRecognizesFormats(t *testing.T)` — TestDocumentFormatOfRecognizesFormats 钉住身份与两条大小线的同源关系：
+- `func TestDocumentFormatOfNeverRejects(t *testing.T)` — TestDocumentFormatOfNeverRejects 是本轮缺陷的回归判据：不认的扩展名、老格式
+- `func TestDocumentFormatOfMismatchPrefersExtension(t *testing.T)` — TestDocumentFormatOfMismatchPrefersExtension：改名伪装时以扩展名为准（用户的
+- `func TestDocumentSizeNoticeSoftLine(t *testing.T)` — TestDocumentSizeNoticeSoftLine：软线只提示、不拒绝；文案里必须带官网依据。
+- `func TestMediaAttachDocumentRejectsOversizeChunk(t *testing.T)` — TestMediaAttachDocumentRejectsOversizeChunk：单帧必须是 512 KiB 上限，
+- `func TestMediaAttachDocumentSizeLines(t *testing.T)` — TestMediaAttachDocumentSizeLines：硬线对所有身份同值（100 MiB），边界处恰好
+- `func TestMediaAttachDocumentAcceptsMarkdownAndCode(t *testing.T)` — TestMediaAttachDocumentAcceptsMarkdownAndCode 是本轮缺陷的协议侧回归判据：
+- `func TestMediaAttachDocumentRequiresFields(t *testing.T)` — TestMediaAttachDocumentRequiresFields：必填、非负 offset 与固定 Kind。
+- `func TestComposerDocumentJSONRoundTrip(t *testing.T)` — TestComposerDocumentJSONRoundTrip：文档卡与上传请求的 wire 形状。
+- `func TestMediaAttachDocumentResultOmitsNilDocument(t *testing.T)` — TestMediaAttachDocumentResultOmitsNilDocument：非 Finish 分片的回执只带
+- `func TestDocumentIngestViewJSONOmitEmpty(t *testing.T)` — TestDocumentIngestViewJSONOmitEmpty：解析状态视图的缺省字段不落键，
+- `func TestDocumentIngestPhaseVocabulary(t *testing.T)` — TestDocumentIngestPhaseVocabulary：状态机四态与事件 kind 是跨层词表。
+- `func TestDocumentMethodsRegistered(t *testing.T)` — TestDocumentMethodsRegistered：三个方法名是驱动 → 板身份，未知方法必须显式拒绝。
+- `func TestMediaResolveAndReadDocumentValidate(t *testing.T)` — TestMediaResolveAndReadDocumentValidate：读面的必填校验；Resolve 支持批量 refs。
+- `func TestComposerDocumentDataJSON(t *testing.T)` — TestComposerDocumentDataJSON：读回的字节按 base64 走 JSON（与图片读面同一口径）。
+
 ### dot.go
 
 - `func (p DotListParams) Validate() error` — Validate 校验参数形状（ProjectID 可空）。
 - `func (p DotEditParams) Validate() error` — Validate 校验逐 op 的必填格。
+- `func (p DotSessionListParams) Validate() error`
+- `func (p DotSessionOpParams) Validate(method string) error`
+- `func (p DotShareParams) Validate() error`
+- `func (p DotRevokeParams) Validate() error`
+- `func (p DotDispatchListParams) Validate() error`
+- `func (p PromptOptimizeParams) Validate() error`
+
+### dot_dispatch.go
+
+- `func (spec DotDispatchWorkerSpec) Validate() error`
+- `func (p DotDispatchCreateParams) Validate() error`
+- `func (p DotCancelDispatchParams) Validate() error`
+- `func (p DotResumeWorkerParams) Validate() error`
+- `func (p DotChatListParams) Validate() error`
+- `func (p DotChatCreateParams) Validate() error`
+- `func containsID(ids []string, id string) bool`
+- `func (p DotChatInviteParams) Validate() error`
+- `func (p DotChatSummonParams) Validate() error`
+- `func (p DotChatLeaveParams) Validate() error`
+- `func (p DotChatDeleteParams) Validate() error`
 
 ### dot_test.go
 
@@ -185,6 +250,10 @@
 - `func IsHostEventKind(kind string) bool` — IsHostEventKind 判断种类是否在词表内。
 - `func IsTerminalTurnEvent(kind string) bool` — IsTerminalTurnEvent 判断该事件是否标志回合已结束（宿主据此清 in-flight 标记）。
 - `func (e HostEvent) Validate() error` — Validate 校验种类与 payload 形状。
+- `func WithTurnDotContext(ctx context.Context, dot *DotTurnContext) context.Context` — WithTurnDotContext 把本次回合的 Dot 渠道上下文放进 ctx（host.deliver 边界注入；
+- `func TurnDotContextFromContext(ctx context.Context) *DotTurnContext` — TurnDotContextFromContext 读回回合的 Dot 渠道上下文（没有 = nil = 缺席）。
+- `func WithTurnSpeaker(ctx context.Context, dotID string) context.Context` — WithTurnSpeaker 把本次回合的人设主体放进 ctx（宿主 persona 层注入）。
+- `func TurnSpeakerFromContext(ctx context.Context) string` — TurnSpeakerFromContext 读回回合的人设主体（没有 = "" = 缺席）。
 
 ### hub_test.go
 
@@ -230,6 +299,12 @@
 - `func (l Lease) Expired(now time.Time) bool` — Expired 判断在给定时刻是否已过期（零值租约视为过期）。
 - `func (l Lease) Holds(upid UPID) bool` — Holds 判断租约是否正是这条 UPID 的租约（会话 + epoch + 四段全等）。
 
+### input_index_test.go
+
+- `func TestSessionInputIndexParamsRoundTrip(t *testing.T)` — TestSessionInputIndexParamsRoundTrip 钉住 v32 的参数形状与校验：
+- `func TestSessionInputIndexMethodRegistered(t *testing.T)` — TestSessionInputIndexMethodRegistered 钉住方法名身份与方向。
+- `func TestSessionInputIndexResultShapeRoundTrip(t *testing.T)` — TestSessionInputIndexResultShapeRoundTrip 钉住回执直接复用 protocol 形状：
+
 ### invoke.go
 
 - `func (p HostInvokeParams) Validate() error` — Validate 只检查"这条调用有没有说自己要调谁"。
@@ -268,28 +343,19 @@
 - `func TestOrphanDisposeParamsValidate(t *testing.T)` — TestOrphanDisposeParamsValidate —— 缺会话/缺决策点/未知处置结论一律显式拒绝。
 - `func mustJSON(t *testing.T, value any) json.RawMessage`
 
-### tool_record_reads.go
+### policy.go
 
-- `func (p ToolRecordParams) Validate() error`
-- `func (p ReferenceToolResultParams) Validate() error`
-- `func (p RoleSessionReadParams) Validate() error`
+- `func (p PolicyParams) Validate() error`
 
-### account_reads.go
+### policy_ops_test.go
 
-- `func (p AccountRouteParams) Validate() error`
-- `func (p AccountRefParams) Validate() error`
-- `func (p WorkspaceReadParams) Validate() error`
-
-### account_reads_test.go
-
-- `func TestWorkspaceReadValidationCoversEveryOp(t *testing.T)`
-- `func TestAccountWireShapesCarryNoCredentialField(t *testing.T)`
-- `func TestAccountAndWorkspaceRouteValidation(t *testing.T)`
+- `func TestPolicyParamsAcceptsPluginsReload(t *testing.T)` — TestPolicyParamsAcceptsPluginsReload 钉住新 op 的**线上可见性**：
 
 ### queue.go
 
 - `func (p QueueReorderParams) Validate() error`
 - `func (p QueueRecallParams) Validate() error`
+- `func (p QueueCommitParams) Validate() error` — Validate 钉住整批提交的四条入参判据：会话非空、批次非空、每条 client_msg_id 与
 - `func (p MessageEditParams) Validate() error`
 - `func (p HistorySearchParams) Validate() error`
 - `func ConversationRouteSessionID(ref dto.ConversationSessionRef) (string, error)` — ConversationRouteSessionID selects the sessiond that owns the conversation
@@ -297,32 +363,18 @@
 - `func (p ConversationChatParams) Validate() error`
 - `func (p ConversationRecoverParams) Validate() error`
 
-### policy.go
+### queue_test.go
 
-- `func (p PolicyParams) Validate() error`
-- `func WorkspaceWriteAllowedByTier(tier string) bool` — WorkspaceWriteAllowedByTier maps the existing tier ladder to project-write
-
-### workspace_write.go
-
-- `func (p WorkspaceWriteParams) Validate() error`
-- `func (p MediaAttachParams) Validate() error`
-- `func (p MediaResolveParams) Validate() error`
-- `func (p MediaReadParams) Validate() error`
-- `func (p WorkItemParams) Validate() error`
-- `func (p ScheduleParams) Validate() error`
-
-### account_write.go
-
-- `func (p AccountUpsertParams) Validate() error`
-
-### account_write_test.go
-
-- `func TestP5ReadShapesCannotCarryCredentials(t *testing.T)`
+- `func validQueueCommitParams() hub.QueueCommitParams`
+- `func TestQueueCommitParamsValidateAcceptsWellFormedBatch(t *testing.T)`
+- `func TestQueueCommitParamsValidateRejectsMalformedBatch(t *testing.T)`
+- `func TestQueueCommitResultCarriesReceipt(t *testing.T)` — 回执形状：是否接受 / 实际入队条数 / 被幂等跳过的条数 / 会话 id。
 
 ### read.go
 
 - `func (p SessionSnapshotParams) Validate() error` — Validate 校验参数（空会话号与负数上限一律显式拒绝）。
 - `func (p SessionHistoryParams) Validate() error` — Validate 校验参数。
+- `func (p SessionInputIndexParams) Validate() error` — Validate 校验参数（空会话号显式拒绝，不静默成空索引）。
 - `func (p InteractionAnswerParams) Validate() error` — Validate 校验参数。
 - `func NormalizeReadLimit(limit, windowSize int) int` — NormalizeReadLimit 把驱动给的上限收敛到板子的窗口口径。
 
@@ -349,6 +401,7 @@
 
 - `func IsDerivedSessionID(sessionID string) bool` — IsDerivedSessionID reports whether sessionID is an execution-only session
 - `func isRootHubSessionID(id string) bool`
+- `func allHubSessionHex(value string) bool`
 - `func allHubSessionLetters(value string) bool`
 - `func allHubSessionDigits(value string) bool`
 
@@ -397,7 +450,22 @@
 - `func TestOpenBusyFactsIgnoresNonBusyKinds(t *testing.T)` — TestOpenBusyFactsIgnoresNonBusyKinds —— 回合事件不产生 busy 事实：
 - `func TestHostEventKindsIncludesBusyFacts(t *testing.T)` — TestHostEventKindsIncludesBusyFacts —— 词表是封闭的：busy 事实的 kind 必须在册，
 
+### tool_record_reads.go
+
+- `func (p ToolRecordParams) Validate() error`
+- `func (p ReferenceToolResultParams) Validate() error`
+- `func (p RoleSessionReadParams) Validate() error`
+
 ### version_history_test.go
 
 - `func parseVersionHistory(t *testing.T, src string) []versionEntry` — parseVersionHistory 从 version.go 的注释里抽出全部 `- vN` 条目（按出现顺序）。
 - `func TestVersionHistoryIsSingleTruth(t *testing.T)` — TestVersionHistoryIsSingleTruth 钉住"协议版本只有一个版本事实"，三条一起：
+
+### workspace_write.go
+
+- `func (p WorkspaceWriteParams) Validate() error`
+- `func (p MediaAttachParams) Validate() error`
+- `func (p MediaResolveParams) Validate() error`
+- `func (p MediaReadParams) Validate() error`
+- `func (p WorkItemParams) Validate() error`
+- `func (p ScheduleParams) Validate() error`

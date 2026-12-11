@@ -224,6 +224,18 @@ go build ./...
 - `func TestLiveDispatcherRecordAssistantNeedsSubscriber(t *testing.T)`
 - `func TestLiveDispatcherStageAndToolEventProjection(t *testing.T)`
 
+### liveness.go
+
+- `func ResolveLiveness(ev LivenessEvidence) LivenessState` — ResolveLiveness 按唯一判据折出子代理的活性三态。
+
+### liveness_test.go
+
+- `func boolPtr(value bool) *bool` — boolPtr 造一个"有值"的布尔指针（nil = 未装配该端口，语义不同，必须能分别造出）。
+- `func TestResolveLivenessStates(t *testing.T)`
+- `func TestResolveLivenessPrefersSessionVisibility(t *testing.T)` — 判定顺序也是判据的一部分：内容通道在本进程 ⇒ 先判 live。
+- `func TestResolveLivenessRecordTerminalBeatsProcessEvidence(t *testing.T)` — 记录终态这一格先于"进程不在"判：两者都指向 dead，但顺序固定下来才不会漂移。
+- `func TestResolveLivenessUsesCallerSideInFlightJudgment(t *testing.T)` — 钉住"记录说不在跑"这一格只有一份判据：调用方用既有 `workunit.InFlight` 算好后传进来，
+
 ### resume_units.go
 
 - `func LocateResumeUnits(parentSessionID string, records []storeworkunit.Record, conclusions map[string]struct{}) []resume.Unit` — LocateResumeUnits 把残留记录折算成恢复单元。

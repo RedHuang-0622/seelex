@@ -212,7 +212,7 @@ Seelex 的故事，是一个开发者用 **201 个 commit** 从零回答这四�
 **处境**：第三章审查说"并行 WorkPlan 不过生产可靠性审查"。现在是兑现的时候，而并发的真实代价——死锁——也在这一章集中爆发。
 
 **决策 27 · fork 入口分层：模型自由层 + 固化层**
-- 决策：模型自由层（todolist + `fork_subagents` 程序化全并行 DAG，参数仅 id+goal）+ 固化层（goal skill 激活才注入 plan 工具族）。
+- 决策：模型自由层（todolist + `subagents_dispatch` 程序化全并行 DAG，参数仅 id+goal）+ 固化层（goal skill 激活才注入 plan 工具族）。
 - 为什么：minimax 等弱模型不会构造 plan JSON 且不知收尾；自然语言规划强、结构化 JSON 弱。
 - 出处：`docs/2026-08-03-subagent-fork-architecture/plan.md`
 
@@ -348,7 +348,7 @@ Seelex 的故事，是一个开发者用 **201 个 commit** 从零回答这四�
 - **架构**：分层 + seelebridge ACL + 契约端口 + 事件投影 + actor 并发
 - **上下文**：预算驱动滑动窗口 + 可逆压缩（差异化）+ 三时刻存在 + 语义进展 + 失败即停
 - **执行**：Plan 可选（非强制关卡）+ 终态协议 + 证据 checkpoint + 有界 replan
-- **并行**：fork_subagents 造 DAG 走 workplan 引擎 + worktree 框架编排 + 跨边界只传消息
+- **并行**：subagents_dispatch 造 DAG 走 workplan 引擎 + worktree 框架编排 + 跨边界只传消息
 - **安全**：ProjectScope fail-closed + PathGate allow/ask/deny + CommandSandbox 端口（回滚待续）
 - **市场**：三支柱差异化 + 明确不做清单 + 北极星"每周完成的有效任务数"
 - **验证**：SWE-bench 诚实有偏 90/90 + 文档契约测试 + 三平台 CI + 覆盖率门禁

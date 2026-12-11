@@ -45,6 +45,7 @@ var runtimeAssemblyInventory = map[string]string{
 	"runtime_subagent.go":               "application/subagent",
 	"runtime_subagent_dispatch.go":      "application/subagent",
 	"runtime_subagent_manage.go":        "application/subagent",
+	"runtime_subagent_observability.go": "application/subagent",
 	"runtime_subagent_recovery.go":      "application/subagent",
 	"runtime_subagent_resume.go":        "application/subagent",
 	"runtime_subagent_session.go":       "application/subagent",

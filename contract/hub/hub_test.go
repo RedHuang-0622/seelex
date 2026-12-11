@@ -335,7 +335,7 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			"goal.pause", "goal.continue",
 			"tool_record.board", "reference.tool_result", "role_session.read",
 			"account.list", "account.select", "account.balance", "workspace.read",
-			"queue.reorder", "queue.recall", "session.edit_and_fork", "history.search",
+			"queue.reorder", "queue.recall", "queue.commit", "session.edit_and_fork", "history.search",
 			"conversation.view", "conversation.chat", "conversation.recover",
 			"policy.read", "policy.write",
 			"workspace.write",
@@ -391,8 +391,8 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 111 {
-		t.Fatalf("方法总数 = %d，期望 111（v32：110 + session.input_index）", len(seen))
+	if len(seen) != 112 {
+		t.Fatalf("方法总数 = %d，期望 112", len(seen))
 	}
 	if hub.MethodsByDirection("nope") != nil {
 		t.Fatal("未知方向必须返回 nil")

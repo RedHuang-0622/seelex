@@ -1,7 +1,7 @@
 package gui
 
 // TestRealAPISessionForkLiveProbe 是**会话分叉（ForkSession）**的真实 API 冒烟：
-// 现有 fork 探针覆盖的是子代理 fork（`fork_subagents`），会话分叉此前没有真机
+// 现有 fork 探针覆盖的是子代理 fork（`subagents_dispatch`），会话分叉此前没有真机
 // 证据，而它在 2026-08-31→09-06→09-11 之间反复回归过。
 //
 // 场景（对应当前唯一能钉住它的离线 repro：repro_two_running_view_third_then_switched_finishes_test.go）：

@@ -371,6 +371,15 @@ func (u unwiredQueue) RecallQueuedInput(a0 context.Context, a1 string, a2 int) (
 	return
 }
 
+func (u unwiredQueue) QueueCommit(
+	a0 context.Context,
+	a1 string,
+	a2 []protocol.QueueCommitItem,
+) (v0 protocol.QueueCommitReceipt, err error) {
+	err = u.unwiredError()
+	return
+}
+
 // —— 统一会话读写（Conversation） ——
 // 缺 port.ConversationSessions 的 owner：板上没有 conversation.view / conversation.chat / conversation.recover
 type unwiredConversation struct{ unwiredGrid }

@@ -33,6 +33,28 @@ func (c *Client) ReorderQueuedInput(ctx context.Context, sessionID string, from,
 	return nil
 }
 
+// QueueCommit 整批提交到就绪队列（两段队列的第二段入口）：整批保序、client_msg_id
+// 幂等。板只做路由，权威追加在归属宿主的应用层。
+func (c *Client) QueueCommit(
+	ctx context.Context,
+	sessionID string,
+	items []protocol.QueueCommitItem,
+) (protocol.QueueCommitReceipt, error) {
+	params := contracthub.QueueCommitParams{SessionID: sessionID, Items: items}
+	if err := params.Validate(); err != nil {
+		return protocol.QueueCommitReceipt{}, err
+	}
+	reply, err := c.call(ctx, contracthub.MethodQueueCommit, params)
+	if err != nil {
+		return protocol.QueueCommitReceipt{}, err
+	}
+	var result contracthub.QueueCommitResult
+	if err := reply.DecodeResult(&result); err != nil {
+		return protocol.QueueCommitReceipt{}, fmt.Errorf("queue.commit 回执解码: %w", err)
+	}
+	return result.Receipt, nil
+}
+
 func (c *Client) RecallQueuedInput(ctx context.Context, sessionID string, index int) (string, error) {
 	params := contracthub.QueueRecallParams{SessionID: sessionID, Index: index}
 	if err := params.Validate(); err != nil {

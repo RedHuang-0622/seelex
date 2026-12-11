@@ -3,7 +3,7 @@ package gui
 // TestRealAPIForkLiveProbe 是“顶层链路”的真实 API fork 探针（包内测试，
 // 2026-09-08 自 tmp/headless-smoke 迁入）：启动真实 headless GUI 进程
 // （SEELEX_HEADLESS_PORT 控制面，与桌面 GUI 同一 Application 装配），经
-// /rpc Submit 提交一条消息，主代理 ReAct 调用 fork_subagents 并行派生 N 个
+// /rpc Submit 提交一条消息，主代理 ReAct 调用 subagents_dispatch 并行派生 N 个
 // agent 节点（1+1 / 自定义题均可，SMOKE_FORK_LIVE_GOAL 控制目标文案），
 // 逐秒轮询快照验证：
 //   - 行状态 queued → running → completed，Assignee 由 main 切换为
@@ -170,7 +170,7 @@ func TestRealAPIForkLiveProbe(t *testing.T) {
 		prompt.WriteString(preamble)
 		prompt.WriteString("\n")
 	}
-	prompt.WriteString("Call the fork_subagents tool EXACTLY once to run ")
+	prompt.WriteString("Call the subagents_dispatch tool EXACTLY once to run ")
 	prompt.WriteString(strconv.Itoa(n))
 	prompt.WriteString(" subagents in parallel, wait for all of them, then reply with a one-line summary. ")
 	prompt.WriteString("Do NOT use plan_load/plan_run or any other tool. Subagents:")
@@ -183,7 +183,7 @@ func TestRealAPIForkLiveProbe(t *testing.T) {
 		}
 		fmt.Fprintf(&prompt, " (id '%s', goal '%s')", id, goal)
 	}
-	prompt.WriteString(" After fork_subagents returns, reply with one short summary line only.")
+	prompt.WriteString(" After subagents_dispatch returns, reply with one short summary line only.")
 
 	started := time.Now()
 	if _, err := proc.rpc(ctx, "Submit", prompt.String()); err != nil {
@@ -494,7 +494,7 @@ func forkLiveTreeCounts(nodes []forkLiveTreeNode) map[string]int {
 
 func forkLiveForkTool(messages []model.Message) *model.ToolCall {
 	for _, message := range messages {
-		if message.Tool != nil && message.Tool.Name == "fork_subagents" {
+		if message.Tool != nil && message.Tool.Name == "subagents_dispatch" {
 			call := *message.Tool
 			return &call
 		}

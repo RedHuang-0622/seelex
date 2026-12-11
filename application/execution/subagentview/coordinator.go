@@ -259,10 +259,13 @@ func (c *Coordinator) SubagentDetail(nodeID string) (*model.SubagentDetail, erro
 			status = mapped
 		}
 	}
-	var goal, sessionID, summary string
+	var goal, sessionID, summary, role string
 	if treeNode != nil {
 		goal = treeNode.Goal
 		sessionID = treeNode.SessionID
+		// role 的**唯一来源**是子代理树节点那一格（Agent Profile id，identicon seed）。
+		// 不另造第二份 role 判据：树投影里没有就是没有（如实留空）。
+		role = strings.TrimSpace(treeNode.Role)
 		summary = strings.TrimSpace(treeNode.Summary)
 		if summary == "" {
 			summary = strings.TrimSpace(treeNode.Error)
@@ -323,6 +326,7 @@ func (c *Coordinator) SubagentDetail(nodeID string) (*model.SubagentDetail, erro
 		Elapsed:      elapsed,
 		Goal:         goal,
 		SessionID:    sessionID,
+		Role:         role,
 		Assignee:     assignee,
 		Participants: participants,
 		Summary:      summary,
@@ -337,6 +341,10 @@ func (c *Coordinator) SubagentDetail(nodeID string) (*model.SubagentDetail, erro
 }
 
 // nodeStatusFromSubagentStatus 把子代理树状态映射为详情状态。
+//
+// 中断**不折成失败**（缺陷 D8，2026-12-11）：中断的现场还在、可以重派，失败是
+// 彻底没跑成——三处（树 / 工作表 / 详情）必须能分开看，工作表那一格早就是
+// 独立的 interrupted 词（dto.TaskInterrupted），这里跟它对齐。
 func nodeStatusFromSubagentStatus(status dto.SubAgentNodeStatus) model.NodeStatus {
 	switch status {
 	case dto.SubAgentQueued:
@@ -345,8 +353,10 @@ func nodeStatusFromSubagentStatus(status dto.SubAgentNodeStatus) model.NodeStatu
 		return model.NodeRunning
 	case dto.SubAgentDone:
 		return model.NodeCompleted
-	case dto.SubAgentFailed, dto.SubAgentInterrupted:
+	case dto.SubAgentFailed:
 		return model.NodeFailed
+	case dto.SubAgentInterrupted:
+		return model.NodeInterrupted
 	default:
 		return model.NodeUnknown
 	}
@@ -367,8 +377,11 @@ func nodeStatusFromTaskStatus(status string) model.NodeStatus {
 		return model.NodeRunning
 	case dto.TaskCompleted.String(), dto.SubAgentDone.String():
 		return model.NodeCompleted
-	case dto.TaskFailed.String(), dto.TaskInterrupted.String():
+	case dto.TaskFailed.String():
 		return model.NodeFailed
+	case dto.TaskInterrupted.String():
+		// 中断不是失败（与树状态那一格同一口径，见 nodeStatusFromSubagentStatus）。
+		return model.NodeInterrupted
 	default:
 		return model.NodeUnknown
 	}

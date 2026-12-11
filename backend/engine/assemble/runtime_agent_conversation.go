@@ -103,7 +103,9 @@ func (r *Runtime) teammateConversationRecords(ctx context.Context, ref dto.Conve
 	)
 	if live, ok := r.teammateLiveSession(ref.SessionID); ok {
 		history = live.History
-		status = "live"
+		// "live" 这个对外词只在契约里定义一次（dto.SessionRecoveryState 的 live 一格），
+		// 这里引它而不是再写一份字面量（状态词词表纪律）。
+		status = string(dto.RecoveryLive)
 		recovery = dto.RecoveryLive
 	}
 	index := r.teamSceneIndex(ref.MainSessionID)
@@ -147,43 +149,6 @@ func (r *Runtime) teammateConversationRecords(ctx context.Context, ref dto.Conve
 				Content: stage.Stage, Reasoning: stage.Preview,
 			})
 		}
-	}
-	return records, status, recovery, nil
-}
-
-func (r *Runtime) subagentConversationRecords(ref dto.ConversationSessionRef) ([]dto.ConversationRecord, string, dto.SessionRecoveryState, error) {
-	nodeID := strings.TrimSpace(ref.SessionID)
-	if nodeID == "" {
-		return nil, "", dto.RecoveryMissing, errors.New("conversation: subagent session ID is required")
-	}
-	history, live := r.subagentSessions.Conversation(nodeID)
-	recovery := dto.RecoveryMissing
-	status := ""
-	if live {
-		recovery = dto.RecoveryLive
-		status = "live"
-	}
-	record, hasRecord := r.loadSubagentRecord(ref.MainSessionID, nodeID)
-	if recovery != dto.RecoveryLive && hasRecord {
-		history = record.History
-		status = record.Status
-		recovery = dto.RecoveryCold
-		if workunit.InFlight(record.Status) {
-			recovery = dto.RecoveryInterrupted
-		}
-	}
-	records := conversationRecordsFromHistory(history)
-	if hasRecord {
-		records = ensureSystemRecord(records, r.subagentConversationPrompt(nodeID, record))
-	}
-	if hasRecord && recovery != dto.RecoveryLive {
-		records = prependRecoveryNote(records, record, workunit.KindSubagent)
-	}
-	for index, stage := range r.subagentSessions.StageLogs(nodeID) {
-		records = append(records, dto.ConversationRecord{
-			ID: fmt.Sprintf("stage:%d", index+1), Kind: dto.ConversationRecordStage,
-			Content: stage.Stage, Reasoning: stage.Preview,
-		})
 	}
 	return records, status, recovery, nil
 }

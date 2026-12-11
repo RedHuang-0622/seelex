@@ -55,10 +55,14 @@ go build ./...
 
 ### session_port.go
 
+- `func (port SessionPort) resolveMetaProjectForWrite(sessionID string) string` — resolveMetaProjectForWrite 解析 session-meta.json 的写入项目作用域：
+- `func (port SessionPort) MigrateSessionMeta(sessionID, toWorkspaceID string) error` — MigrateSessionMeta 把会话从空项目 "" 中的 session-meta.json 条目迁往绑定项目。
 - `func (port SessionPort) SetSessionMeta(sessionID string, meta model.SessionMeta) error` — SetSessionMeta 实现 session.SessionMetaPort：写单个会话的展示元数据到其归属
 - `func (port SessionPort) SessionMeta(sessionID string) (model.SessionMeta, error)` — SessionMeta 实现 session.SessionMetaPort：读单个会话的展示元数据。
-- `func (port SessionPort) SessionPermissionTier(sessionID string) (string, error)` — SessionPermissionTier 实现 session.SessionSettingPort：读单会话的权限档位设置
-- `func (port SessionPort) SetSessionPermissionTier(sessionID, tier string) error` — SetSessionPermissionTier 实现 session.SessionSettingPort：写单会话的权限档位设置
+- `func (port SessionPort) SessionPermissionProfile(sessionID string) (string, error)` — SessionPermissionProfile 实现 session.SessionSettingPort：读单会话的权限模式设置
+- `func (port SessionPort) SetSessionPermissionProfile(sessionID, profile string) error` — SetSessionPermissionProfile 实现 session.SessionSettingPort：写单会话的权限模式设置
+- `func (port SessionPort) SessionPermissionAllowDesktop(sessionID string) (bool, error)` — SessionPermissionAllowDesktop 实现 session.SessionSettingPort：读单会话的
+- `func (port SessionPort) SetSessionPermissionAllowDesktop(sessionID string, allow bool) error` — SetSessionPermissionAllowDesktop 实现 session.SessionSettingPort：写单会话的
 - `func (port SessionPort) applySessionMetas(projectID string, infos []model.SessionInfo) []model.SessionInfo` — applySessionMetas 把项目 blob 里的展示元数据盖到目录枚举结果上。缺 blob 或
 - `func adaptSessionMetaToStore(meta model.SessionMeta) store.SessionDisplayMeta`
 - `func adaptSessionMetaFromStore(meta store.SessionDisplayMeta) model.SessionMeta`
@@ -96,6 +100,7 @@ go build ./...
 - `func (port SessionPort) QueueEnqueueWorkspace(projectID, sessionID, requestID, content string, clientMsgIDs []string) error` — QueueEnqueueWorkspace 把一条排队输入（连同提交身份）镜像落盘（durable
 - `func (port SessionPort) QueueMarkConsumedWorkspace(projectID, sessionID, turnID string, clientMsgIDs []string) error` — QueueMarkConsumedWorkspace 实现 durable queue 的「消费凭据」写入侧：
 - `func (port SessionPort) QueueRemoveWorkspace(projectID, sessionID string, clientMsgIDs []string) error` — QueueRemoveWorkspace 把撤回的条目从 durable 队列镜像删除（撤回落盘）。
+- `func (port SessionPort) QueueAppendBatchWorkspace(projectID, sessionID string, items []dto.QueueCommitItem) error` — QueueAppendBatchWorkspace 把一批排队输入按同一顺序追加到 durable 镜像（就绪
 - `func (port SessionPort) QueueReorderWorkspace(projectID, sessionID string, orderedClientMsgIDs []string) error` — QueueReorderWorkspace 按新的排队顺序重排 durable 队列镜像（换序落盘）。
 - `func (port SessionPort) QueueConfirmConsumedWorkspace(projectID, sessionID, turnID string) error` — QueueConfirmConsumedWorkspace 该轮 message 已发布 → 消费项出队。
 - `func (port SessionPort) QueueFailConsumedWorkspace(projectID, sessionID, turnID string) error` — QueueFailConsumedWorkspace 该轮未发布（失败）→ 消费项内容回草稿并出队。

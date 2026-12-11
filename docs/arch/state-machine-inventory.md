@@ -42,7 +42,7 @@
 | **回合状态** | idle\|progressing\|completed\|needs_user_decision\|blocked\|interrupted\|failed | `dto.TurnStatus` | 同一格两个面：可见面 `Snapshot.Task.Status`、存档面 `TaskContextProjection.Status`；存档老词 `running` 由 `task_context.TurnStatusOfRecord` 读回（**不再**是 `model.TaskStatus` + `task_context.Status*` 两份词表） |
 | **会话可见状态** | draft\|idle\|running\|queued\|awaiting_approval\|archived\|restoring | `dto.SessionStatus` | 持久子集在 `store.Status`（契约之下）；转换点 `adapters.sessionStatusOfRecord` |
 | **计划状态** | pending\|running\|completed\|failed\|aborted | `dto.PlanStatus` | 与 **plan_run 批次结果**（`dto.PlanRunStatus`，只有终态词）分两格，边界写在两格文件头 |
-| **节点状态** | pending\|queued\|running\|worktree_creating\|rebasing\|merging\|completed\|failed\|aborted\|skipped\|canceled\|panicked | `dto.NodeStatus` | 框架 workplan 词 + 我们的 worktree 词；折法 `dto.NodeStatusFromFramework`（**带 ok**）；`PlanNodeEvent.Status` 是混合面，不属于本格 |
+| **节点状态** | pending\|queued\|running\|worktree_creating\|rebasing\|merging\|completed\|failed\|aborted\|skipped\|canceled\|panicked\|interrupted | `dto.NodeStatus` | 框架 workplan 词 + 我们的 worktree 词；折法 `dto.NodeStatusFromFramework`（**带 ok**）；`PlanNodeEvent.Status` 是混合面，不属于本格 |
 | **定时任务上次运行结果** | pending\|running\|ok\|failed\|skipped | `dto.ScheduleRunStatus` | GUI 定时任务面板数据源 |
 | **goal 状态** | active\|paused\|reviewing\|completed\|failed\|aborted\|waiting_human | `dto.GoalStatus` | 存档面（`store.GoalFrame.Status`）读回走 `goal.StatusOfRecord`；终态判定在枚举上（`Terminal()`） |
 | **评审者状态** | detached\|bound\|evaluating\|advisory_pending\|reaped | `dto.PeerState` | 治理投影 `peer_state`（ADVISOR 那一侧的生命周期） |

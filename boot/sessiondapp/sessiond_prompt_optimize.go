@@ -10,6 +10,7 @@ import (
 	"github.com/RedHuang-0622/Seele/seelectx"
 	"github.com/RedHuang-0622/Seele/types"
 	"github.com/RedHuang-0622/seelex/application/assembly"
+	applicationconversation "github.com/RedHuang-0622/seelex/application/conversation"
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/application/promptopt"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -87,6 +88,30 @@ func hostInvokeTurnContext(ctx context.Context) context.Context {
 	return context.WithoutCancel(ctx)
 }
 
+// sessiondQueueAttachmentResolver 按会话媒体分区解析附件 ref（唯一实现：
+// backend/tool/io/media.SessionMedia 的 ResolveUserImages / ResolveUserDocuments）。
+//
+// ref 不在本会话媒体分区时返回错误——宁可让用户重选，也不写一条指着打不开的
+// 附件的消息。解析纪律只有这一份（application/conversation.ResolveQueueCommitBatch
+// 负责把它变成整批失败）。
+func sessiondQueueAttachmentResolver(ctx context.Context, sessionAssembly *SessionAssembly) applicationconversation.QueueAttachmentResolver {
+	return func(sessionID string, imageRefs, documentRefs []string) ([]dto.ComposerImage, []dto.ComposerDocument, error) {
+		if sessionAssembly == nil || sessionAssembly.Runtime == nil || sessionAssembly.Runtime.ComposerMedia() == nil {
+			return nil, nil, errors.New("会话媒体面未装配")
+		}
+		media := sessionAssembly.Runtime.ComposerMedia()
+		images, err := media.ResolveUserImages(ctx, sessionID, imageRefs)
+		if err != nil {
+			return nil, nil, err
+		}
+		documents, err := media.ResolveUserDocuments(ctx, sessionID, documentRefs)
+		if err != nil {
+			return nil, nil, err
+		}
+		return images, documents, nil
+	}
+}
+
 // SessionP2Invocations registers the existing conversation owner methods as
 // host units. It only lifts and shifts calls; queue ordering, edit/fork
 // atomicity, search budgets and recovery classification stay in their owners.
@@ -117,6 +142,30 @@ func SessionP2InvocationsWithStream(sessionAssembly *SessionAssembly, dotID stri
 				return nil, err
 			}
 			return contracthub.QueueReorderResult{}, nil
+		}
+		// 就绪队列**整批提交**（两段队列的第二段入口）：板只做路由，
+		// 权威追加/幂等/保序在会话域的应用层（就绪队列是服务端权威事实）。
+		out[apphub.UnitMethodQueueCommit] = func(ctx context.Context, raw json.RawMessage) (any, error) {
+			var params contracthub.QueueCommitParams
+			if err := json.Unmarshal(raw, &params); err != nil {
+				return nil, err
+			}
+			if err := params.Validate(); err != nil {
+				return nil, err
+			}
+			// 附件 ref 在**目标宿主**解析（会话媒体分区在这里）：任一条解析
+			// 失败 → 整批失败，不入队任何一条（半批入队会让用户以为这一批都
+			// 进去了，剩下那几条凭空消失）。
+			items, err := applicationconversation.ResolveQueueCommitBatch(
+				params.SessionID, params.Items, sessiondQueueAttachmentResolver(ctx, sessionAssembly))
+			if err != nil {
+				return nil, err
+			}
+			receipt, err := queue.QueueCommit(params.SessionID, items)
+			if err != nil {
+				return nil, err
+			}
+			return contracthub.QueueCommitResult{Receipt: receipt}, nil
 		}
 		out[apphub.UnitMethodQueueRecall] = func(_ context.Context, raw json.RawMessage) (any, error) {
 			var params contracthub.QueueRecallParams

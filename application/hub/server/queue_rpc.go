@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
@@ -13,7 +14,42 @@ import (
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
+// handleQueueCommit 是就绪队列**整批提交**的板侧路由：板只校验形状并转发，
+// 真正的追加/幂等/保序在归属宿主的应用层（就绪队列是服务端权威事实）。
+//
+// 回执是 protocol.QueueCommitReceipt（接受 / 实际入队条数 / 幂等跳过条数）。
+func handleQueueCommit(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	var params contracthub.QueueCommitParams
+	if err := frame.DecodeParams(&params); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "queue.commit 参数无法解析: "+err.Error(),
+			`参数形如 {"session_id":"s-...","items":[{"client_msg_id":"c-1","content":"..."}]}`)
+	}
+	params.SessionID = strings.TrimSpace(params.SessionID)
+	if err := params.Validate(); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "queue.commit 参数非法: "+err.Error(),
+			"session_id 与非空 items 必填；每条 client_msg_id 与 content 非空且同批唯一")
+	}
+	raw, refusal := s.invokeOwner(ctx, params.SessionID, contracthub.MethodQueueCommit,
+		apphub.UnitMethodQueueCommit, params)
+	if refusal != nil {
+		return nil, refusal
+	}
+	var result contracthub.QueueCommitResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, protocolError(LocalCodeReadFailed, "queue.commit 回执非法: "+err.Error(),
+			"宿主必须回 QueueCommitResult")
+	}
+	return &result, nil
+}
+
+// handleQueueReorder 是**已登记的废弃面**（旧编辑端口）：就绪队列 append-only，
+// 排序属于前端那一段（编辑队列）。行为逐字不变，只多一行废弃告警。
+//
+// 旧面 = queue.reorder；新面 = queue.commit 整批提交；调用方 = 驱动与 GUI；
+// 删除里程碑 = M3 前端停用后删除；
+// 归零验证命令 = go test ./application/hub/server ./driver/... -count=1。
 func handleQueueReorder(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	log.Printf("hub: queue.reorder 已废弃（就绪队列 append-only，排序属于前端编辑队列）；新面 = queue.commit")
 	var params contracthub.QueueReorderParams
 	if err := frame.DecodeParams(&params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "queue.reorder 参数无法解析: "+err.Error(),
@@ -37,7 +73,15 @@ func handleQueueReorder(ctx context.Context, s *Server, _ *connState, frame cont
 	return &result, nil
 }
 
+// handleQueueRecall 是**已登记的废弃面**（旧编辑端口）：就绪队列 append-only，
+// 撤回属于前端那一段（编辑队列：退回输入框继续编辑）。行为逐字不变，只多一行
+// 废弃告警。
+//
+// 旧面 = queue.recall；新面 = queue.commit 整批提交；调用方 = 驱动与 GUI；
+// 删除里程碑 = M3 前端停用后删除；
+// 归零验证命令 = go test ./application/hub/server ./driver/... -count=1。
 func handleQueueRecall(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	log.Printf("hub: queue.recall 已废弃（就绪队列 append-only，撤回属于前端编辑队列）；新面 = queue.commit")
 	var params contracthub.QueueRecallParams
 	if err := frame.DecodeParams(&params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "queue.recall 参数无法解析: "+err.Error(),

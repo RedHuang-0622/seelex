@@ -86,8 +86,10 @@ var statusVocabularyScopes = []statusVocabularyScope{
 			// 词的来源没变（`workunit.StatusRunning` = 契约那一份），落点跟着实现走。
 			"backend/workunit/lifecycle.go": "写：生命周期实现落盘时的记录状态",
 		},
-		// 这一格的取值面 = dto.SubAgent* 的四个（"还在不在跑"那半份在 workunit.Status*）。
-		words: map[string]bool{"queued": true, "running": true, "done": true, "failed": true},
+		// 这一格的取值面 = dto.SubAgent* 的五个（"还在不在跑"那半份在 workunit.Status*）：
+		// interrupted（进程中断/崩溃遗留的未完成节点）也是记录状态的一格——它与"跑失败"
+		// 是两件事，2026-12-11 起详情/树上都不许再把它折成 failed。
+		words: map[string]bool{"queued": true, "running": true, "done": true, "failed": true, "interrupted": true},
 	},
 	{
 		name: "后台作业状态",
@@ -223,6 +225,21 @@ var statusVocabularyScopes = []statusVocabularyScope{
 			"pending": true, "queued": true, "running": true, "worktree_creating": true,
 			"rebasing": true, "merging": true, "completed": true, "failed": true,
 			"aborted": true, "skipped": true, "canceled": true, "panicked": true,
+			// interrupted（中断）单列一格：它与 failed 是两件事（现场还在、可以重派）。
+			"interrupted": true,
+		},
+	},
+	{
+		name: "恢复状态",
+		files: map[string]string{
+			"contract/dto/conversation_session.go":                  "定义：恢复状态词表（live|cold|interrupted|missing|unobserved）",
+			"backend/engine/assemble/runtime_agent_conversation.go": "写：详情页的 recovery 结论（折成 wire 上的恢复态词）",
+		},
+		// 这一格的取值面 = dto.SessionRecoveryState。
+		// "unobserved"（2026-12-11 补的一态）：记录说在跑、但本进程没有它的内容通道，
+		// 且没有任何"已停"证据——**看不到 ≠ 已停**，所以它单列一格，不许折成 interrupted。
+		words: map[string]bool{
+			"live": true, "cold": true, "interrupted": true, "missing": true, "unobserved": true,
 		},
 	},
 	{

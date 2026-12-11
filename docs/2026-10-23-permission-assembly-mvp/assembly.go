@@ -23,7 +23,7 @@ var toolBasePerms = map[string][]PermType{
 	"write_file":  {PermRW},
 	"edit_file":   {PermRW},
 	"bash":        {PermRW},
-	"bg_manage":   {PermRW},
+	"job_*":       {PermRW},
 }
 
 // RequiredPerms 展开一次调用所需权限类型集合。

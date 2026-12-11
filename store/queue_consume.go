@@ -119,6 +119,46 @@ func (store *storeEngine) queueMarkConsumed(key Key, turnID string, clientMsgIDs
 	return store.publishLifecycleLocked(key, "lc-"+storeroot.RandomID(), state)
 }
 
+// QueueBatchItem 是 durable 队列批量追加的一条（正文 + 提交身份）。
+//
+// 它只带 durable 镜像真正需要的两样东西：正文与提交身份（client_msg_id）。附件
+// 不落 durable 队列（与逐条追加口径一致：崩溃恢复回来的输入没有缩略图——宁可
+// 「重启后这条排队消息没有缩略图」，也不给一条旧消息挂上不属于它的图）。
+type QueueBatchItem struct {
+	Content      string
+	ClientMsgIDs []string
+}
+
+// QueueAppendBatchWorkspace 按同一顺序把一批排队输入追加到 durable 镜像
+// （就绪队列整批 commit 的落盘侧：一次锁、一次提交，顺序与入参一致）。
+//
+// 自由函数而非 Router 方法：上帝类型只许收缩（plan §10.2）。非 v8 布局无操作
+// （与 QueueEnqueueWorkspace 同口径）。
+func QueueAppendBatchWorkspace(router *Router, projectID, sessionID string, items []QueueBatchItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	ok, err := router.withJSONRepositoryAt(projectID, func(repository *jsonRepository, projectID string) error {
+		_, inner := queueAppendBatchInWorkspace(repository, Key{ProjectID: projectID, SessionID: sessionID}, items)
+		return inner
+	})
+	if !ok {
+		return err
+	}
+	return err
+}
+
+// queueAppendBatchInWorkspace 把一批排队输入写入 lifecycle 队列（布局门控）。
+func queueAppendBatchInWorkspace(repository *jsonRepository, key Key, items []QueueBatchItem) (bool, error) {
+	if !repository.active(key) {
+		return false, nil
+	}
+	if err := queueAppendBatchItems(repository.layout, key, items); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
 // queueRemoveItems 把被撤回的条目从 durable 镜像中删除（撤回的服务端镜像部分）。
 // 撤回必须落盘，否则重启恢复会把它当"已发送未确认"重新放回队列。以自由函数
 // 挂在根包（而非 storeEngine 方法）上：上帝类型只许收缩（plan §10.2）。

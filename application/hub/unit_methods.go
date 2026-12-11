@@ -7,15 +7,18 @@ import (
 )
 
 const (
-	UnitMethodToolRecordBoard     = "tool_record.board"
-	UnitMethodReferenceResult     = "reference.tool_result"
-	UnitMethodRoleSessionRead     = "role_session.read"
-	UnitMethodAccountList         = "account.list"
-	UnitMethodAccountSelect       = "account.select"
-	UnitMethodAccountBalance      = "account.balance"
-	UnitMethodWorkspaceRead       = "workspace.read"
-	UnitMethodQueueReorder        = "queue.reorder"
-	UnitMethodQueueRecall         = "queue.recall"
+	UnitMethodToolRecordBoard = "tool_record.board"
+	UnitMethodReferenceResult = "reference.tool_result"
+	UnitMethodRoleSessionRead = "role_session.read"
+	UnitMethodAccountList     = "account.list"
+	UnitMethodAccountSelect   = "account.select"
+	UnitMethodAccountBalance  = "account.balance"
+	UnitMethodWorkspaceRead   = "workspace.read"
+	UnitMethodQueueReorder    = "queue.reorder"
+	UnitMethodQueueRecall     = "queue.recall"
+	// UnitMethodQueueCommit 是就绪队列整批提交的单元方法（与协议方法名逐字相同，
+	// 与 queue.* 同一惯例）：板经 host.invoke 隧道把整批交给活宿主。
+	UnitMethodQueueCommit         = "queue.commit"
 	UnitMethodMessageEdit         = "session.edit_and_fork"
 	UnitMethodHistorySearch       = "history.search"
 	UnitMethodConversationView    = "conversation.view"

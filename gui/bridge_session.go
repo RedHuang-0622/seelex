@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"errors"
+	"log"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
@@ -195,17 +196,55 @@ func (bridge *Bridge) submitWithAttachments(
 	}, nil
 }
 
+// QueueCommit 整批提交到目标会话的**就绪队列**（两段队列的第二段入口）。
+//
+// items 是编辑队列整批送来的条目：服务端权威、append-only、保留顺序——同
+// client_msg_id 重复提交只入队一次（幂等），条目一旦入队就只读（无排序/撤回）。
+//
+// 附件 ref 的解析纪律照 SubmitToSessionWithAttachments 的既有做法：**任一条** ref
+// 不在本会话媒体分区 → 整批失败（不入队任何一条），错误原样回前端。解析发生在
+// 目标宿主（它拥有会话媒体分区；M1 冻结的 wire 形状只带 ref），桥面因此不重复
+// 解析一遍——同一份附件被解析两次，失败点也会散成两处判据。
+//
+// 回执是权威回执（接受 / 实际入队条数 / 幂等跳过条数）。
+func (bridge *Bridge) QueueCommit(
+	sessionID string,
+	items []protocol.QueueCommitItem,
+) (protocol.QueueCommitReceipt, error) {
+	return bridge.deps.Queue.QueueCommit(bridge.requestContext(), sessionID, items)
+}
+
 // ReorderQueuedInput 调换目标会话排队输入的顺序（队列条目的 ↑/↓ 操作）。
 // 只作用于排队中的输入；越界/非运行态/会话不存在由 application 层给出明确
 // 错误，Bridge 只做透传（空 sessionID = 当前视图会话）。
+//
+// **已登记的废弃入口（别名壳）**：行为逐字不变，但就绪队列是 append-only——排序
+// 属于前端那一段（编辑队列）。
+//
+//   - 旧面：queue.reorder（Bridge + hub + driver port）；
+//   - 新面：QueueCommit 整批提交（就绪队列只读，不再排序）；
+//   - 调用方：gui/frontend（待 M3 停用）、driver/hubclient；
+//   - 删除里程碑：M3 前端停用旧端口后删除；
+//   - 归零验证命令：go test ./gui ./application/hub/server ./driver/... -count=1。
 func (bridge *Bridge) ReorderQueuedInput(sessionID string, from, to int) error {
+	log.Printf("gui: ReorderQueuedInput 已废弃（就绪队列 append-only，排序属于前端编辑队列）；新面 = QueueCommit")
 	return bridge.deps.Queue.ReorderQueuedInput(bridge.requestContext(), sessionID, from, to)
 }
 
 // RecallQueuedInput 撤回目标会话的一条排队输入，返回其展示原文（渲染层把
 // 原文写回 composer 重新编辑）。只作用于排队中的输入；越界/非运行态/会话
 // 不存在由 application 层给出明确错误，Bridge 只做透传。
+//
+// **已登记的废弃入口（别名壳）**：行为逐字不变，但就绪队列是 append-only——撤回
+// 属于前端那一段（编辑队列：退回输入框继续编辑）。
+//
+//   - 旧面：queue.recall（Bridge + hub + driver port）；
+//   - 新面：QueueCommit 整批提交（就绪队列只读，不再撤回）；
+//   - 调用方：gui/frontend（待 M3 停用）、driver/hubclient；
+//   - 删除里程碑：M3 前端停用旧端口后删除；
+//   - 归零验证命令：go test ./gui ./application/hub/server ./driver/... -count=1。
 func (bridge *Bridge) RecallQueuedInput(sessionID string, index int) (string, error) {
+	log.Printf("gui: RecallQueuedInput 已废弃（就绪队列 append-only，撤回属于前端编辑队列）；新面 = QueueCommit")
 	return bridge.deps.Queue.RecallQueuedInput(bridge.requestContext(), sessionID, index)
 }
 

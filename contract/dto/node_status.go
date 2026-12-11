@@ -8,7 +8,8 @@ package dto
 //     failed | skipped | canceled | aborted | panicked）——框架发什么词，我们折一次
 //     （`task_context.NodeStatusOfFramework`，带 ok：认不得的词**不是节点状态**）；
 //   - **我们自己的词**：worktree 生命周期（pending | worktree_creating | rebasing |
-//     merging）与"启动中"（started → running 的别名）。
+//     merging）与"启动中"（started → running 的别名），以及"中断"（interrupted：
+//     进程中断/崩溃遗留的未完成节点——与"跑失败"分开，见 NodeInterrupted）。
 //
 // 与邻格的边界（都在 `docs/arch/state-machine-inventory.md`）：
 //   - **记录状态**（`SubAgentNodeStatus`：queued|running|done|failed|interrupted）是
@@ -47,6 +48,16 @@ const (
 	NodeCanceled
 	// NodePanicked = 框架内恐慌退出（按失败处理）。
 	NodePanicked
+	// NodeInterrupted = 进程中断/崩溃遗留的**未完成**节点。
+	//
+	// 为什么单开一格（2026-12-11，缺陷 D8）：中断与失败是**两件事**——中断的现场
+	// 还在、可以重派；失败是彻底没跑成。此前详情页把 interrupted 折成 failed，
+	// 树上与工作表也各折各的，三处口径不一致，用户分不清"还留着现场"与"彻底砸了"。
+	//
+	// 注意它与**记录状态**那一格（SubAgentNodeStatus 的 interrupted）是同一个事实
+	// 的两个视角：记录状态说的是"子代理会话记录走到哪"，节点状态说的是"计划节点
+	// 这一格走到哪"。两边同词同义，折法只有一处（见 subagentview 的映射）。
+	NodeInterrupted
 )
 
 // nodeStatusWords 是"枚举 ↔ 对外词"的对照表（本格唯一一份）。
@@ -64,6 +75,7 @@ var nodeStatusWords = [...]string{
 	NodeSkipped:          "skipped",
 	NodeCanceled:         "canceled",
 	NodePanicked:         "panicked",
+	NodeInterrupted:      "interrupted",
 }
 
 var nodeStatusCodec = stateCodec{name: "节点状态", words: nodeStatusWords[:]}

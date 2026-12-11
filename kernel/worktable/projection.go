@@ -260,6 +260,9 @@ func TaskStatusForNode(status model.NodeStatus) dto.TaskStatus {
 		return dto.TaskFailed
 	case model.NodeAborted, model.NodeCanceled:
 		return dto.TaskFailed
+	case model.NodeInterrupted:
+		// 中断不是失败：任务表那一格有独立的 interrupted 词（可重派）。
+		return dto.TaskInterrupted
 	default:
 		return dto.TaskPending
 	}

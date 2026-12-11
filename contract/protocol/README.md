@@ -88,6 +88,12 @@ go test ./contract -run 'TestBM00' -count=1
 - `func (state SessionContinuationState) ApplyTo(record *SessionExecutionRecord)` — ApplyTo 把活状态投影到会话存档的 execution 块（落盘面与活状态只有这一处转换）。
 - `func SessionContinuationStateOf(record SessionExecutionRecord) SessionContinuationState` — SessionContinuationStateOf 从会话存档的 execution 块读回活状态（冷加载方向）。
 
+### conversation_projection.go
+
+- `func ProjectConversationEvents(events []TranscriptEvent, policy ConversationProjectionPolicy) []Message` — ProjectConversationEvents 是 TranscriptEvent 到可见 Message 的唯一投影。
+- `func toolCallHistoryStatus(callID string, answered map[string]bool) dto.ToolEventStatus` — toolCallHistoryStatus 是"历史里一条 tool_call 没有结果行时是什么状态"的唯一
+- `func messageKindForEvent(event TranscriptEvent) string` — messageKindForEvent 把事件类别映射为可见消息的多线谱类别；旧数据 Kind
+
 ### conversation_window.go
 
 - `func IsToolTurnMessage(message Message) bool` — IsToolTurnMessage reports whether a projected message represents a tool turn
@@ -98,25 +104,67 @@ go test ./contract -run 'TestBM00' -count=1
 
 ### conversation_window_test.go
 
+- `func TestDurableConversationCountExcludesToolTurns(t *testing.T)` — TestDurableConversationCountExcludesToolTurns 钉住对话游标的计数判据：
 - `func TestConversationWindowKeepsSystemAndDurableRowsSeparately(t *testing.T)`
-- `func TestDurableConversationCountExcludesToolTurns(t *testing.T)`
-
-### conversation_projection.go
-
-- `func ProjectConversationEvents(events []TranscriptEvent, policy ConversationProjectionPolicy) []Message` — ProjectConversationEvents 是 TranscriptEvent 到可见 Message 的唯一投影。
-- `type ConversationProjectionPolicy struct` — ConversationProjectionPolicy 是 transcript 行投影为可见消息时允许变化的策略。
 
 ### event_units.go
 
-- `func CompleteEventUnits(events []TranscriptEvent) [][]TranscriptEvent` — CompleteEventUnits splits a transcript into visible protocol units: user- `func EventParagraphs(events []TranscriptEvent) []EventParagraph` — EventParagraphs derives paragraph boundaries from CompleteEventUnits.
+- `func CompleteEventUnits(events []TranscriptEvent) [][]TranscriptEvent` — CompleteEventUnits splits a transcript into visible protocol units: user
+- `func EventParagraphs(events []TranscriptEvent) []EventParagraph` — EventParagraphs derives paragraph boundaries from CompleteEventUnits.
 - `func ParagraphEnd(events []TranscriptEvent, seq uint64) (uint64, bool)` — ParagraphEnd returns the inclusive end of the paragraph containing seq.
 - `func IsParagraphBoundary(events []TranscriptEvent, seq uint64) bool` — IsParagraphBoundary reports whether seq ends a complete paragraph.
 - `func userEventUnit(events []TranscriptEvent, start int) ([]TranscriptEvent, int)`
 - `func toolEventUnit(events []TranscriptEvent, start int) ([]TranscriptEvent, int, bool)`
 
+### icon_preferences.go
+
+- `func IconSetIDs() []string` — IconSetIDs 返回可选图标集（顺序即设置面的展示顺序）。
+- `func NormalizeIconSet(raw string) (string, error)` — NormalizeIconSet 归一图标集 id：去空白、忽略大小写；未知词**显式失败**。
+- `func ParseIconOverrideSpec(raw string) (source string, name string, err error)` — ParseIconOverrideSpec 解析覆盖规格 `<source>:<name>`。
+- `func (p IconPreferences) Clone() IconPreferences` — Clone 深拷贝读面：调用方独占返回的 map，不与内部状态共享。
+
+### icon_preferences_test.go
+
+- `func TestNormalizeIconSetRejectsUnknown(t *testing.T)` — 图标集词表是**闭合**的：未知词必须显式失败（写路径），不许静默降级成内置默认。
+- `func TestParseIconOverrideSpec(t *testing.T)` — 覆盖语法只有一份词法：`<source>:<name>`，source 闭合，name 是安全 slug。
+- `func TestIconPreferencesCloneIsIndependent(t *testing.T)` — 读面是给前端的权威投影：Clone 后调用方独占，不共享内部 map。
+
 ### message.go
 
-- `func MessageOriginOf(event TranscriptEvent) MessageOrigin` — MessageOriginOf 把一条 transcript 事件行映射成可见消息的稳定 ID、事件坐标与归属（含随行图片）。
+- `func MessageOriginOf(event TranscriptEvent) MessageOrigin` — MessageOriginOf 把一条 transcript 事件行映射成可见消息的归属（含随行图片）。
+
+### proposal.go
+
+- `func (e *ProposalInvalidError) Error() string`
+- `func (e *ProposalInvalidError) Is(target error) bool` — Is 让 `errors.Is(err, ErrProposalIncomplete)` 成立（调用方不必解指针）。
+- `func (p Proposal) Validate() error` — Validate 逐项校验十字段；返回 *ProposalInvalidError（包着 ErrProposalIncomplete）。
+- `func (p Proposal) validateTouches(invalid *ProposalInvalidError)`
+- `func isGrade(name string) bool`
+- `func (t Touches) category(name string) []string`
+- `func isTouchCategory(name string) bool`
+- `func (p Proposal) Complete() bool` — Complete 报告十字段是否齐备（`Validate() == nil`）。
+- `func (p Proposal) UnknownFields() []string` — UnknownFields 列出被显式申报为 unknown 的项（卡片上要如实标出来）。
+- `func (p Proposal) ExpiredAt(at time.Time) bool` — ExpiredAt 报告提案在给定时刻是否已过期（过期 = 默认不执行，§3.3 追认行）。
+
+### proposal_test.go
+
+- `func TestProposalRejectsEachMissingField(t *testing.T)` — 判据 1（契约侧，wi-p5-proposal）：十字段缺任何一项，契约**显式拒绝**，
+- `func TestProposalAcceptsExplicitUnknown(t *testing.T)` — 判据 1（另一半）：显式 `unknown` 是**合法**的——人必须能区分"没填"（拒绝）
+- `func TestProposalRejectsUnknownReversibilityWord(t *testing.T)` — 可逆性是一等属性（§3.3）：词表外的一律拒绝，不许自造第四种说法。
+- `func TestProposalTouchesRequirePerCategoryDeclaration(t *testing.T)` — touches 的四格是"各自"必填或显式 unknown：一格空着又不能申报 unknown，
+- `func TestProposalExpiresAtFormatAndExpiry(t *testing.T)` — expires_at 只认 RFC3339 或 unknown；填了但不合法要拒绝（不能当"不过期"）。
+- `func completeProposal() model.Proposal`
+- `func contains(values []string, want string) bool`
+- `func TestProposalRejectsFogOnDeclaredImpact(t *testing.T)` — 判据（wi-p5b-proposal / §3.4）：影响面是**论断**，必须标档；带值的格标成
+- `func TestProposalRequiresGradeOnDeclaredImpact(t *testing.T)` — 带值的影响面格**没有档位**同样拒绝：不标档等于让人自己猜这句话靠不靠谱。
+- `func TestProposalRejectsGradeOutsideVocabulary(t *testing.T)` — 档位只认三档；自造字面量（"大概"、"high"）一律拒绝，不许拿风险档冒充档位。
+- `func TestProposalAllowsFogOnUnknownImpactGrid(t *testing.T)` — 空着并申报 unknown 的格可以标 fog：那一格没有论断，"说不清"就是它的档位。
+
+### queue_commit_test.go
+
+- `func TestQueueCommitItemWireShape(t *testing.T)`
+- `func TestQueueCommitItemOmitsEmptyOptionalRefs(t *testing.T)` — 可选引用缺席时不得落空键（否则前端分不清"没带附件"与"带了空附件"）。
+- `func TestQueueCommitReceiptWireShape(t *testing.T)`
 
 ### state.go
 
@@ -124,6 +172,9 @@ go test ./contract -run 'TestBM00' -count=1
 - `func CompactionRangeLabel(messageFrom, messageTo string, eventFrom, eventTo uint64) string` — CompactionRangeLabel 把压缩区间（消息号 + transcript 事件序号）渲染成一句
 - `func messageRangeLabel(from, to string) string` — messageRangeLabel 渲染消息号区间：单号不写 `..`，只有一端就只写一端。
 - `func CloneWorkItems(items []WorkItem) []WorkItem` — CloneWorkItems 返回工作表格行的深拷贝（并发读者安全；供快照克隆与事件发布）。
+
+### state_clone.go
+
 - `func CloneSnapshot(snapshot Snapshot) Snapshot` — CloneSnapshot returns an independent copy suitable for concurrent readers.
 - `func CloneSessionForkRef(ref *SessionForkRef) *SessionForkRef` — CloneSessionForkRef 返回会话血缘的独立副本。
 - `func CloneRuntimeState(runtime RuntimeState) RuntimeState` — CloneRuntimeState returns an independent copy of mutable runtime slices.
@@ -161,3 +212,21 @@ go test ./contract -run 'TestBM00' -count=1
 - `func (stream *VisibleOutputStream) filter(chunk string) string` — filter 是 think 块过滤本体：返回本分片里真正可见的正文。
 - `func StripThoughtBlocks(value string) string`
 - `func trailingTagPrefix(value, tag string) string`
+
+### work_board.go
+
+- `func BoardKinds() []BoardKind` — BoardKinds returns every board kind in stable display order.
+- `func (kind BoardKind) IsKnown() bool` — IsKnown reports whether the board kind belongs to the closed vocabulary.
+- `func (mutation BoardMutation) IsKnown() bool` — IsKnown reports whether the mutation belongs to the closed vocabulary.
+- `func CloneBoardChanged(changed BoardChanged) BoardChanged` — CloneBoardChanged returns a deep copy safe for publication to concurrent
+- `func CloneBoardSnapshot(snapshot BoardSnapshot) BoardSnapshot` — CloneBoardSnapshot returns a deep copy safe for concurrent readers.
+- `func CloneBoardSnapshots(snapshots []BoardSnapshot) []BoardSnapshot` — CloneBoardSnapshots clones a board snapshot list.
+- `func ApplyBoardChanged(previous BoardSnapshot, changed BoardChanged) BoardSnapshot` — ApplyBoardChanged folds one incremental board change into a snapshot.
+- `func ComposeWorkItems(boards []BoardSnapshot) []WorkItem` — ComposeWorkItems flattens domain boards for GUI/TUI display. Teamwork is
+
+### work_board_test.go
+
+- `func TestBoardKindsAndMutationsAreClosedVocabularies(t *testing.T)`
+- `func TestBoardChangedWireCarriesBothWatermarks(t *testing.T)`
+- `func TestBoardClonesDoNotShareRows(t *testing.T)`
+- `func TestWorkTableViewCarriesDomainBoards(t *testing.T)`

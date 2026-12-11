@@ -219,6 +219,11 @@ type SubsessionSpawner struct {
 
 var _ workunit.SubsessionSpawner = (*SubsessionSpawner)(nil)
 
+// 编译期钉子：本 spawner **结构上**满足活性窄端口（父侧活进程登记簿的另一个读法）。
+// 引擎因此不需要另一次装配——装上 spawner 就同时装上了"子进程还活着吗"这一格；
+// 未装配 spawner 时判据回落 unobserved（读不到 ≠ 已停）。
+var _ workunit.SubsessionLivenessPort = (*SubsessionSpawner)(nil)
+
 // NewSubsessionSpawner 装配 spawner。
 //
 // 二进制探测与 hub_launch.go 同一范式（`SEELEX_SESSIOND_BIN` → 同目录
@@ -560,6 +565,31 @@ func (s *SubsessionSpawner) forget(pid int) {
 	s.mu.Lock()
 	delete(s.live, pid)
 	s.mu.Unlock()
+}
+
+// SubagentAlive 实现 workunit.SubsessionLivenessPort：报告某个 sub_id 的子进程此刻是否仍存活。
+//
+// 事实来源是**既有的活进程登记簿**（本文件的 live 表）——父 Shutdown 时靠它知道"谁还没
+// 收尸"，这里是同一份事实的另一个读法（不新建第二张表、不另起一次装配）。
+//
+// 读数语义：子进程退出并被 Wait 收尸后会从表里摘掉，所以"不在表里"= 已经不在了；
+// 认不得的 sub_id（从未 spawn 过 / 已回收）同样返回 false——那一格的确没有活着的进程。
+func (s *SubsessionSpawner) SubagentAlive(subID string) bool {
+	if s == nil {
+		return false
+	}
+	subID = strings.TrimSpace(subID)
+	if subID == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, process := range s.live {
+		if process != nil && process.subID == subID {
+			return true
+		}
+	}
+	return false
 }
 
 // Live 返回当前还活着的子进程数（诊断与用例用）。

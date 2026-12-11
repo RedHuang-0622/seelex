@@ -1,6 +1,8 @@
 package session_runtime
 
 import (
+	"errors"
+
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
@@ -29,6 +31,17 @@ type SessionQueuePort interface {
 	QueueFailConsumedWorkspace(projectID, sessionID, turnID string) error
 	// QueueRecoverItemsWorkspace 重启恢复（条目级结果）。
 	QueueRecoverItemsWorkspace(projectID, sessionID string) (dto.QueueRecoveryReport, bool, error)
+}
+
+// SessionQueueBatchPort 是 durable 队列**批量追加**的可选能力面（就绪队列整批
+// commit 的落盘侧）。
+//
+// 单独一个接口而不是并进 SessionQueuePort：批量追加是 M2 整批提交的新配套面，
+// 老宿主未装配时整批 commit 响亮失败（不静默退化成逐条落盘——那会让「整批」在
+// 崩溃恢复后变成 N 次独立提交）。
+type SessionQueueBatchPort interface {
+	// QueueAppendBatchWorkspace 把一批排队输入按同一顺序追加到 durable 镜像。
+	QueueAppendBatchWorkspace(projectID, sessionID string, items []dto.QueueCommitItem) error
 }
 
 // queuePort 解析存储侧队列能力（未装配时 ok=false）。
@@ -79,6 +92,24 @@ func (c *Coordinator) QueueReorderInput(location Location, sessionID string, ord
 		return nil
 	}
 	return port.QueueReorderWorkspace(location.WorkspaceID, sessionID, orderedClientMsgIDs)
+}
+
+// QueueAppendBatchInput 把一批排队输入按同一顺序镜像到 durable queue（就绪队列
+// 整批 commit 的落盘侧）。失败不回滚内存队列（durable queue 是崩溃兜底，不是权威）。
+//
+// 未装配批量落盘面时返回错误（响亮失败）：静默跳过会让崩溃后整批输入丢失。
+func (c *Coordinator) QueueAppendBatchInput(location Location, sessionID string, items []dto.QueueCommitItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	if c == nil || c.Core == nil || c.Core.Deps.Sessions == nil {
+		return errors.New("session runtime: durable queue batch append is not assembled")
+	}
+	port, ok := c.Core.Deps.Sessions.(SessionQueueBatchPort)
+	if !ok {
+		return errors.New("session runtime: durable queue batch append is not assembled")
+	}
+	return port.QueueAppendBatchWorkspace(location.WorkspaceID, sessionID, items)
 }
 
 // QueueConfirmConsumedInput 该轮快照已发布 → 消费项出队。

@@ -70,15 +70,22 @@ const (
 	MethodGoalPause    = "goal.pause"
 	MethodGoalContinue = "goal.continue"
 
-	MethodToolRecordBoard     = "tool_record.board"
-	MethodReferenceResult     = "reference.tool_result"
-	MethodRoleSessionRead     = "role_session.read"
-	MethodAccountList         = "account.list"
-	MethodAccountSelect       = "account.select"
-	MethodAccountBalance      = "account.balance"
-	MethodWorkspaceRead       = "workspace.read"
-	MethodQueueReorder        = "queue.reorder"
-	MethodQueueRecall         = "queue.recall"
+	MethodToolRecordBoard = "tool_record.board"
+	MethodReferenceResult = "reference.tool_result"
+	MethodRoleSessionRead = "role_session.read"
+	MethodAccountList     = "account.list"
+	MethodAccountSelect   = "account.select"
+	MethodAccountBalance  = "account.balance"
+	MethodWorkspaceRead   = "workspace.read"
+	MethodQueueReorder    = "queue.reorder"
+	MethodQueueRecall     = "queue.recall"
+	// MethodQueueCommit 是就绪队列**整批提交**（两段队列的第二段入口）。
+	//
+	// 形状见 contract/hub.QueueCommitParams（整批、保序、client_msg_id 幂等）；
+	// 回执是 protocol.QueueCommitReceipt（接受 / 实际入队条数 / 幂等跳过条数）。
+	// queue.reorder / queue.recall 是**已登记的废弃面**（旧编辑端口）：就绪队列
+	// append-only，排序与撤回属于前端那一段（编辑队列）。
+	MethodQueueCommit         = "queue.commit"
 	MethodMessageEdit         = "session.edit_and_fork"
 	MethodHistorySearch       = "history.search"
 	MethodConversationView    = "conversation.view"
@@ -273,6 +280,7 @@ func DriverToBoardMethods() []string {
 		MethodWorkspaceRead,
 		MethodQueueReorder,
 		MethodQueueRecall,
+		MethodQueueCommit,
 		MethodMessageEdit,
 		MethodHistorySearch,
 		MethodConversationView,

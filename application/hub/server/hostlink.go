@@ -301,6 +301,10 @@ func (s *Server) hostMethodError(protocol *contracthub.ProtocolError) error {
 // 回执的 accepted 只表示"板受理了"，真实起止以推送的 turn.started /
 // turn.completed|interrupted|failed 事件为准（D16）。同 client_msg_id 重复投递
 // 返回**同一个** turn_id，不重复下发。
+//
+// mailbox 语义（v33 从属关系）：投递是 **fire-and-forget**（bash-bg 式）——Wake +
+// DeliverTurn 之后立刻回执，不阻塞、不等待回合完成，也没有等待/回执轮询。排队的
+// 是宿主侧的 pending 队列（不可撤回）；板子不替它记第二份。
 func handleTurnOn(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	var params contracthub.TurnOnParams
 	if err := frame.DecodeParams(&params); err != nil {
@@ -324,6 +328,16 @@ func handleTurnOn(ctx context.Context, s *Server, _ *connState, frame contracthu
 			"一次回合至少要有 text 或 attachments；空回合是驱动侧的 bug")
 	}
 	key := sessionID + "\x00" + strings.TrimSpace(params.ClientMsgID)
+	// 从属关系（v33）：requester_session_id 非空时，调用方必须是被投递会话的祖先。
+	// 不通过时回 SESSION_NOT_FOUND 语义（与"会话不存在"同一个错误，不泄露存在性）；
+	// 空 requester = 旧驱动路径，逐字保持不校验。判据唯一在 apphub.IsDescendant。
+	if requester := strings.TrimSpace(params.RequesterSessionID); requester != "" {
+		if !apphub.IsDescendant(s.opts.Index, sessionID, requester) {
+			return nil, protocolError(contracthub.ErrCodeSessionNotFound,
+				fmt.Sprintf("会话 %q 不存在或调用方无权操作", sessionID),
+				"turn.on 的 requester_session_id 必须是目标会话的祖先（所属对象链）；先用 session.list 确认 parent_session_id")
+		}
+	}
 	if result, ok := s.lookupTurn(key, params.ClientMsgID != ""); ok {
 		return &result, nil
 	}

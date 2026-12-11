@@ -467,6 +467,20 @@ func (adapter testMonoQueue) RecallQueuedInput(_ context.Context, sessionID stri
 	return adapter.owner.RecallQueuedInput(sessionID, index)
 }
 
+// QueueCommit 把协议形状（附件只带 ref）折成宿主内形状（附件已解析）。
+// 单宿主测试替身没有媒体解析面：附件 ref 原样丢弃，只验队列语义。
+func (adapter testMonoQueue) QueueCommit(
+	_ context.Context,
+	sessionID string,
+	items []model.QueueCommitItem,
+) (model.QueueCommitReceipt, error) {
+	host := make([]dto.QueueCommitItem, 0, len(items))
+	for _, item := range items {
+		host = append(host, dto.QueueCommitItem{ClientMsgID: item.ClientMsgID, Content: item.Content})
+	}
+	return adapter.owner.QueueCommit(sessionID, host)
+}
+
 // ── workspaceunit 的测试内形状适配器（与 boot/mono_workspace_adapter.go 同构）─────
 type testMonoWorkspaceCatalog struct{ owner *workspaceapp.Application }
 

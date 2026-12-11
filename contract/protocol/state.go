@@ -686,8 +686,15 @@ type SubagentDetail struct {
 	Elapsed  string                `json:"elapsed,omitempty"`
 	// Goal/SessionID/Assignee/Participants 是归属与认领展示（fork 不在
 	// Plan 快照时由 SubAgentTree + 工作台回填）。
-	Goal         string   `json:"goal,omitempty"`
-	SessionID    string   `json:"session_id,omitempty"`
+	Goal      string `json:"goal,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	// Role 是子代理的 **Agent Profile id**（GUI identicon 的稳定 seed）。
+	//
+	// 唯一来源是子代理树节点那一格（dto.SubAgentTreeNode.Role，由派发装配面写入，
+	// 见 backend/multiagent/subagent 的 EnsureNodeRole）；详情按 node 打开时
+	// 必须带上它，否则副页面拿不到权威 role，只能猜一个（后台子代理列表与拓扑
+	// 因此会画出两张不同的头像）。
+	Role         string   `json:"role,omitempty"`
 	Assignee     string   `json:"assignee,omitempty"`
 	Participants []string `json:"participants,omitempty"`
 	Summary      string   `json:"summary,omitempty"`
@@ -891,6 +898,9 @@ const (
 	NodeSkipped          = dto.NodeSkipped
 	NodeCanceled         = dto.NodeCanceled
 	NodePanicked         = dto.NodePanicked
+	// NodeInterrupted = 中断（进程中断/崩溃遗留的未完成节点）：与 NodeFailed 分开，
+	// 详见 dto.NodeInterrupted 的注释。
+	NodeInterrupted = dto.NodeInterrupted
 )
 
 type Tool struct {

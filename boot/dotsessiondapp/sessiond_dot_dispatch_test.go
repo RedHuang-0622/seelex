@@ -3,12 +3,13 @@ package dotsessiondapp
 import (
 	"context"
 	"encoding/json"
-	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"strings"
 	"testing"
 
 	toolmemory "github.com/RedHuang-0622/seelex/backend/tool/memory"
+	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	coretask "github.com/RedHuang-0622/seelex/kernel/task"
 )
 
 // sessiond_dot_dispatch_test.go —— 任务派发四工具的工具面判据（v30 M3）：
@@ -109,6 +110,48 @@ func TestDotDispatchWorkersAnchorsKeyFromContext(t *testing.T) {
 	// 空 worker 表拒绝。
 	if _, err := callToolCtx(t, runtime, ctx, "dot_dispatch_workers", `{"workers":[]}`); err == nil {
 		t.Fatal("空 worker 表必须拒绝")
+	}
+}
+
+// TestDotDispatchWorkersCarryOwnerSession —— Worker 的所属对象来自本回合会话 id；
+// ctx 里没有时回退 K 锚点（指令聊天会话），不空编父会话。
+func TestDotDispatchWorkersCarryOwnerSession(t *testing.T) {
+	capture := newDispatchCaptureLink()
+	runtime := newStubRuntime()
+	registerDotDispatchWorkersTool(runtime, capture.link)
+	body := `{"workers":[{"target_workspace_id":"proj-a","task_prompt":"改结算域"}]}`
+
+	ctx := contracthub.WithTurnDotContext(context.Background(), &contracthub.DotTurnContext{
+		DotID: "dot-1", ChatSessionID: "cs-group",
+	})
+	ctx = toolmemory.WithDotConversation(ctx, "dot-1")
+	ctx = sessiondapp.WithTurnClientMsgIDs(ctx, "cm-1")
+	ctx = coretask.WithSessionID(ctx, "dot-master-session")
+	if _, err := callToolCtx(t, runtime, ctx, "dot_dispatch_workers", body); err != nil {
+		t.Fatalf("dot_dispatch_workers: %v", err)
+	}
+	var withOwner contracthub.DotDispatchCreateParams
+	if err := json.Unmarshal([]byte(capture.bodies[0]), &withOwner); err != nil {
+		t.Fatalf("解码: %v", err)
+	}
+	if withOwner.OwnerSessionID != "dot-master-session" {
+		t.Fatalf("OwnerSessionID = %q，期望 ctx 里的 dot-master-session", withOwner.OwnerSessionID)
+	}
+
+	fallback := contracthub.WithTurnDotContext(context.Background(), &contracthub.DotTurnContext{
+		DotID: "dot-1", ChatSessionID: "cs-group",
+	})
+	fallback = toolmemory.WithDotConversation(fallback, "dot-1")
+	fallback = sessiondapp.WithTurnClientMsgIDs(fallback, "cm-2")
+	if _, err := callToolCtx(t, runtime, fallback, "dot_dispatch_workers", body); err != nil {
+		t.Fatalf("dot_dispatch_workers（无 ctx 会话 id）: %v", err)
+	}
+	var withoutOwner contracthub.DotDispatchCreateParams
+	if err := json.Unmarshal([]byte(capture.bodies[1]), &withoutOwner); err != nil {
+		t.Fatalf("解码: %v", err)
+	}
+	if withoutOwner.OwnerSessionID != "cs-group" {
+		t.Fatalf("ctx 无会话 id 时应回退 K 锚点 cs-group，实得 %q", withoutOwner.OwnerSessionID)
 	}
 }
 

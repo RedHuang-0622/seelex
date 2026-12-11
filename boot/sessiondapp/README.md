@@ -184,6 +184,9 @@ T1 的 `TestSessiondHasNoHubServerDependency` 对此做传递闭包断言。
 新增宿主能力时先确认状态 owner。协议方法放 `contract/hub`，平台连接放
 `internal/hubwire`，宿主执行适配放本包；根 `boot` 只保留短期单向兼容转发。
 新增子会话能力必须复用 `SubsessionSpawner` 与同一套收尸路径。
+子进程的**存活读面**也复用同一份活进程登记簿（`SubsessionSpawner.SubagentAlive`，窄端口
+`workunit.SubsessionLivenessPort`）——不许另建第二张存活表；端口未装配时判据回落
+`unobserved`（读不到 ≠ 已停）。
 
 ## Review 指南
 

@@ -45,6 +45,48 @@ type QueueRecallResult struct {
 	Text string `json:"text"`
 }
 
+// QueueCommitParams 是就绪队列**整批提交**的入参（编辑队列 → 就绪队列）。
+//
+// 整批保序提交是就绪队列的**唯一入口**：条目一旦入队就只读（append-only），
+// 不再有排序与撤回——那两件事属于前端那一段（编辑队列）。
+type QueueCommitParams struct {
+	SessionID string                     `json:"session_id"`
+	Items     []protocol.QueueCommitItem `json:"items"`
+}
+
+// Validate 钉住整批提交的四条入参判据：会话非空、批次非空、每条 client_msg_id 与
+// 正文非空、同一批内 client_msg_id 唯一（它是幂等键，重复会让同一条消息入队两次）。
+func (p QueueCommitParams) Validate() error {
+	if strings.TrimSpace(p.SessionID) == "" {
+		return fmt.Errorf("hub: queue.commit requires session_id")
+	}
+	if len(p.Items) == 0 {
+		return fmt.Errorf("hub: queue.commit requires items")
+	}
+	seen := make(map[string]struct{}, len(p.Items))
+	for index, item := range p.Items {
+		clientMsgID := strings.TrimSpace(item.ClientMsgID)
+		if clientMsgID == "" {
+			return fmt.Errorf("hub: queue.commit item %d requires client_msg_id", index)
+		}
+		if strings.TrimSpace(item.Content) == "" {
+			return fmt.Errorf("hub: queue.commit item %d requires content", index)
+		}
+		if _, duplicated := seen[clientMsgID]; duplicated {
+			return fmt.Errorf("hub: queue.commit item %d duplicates client_msg_id %q", index, clientMsgID)
+		}
+		seen[clientMsgID] = struct{}{}
+	}
+	return nil
+}
+
+// QueueCommitResult 是 queue.commit 的回执。
+type QueueCommitResult struct {
+	// Receipt 是这次整批提交的权威回执（是否接受 / 实际入队条数 / 幂等跳过条数 /
+	// 会话 id）。回执形状与协议层同源（`protocol.QueueCommitReceipt`），不另写一份。
+	Receipt protocol.QueueCommitReceipt `json:"receipt"`
+}
+
 type MessageEditParams struct {
 	SessionID string                              `json:"session_id"`
 	Request   protocol.EditUserMessageForkRequest `json:"request"`

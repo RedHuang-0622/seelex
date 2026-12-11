@@ -46,6 +46,10 @@ type DotDispatchCreateParams struct {
 	// InstructionSummary 是 K 指令的人话摘要（看板展示；原文留在聊天会话）。
 	InstructionSummary string                  `json:"instruction_summary,omitempty"`
 	Workers            []DotDispatchWorkerSpec `json:"workers"`
+	// OwnerSessionID 是派活管家**本回合所在的会话 id**（v33 新增，可选）：板子把
+	// 每个 Worker 的 `parent_session_id` 写成它——从属关系因此覆盖 Dot master →
+	// Worker 这一层。空 = 旧调用方；板子回退用 KeySessionID 并在日志写明。
+	OwnerSessionID string `json:"owner_session_id,omitempty"`
 }
 
 func (p DotDispatchCreateParams) Validate() error {

@@ -4,7 +4,7 @@ package gui
 // API 冒烟：
 //
 //	阶段 1：真实 API 物化主会话 → 经 subagent.fork（与模型调用
-//	        fork_subagents 同一条执行链）派发一个长任务子代理 → 观察到
+//	        subagents_dispatch 同一条执行链）派发一个长任务子代理 → 观察到
 //	        表格里 active 的残留记录后直接杀掉进程（模拟中断）；
 //	阶段 2：用同一数据根冷启动 → subagent.list 看到可续跑残留 →
 //	        subagent.recover 走七步模板续跑 → 记录收敛、结论唯一；

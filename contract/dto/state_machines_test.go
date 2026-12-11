@@ -280,6 +280,7 @@ func TestNodeStatusEnumWire(t *testing.T) {
 		{NodeSkipped, "skipped"},
 		{NodeCanceled, "canceled"},
 		{NodePanicked, "panicked"},
+		{NodeInterrupted, "interrupted"},
 	}
 	for _, entry := range cases {
 		status := entry.status
@@ -438,5 +439,33 @@ func TestRecordStatusReadsOldShapedRecords(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(`{"node_id":"n2","status":"half-exploded"}`), &legacy); err == nil {
 		t.Fatal("认不得的落盘词必须显式报错（不许静默当成某个已知状态）")
+	}
+}
+
+// 格 K：会话恢复态词表（live | cold | interrupted | missing | unobserved）。
+//
+// `unobserved` 这一格是 2026-12-11 补的：**记录说在跑、但本进程没有内容通道**，
+// 且没有任何"已停"证据。旧词表只有 live/cold/interrupted/missing，于是"看不到"
+// 只能被折成 interrupted（把正在跑的跨进程子代理误报成中断）。
+func TestSessionRecoveryStateVocabularyIncludesUnobserved(t *testing.T) {
+	cases := []struct {
+		state SessionRecoveryState
+		word  string
+	}{
+		{RecoveryLive, "live"},
+		{RecoveryCold, "cold"},
+		{RecoveryInterrupted, "interrupted"},
+		{RecoveryMissing, "missing"},
+		{RecoveryUnobserved, "unobserved"},
+	}
+	seen := map[string]bool{}
+	for _, entry := range cases {
+		if string(entry.state) != entry.word {
+			t.Errorf("恢复态 %q 的对外词 = %q，期望 %q", entry.state, string(entry.state), entry.word)
+		}
+		if seen[entry.word] {
+			t.Errorf("恢复态词 %q 重复", entry.word)
+		}
+		seen[entry.word] = true
 	}
 }

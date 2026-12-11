@@ -11,11 +11,16 @@ package hub
 //
 // SessionID 缺省时由板子生成；Title 只是索引里的展示名；State 缺省 = dormant
 // （新建的会话不该一上来就占一份驻留）；WorkspaceID 非空时建档当场写归属（I3）。
+//
+// ParentSessionID 是**所属对象**（v33 新增，可选）：非空时板子校验父会话存在、
+// 按每父配额放行，并把关系写进索引行的 `parent_session_id`。这是「开子 agent」的
+// 唯一表达——不新增 spawn 方法。
 type SessionCreateParams struct {
-	SessionID   string `json:"session_id,omitempty"`
-	Title       string `json:"title,omitempty"`
-	State       string `json:"state,omitempty"`
-	WorkspaceID string `json:"workspace_id,omitempty"`
+	SessionID       string `json:"session_id,omitempty"`
+	Title           string `json:"title,omitempty"`
+	State           string `json:"state,omitempty"`
+	WorkspaceID     string `json:"workspace_id,omitempty"`
+	ParentSessionID string `json:"parent_session_id,omitempty"`
 }
 
 // SessionCreateResult 是 `session.create` 的回执：**索引里的那一行**（不是驱动

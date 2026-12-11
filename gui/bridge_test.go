@@ -16,6 +16,7 @@ import (
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	seelexctxsearch "github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/search"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/middle/protocol/model"
 )
 
@@ -512,6 +513,14 @@ func (*fakeApplication) ReorderQueuedInput(context.Context, string, int, int) er
 
 func (*fakeApplication) RecallQueuedInput(context.Context, string, int) (string, error) {
 	return "", nil
+}
+
+func (*fakeApplication) QueueCommit(
+	context.Context,
+	string,
+	[]protocol.QueueCommitItem,
+) (protocol.QueueCommitReceipt, error) {
+	return protocol.QueueCommitReceipt{Accepted: true}, nil
 }
 
 func (*fakeApplication) View(context.Context, dto.ConversationSessionRef, dto.ConversationViewRequest) (dto.SessionRecordPage, error) {

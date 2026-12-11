@@ -5,6 +5,13 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	frameworkSession "github.com/RedHuang-0622/Seele/session"
+
+	"github.com/RedHuang-0622/seelex/backend/workunit"
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	"github.com/RedHuang-0622/seelex/store"
+	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 // 2026-10-29：用户实测「给他发消息他不收、没有及时反馈」。后半段根因是子代理这条
@@ -89,5 +96,142 @@ func TestRunDetachedWithBudgetSurvivesRPCContextCancel(t *testing.T) {
 			t.Fatal("外层 ctx 取消把回合带走了：消息收下了却永远没有下文")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// ── M4：子代理详情页的**如实反馈**判据（缺陷 D6、D7）────────────────────────
+//
+// 旧口径把「本进程看不到它的内容」折成「已中断」：跨进程派发的子代理**从不**注册会话
+// （父进程没有它的内容通道），于是「看不到」被当成「已停」——正在跑的事被误报成中断。
+//
+// 正确口径是活性三态（live / unobserved / dead），**唯一判据**在
+// backend/multiagent/subagent/liveness.go（ResolveLiveness）；本文件只钉两件事：
+//  ① 判据的输入在本层怎么读（会话可见性 / 记录说在跑 / 树与任务终态 / 子进程存活）；
+//  ② 结论怎么折成 wire 的 recovery 词——**看不到 ≠ 已中断**。
+
+// livenessTestMainSessionID 是本文件的落盘坐标系（记录按主会话分目录）。
+const livenessTestMainSessionID = "sess_main"
+
+// livenessTestRuntime 造一个带子会话记录存储的执行面（记录读写是判据的一格输入）。
+func livenessTestRuntime(t *testing.T) *Runtime {
+	t.Helper()
+	runtime := newTestRuntime(t)
+	t.Cleanup(runtime.Shutdown)
+	router, err := store.NewRouter(t.TempDir())
+	if err != nil {
+		t.Fatalf("new router: %v", err)
+	}
+	t.Cleanup(func() { _ = router.Close() })
+	runtime.AttachHistoryRouter(router)
+	runtime.AttachSubSessionStore(storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router)))
+	if _, err := runtime.NewMainSessionWithID(livenessTestMainSessionID, nil); err != nil {
+		t.Fatalf("new main session: %v", err)
+	}
+	return runtime
+}
+
+// saveLivenessRecord 落一条子代理会话记录（status 是"记录说自己在跑"的那一格）。
+func saveLivenessRecord(t *testing.T, runtime *Runtime, nodeID, status string) {
+	t.Helper()
+	record := storeworkunit.Record{
+		NodeID:        nodeID,
+		SessionID:     nodeID,
+		MainSessionID: livenessTestMainSessionID,
+		Goal:          "跨进程在跑的子代理",
+		Status:        status,
+		UpdatedAt:     time.Now(),
+	}
+	projectID := runtime.nodeSessionStore.ProjectID()
+	if err := runtime.nodeSessionStore.Save(projectID, livenessTestMainSessionID, record); err != nil {
+		t.Fatalf("save record: %v", err)
+	}
+}
+
+// viewLivenessRecovery 取子代理详情页读回的 recovery 词。
+func viewLivenessRecovery(t *testing.T, runtime *Runtime, nodeID string) dto.SessionRecoveryState {
+	t.Helper()
+	page, err := runtime.ViewAgentConversation(context.Background(), dto.ConversationSessionRef{
+		Kind: dto.ConversationSubagent, SessionID: nodeID, MainSessionID: livenessTestMainSessionID,
+	}, dto.ConversationViewRequest{})
+	if err != nil {
+		t.Fatalf("view agent conversation: %v", err)
+	}
+	return page.Recovery
+}
+
+// livenessSpawner 是"起子进程端口"的测试替身；alive 决定它**结构上**是否同时
+// 满足 workunit.SubsessionLivenessPort（活性窄端口）。
+type livenessSpawner struct {
+	workunit.SubsessionSpawner
+	alive bool
+}
+
+// SubagentAlive 实现 workunit.SubsessionLivenessPort：报告子进程此刻是否仍存活。
+func (s livenessSpawner) SubagentAlive(string) bool { return s.alive }
+
+// TestSubagentRecoveryUnobservedWhenContentLivesElsewhere 是 D6 的红测：
+// 跨进程在跑的子代理——本进程没有它的会话（内容通道不在这里）、记录说在跑、
+// 树与任务都还没有终态、宿主没有装配存活端口——详情页必须说
+// **unobserved**（在跑，内容不在本进程），绝不能说"已中断"。
+func TestSubagentRecoveryUnobservedWhenContentLivesElsewhere(t *testing.T) {
+	runtime := livenessTestRuntime(t)
+	saveLivenessRecord(t, runtime, "sub-x", dto.SubAgentRunning.String())
+
+	if got := viewLivenessRecovery(t, runtime, "sub-x"); got != dto.RecoveryUnobserved {
+		t.Fatalf("跨进程在跑的子代理 recovery = %q，期望 %q（看不到 ≠ 已中断）", got, dto.RecoveryUnobserved)
+	}
+}
+
+// TestSubagentRecoveryInterruptedOnlyWhenProcessConfirmedDead 是 D7 的另一半：
+// 宿主**确认**子进程已经不在了（存活窄端口读回 false）时，才允许说"已中断"。
+func TestSubagentRecoveryInterruptedOnlyWhenProcessConfirmedDead(t *testing.T) {
+	runtime := livenessTestRuntime(t)
+	saveLivenessRecord(t, runtime, "sub-x", dto.SubAgentRunning.String())
+	runtime.SetSubsessionSpawner(livenessSpawner{alive: false})
+
+	if got := viewLivenessRecovery(t, runtime, "sub-x"); got != dto.RecoveryInterrupted {
+		t.Fatalf("子进程确认已死时 recovery = %q，期望 %q", got, dto.RecoveryInterrupted)
+	}
+}
+
+// TestSubagentRecoveryUnobservedWhileProcessAlive 钉住另一侧：子进程**还活着**
+// 时也不许说"已中断"（看不见内容仍然是 unobserved）。
+func TestSubagentRecoveryUnobservedWhileProcessAlive(t *testing.T) {
+	runtime := livenessTestRuntime(t)
+	saveLivenessRecord(t, runtime, "sub-x", dto.SubAgentRunning.String())
+	runtime.SetSubsessionSpawner(livenessSpawner{alive: true})
+
+	if got := viewLivenessRecovery(t, runtime, "sub-x"); got != dto.RecoveryUnobserved {
+		t.Fatalf("子进程还活着时 recovery = %q，期望 %q", got, dto.RecoveryUnobserved)
+	}
+}
+
+// TestSubagentRecoveryLiveWhenSessionVisible 钉住"内容通道在本进程"这一格：
+// 会话注册表里有它 → live（正常展示实时内容）。
+func TestSubagentRecoveryLiveWhenSessionVisible(t *testing.T) {
+	runtime := livenessTestRuntime(t)
+	saveLivenessRecord(t, runtime, "sub-x", dto.SubAgentRunning.String())
+	sess, err := frameworkSession.NewSession(frameworkSession.SessionComponents{
+		Agent:     recoveryTestAgent{llm: recoveryTestCompleter{}},
+		SessionID: "sub-x",
+	})
+	if err != nil {
+		t.Fatalf("new subagent session: %v", err)
+	}
+	runtime.subagentSessions.Register("sub-x", sess, "跨进程在跑的子代理")
+
+	if got := viewLivenessRecovery(t, runtime, "sub-x"); got != dto.RecoveryLive {
+		t.Fatalf("本进程可见时 recovery = %q，期望 %q", got, dto.RecoveryLive)
+	}
+}
+
+// TestSubagentRecoveryColdWhenRecordAlreadyTerminal 钉住终态那一侧：
+// 记录已经是终态（不再是"说自己在跑"）→ 冷恢复（cold），不是中断。
+func TestSubagentRecoveryColdWhenRecordAlreadyTerminal(t *testing.T) {
+	runtime := livenessTestRuntime(t)
+	saveLivenessRecord(t, runtime, "sub-x", dto.SubAgentDone.String())
+
+	if got := viewLivenessRecovery(t, runtime, "sub-x"); got != dto.RecoveryCold {
+		t.Fatalf("记录已终态时 recovery = %q，期望 %q", got, dto.RecoveryCold)
 	}
 }

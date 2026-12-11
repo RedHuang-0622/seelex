@@ -310,9 +310,10 @@ func TestSubagentStatusE2ESplitLifecycle(t *testing.T) {
 		if detailErr != nil {
 			t.Fatalf("SubagentDetail(interrupted) error: %v", detailErr)
 		}
-		if cancelDetail.Running || cancelDetail.Status != protocol.NodeFailed {
+		// 中断不再折成失败（缺陷 D8，2026-12-11）：中断的现场还在、可以重派。
+		if cancelDetail.Running || cancelDetail.Status != protocol.NodeInterrupted {
 			t.Fatalf("interrupted detail = {Running:%v Status:%q}, want Running=false Status=%q",
-				cancelDetail.Running, cancelDetail.Status, protocol.NodeFailed)
+				cancelDetail.Running, cancelDetail.Status, protocol.NodeInterrupted)
 		}
 	})
 

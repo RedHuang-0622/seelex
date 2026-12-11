@@ -85,7 +85,7 @@ effort、instructions；Skill 请求内容不永久写入 system prompt，而随
 
 `SubagentPolicyFor` maps effort to runtime-enforced subagent constraints
 (node/task limits, loop/output caps). The Plan DAG tool family is retired;
-`fork_subagents` is the parallel-work entry and returns job handles immediately.
+`subagents_dispatch` is the parallel-work entry and returns job handles immediately.
 Every normal user request enters the ReAct loop directly; effort does not create
 a mandatory planning preflight.
 

@@ -529,6 +529,22 @@ func (port SessionPort) QueueRemoveWorkspace(projectID, sessionID string, client
 	return store.QueueRemoveWorkspace(port.Manager.Router(), projectID, sessionID, clientMsgIDs)
 }
 
+// QueueAppendBatchWorkspace 把一批排队输入按同一顺序追加到 durable 镜像（就绪
+// 队列整批 commit 的落盘侧）。附件不落 durable 队列（与逐条追加同口径）。
+func (port SessionPort) QueueAppendBatchWorkspace(projectID, sessionID string, items []dto.QueueCommitItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	batch := make([]store.QueueBatchItem, 0, len(items))
+	for _, item := range items {
+		batch = append(batch, store.QueueBatchItem{
+			Content:      item.Content,
+			ClientMsgIDs: []string{item.ClientMsgID},
+		})
+	}
+	return store.QueueAppendBatchWorkspace(port.Manager.Router(), projectID, sessionID, batch)
+}
+
 // QueueReorderWorkspace 按新的排队顺序重排 durable 队列镜像（换序落盘）。
 func (port SessionPort) QueueReorderWorkspace(projectID, sessionID string, orderedClientMsgIDs []string) error {
 	if port.Manager == nil || port.Manager.Router() == nil {

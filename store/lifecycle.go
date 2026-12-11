@@ -24,6 +24,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	storesession "github.com/RedHuang-0622/seelex/store/session"
@@ -375,6 +376,41 @@ func (store *storeEngine) queueEnqueue(key Key, requestID, content string, clien
 	}
 	var changed bool
 	state, changed = storesession.EnqueueWithIDs(state, requestID, content, clientMsgIDs, time.Now().UTC())
+	if !changed {
+		return nil
+	}
+	return store.publishLifecycleLocked(key, "lc-"+storeroot.RandomID(), state)
+}
+
+// queueAppendBatchItems 把一批排队输入按同一顺序追加到 lifecycle 队列
+// （一次锁、一次提交：整批要么全落盘、要么全不落）。
+//
+// 与 queueEnqueue 的口径逐字一致（正文 + 提交身份、state=queued、seq 递增），
+// 区别只在一批一次提交：整批 commit 的落盘顺序必须与就绪队列顺序一致（恢复时
+// 重建出来的顺序才对得上）。
+func queueAppendBatchItems(store *storeEngine, key Key, items []QueueBatchItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	store.mu(key, moduleLifecycle).Lock()
+	defer store.mu(key, moduleLifecycle).Unlock()
+	state, err := store.readLifecycleStateLocked(key)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	changed := false
+	for _, item := range items {
+		content := strings.TrimSpace(item.Content)
+		if content == "" {
+			continue
+		}
+		var appended bool
+		state, appended = storesession.EnqueueWithIDs(state, "", content, item.ClientMsgIDs, now)
+		if appended {
+			changed = true
+		}
+	}
 	if !changed {
 		return nil
 	}

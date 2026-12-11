@@ -331,6 +331,24 @@ func (unit *SessionUnit) Enqueue(request QueuedRequest) {
 	unit.Queue.EnqueueWithClientMsgIDs(request.DisplayInput, request.ClientMsgIDs, request)
 }
 
+// EnqueueBatch 批量追加排队输入（就绪队列的**批量**入口）。
+//
+// 与 Enqueue 的关系：Enqueue 的语义逐字不变；本方法只多一个批量入口，让「整批
+// 提交」不必散成 N 次单条写点（调用方自己循环 Enqueue，会让「这是一批」这件事在
+// 代码里消失，幂等与保序就都没有落点）。逐条追加、顺序与入参一致、载荷不透明
+// （Payload 原样带走）。
+//
+// 返回实际追加条数：nil 单元或 nil 队列时为 0（与 Enqueue 的 no-op 语义一致）。
+func (unit *SessionUnit) EnqueueBatch(requests []QueuedRequest) int {
+	if unit == nil || unit.Queue == nil || len(requests) == 0 {
+		return 0
+	}
+	for _, request := range requests {
+		unit.Enqueue(request)
+	}
+	return len(requests)
+}
+
 // PendingRequests 返回排队输入列表（拷贝；无法还原的载荷跳过）。
 func (unit *SessionUnit) PendingRequests() []QueuedRequest {
 	if unit == nil || unit.Queue == nil {

@@ -112,6 +112,22 @@ type SubsessionSpawner interface {
 	ReadbackOf(subID string) (SubsessionReadback, bool)
 }
 
+// SubsessionLivenessPort 报告某个子代理子进程是否仍存活。
+//
+// 为什么**独立成窄接口**，而不是往 SubsessionSpawner 上加一个 `Alive` 方法：
+//   - `SubsessionSpawner` 是"起进程"那一格，方法集一变，所有实现方（装配层、测试替身、
+//     跨进程派发器）都被打断——那是契约破坏，不是扩展。
+//   - 存活读数与起进程是**两件事**（读 vs 写），消费方只有活性判据一处
+//     （`backend/multiagent/subagent` 的 `ResolveLiveness`）。独立窄接口让实现方
+//     **结构满足**即可（Go 的隐式接口），不需要继承、不需要适配层、不需要第二份登记表。
+//   - 端口**未装配 = nil**：判据必须据此回落 `unobserved`（看不到 ≠ 已停），
+//     绝不能回落 `dead`——把"读不到"折成"已停"正是旧口径的病根。
+type SubsessionLivenessPort interface {
+	// SubagentAlive 报告某个 sub_id 的子进程此刻是否仍存活。
+	// 认不得的 sub_id（从未 spawn 过 / 已回收）返回 false。
+	SubagentAlive(subID string) bool
+}
+
 // SubsessionSpawnRequest 起一个 subsession 进程的请求：**只带事实，不带行为**。
 //
 // 每一格都是派活现场**已经有的读数**（`teamwork.WorkerRequest` 的载荷 + 成员表那一行），

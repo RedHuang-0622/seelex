@@ -9,7 +9,7 @@ package hubclient
 //	|---|---|---|---|---|---|
 //	| `History`(2) | `driver/port/conversation.go` | `handleSessionHistory` | `session.history`（v2） | 由 `port.Reads` 承担（本包实现 `Reads`，**不**实现 `port.History`） | 数据面**已上线**，端口本形（视图会话）不过界 |
 //	| `MessageEdit`(1) | 同上 | `handleMessageEdit` | `session.edit_and_fork` | 实现本接口 | 已上线 |
-//	| `Queue`(2) | 同上 | `handleQueueReorder/Recall` | `queue.{reorder,recall}` | 实现本接口 | 已上线 |
+//	| `Queue`(3) | 同上 | `handleQueueReorder/Recall/Commit` | `queue.{reorder,recall,commit}` | 实现本接口 | 已上线 |
 //	| `ConversationSessions`(3) | 同上 | `handleConversation*` | `conversation.{view,chat,recover}` | 实现本接口 | 已上线 |
 //	| `HistorySearch`(1) | 同上 | `handleHistorySearch` | `history.search` | 由 `HistorySearchActions` 绑定当前会话 | 已上线 |
 //
@@ -95,10 +95,10 @@ func ConversationFaces() []ConversationFace {
 			Name:        "Queue",
 			Owner:       "application/conversation（QueueApplication）",
 			Unit:        "conversationunit",
-			PortMethods: 2,
+			PortMethods: 3,
 			State:       FaceServedByCarrier,
 			Carrier:     (*port.Queue)(nil),
-			Online:      []string{"queue.reorder", "queue.recall"},
+			Online:      []string{"queue.reorder", "queue.recall", "queue.commit"},
 		},
 		{
 			Iface:       (*port.ConversationSessions)(nil),

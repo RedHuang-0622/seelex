@@ -138,7 +138,13 @@ type SessionRecordPage struct {
 }
 
 // SessionRecoveryState is the shared live -> cold -> interrupted -> missing
-// recovery vocabulary.
+// recovery vocabulary, plus "unobserved"（2026-12-11 补的一态）。
+//
+// "unobserved" 这一格把「看不到」与「已停」分开：**记录说在跑、但本进程没有它的内容通道**，
+// 且没有任何"已停"证据。旧词表只有 interrupted，于是跨进程派发的子代理（父进程从不
+// 注册它的会话）被折成"已中断"——把正在跑的事误报成已停。判据唯一一份在
+// `backend/multiagent/subagent/liveness.go`（`ResolveLiveness`），本包只负责把
+// 结论摆上 wire，不在这里另写一份折法。
 type SessionRecoveryState string
 
 const (
@@ -146,6 +152,9 @@ const (
 	RecoveryCold        SessionRecoveryState = "cold"
 	RecoveryInterrupted SessionRecoveryState = "interrupted"
 	RecoveryMissing     SessionRecoveryState = "missing"
+	// RecoveryUnobserved：记录说在跑，但本进程没有它的内容通道，且没有"已停"证据。
+	// 展示口径是「在跑，内容不在本进程」，不是"已中断"。
+	RecoveryUnobserved SessionRecoveryState = "unobserved"
 )
 
 // SessionRecovery describes how the conversation window was resolved.

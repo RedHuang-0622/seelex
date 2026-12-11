@@ -140,6 +140,7 @@ const (
 	NodeSkipped          = protocol.NodeSkipped
 	NodeCanceled         = protocol.NodeCanceled
 	NodePanicked         = protocol.NodePanicked
+	NodeInterrupted      = protocol.NodeInterrupted
 
 	TranscriptEventKindUserInput  = protocol.TranscriptEventKindUserInput
 	TranscriptEventKindInternal   = protocol.TranscriptEventKindInternal

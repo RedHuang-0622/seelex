@@ -891,6 +891,21 @@ content never enters engine history, the visible conversation, or storage.
 - `func TestRuntimeToleratesEmptyAccountsWithWarning(t *testing.T)`
 - `func TestRuntimeToleratesLegacyAccountsListWithWarning(t *testing.T)`
 
+### runtime_subagent_observability.go
+
+子代理**可观测性**读面：详情读数 + 活性判据的输入（2026-12-11，缺陷 D6/D7）。
+活性三态（live / unobserved / dead）的**唯一判据**在 `backend/multiagent/subagent/liveness.go`
+（`ResolveLiveness`）；本文件只算读数、只折 wire 上的恢复态词，不另写判据。
+"本进程看不到内容"与"确认已停"分成两格：跨进程派发的子代理从不注册会话，
+看不到只说 `unobserved`（在跑，内容不在本进程），只有确凿证据才说 `interrupted`。
+
+- `func (r *Runtime) subagentConversationRecords(ref dto.ConversationSessionRef) ([]dto.ConversationRecord, string, dto.SessionRecoveryState, error)` — subagentConversationRecords 读子代理会话详情（recovery 走活性三态的唯一判据）
+- `func (r *Runtime) subagentLivenessEvidence(nodeID string, sessionVisible bool, record storeworkunit.Record, hasRecord bool) subagentsession.LivenessEvidence` — subagentLivenessEvidence 采集活性判据的输入（会话可见性 / 记录在跑 / 树与任务终态 / 子进程存活）
+- `func (r *Runtime) subagentTreeTerminal(nodeID string) bool` — subagentTreeTerminal 报告子代理树节点是否已终态（读面 = 子代理树只读投影）
+- `func (r *Runtime) subagentTaskTerminal(nodeID string) bool` — subagentTaskTerminal 报告任务表里这个子代理的行是否已终态
+- `func (r *Runtime) subagentProcessAlive(nodeID string) *bool` — subagentProcessAlive 读子进程存活读数（窄端口 `workunit.SubsessionLivenessPort`；未装配 = nil = 回落 unobserved）
+- `func findSubagentTreeNodeByID(nodes []dto.SubAgentTreeNode, nodeID string) *dto.SubAgentTreeNode` — findSubagentTreeNodeByID 在子代理树投影里递归找节点
+
 ### runtime_agent_conversation.go
 
 - `func (r *Runtime) ViewAgentConversation(ctx context.Context, ref dto.ConversationSessionRef, request dto.ConversationViewRequest) (dto.SessionRecordPage, error)` — ViewAgentConversation implements the execution-side half of the unified
@@ -898,7 +913,6 @@ content never enters engine history, the visible conversation, or storage.
 - `func (r *Runtime) ChatAgentConversation(ctx context.Context, ref dto.ConversationSessionRef, request dto.ConversationChatRequest) (dto.ChatReceipt, error)` — ChatAgentConversation sends one user turn to the exact subagent/teammate
 - `func (r *Runtime) agentConversationRecords(ctx context.Context, ref dto.ConversationSessionRef) ([]dto.ConversationRecord, string, dto.SessionRecoveryState, error)`
 - `func (r *Runtime) teammateConversationRecords(ctx context.Context, ref dto.ConversationSessionRef) ([]dto.ConversationRecord, string, dto.SessionRecoveryState, error)`
-- `func (r *Runtime) subagentConversationRecords(ref dto.ConversationSessionRef) ([]dto.ConversationRecord, string, dto.SessionRecoveryState, error)`
 - `func (r *Runtime) teammateConversationTarget(ctx context.Context, ref dto.ConversationSessionRef) (store.TeamworkWorkItem, error)`
 - `func (r *Runtime) chatTeammateConversation(ctx context.Context, ref dto.ConversationSessionRef, message string, waitMS int) (dto.ChatReceipt, error)`
 - `func (r *Runtime) chatSubagentConversation(ctx context.Context, ref dto.ConversationSessionRef, message string) (string, error)`

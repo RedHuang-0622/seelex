@@ -93,7 +93,8 @@ func TestNodeStatusMappingFallbacks(t *testing.T) {
 		{dto.SubAgentRunning, "running", model.NodeRunning},
 		{dto.SubAgentDone, "completed", model.NodeCompleted},
 		{dto.SubAgentFailed, "failed", model.NodeFailed},
-		{dto.SubAgentInterrupted, "", model.NodeFailed},
+		// 中断不再折成失败（缺陷 D8，2026-12-11）：中断的现场还在、可以重派。
+		{dto.SubAgentInterrupted, "", model.NodeInterrupted},
 	}
 	for _, test := range tests {
 		if got := nodeStatusFromSubagentStatus(test.sub); got != test.want {
