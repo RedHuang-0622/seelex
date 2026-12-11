@@ -63,8 +63,8 @@ func TestDotStewardWhitelistHasNoDeadEntries(t *testing.T) {
 		t.Errorf("Dot 白名单不得包含 web_search（Q3：Dot 剔除，WorkerAgent 保留）")
 	}
 
-	// Dot 专属工具注册（registerDotTools）已于 M6 下沉到 infra/dot-sessiond；
-	// 完整白名单注册表验收见 infra/dot-sessiond 的 TestDotStewardWhitelistHasNoDeadEntries。
+	// Dot 专属工具注册（registerDotTools）已于 M6 下沉到 boot/dotsessiondapp（infra/dot-sessiond 只留薄壳）；
+	// 完整白名单注册表验收见 boot/dotsessiondapp 的 TestDotStewardWhitelistHasNoDeadEntries。
 	// 这里保留对共享白名单表本身的防死条目 + 禁运工具断言。
 	for _, forbidden := range []string{
 		"read_file", "write_file", "edit_file", "bash", "bash_bg", "glob", "grep_search",

@@ -80,7 +80,7 @@ type SessiondOptions struct {
 	// ExtraToolRegistrars 由入口组合根（infra/sessiond 等）按二进制形态注入角色专属工具面，
 	// 避免共享内核包级 import 仅单侧使用的工具包（如 computer / websearch / schedule / agentprofile）。
 	ExtraToolRegistrars []func(runtime *assemble.Runtime, storePath string, table shared.RoleAssembly)
-	// DotMasterHook 与 DotDigestRefresher 由 infra/dot-sessiond 注入 Dot 专属能力面，
+	// DotMasterHook 与 DotDigestRefresher 由 boot/dotsessiondapp 注入 Dot 专属能力面，
 	// 避免非 dot 入口（infra/sessiond）链接 store/dot、store/chatsession 与 backend/tool/dotchat（M6）。
 	DotMasterHook      DotMasterHook
 	DotDigestRefresher DotDigestRefresher
@@ -333,7 +333,7 @@ func (a *SessiondApp) Serve() error {
 			DotID: a.wiring.Dot.ID,
 		}
 		firstEvent = a.wiring.firstEventPayload(a.opts.Role, "dot")
-		// M6：Dot 专属工具面与回合装饰层（人设切换 + 静默归并）由 infra/dot-sessiond 经
+		// M6：Dot 专属工具面与回合装饰层（人设切换 + 静默归并）由 boot/dotsessiondapp 经
 		// DotMasterHook 注入，避免非 dot 入口链接 store/dot / store/chatsession / backend/tool/dotchat。
 		if a.opts.DotMasterHook != nil {
 			turn = a.opts.DotMasterHook(DotMasterContext{

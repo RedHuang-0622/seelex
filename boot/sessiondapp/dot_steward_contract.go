@@ -10,7 +10,7 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/dream"
 )
 
-// DotMasterContext 是共享内核交由 Dot 入口（infra/dot-sessiond）装配 Dot 专属工具与回合装饰层的最小上下文。
+// DotMasterContext 是共享内核交由 Dot 组合根（boot/dotsessiondapp；infra/dot-sessiond 只留薄壳）装配 Dot 专属工具与回合装饰层的最小上下文。
 // 内核本身不 import store/dot、store/chatsession 或 backend/tool/dotchat（M6）。
 type DotMasterContext struct {
 	Assembly  *SessionAssembly
@@ -25,7 +25,7 @@ type DotMasterContext struct {
 	ErrOut    io.Writer
 }
 
-// DotMasterHook 由 infra/dot-sessiond 注入，负责注册 Dot 专属工具面并包上人设切换与静默归并装饰层。
+// DotMasterHook 由 boot/dotsessiondapp 注入，负责注册 Dot 专属工具面并包上人设切换与静默归并装饰层。
 type DotMasterHook func(DotMasterContext) TurnRunner
 
 // DotDigestChat 是 Dream 周期尾主观摘要提取的最小对话面。
@@ -33,7 +33,7 @@ type DotDigestChat interface {
 	CompleteDigest(ctx context.Context, system, user string) (string, error)
 }
 
-// DotDigestRefresher 由 infra/dot-sessiond 注入，负责刷新 store/dot 的主观所有权摘要。
+// DotDigestRefresher 由 boot/dotsessiondapp 注入，负责刷新 store/dot 的主观所有权摘要。
 type DotDigestRefresher func(ctx context.Context, sessions dream.SessionSource, qc DotDigestChat, dataRoot, dotID string, target dream.Target) error
 
 // DotTurnContext 导出 dotTurnContext 给入口组合根与 Dot 测试使用。

@@ -300,7 +300,7 @@ func newDreamCommandHandler(
 	}
 }
 
-// dotDigestChat 复用导出契约 DotDigestChat（infra/dot-sessiond 注入实现）。
+// dotDigestChat 复用导出契约 DotDigestChat（boot/dotsessiondapp 注入实现）。
 type dotDigestChat = DotDigestChat
 
 type digestChatFunc func(ctx context.Context, system, user string) (string, error)
