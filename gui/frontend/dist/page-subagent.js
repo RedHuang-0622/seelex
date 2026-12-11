@@ -29,6 +29,7 @@ import {
 } from "./agent-conversation-view.js";
 import {
   buildSubagentGraphDSL,
+  countSubagentNodes,
   layoutSubagentGraph,
   mountSubagentGraphCanvas
 } from "./subagent-graph.js";
@@ -83,15 +84,6 @@ function flattenSubagentTree(nodes, out = new Map()) {
     flattenSubagentTree(node.children, out);
   }
   return out;
-}
-
-function countSubagents(nodes) {
-  let total = 0;
-  for (const node of Array.isArray(nodes) ? nodes : []) {
-    if (!node || typeof node !== "object") continue;
-    total += 1 + countSubagents(node.children);
-  }
-  return total;
 }
 
 function findSubagentNode(nodes, id) {
@@ -465,7 +457,7 @@ export function mount(host, ports = {}) {
     state.model = model || null;
     state.tree = subagentTreeOf(model);
     state.nodes = flattenSubagentTree(state.tree);
-    countBadge.textContent = `${countSubagents(state.tree)} 个`;
+    countBadge.textContent = `${countSubagentNodes(state.tree)} 个`;
     if (state.selectedID) {
       const next = state.nodes.get(state.selectedID) || null;
       state.selectedNode = next;

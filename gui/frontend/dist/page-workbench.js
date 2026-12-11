@@ -3,6 +3,7 @@ import { invokeBridge } from "./bridge-api.js";
 import { activeGoalFrame, renderGoalPanel } from "./goal-board-view.js";
 import { renderWorkbenchSummary } from "./workbench-summary.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
+import { ensurePageStyles } from "./page-factory.js";
 import { TEAM_BOARD_CSS, formatEventTime, parseTeamPageRef, renderTeamBoard, teamEventStamp } from "./team-board-view.js";
 import { workItemStatusLabel, workTableView } from "./work-table.js";
 
@@ -45,26 +46,14 @@ const PAGE_CSS = `
 // 的 OPEN_FILE_PREVIEW_EVENT 同一手法）。页面不 import app.js、不自己调弹窗函数。
 export const WORKBENCH_DETAIL_EVENT = "seelex:workbench-detail-open";
 
-const STYLE_IDS = ["workbench-page-styles", "tool-record-styles", "team-board-styles"];
+// 三张表各只注入一份；后两张与 app.js 的 ensureTeamBoardStyles / 工具记录样式注入
+// 同 id，注入判据归页面工厂的 ensurePageStyles（本页不另写一份）。
+const PAGE_STYLES = [
+  ["workbench-page-styles", PAGE_CSS],
+  ["tool-record-styles", TOOL_RECORD_CSS],
+  ["team-board-styles", TEAM_BOARD_CSS]
+];
 
-function injectStyles(doc) {
-  const head = doc?.head;
-  if (!head || typeof doc.createElement !== "function") return;
-  const existing = typeof doc.getElementById === "function" ? id => doc.getElementById(id) : () => null;
-  const sheets = [
-    ["workbench-page-styles", PAGE_CSS],
-    // 与 app.js 的 ensureTeamBoardStyles / 工具记录样式注入同 id：旧面板还在时只注入一份。
-    ["tool-record-styles", TOOL_RECORD_CSS],
-    ["team-board-styles", TEAM_BOARD_CSS]
-  ];
-  for (const [id, css] of sheets) {
-    if (existing(id)) continue;
-    const style = doc.createElement("style");
-    style.id = id;
-    style.textContent = css;
-    head.appendChild(style);
-  }
-}
 
 // 页内错误行：暂停 / 继续失败的**唯一可见出口**（不依赖 window，也不弹应用级 toast）。
 function showError(errorLine, error) {
@@ -191,7 +180,7 @@ export function mount(host, ports = { invoke: invokeBridge }) {
   if (!host || !doc) {
     return { update() {}, destroy() {} };
   }
-  injectStyles(doc);
+  for (const [id, css] of PAGE_STYLES) ensurePageStyles(doc, id, css);
 
   const root = doc.createElement("div");
   root.className = "page-workbench";

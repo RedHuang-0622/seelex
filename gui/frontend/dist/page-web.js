@@ -1,6 +1,6 @@
 import { icon } from "./components.js";
 import { createEmbedActionGate, hasPageGestureProof, resolveEmbedAction } from "./embed-bridge.js";
-import { createViewerPage } from "./page-factory.js";
+import { createViewerPage, emptyHandle } from "./page-factory.js";
 
 // page-web.js — 右栏「内置浏览器」页：在副页 iframe 里打开网页 / 本地服务。
 //
@@ -89,10 +89,6 @@ export function webPageTitle(url, title = "") {
   }
 }
 
-function noopHandle() {
-  return { update() {}, destroy() {} };
-}
-
 function element(doc, tag, className = "") {
   const node = doc.createElement(tag);
   if (className) node.className = className;
@@ -111,7 +107,7 @@ function errorRow(doc, message) {
 // URL 白名单、iframe 沙箱、刷新/断开加载，以及把页面回传的动作交给 onAction。
 export function mount(host, options = {}) {
   const doc = host?.ownerDocument || (typeof document !== "undefined" ? document : null);
-  if (!host || !doc) return noopHandle();
+  if (!host || !doc) return emptyHandle();
 
   host.dataset.pageWeb = "true";
 

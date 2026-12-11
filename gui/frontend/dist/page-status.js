@@ -28,6 +28,7 @@ import { createConversationSurface, DEFAULT_SURFACE_SKIN } from "./conversation-
 import { computeContextUsageMetrics, renderContextUsageBar } from "./context-usage-bar.js";
 import { contextCacheStatus } from "./context-cache.js";
 import { liveStatusFacts, renderSessionDot, sessionToneLabel } from "./session-status.js";
+import { countSubagentNodes } from "./subagent-graph.js";
 
 export const NO_PROJECT_LABEL = "未选择项目";
 
@@ -138,18 +139,6 @@ function queuedCountOfChat(chat) {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-// countSubagents 数的是 runtime.subagent_tree 的节点总数（含嵌套 children）。
-// 它只数树，不推断活性——活性三态归后端（subagent.ResolveLiveness）。
-function countSubagents(nodes) {
-  if (!Array.isArray(nodes)) return 0;
-  let total = 0;
-  for (const item of nodes) {
-    if (!item || typeof item !== "object") continue;
-    total += 1 + countSubagents(item.children || []);
-  }
-  return total;
-}
-
 // cacheHitValue 直接读 ContextUsageView 的 cache_hit_ratio（provider 口径）。
 // 不做「用 cached/actual 估算」的兜底：估算口径的唯一实现留在 context-usage-bar.js，
 // 本页再写一份就会和上下文卡显示的数字漂移；读不到就写 "—"。
@@ -202,7 +191,7 @@ function statusSignature(snapshot, perf, promptLayers, portsError) {
     snapshot?.revision ?? "",
     sessions,
     queuedCountOfChat(snapshot?.chat),
-    countSubagents(runtime.subagent_tree),
+    countSubagentNodes(runtime.subagent_tree),
     cache ? [cache.available, cache.hits, cache.misses, cache.reused_chars].join("/") : "",
     runtime.context_usage?.updated_at || "",
     runtime.context_usage?.cache_hit_ratio ?? "",
@@ -243,7 +232,7 @@ function buildMetrics(doc, snapshot) {
   const tiles = [
     { value: cacheHitValue(snapshot), label: "缓存命中", title: "provider cache_hit_ratio；读不到显示 —（不做前端估算）" },
     { value: contextShareValue(snapshot), label: "上下文", title: "已注入分段占上下文窗口的比例" },
-    { value: String(countSubagents(runtimeOf(snapshot).subagent_tree)), label: "子代理", title: "runtime.subagent_tree 节点数" },
+    { value: String(countSubagentNodes(runtimeOf(snapshot).subagent_tree)), label: "子代理", title: "runtime.subagent_tree 节点数" },
     { value: String(queuedCountOfChat(snapshot?.chat)), label: "排队", title: "chat.queued_count（后端权威）" }
   ];
   for (const tile of tiles) {

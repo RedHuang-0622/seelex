@@ -23,7 +23,7 @@
 //     reduced-motion 判据只认 motion.js。
 
 import { icon } from "./components.js";
-import { createAdoptedNodePage } from "./page-factory.js";
+import { createAdoptedNodePage, emptyHandle, ensurePageStyles } from "./page-factory.js";
 
 const PAGE_CLASS = "right-page-settings";
 const SURFACE_CLASS = "right-page-settings-surface";
@@ -58,24 +58,6 @@ const mountAdopted = createAdoptedNodePage({
   locate: doc => doc.getElementById("settings-page")
 });
 
-function noop() {}
-
-function noopHandle() {
-  return { update: noop, destroy: noop };
-}
-
-// ensurePageStyles 只注入一份页面样式：页面可被反复打开，样式随节点常驻 head。
-function ensurePageStyles(doc) {
-  if (!doc || typeof doc.createElement !== "function") return;
-  if (typeof doc.getElementById === "function" && doc.getElementById(STYLE_ID)) return;
-  const head = doc.head || doc.documentElement || null;
-  if (!head) return;
-  const style = doc.createElement("style");
-  style.id = STYLE_ID;
-  style.textContent = PAGE_CSS;
-  head.appendChild(style);
-}
-
 function element(doc, tag, className = "", text = null) {
   const node = doc.createElement(tag);
   if (className) node.className = className;
@@ -87,9 +69,9 @@ function element(doc, tag, className = "", text = null) {
 // 设置读数由 app.js 的既有控制器持有，本页不消费 snapshot，因此 update 是空操作。
 export function mount(host, ports = {}) {
   const doc = host?.ownerDocument || (typeof document !== "undefined" ? document : null);
-  if (!host || !doc || typeof doc.createElement !== "function") return noopHandle();
+  if (!host || !doc || typeof doc.createElement !== "function") return emptyHandle();
 
-  ensurePageStyles(doc);
+  ensurePageStyles(doc, STYLE_ID, PAGE_CSS);
 
   const handle = mountAdopted(host);
   // 源节点缺失时工厂已留下说明行；不再建抬头，避免空壳。

@@ -1,5 +1,6 @@
 import { escapeHtml, icon } from "./components.js";
 import { createExplorerRefresh } from "./explorer-refresh.js";
+import { emptyHandle, ensurePageStyles } from "./page-factory.js";
 import {
   gitCommitDetailView,
   gitLogView,
@@ -50,6 +51,7 @@ export const WORKSPACE_CHANGES_EVENT = "seelex:workspace-changes";
 
 // PAGE_GIT_CSS 只补页面自身需要的骨架：两行卡片布局、子页滚动容器。
 // 行/卡片的观感仍复用 styles.css 的 .code-pane* / .git-* / .diff-* 族。
+const PAGE_STYLES_ID = "right-page-git-styles";
 const PAGE_GIT_CSS = `
 [data-page-git] { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
 [data-page-git] .git-page {
@@ -95,20 +97,6 @@ const PAGE_GIT_CSS = `
 }
 `;
 
-let stylesInjected = false;
-function ensurePageStyles(doc) {
-  if (stylesInjected || !doc) return;
-  const style = doc.createElement("style");
-  style.setAttribute("data-page-styles", "git");
-  style.textContent = PAGE_GIT_CSS;
-  (doc.head || doc.documentElement || doc.body)?.appendChild?.(style);
-  stylesInjected = true;
-}
-
-function noopHandle() {
-  return { update() {}, destroy() {} };
-}
-
 async function copyText(text) {
   try {
     await globalThis.navigator?.clipboard?.writeText?.(text);
@@ -151,9 +139,9 @@ function renderCommitStatLines(view) {
 // 唯一文件清单渲染器）+ 增删行底色 + 「该提交时的文件内容」只读视图。
 function mountCommitPage(host, { hash, repo, invoke }) {
   const doc = host?.ownerDocument || (typeof document !== "undefined" ? document : null);
-  if (!host || !doc) return noopHandle();
+  if (!host || !doc) return emptyHandle();
 
-  ensurePageStyles(doc);
+  ensurePageStyles(doc, PAGE_STYLES_ID, PAGE_GIT_CSS);
   host.dataset.pageGit = "true";
   host.dataset.gitCommitPage = "true";
   host.innerHTML = "";
@@ -280,9 +268,9 @@ function mountCommitPage(host, { hash, repo, invoke }) {
 // diff-view 唯一实现（diff-channel-wiring.test.mjs 钉住"别处不得再引 diff-view"）。
 function mountFilePage(host, { path, invoke }) {
   const doc = host?.ownerDocument || (typeof document !== "undefined" ? document : null);
-  if (!host || !doc) return noopHandle();
+  if (!host || !doc) return emptyHandle();
 
-  ensurePageStyles(doc);
+  ensurePageStyles(doc, PAGE_STYLES_ID, PAGE_GIT_CSS);
   host.dataset.pageGit = "true";
   host.dataset.gitFilePage = "true";
   host.innerHTML = "";
@@ -359,9 +347,9 @@ function mountFilePage(host, { path, invoke }) {
 export function mount(host, ports = { invoke: invokeBridge }) {
   const invoke = typeof ports?.invoke === "function" ? ports.invoke : invokeBridge;
   const doc = host?.ownerDocument || (typeof document !== "undefined" ? document : null);
-  if (!host || !doc) return noopHandle();
+  if (!host || !doc) return emptyHandle();
 
-  ensurePageStyles(doc);
+  ensurePageStyles(doc, PAGE_STYLES_ID, PAGE_GIT_CSS);
   host.dataset.pageGit = "true";
   host.innerHTML = "";
 

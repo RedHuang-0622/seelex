@@ -6,21 +6,29 @@
 //   · createAdoptedNodePage 让既有 DOM 节点换宿主而身份不变，destroy 归还原位/原状；
 //     找不到源节点时留下「源节点不存在」一行，不留空壳；
 //   · createViewerPage 只建「抬头 + 内容区」骨架，内容由 render 负责，destroy 清空；
+//   · 页面助手只有一份：空句柄（emptyHandle）与页面样式注入（ensurePageStyles）
+//     都由工厂提供，page-*.js 不再各抄一份（AGENTS §8：同一判据只许一处）；
 //   · import 期不访问 window / document（node --test 可直接 import）。
 //
 // DOM 用最小替身驱动真实控制流（与 right-pages.test.mjs / page-terminal.test.mjs
 // 同一手法），不依赖 jsdom。
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import {
   createAdoptedNodePage,
   createPageHandle,
   createViewerPage,
-  definePage
+  definePage,
+  emptyHandle,
+  ensurePageStyles
 } from "./page-factory.js";
+
+const DIR = dirname(fileURLToPath(import.meta.url));
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -372,4 +380,49 @@ test("page-factory.js import 期不访问 window / document", async () => {
   const top = source.slice(0, source.indexOf("export function"));
   assert.ok(!/\bwindow\s*\./.test(top), "import 期不得访问 window");
   assert.ok(!/\bdocument\s*\./.test(top), "import 期不得访问 document");
+});
+
+test("emptyHandle：空页面句柄满足完整契约，update / destroy / 定时器都是空操作", () => {
+  const handle = emptyHandle();
+  assert.deepEqual(Object.keys(handle).sort(), ["clearTimers", "destroy", "destroyed", "setTimer", "update"]);
+  assert.doesNotThrow(() => handle.update({ any: 1 }));
+  assert.doesNotThrow(() => handle.setTimer(() => { throw new Error("不得执行"); }, 0));
+  assert.equal(handle.destroyed(), false);
+  handle.destroy();
+  assert.equal(handle.destroyed(), true, "空句柄的 destroy 同样留下已销毁标志");
+});
+
+test("ensurePageStyles：同一份文档只注入一张同 id 的样式表，换文档再注入", () => {
+  const doc = fakeDocument();
+  ensurePageStyles(doc, "x-styles", ".a {}");
+  ensurePageStyles(doc, "x-styles", ".a {}");
+  ensurePageStyles(doc, "y-styles", ".b {}");
+  const sheets = doc.head.childNodes.filter(node => node.id);
+  assert.deepEqual(sheets.map(node => node.id), ["x-styles", "y-styles"], "同 id 只注入一次，不同 id 各一张");
+  assert.equal(sheets[0].textContent, ".a {}");
+  ensurePageStyles(null, "x-styles", ".a {}");
+  ensurePageStyles({}, "x-styles", ".a {}");
+});
+
+test("页面助手只有一份：page-*.js 不再各自定义空句柄与样式注入", async () => {
+  const pages = (await readdir(DIR)).filter(name => /^page-(?!factory)[a-z]+\.js$/.test(name));
+  assert.ok(pages.length >= 8, "要找得到右栏页面模块");
+  const offenders = [];
+  for (const name of pages) {
+    const source = await readFile(join(DIR, name), "utf8");
+    if (/function\s+noopHandle\s*\(/.test(source)) offenders.push(`${name}: 本地 noopHandle（应返回工厂的 emptyHandle()）`);
+    if (/function\s+(ensurePageStyles|injectStyles)\s*\(/.test(source)) offenders.push(`${name}: 本地样式注入（应调用工厂的 ensurePageStyles）`);
+    if (/function\s+countSubagents\s*\(/.test(source)) offenders.push(`${name}: 本地子代理树计数（判据应只有一份）`);
+  }
+  assert.deepEqual(offenders, [], `页面助手出现了第二份实现：\n${offenders.join("\n")}`);
+});
+
+test("子代理树节点计数只有一份实现，在子代理领域模块里", async () => {
+  const sources = (await readdir(DIR)).filter(name => name.endsWith(".js"));
+  const owners = [];
+  for (const name of sources) {
+    const source = await readFile(join(DIR, name), "utf8");
+    if (/export function countSubagentNodes\(/.test(source)) owners.push(name);
+  }
+  assert.deepEqual(owners, ["subagent-graph.js"], "countSubagentNodes 的唯一实现必须在 subagent-graph.js");
 });

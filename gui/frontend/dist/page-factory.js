@@ -1,11 +1,14 @@
 // page-factory.js — 页面骨架与生命周期的唯一工厂。
 //
 // 生态位：right-pages.js 的注册表与详情子页把页面内容区（一个空 section）交给
-// 各页面模块的 mount(host)。本模块把其中重复的骨架收口为四个工厂：
+// 各页面模块的 mount(host)。本模块把其中重复的骨架收口为四个工厂，外加两个
+// 页面共用的助手（找不到 DOM 时的空句柄、页面样式表的单次注入）：
 //   · definePage              页面描述符校验/冻结（重复 id 由调用方处理）
 //   · createPageHandle        标准生命周期（destroyed、定时器回收、幂等 destroy）
 //   · createAdoptedNodePage   接管既有 DOM 节点（设置/终端式宿主迁移）
 //   · createViewerPage        只读查看器骨架（技能/网页式抬头 + 内容区）
+//   · emptyHandle             空页面句柄（找不到 DOM 时的惰性返回值）
+//   · ensurePageStyles        页面样式表「同一文档只注入一张」的唯一实现
 //
 // 边界：
 //   · import 期不访问 window / document；DOM 只在 mount 之后经宿主文档读取，
@@ -23,8 +26,9 @@ function resolveDocument(host) {
 }
 
 // emptyHandle 是空页面句柄：仍满足 { update, destroy, destroyed, setTimer, clearTimers }
-// 的完整契约，调用方不必为“找不到 DOM”写第二套分支。
-function emptyHandle() {
+// 的完整契约，调用方不必为“找不到 DOM”写第二套分支。各页面 mount 里「没有宿主 /
+// 没有文档」的早退统一返回它，不再各自手写一份只含 update / destroy 的同义句柄。
+export function emptyHandle() {
   let destroyed = false;
   return {
     update: noop,
@@ -39,6 +43,26 @@ function emptyHandle() {
     },
     clearTimers: noop
   };
+}
+
+// ensurePageStyles 把一张页面样式表挂进文档，同一份文档里同 id 只注入一次。
+// 判据只有这一处：先问文档登记表（getElementById，覆盖 app.js 等别处按同 id 注入
+// 的那份），再问本模块的注入记录（测试替身的登记表不随 appendChild 更新）。
+// 页面可被反复打开，样式随节点常驻，不随 destroy 摘除。
+const injectedSheets = new WeakMap();
+
+export function ensurePageStyles(doc, id, css) {
+  const head = doc?.head || doc?.documentElement || doc?.body || null;
+  if (!head || typeof doc.createElement !== "function" || typeof head.appendChild !== "function") return;
+  const known = injectedSheets.get(doc);
+  if (!(typeof doc.getElementById === "function" && doc.getElementById(id)) && !known?.has(id)) {
+    const style = doc.createElement("style");
+    style.id = id;
+    style.textContent = css;
+    head.appendChild(style);
+    if (known) known.add(id);
+    else injectedSheets.set(doc, new Set([id]));
+  }
 }
 
 // definePage 校验并冻结一个页面描述符。重复 id 的处置归注册表（唯一清单）；

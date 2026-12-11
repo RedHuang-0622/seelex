@@ -1,5 +1,6 @@
 import { escapeHtml, icon } from "./components.js";
 import { createExplorerRefresh } from "./explorer-refresh.js";
+import { emptyHandle, ensurePageStyles } from "./page-factory.js";
 import { createWorkTreeView, renderWorkTreeHTML } from "./worktree-view.js";
 import { flashResizePill, hideResizePill, showResizePill } from "./resize-pill.js";
 import { invokeBridge } from "./bridge-api.js";
@@ -47,6 +48,7 @@ const DETAIL_MIN_WIDTH = 220;
 // PAGE_FILES_CSS 只补本页自身需要的表现：导航列卡片伸缩、搜索、选中行、详情位，
 // 以及把既有 `#code-split`（抽屉）收成详情位的单列形态。四态布局仍归 styles.css；
 // 这里不复制色值/半径，全部只吃语义 token。
+const PAGE_STYLES_ID = "right-page-files-styles";
 const PAGE_FILES_CSS = `
 [data-page-files] { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
 [data-page-files] .files-page { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
@@ -110,16 +112,6 @@ const FILTERED_TREE_STATE = {
 };
 
 // 页面样式表只注入一次（同一份定义，多个宿主共用）。
-let stylesInjected = false;
-function ensurePageStyles(doc) {
-  if (stylesInjected || !doc) return;
-  const style = doc.createElement("style");
-  style.setAttribute("data-page-styles", "files");
-  style.textContent = PAGE_FILES_CSS;
-  (doc.head || doc.documentElement || doc.body)?.appendChild?.(style);
-  stylesInjected = true;
-}
-
 // filterLoadedFiles 是搜索过滤的唯一判据：只遍历「已加载」的树（根列表 + 已展开
 // 目录的缓存子级），按完整路径或文件名做大小写不敏感子串匹配；目录本身不进入
 // 结果（搜索给的是文件清单，展开态不参与）。返回扁平文件列表。
@@ -142,10 +134,6 @@ export function filterLoadedFiles(entries, state, query) {
   return out;
 }
 
-function noopHandle() {
-  return { update() {}, destroy() {} };
-}
-
 // drawerSplit 是既有 `#code-split` 的模块级引用：页面关闭时 innerHTML 会把它从
 // 文档里摘下，但节点身份不能丢（app.js 的控制器与 elements 登记仍指向它）。
 // 下次挂载按同一个 doc 直接放回详情位，不再按 id 重新查找。
@@ -161,9 +149,9 @@ function resolveDrawerSplit(doc) {
 export function mount(host, ports = { invoke: invokeBridge }) {
   const invoke = typeof ports?.invoke === "function" ? ports.invoke : invokeBridge;
   const doc = host?.ownerDocument || (typeof document !== "undefined" ? document : null);
-  if (!host || !doc) return noopHandle();
+  if (!host || !doc) return emptyHandle();
 
-  ensurePageStyles(doc);
+  ensurePageStyles(doc, PAGE_STYLES_ID, PAGE_FILES_CSS);
   host.dataset.pageFiles = "true";
   host.innerHTML = "";
 

@@ -93,7 +93,7 @@
 | 中断 / 恢复 / 重试 | 无"中断某子代理"端口。现有 `CancelChat`（主会话回合）、`ClearSubagentTree`（未接线且无回执）、Dot 专用取消/续跑。 |
 | 日志分页 | `SubagentAsyncRun` 只有有界尾窗 + 宿主绝对路径 `LogPath`（GUI 不可直读）。 |
 | 长会话分页 | `SubagentDetail.Conversation` 经截断（单条 ≤ `evidence_chars`、总 ≤ 50 条）。 |
-| `execution.subagent_list` / `execution.subagent_detail` | 契约层已有（`contract/hub/methods.go:57` / `:66`），**未映射到 Wails Bridge**；`gui/frontend/dist/subagent-panel.js` 消费它，当前是**孤儿件**（无引用）。 |
+| `execution.subagent_list` / `execution.subagent_detail` | 契约层已有（`contract/hub/methods.go:57` / `:66`），**未映射到 Wails Bridge**。曾计划消费它的 `gui/frontend/dist/subagent-panel.js` 自右栏页面体系落地起零引用，已于 2026-12-12 删除（`gui/frontend/dist/dist-module-reachability.test.mjs`）；子代理列表现由 `page-subagent.js` 经 `runtime.subagent_tree` 取数。 |
 
 ---
 
@@ -176,5 +176,5 @@
 ## 6. 重构前必须决策的三件事
 
 1. **子代理实时内容**：是否先解跨进程事件上行，再开桥面订阅端口？（不做的话，副页面只能继续轮询整份详情。注：活性三态已落地，副页面至少能如实区分「在跑但内容不在本进程」与「已中断」。）
-2. **`execution.subagent_list` / `execution.subagent_detail`**：是否映射到 Wails Bridge，让 `subagent-panel.js` 从孤儿件变回正式页面？
+2. **`execution.subagent_list` / `execution.subagent_detail`**：是否映射到 Wails Bridge，给子代理页一个独立的列表/详情读面？（旧孤儿件 `subagent-panel.js` 已删，不存在“变回正式页面”的对象。）
 3. **子代理拓扑的页面路由**：保留在子代理页内，还是独立成页？（端口已够：`runtime.subagent_tree` + `board.changed`。）

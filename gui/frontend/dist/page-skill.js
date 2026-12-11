@@ -1,7 +1,7 @@
 import { invokeBridge } from "./bridge-api.js";
 import { MOTION_FEEDBACK_MS } from "./motion.js";
 import { renderPluginDocView } from "./plugin-doc-view.js";
-import { createViewerPage } from "./page-factory.js";
+import { createViewerPage, emptyHandle } from "./page-factory.js";
 
 // page-skill.js — 右栏「技能页」：只读展示一个 Skill 的 SKILL.md。
 //
@@ -69,10 +69,6 @@ export function findPluginForSkill(runtime, skill) {
     if (has) return String(plugin.name ?? "").trim();
   }
   return "";
-}
-
-function noopHandle() {
-  return { update() {}, destroy() {} };
 }
 
 function element(doc, tag, className = "") {
@@ -156,7 +152,7 @@ export function decorateSkillChips(root, runtime) {
 //   · 加载期按前端宪法 A12 延迟 MOTION_FEEDBACK_MS 才显示 loading，避免本地瞬时返回闪烁。
 export function mount(host, options = {}) {
   const doc = host?.ownerDocument || (typeof document !== "undefined" ? document : null);
-  if (!host || !doc) return noopHandle();
+  if (!host || !doc) return emptyHandle();
 
   const plugin = String(options?.plugin ?? "").trim();
   const skill = String(options?.skill ?? "").trim();

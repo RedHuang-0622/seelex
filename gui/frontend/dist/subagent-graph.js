@@ -133,6 +133,18 @@ const ROLE_FALLBACK = Object.freeze({
 // 与 team-board-view.js 的 effStatus / milestoneEff **只在 interrupted 这一格不同**：
 // 中断不再折成失败（缺陷 D8，2026-12-11）——"已中断"与"失败"必须能分开看，
 // 否则用户分不清"这件事还留着现场、可以重派"与"这件事彻底跑砸了"。
+// countSubagentNodes 数 runtime.subagent_tree 的节点总数（含嵌套 children）。
+// 它只数树，不推断活性——活性三态归后端。子代理页的计数徽标与状态页的
+// 「子代理」读数共用这一份，不在页面里各写一棵树的遍历。
+export function countSubagentNodes(nodes) {
+  let total = 0;
+  for (const node of Array.isArray(nodes) ? nodes : []) {
+    if (!node || typeof node !== "object") continue;
+    total += 1 + countSubagentNodes(node.children);
+  }
+  return total;
+}
+
 export function normalizeGanttStatus(status, interrupted = false) {
   if (interrupted === true) return "interrupted";
   const s = String(status ?? "").trim().toLowerCase();

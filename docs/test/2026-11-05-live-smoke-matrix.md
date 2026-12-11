@@ -65,7 +65,7 @@ go test ./test -run 'ReproSession|SessionChain|SessionSwitch|Residency|Sessiond'
 go test ./test -run 'Teamwork|Subsession|Subagent|TodoFullChain' -count=1
 go test ./application/admin/scheduler ./backend/engine/schedule -count=1
 go test ./gui ./gui/terminal ./application/workspace -run 'Bridge|Terminal|Git|Workspace|Scheduled' -count=1
-node --test gui/frontend/dist/work-table.test.mjs gui/frontend/dist/workbench-summary.test.mjs gui/frontend/dist/todo-view.test.mjs gui/frontend/dist/team-board-view.test.mjs gui/frontend/dist/git-log-view.test.mjs gui/frontend/dist/workspace-changes.test.mjs gui/frontend/dist/scheduled-tasks-view.test.mjs gui/frontend/dist/terminal-panel-controller.test.mjs
+node --test gui/frontend/dist/work-table.test.mjs gui/frontend/dist/workbench-summary.test.mjs gui/frontend/dist/team-board-view.test.mjs gui/frontend/dist/git-log-view.test.mjs gui/frontend/dist/workspace-changes.test.mjs gui/frontend/dist/scheduled-tasks-view.test.mjs gui/frontend/dist/terminal-panel-controller.test.mjs
 ```
 
 真实 API 冒烟单独执行，缺凭证必须 skip，不得记成通过：
