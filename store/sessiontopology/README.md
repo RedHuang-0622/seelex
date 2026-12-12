@@ -35,8 +35,9 @@
 
 | 文件 | 职责 |
 |---|---|
-| `topology.go` | `ModuleID`、`Row`、`Topology`（`Normalize` / `Authorize` / `Edges` / `End`）、`Decode`、`Store`（`Read` / `Write` / `Provenance` / `SetProvenance` / `ListTopo` / `ReadProvenance` / `WriteTopo` / `RemoveParent`）、`New` |
+| `topology.go` | `ModuleID`、`Row`、`Topology`（`Normalize` / `Authorize` / `Edges` / `End`）、`Decode`、`Store`（`Read` / `Write` / `Provenance` / `SetProvenance` / `AppendPointerIn` / `UpsertMilestoneIn` / `ListTopo` / `ReadProvenance` / `WriteTopo` / `RemoveParent`）、`New` |
 | `topology_test.go` | 拓扑表往返与投影成边、`Normalize` 的结构性拒绝、`WriteTopo` 只结束在册行且幂等、溯源往返与 `RemoveParent`、目录不存在报 `dto.ErrSessionDirectoryNotFound` |
+| `milestones_test.go` | `UpsertMilestoneIn`：按标题派生 ID、按 ID/标题匹配的部分更新、依赖去空去重、允许悬空依赖、ID 与标题皆空时显式拒绝 |
 
 ## 核心实现
 
@@ -56,6 +57,14 @@
   （档案锁内读改写），`parents` 经 `dto.NormalizeSessionParents` 规整。
 - `Store.WriteTopo(change EndPointerIDs)`：读改写在模块锁内完成，两个并发的关闭级联
   不会互相覆盖对方的置位；无变化则不写。
+- `Store.AppendPointerIn(projectID, parentID, childID, milestoneID)`：派发成功后追加一行
+  指针；同一 child 在册时幂等；`MilestoneID` 指向不存在的里程碑由 `Normalize` 显式拒绝。
+- `Store.UpsertMilestoneIn(projectID, sessionID, milestone)`：里程碑的**唯一写入口**。
+  匹配先按 ID、再按标题；命中做部分更新（非空标题/状态覆盖，`DependsOn` 非 nil 覆盖），
+  未命中则追加。空 ID 由标题派生稳定 ID（与 `session_spawn` 对未登记 `idOrTitle` 的
+  口径一致）；依赖去空去重并**允许指向尚未登记的里程碑**（闸门在 `Ready`）；
+  `status` 接受任意非空字符串，**状态词表待定稿**，本包不自造第二份词表。
+  整段读改写经 `UpdateIn` 的模块锁完成，并把结果再过一次 `Normalize`。
 - `Store.RemoveParent(childID, parentID)`：在 `UpdateGuide` 里从 `guide.Parents` 去掉
   一个上级，幂等。
 
@@ -64,6 +73,9 @@
 - **派发（未来里程碑接线）**：上级进程在自己的拓扑表里追加一行指针 →
   `Store.Write(scope, topology)`；下级进程首次启动时 `Store.SetProvenance(scope, …)`
   把 `parents` 与 `launch` 写进自己的档案。
+- **里程碑增改**：`goal_milestone` 经端口 `Milestones.Upsert` → `UpsertMilestoneIn`，
+  写进本会话自己的拓扑表；`session_spawn{milestone}` 的闸门随后用同一条读链路
+  （`Ready`）看到刚写入的依赖与状态。
 - **冷启动重建**：`store` 扫描（`SessionScanner`）读出每个会话档案的 `parents` / `launch`
   与拓扑表载荷 → `application/hub.Reindex` 取并集 → `SessionGraph.Rebuild` 建图并逐边核对。
 - **关闭级联**：上级宿主停止后，hub 经端口 `WriteTopo` 把指针行置 `end`、
@@ -86,11 +98,14 @@
 - 新增拓扑表字段：改 `Row` / `Topology` 并同步 `Normalize` 的不变式与测试；
   指针本身的词表不要在这里加，回 `store/pointer`。
 - 新的写动作：只新增窄端口方法并在组合根装配，不要把写序塞进本包（跨领域写归应用层）。
+- 里程碑状态词表定稿时，只改这一处判据（`Ready` 的完成判定在消费方），不要在存储包
+  与工具包各写一份词表。
 
 ## Review 指南
 
 - 指针词表 / 判定链有没有被复制进本包？（应为零，`Authorize` 只调指针核）
 - 里程碑 ID 是否只在本包与会话域出现，没进 `store/pointer`？
+- 里程碑是否只有 `UpsertMilestoneIn` 一个落盘入口？依赖是否仍允许悬空（闸门在 `Ready`）？
 - 缺失与故障是否仍被区分？有没有把「目录不存在」当成功静默？
 - `WriteTopo` 的读改写是否仍整段持锁？
 
@@ -98,6 +113,7 @@
 
 ```text
 go test ./store/sessiontopology/ ./store/pointer/ -count=1
+go test ./boot/sessiondapp/ -run 'ChildMilestones' -count=1   # Upsert 写 → Ready 读
 go test ./application/hub/ -run 'Graph|Start|Close|Cycle' -count=1 -v
 go test ./e2e/ -run 'PointerJudgment|StoreBoundary|EveryGoPackageDirectoryHasReadme' -count=1
 ```
@@ -123,6 +139,10 @@ go test ./e2e/ -run 'PointerJudgment|StoreBoundary|EveryGoPackageDirectoryHasRea
 - `func (s *Store) SetProvenance(scope layout.Scope, provenance dto.SessionProvenance) error` — SetProvenance 整份写入溯源（下级进程首次启动时按启动参数写；parents 经
 - `func (s *Store) AppendPointerIn(projectID, parentID, childID, milestoneID string) error` — AppendPointerIn 在上级自己的拓扑表里追加一行指针（派发成功后由上级进程调用）。
 - `func (s *Store) SetProvenanceIn(projectID, sessionID string, provenance dto.SessionProvenance) error` — SetProvenanceIn 是 SetProvenance 的显式作用域形态：给已经知道自己项目格的写者用
+- `func (s *Store) UpsertMilestoneIn(projectID, sessionID string, milestone dto.SessionMilestone) (dto.SessionMilestone, error)` — UpsertMilestoneIn 在上级自己的拓扑表里增改一条里程碑（里程碑的唯一写入口）。
+- `func upsertMilestone(topology Topology, milestone dto.SessionMilestone) (Topology, dto.SessionMilestone, bool, error)` — upsertMilestone 是 Read-改-写闭包里唯一的那段合并判据：返回新拓扑、落盘后的那条
+- `func normalizeDependsOn(deps []string) []string` — normalizeDependsOn 去空白、去空项并按首次出现顺序去重。nil 保持 nil（=「不提供」），
+- `func equalStrings(a, b []string) bool`
 - `func provenanceOf(guide layout.Guide) dto.SessionProvenance`
 - `func (s *Store) scope(sessionID string) (layout.Scope, error)`
 - `func (s *Store) ListTopo(_ context.Context, sessionID string) ([]dto.SessionPointerEdge, error)` — ListTopo 实现 apphub.SessionTopology：读上级会话的拓扑表并投影成边。会话目录不存在
@@ -140,3 +160,8 @@ go test ./e2e/ -run 'PointerJudgment|StoreBoundary|EveryGoPackageDirectoryHasRea
 - `func TestWriteTopoEndsOnlyActiveRowsIdempotently(t *testing.T)`
 - `func TestProvenanceRoundTripAndRemoveParent(t *testing.T)`
 - `func TestAppendPointerInIsIdempotent(t *testing.T)` — TestAppendPointerInIsIdempotent —— B5 步骤 4：上级派发成功后追加指针行；
+
+### milestones_test.go
+
+- `func TestUpsertMilestoneInCreatesMatchesAndDedupes(t *testing.T)` — 里程碑增改：按标题派生 ID、按 ID/标题匹配、依赖去重、悬空依赖。
+- `func TestUpsertMilestoneInRequiresIDOrTitle(t *testing.T)` — ID 与标题都为空时显式拒绝且不留半条记录。

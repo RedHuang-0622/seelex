@@ -91,6 +91,9 @@ type Milestones interface {
 	List(ctx context.Context) ([]Milestone, error)
 	// Ready 按 ID 或标题查里程碑；未找到时实现按"新建"处理（ok=true）。
 	Ready(ctx context.Context, idOrTitle string) (Milestone, bool, error)
+	// Upsert 增改一条里程碑：按 ID 或标题匹配，不存在则追加。
+	// DependsOn 为 nil = 不提供（更新时保留原依赖），显式空集合 = 清空依赖。
+	Upsert(ctx context.Context, milestone Milestone) (Milestone, error)
 }
 
 // childSessionRows 是 Router 的只读对账缓存：按上级会话键存最近一次 List 的结果。

@@ -314,6 +314,132 @@ func (s *Store) SetProvenanceIn(projectID, sessionID string, provenance dto.Sess
 	return s.SetProvenance(layout.Scope{ProjectID: strings.TrimSpace(projectID), SessionID: strings.TrimSpace(sessionID)}, provenance)
 }
 
+// UpsertMilestoneIn 在上级自己的拓扑表里增改一条里程碑（里程碑的唯一写入口）。
+//
+// 匹配先按 ID、再按标题：命中则部分更新（非空标题/状态覆盖，DependsOn 非 nil 覆盖），
+// 未命中则追加。空 ID 由标题派生（trim 后的标题即稳定 ID）——这与 session_spawn 的
+// 里程碑闸门对「尚未登记」的 idOrTitle 口径一致，不再引入第二套 ID 生成规则。
+// 依赖允许指向尚未登记的里程碑：闸门在 Ready，不在写入；状态词表待定稿，非空值原样写入。
+func (s *Store) UpsertMilestoneIn(projectID, sessionID string, milestone dto.SessionMilestone) (dto.SessionMilestone, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return dto.SessionMilestone{}, errors.New("session topology: 里程碑写入缺少会话 ID")
+	}
+	var saved dto.SessionMilestone
+	err := s.UpdateIn(projectID, sessionID, func(current *Topology) (bool, error) {
+		next, written, changed, err := upsertMilestone(*current, milestone)
+		if err != nil {
+			return false, err
+		}
+		*current = next
+		saved = written
+		return changed, nil
+	})
+	if err != nil {
+		return dto.SessionMilestone{}, err
+	}
+	return saved, nil
+}
+
+// upsertMilestone 是 Read-改-写闭包里唯一的那段合并判据：返回新拓扑、落盘后的那条
+// 里程碑与「是否变化」。只有这一处决定「按 ID 还是标题匹配、哪些字段覆盖」。
+func upsertMilestone(topology Topology, milestone dto.SessionMilestone) (Topology, dto.SessionMilestone, bool, error) {
+	id := strings.TrimSpace(milestone.ID)
+	title := strings.TrimSpace(milestone.Title)
+	if id == "" && title == "" {
+		return topology, dto.SessionMilestone{}, false, errors.New("session topology: 里程碑需要 ID 或标题")
+	}
+	milestones := append([]dto.SessionMilestone(nil), topology.Milestones...)
+	index := -1
+	if id != "" {
+		for i := range milestones {
+			if milestones[i].ID == id {
+				index = i
+				break
+			}
+		}
+	}
+	if index < 0 && title != "" {
+		for i := range milestones {
+			if milestones[i].Title == title {
+				index = i
+				break
+			}
+		}
+	}
+	status := strings.TrimSpace(milestone.Status)
+	if index < 0 {
+		if id == "" {
+			id = title
+		}
+		written := dto.SessionMilestone{
+			ID: id, Title: title, DependsOn: normalizeDependsOn(milestone.DependsOn), Status: status,
+		}
+		topology.Milestones = append(milestones, written)
+		return topology, written, true, nil
+	}
+	written := milestones[index]
+	changed := false
+	if title != "" && written.Title != title {
+		written.Title = title
+		changed = true
+	}
+	if milestone.DependsOn != nil {
+		deps := normalizeDependsOn(milestone.DependsOn)
+		if !equalStrings(written.DependsOn, deps) {
+			written.DependsOn = deps
+			changed = true
+		}
+	}
+	if status != "" && written.Status != status {
+		written.Status = status
+		changed = true
+	}
+	if !changed {
+		return topology, written, false, nil
+	}
+	milestones[index] = written
+	topology.Milestones = milestones
+	return topology, written, true, nil
+}
+
+// normalizeDependsOn 去空白、去空项并按首次出现顺序去重。nil 保持 nil（=「不提供」），
+// 显式空集合归一为空（=「清空依赖」）。
+func normalizeDependsOn(deps []string) []string {
+	if deps == nil {
+		return nil
+	}
+	out := make([]string, 0, len(deps))
+	seen := make(map[string]struct{}, len(deps))
+	for _, dep := range deps {
+		dep = strings.TrimSpace(dep)
+		if dep == "" {
+			continue
+		}
+		if _, dup := seen[dep]; dup {
+			continue
+		}
+		seen[dep] = struct{}{}
+		out = append(out, dep)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func provenanceOf(guide layout.Guide) dto.SessionProvenance {
 	provenance := dto.SessionProvenance{Parents: dto.NormalizeSessionParents(guide.Parents)}
 	if guide.Launch != nil {

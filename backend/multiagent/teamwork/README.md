@@ -7,6 +7,16 @@
 `docs/2026-11-23-teammate2subagent-refactor/retirement-ratchet-record.md`（需先闭合 GoalActive 的
 工具目录刷新，否则删除 alias 会让计划面不可达）。
 
+## 里程碑注册已迁出（2026-12-12）
+
+`goal_milestone` 的**注册**已迁到 `backend/tool/registry`（`milestones.go`）：
+语义收窄为「在上级会话自己的拓扑表里增改里程碑（标题、依赖、状态）」，不要求先有计划，
+也没有成员与工作项。本包不再注册这个工具名，旧 handler（`Runtime.teamMilestoneHandler`）
+与 `TeamMilestoneDescription` / `TeamMilestoneSchema` 作为兼容函数**暂时保留**，但不在任何
+角色装配面可达；它们随本包在 B10 整包删除（见
+`docs/2026-12-12-child-session-management/plan.md` §4.11）。里程碑落盘的唯一实现在
+`store/sessiontopology.UpsertMilestoneIn`，本包不持有第二份。
+
 ## 生态位
 
 把 teamwork 从「一排轮流发言的座位」重做成「**一个 leader + 一组可被派发 / 观察 /

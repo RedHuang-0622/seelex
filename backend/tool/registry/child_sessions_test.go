@@ -108,6 +108,23 @@ type fakeMilestones struct {
 	calls []string
 	ready map[string]Milestone
 	no    map[string]Milestone
+
+	upserts      []Milestone
+	upsertResult Milestone
+	upsertErr    error
+}
+
+func (f *fakeMilestones) Upsert(_ context.Context, milestone Milestone) (Milestone, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.upserts = append(f.upserts, milestone)
+	if f.upsertErr != nil {
+		return Milestone{}, f.upsertErr
+	}
+	if f.upsertResult.ID == "" && f.upsertResult.Title == "" {
+		return milestone, nil
+	}
+	return f.upsertResult, nil
 }
 
 func (f *fakeMilestones) List(context.Context) ([]Milestone, error) {

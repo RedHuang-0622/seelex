@@ -641,6 +641,8 @@ flowchart TD
   8. 「`goal_milestone` 不需要先有计划」。
 - **落地记录（2026-12-12，B6-1 registry 批）**：端口 `ChildSessions` 与 `Milestones` 在 `backend/tool/registry/child_sessions.go`；`Deps` 增 `RegisterChildSessionTools`/`ChildSessions`/`Milestones`；`session_spawn`/`job_send` 与 `job_output{wait_ms}`（夹取 0–30000）落地，跨表拒绝与 subagent 跳过已删（旧口径用例改写为「未登记句柄报错 + 已登记子代理句柄可管理」）。对账入口 `Router.ReconcileChildSessions` 已导出，生产接线在 B6-2。`goal_milestone` 收窄与 hub/dot 适配器留 B6-2/B7。两项 registry 侧裁决：`Deps.RegisterChildSessionTools` 保留（registry 不认识角色名）；`job_send` 暂进 AlwaysAsk 委派面。
 - **落地记录（2026-12-12，B6-2 接线批）**：`boot/sessiondapp/child_sessions_hub.go` 实现两个端口（`ChildSessions` 与 `Milestones` 的 `List` 同名不同返回，按 Go 类型规则拆成两个结构共享同一绑定）；`Spawn`=create+turn.on+`AppendPointerIn`、`Send`=turn.on、`Stop`=turn.off、`Close`=archive、`List`=subagent_list、`Output` 700ms 轮询、`Ready` 读拓扑表并回填未完成依赖。`execution.subagent_list` 合并图索引子会话（B8 代理树数据源）；`session.create` 的 `MilestoneID` 已写进图边。`RuntimeConfig`/`Runtime.SetChildSessionPorts` 是最小注入面，`BeforeTurn` 每回合对账。`store/sessiontopology` 增 `ReadIn`/`UpdateIn` 两个显式作用域原语（boot 层命名不了 `layout.Scope`）。**`goal_milestone` 收窄未做**：它要求先停 teamwork 的工具注册，跨进 B10，建议独立批次"里程碑搬家 + 收窄"。
+- **落地记录（2026-12-12，里程碑搬家批）**：落盘单点 = `store/sessiontopology.UpsertMilestoneIn`（按 ID 优先、标题其次，依赖去重且允许悬空，状态词表待定稿）；注册单点 = registry `RegisterMilestoneTools`（仅 `RegisterChildSessionTools` 且 `Milestones != nil` 时注册，与 `session_spawn` 同一 async 分支）；旧注册点 `backend/engine/assemble/runtime_goal_tools.go` 的那一行已删。参数 shape 由旧 `{id,content}` 改为 `{id?,title?,depends_on?,status?}`（`title` 取代 `content`，`id` 可选，标题派生稳定 ID），旧名不做 alias。dot 侧 `Milestones` 仍为 nil：带里程碑的 `session_spawn` 在 dot 显式失败。
+
 
 
 ### 4.9 B7、B8

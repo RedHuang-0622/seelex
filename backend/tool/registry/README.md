@@ -167,11 +167,15 @@ string 只会让每个调用点多做一次编解码往返；框架的 `ToolHand
 
 **下级会话（plan §4.8，2026-12-12）**是同一张作业面上的第四个执行体类别，不再是第二套
 管理工具：本包定义窄端口 `ChildSessions{Spawn, Send, List, Output, Stop, Close}` 与
-`Milestones{List, Ready}`（`child_sessions.go`），实现在装配处注入（B6-2 的 hub 适配器、
+`Milestones{List, Ready, Upsert}`（`child_sessions.go`），实现在装配处注入（B6-2 的 hub 适配器、
 B7 的 dot 账本适配器）；registry 不落盘、不解析拓扑表。`job_*` 同时接受 `bt-*` 与下级
 会话 ID：观察/取回/停止/归档按句柄路由到登记表或上述端口。`job_output` 对下级会话额外
 接受 `wait_ms`（上限 30000，0 = 不等待）。对账只在 `job_*` 入口与装配面显式调用时向
 `ChildSessions.List` 发现一次，写入只读缓存（不写任何拓扑表）。
+`goal_milestone` 的唯一注册点在 `milestones.go`：与 `session_spawn` 同受
+`Deps.RegisterChildSessionTools` 开关，且仅当 `Deps.Milestones` 装配时注册；语义收窄为
+「在上级会话自己的拓扑表里增改里程碑（标题、依赖、状态）」，不要求先有计划，也没有成员
+与工作项。落盘判据只在 `store/sessiontopology.UpsertMilestoneIn`，本包只定义端口与参数形状。
 
 ### 句柄自带来源（作业身份层，2026-10-15）
 
@@ -227,6 +231,7 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
 | 工具 | 副作用 | 口径 |
 |---|---|---|
 | `session_spawn` | 派发 | 建一个下级会话并立刻返回句柄；`title` + `input` 必填，`milestone` 可选（未就绪在派发前拒绝；不带里程碑也能派发） |
+| `goal_milestone` | 写拓扑表 | 在上级会话自己的拓扑表里增改一条里程碑：`id?` / `title?` / `depends_on?` / `status?`，标题与 ID 至少给一个；不要求先有计划，无成员与工作项 |
 | `job_send` | 派发 | 只对下级会话句柄有效，经 `ChildSessions.Send` 投递；`bt-*` 显式报错 |
 | `job_list` | 只读 | 本会话一张表：`bt-*` / `bs-*` 与下级会话行；`state` 过滤；`handle`/`handles` 收窄。不等待、不消费 |
 | `job_output` | 只读 | `bt-*`：未交付增量，**缺省非消费**（游标不动、终态不销项）；`consume:true` 才提交。下级会话：最近一轮读数，`wait_ms` 有界等待（上限 30000，0 = 不等待） |
@@ -483,6 +488,18 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func TestJobSendUsesChildSessionPort(t *testing.T)`
 - `func TestJobOutputWaitMsPassesThroughAndClamps(t *testing.T)`
 - `func TestChildSessionReconcileDoesNotHoldLock(t *testing.T)`
+
+### milestones.go
+
+- `func (r *Router) RegisterMilestoneTools()` — 注册 `goal_milestone`：仅当里程碑端口装配时注册。
+- `func goalMilestoneDescription() string`
+- `func goalMilestoneSchema() map[string]interface{}`
+- `func (r *Router) scopedGoalMilestone(ctx context.Context, argsJSON string) (string, error)` — 把一次里程碑增改落到 Milestones 端口（匹配与落盘判据在端口实现）。
+
+### milestones_test.go
+
+- `func TestGoalMilestoneRegisteredOnlyWithMilestonePort(t *testing.T)` — 只在角色开关打开且里程碑端口装配时注册。
+- `func TestGoalMilestoneUpsertsWithoutPlan(t *testing.T)` — 只有 title 或只有 id 都能落盘，两者皆缺显式报错。
 
 ### async_exec.go
 

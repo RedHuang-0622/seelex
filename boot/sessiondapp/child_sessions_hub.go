@@ -401,11 +401,44 @@ func (c *childMilestonesHub) List(ctx context.Context) ([]toolreg.Milestone, err
 	return out, nil
 }
 
+// Upsert 增改本会话拓扑表里的一条里程碑（goal_milestone 的落点）。
+//
+// 落盘判据只有一份：store/sessiontopology.UpsertMilestoneIn；本方法只做端口形状到
+// dto 的翻译，不重新判定"按 ID 还是标题匹配"，也不校验状态词表。
+func (c *childMilestonesHub) Upsert(ctx context.Context, milestone toolreg.Milestone) (toolreg.Milestone, error) {
+	store, projectID, sessionID, err := c.shared.topologySession()
+	if err != nil {
+		return toolreg.Milestone{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return toolreg.Milestone{}, err
+	}
+	var dependsOn []string
+	if milestone.DependsOn != nil {
+		dependsOn = append([]string{}, milestone.DependsOn...)
+	}
+	saved, err := store.UpsertMilestoneIn(projectID, sessionID, dto.SessionMilestone{
+		ID:        milestone.ID,
+		Title:     milestone.Title,
+		DependsOn: dependsOn,
+		Status:    milestone.Status,
+	})
+	if err != nil {
+		return toolreg.Milestone{}, fmt.Errorf("写入拓扑表里程碑失败: %w", err)
+	}
+	return toolreg.Milestone{
+		ID:        saved.ID,
+		Title:     saved.Title,
+		DependsOn: append([]string(nil), saved.DependsOn...),
+		Status:    saved.Status,
+	}, nil
+}
+
 // Ready 回答"这个里程碑能不能派发"。
 //
 //   - 按 ID 或标题找到：未完成的依赖填进返回的 DependsOn；里程碑本身已结束也算未就绪；
-//   - 找不到：按"新建"处理（ok=true），由派发方按标题挂上去（goal_milestone 的建档
-//     语义属 B6 的后续批次，本批不建档）。
+//   - 找不到：按"新建"处理（ok=true），由派发方按标题挂上去；登记走 goal_milestone
+//     （Upsert），闸门本身不建档。
 func (c *childMilestonesHub) Ready(ctx context.Context, idOrTitle string) (toolreg.Milestone, bool, error) {
 	store, projectID, sessionID, err := c.shared.topologySession()
 	if err != nil {

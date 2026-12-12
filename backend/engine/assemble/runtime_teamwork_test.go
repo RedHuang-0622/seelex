@@ -98,10 +98,15 @@ func TestTeamworkToolsRegisteredOnlyWithBackend(t *testing.T) {
 		t.Fatalf("SetTeamworkBackend: %v", err)
 	}
 	r.registerTeamworkTools()
-	for _, name := range []string{"goal_plan", "subagent_dispatch", "goal_join", "goal_milestone", "goal_close"} {
+	for _, name := range []string{"goal_plan", "subagent_dispatch", "goal_join", "goal_close"} {
 		if _, ok := r.registry.FindTool(name); !ok {
 			t.Fatalf("注入 backend 后 %s 应在工具面里", name)
 		}
+	}
+	// 里程碑已搬家：teamwork 不再注册 goal_milestone（唯一注册点在
+	// backend/tool/registry，且要求里程碑端口已装配）。
+	if _, ok := r.registry.FindTool("goal_milestone"); ok {
+		t.Fatal("goal_milestone 不得由 teamwork 注册（注册点已迁到 registry）")
 	}
 }
 

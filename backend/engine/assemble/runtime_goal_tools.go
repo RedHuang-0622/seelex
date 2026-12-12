@@ -22,7 +22,8 @@ func (r *Runtime) registerUnifiedGoalSubagentTools() {
 	r.RegisterTool(teamwork.GoalPlanToolName, teamwork.TeamPlanDescription(), teamwork.TeamPlanSchema(), r.teamPlanHandler)
 	r.RegisterTool(teamwork.GoalWorkToolName, teamwork.TeamWorkDescription(), teamwork.TeamWorkSchema(), r.teamWorkHandler)
 	r.RegisterTool(teamwork.GoalItemToolName, teamwork.TeamItemDescription(), teamwork.TeamItemSchema(), r.teamItemHandler)
-	r.RegisterTool(teamwork.GoalMilestoneToolName, teamwork.TeamMilestoneDescription(), teamwork.TeamMilestoneSchema(), r.teamMilestoneHandler)
+	// goal_milestone 已迁到 backend/tool/registry（按里程碑端口的角色开关注册）：
+	// 工具名只能有一个注册点，teamwork 的旧计划前置语义不再暴露。
 	r.RegisterTool(teamwork.GoalJoinToolName, teamwork.TeamJoinDescription(), teamwork.TeamJoinSchema(), r.teamJoinHandler)
 	r.RegisterTool(teamwork.GoalCloseToolName, teamwork.TeamCloseDescription(), teamwork.TeamCloseSchema(), r.teamCloseHandler)
 	r.RegisterTool(teamwork.SubagentDispatchToolName, teamwork.TeamDispatchDescription(), teamwork.TeamDispatchSchema(), r.teamDispatchHandler)
