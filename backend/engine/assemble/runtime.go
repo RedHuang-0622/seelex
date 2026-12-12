@@ -78,6 +78,16 @@ type RuntimeConfig struct {
 	// 「设置 → 账号」改的就是它。优先级：账号级覆盖 > Limits.ContextWindow（seelex.yaml
 	// 的全局值）> 账号档自报值；空/0 = 该账号没被单独设过。
 	AccountWindows map[string]int
+
+	// ChildSessions / ChildMilestones 是下级会话作业端口的**可选装配输入**
+	// （B6-2）：端口是 backend/tool/registry 的消费者定义接口，实现由组合根
+	// （boot/sessiondapp 的 hub 适配器 / boot/dotsessiondapp 的账本适配器）注入。
+	// nil = 本角色不管理下级会话；本层不构造实现、不落盘。
+	ChildSessions   toolreg.ChildSessions
+	ChildMilestones toolreg.Milestones
+	// RegisterChildSessionTools 是角色装配表的一格：true 时注册 session_spawn /
+	// job_send。角色差异只出现在装配表与调用点，本层不读角色名。
+	RegisterChildSessionTools bool
 }
 type Runtime struct {
 	registry  *toolreg.RegistryState
@@ -245,8 +255,17 @@ type Runtime struct {
 	accountWindows   *account.WindowOverlay
 	scopedToolsReady bool
 	scopedTools      *toolreg.Router // 后台命令执行域（会话销毁即杀的入口）
-	lifecycle        []func()        // 生命周期登记（NewRuntime 装配序；Shutdown 逆序）
-	shutdownOnce     sync.Once       // Shutdown 幂等守卫：并发/重复调用只执行一次（lifecycle 各实现不保证并发安全）
+	// childSessions / childMilestones 是下级会话作业端口的实现（B6-2）：
+	// 端口由 backend/tool/registry 定义，实现由装配处（boot/sessiondapp / dotsessiondapp）
+	// 注入。nil = 本角色不管理下级会话。
+	childSessions   toolreg.ChildSessions
+	childMilestones toolreg.Milestones
+	// registerChildSessionTools 是角色装配表的一格（boot/shared）：内核只读这个
+	// 布尔，不读角色名（AGENTS.md §8.5）。与端口分开是因为"装不装工具面"与
+	// "端口在不在"在 dot 管家与 subsession 上取值不同。
+	registerChildSessionTools bool
+	lifecycle                 []func()  // 生命周期登记（NewRuntime 装配序；Shutdown 逆序）
+	shutdownOnce              sync.Once // Shutdown 幂等守卫：并发/重复调用只执行一次（lifecycle 各实现不保证并发安全）
 
 	plugins *visibility.Manager // 插件可见性配置（plugin/ 域）
 	// pluginCapabilities is a safe, read-only projection provider injected by

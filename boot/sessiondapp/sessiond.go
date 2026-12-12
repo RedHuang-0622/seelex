@@ -22,6 +22,7 @@ import (
 	"github.com/RedHuang-0622/seelex/internal/startup"
 	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
+	"github.com/RedHuang-0622/seelex/store/sessiontopology"
 )
 
 // sessiond 的档位常量。取值与实施规格 §1 D2/D3 一致，不接受其它拼写。
@@ -260,6 +261,21 @@ func (a *SessiondApp) Serve() error {
 			strings.TrimSpace(a.opts.Persistence) == string(workunit.PersistenceEphemeral),
 		)
 	}
+	// 下级会话作业端口（B6-2）：只有"能派发下级的角色"才装端口与工具面。
+	// 端口先建、后绑：hub 客户端要等 host.register 之后才有；拓扑表要等 store 打开。
+	var childHub *childSessionHub
+	var childMilestones *childMilestonesHub
+	var ports childSessionPorts
+	if a.roleTable().RegisterChildSessionTools {
+		childHub = newChildSessionHub(a.opts.SessionID)
+		childHub.SetWarn(a.warnLine)
+		childMilestones = newChildMilestonesHub(childHub)
+		ports = childSessionPorts{
+			Children:      childHub,
+			Milestones:    childMilestones,
+			RegisterTools: true,
+		}
+	}
 	assembly, err := runSessionAssemblyWithScope(
 		a.opts.StorePath,
 		a.opts.SessionID,
@@ -267,12 +283,23 @@ func (a *SessiondApp) Serve() error {
 		scope,
 		a.roleTable(),
 		a.opts.DotDigestRefresher,
+		ports,
 		a.opts.ExtraToolRegistrars...,
 	)
 	if err != nil {
 		return err
 	}
 	a.assembly = assembly
+	// 下级会话端口连接到本会话自己的拓扑表（项目作用域 + 会话 ID）：里程碑读写只落
+	// 这一张表。store 未打开时保持未绑定——端口方法随后显式回错，不静默冒充空表。
+	if childHub != nil && assembly.Store != nil && assembly.Store.Stores != nil &&
+		assembly.Store.Stores.Layout != nil {
+		childHub.BindTopology(
+			sessiontopology.New(assembly.Store.Stores.Layout, nil),
+			sessionProjectID(assembly),
+			a.opts.SessionID,
+		)
+	}
 	// 下级会话首次启动：把启动参数里的溯源与启动信息写进自己的档案（B5/E4）。
 	// 写在本进程第一条记录开跑之前——hub 重启后重建图索引时这一侧已经落盘。
 	a.writeLaunchProvenance()
@@ -459,10 +486,25 @@ func (a *SessiondApp) Serve() error {
 			}
 			return nil
 		},
+		// 每回合开始对账一次下级会话名册（plan §5.3）：作业表补齐缺的下级行。
+		// 只读发现；失败只记一行，不影响这一轮。
+		BeforeTurn: func(ctx context.Context) {
+			if childHub == nil || assembly.Runtime == nil {
+				return
+			}
+			if err := assembly.Runtime.ReconcileChildSessions(ctx); err != nil {
+				a.warnLine("[sessiond] 回合开始对账下级会话失败：" + err.Error() + "\n")
+			}
+		},
 		// 注册后接线作业上报口：作业起/止立刻变成板上的 busy 事实（先落盘，再推），
 		// 并把"注册前就在跑的作业"补报一遍（宿主重连时板子不会漏掉它们）。
 		AfterRegister: func(host *SessiondHost) error {
 			liveHost = host
+			// 下级会话端口连上 hub：host.register 之后连接才是可用的请求通道
+			// （register 本身就是经它发的）。未注册成功的进程不会走到这里。
+			if childHub != nil {
+				childHub.BindHub(host.HostConnection())
+			}
 			if err := a.wireJobReporter(host, assembly); err != nil {
 				return err
 			}

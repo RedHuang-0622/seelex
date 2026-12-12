@@ -640,6 +640,8 @@ flowchart TD
   7. 「不带里程碑派发，不产生里程碑」。
   8. 「`goal_milestone` 不需要先有计划」。
 - **落地记录（2026-12-12，B6-1 registry 批）**：端口 `ChildSessions` 与 `Milestones` 在 `backend/tool/registry/child_sessions.go`；`Deps` 增 `RegisterChildSessionTools`/`ChildSessions`/`Milestones`；`session_spawn`/`job_send` 与 `job_output{wait_ms}`（夹取 0–30000）落地，跨表拒绝与 subagent 跳过已删（旧口径用例改写为「未登记句柄报错 + 已登记子代理句柄可管理」）。对账入口 `Router.ReconcileChildSessions` 已导出，生产接线在 B6-2。`goal_milestone` 收窄与 hub/dot 适配器留 B6-2/B7。两项 registry 侧裁决：`Deps.RegisterChildSessionTools` 保留（registry 不认识角色名）；`job_send` 暂进 AlwaysAsk 委派面。
+- **落地记录（2026-12-12，B6-2 接线批）**：`boot/sessiondapp/child_sessions_hub.go` 实现两个端口（`ChildSessions` 与 `Milestones` 的 `List` 同名不同返回，按 Go 类型规则拆成两个结构共享同一绑定）；`Spawn`=create+turn.on+`AppendPointerIn`、`Send`=turn.on、`Stop`=turn.off、`Close`=archive、`List`=subagent_list、`Output` 700ms 轮询、`Ready` 读拓扑表并回填未完成依赖。`execution.subagent_list` 合并图索引子会话（B8 代理树数据源）；`session.create` 的 `MilestoneID` 已写进图边。`RuntimeConfig`/`Runtime.SetChildSessionPorts` 是最小注入面，`BeforeTurn` 每回合对账。`store/sessiontopology` 增 `ReadIn`/`UpdateIn` 两个显式作用域原语（boot 层命名不了 `layout.Scope`）。**`goal_milestone` 收窄未做**：它要求先停 teamwork 的工具注册，跨进 B10，建议独立批次"里程碑搬家 + 收窄"。
+
 
 ### 4.9 B7、B8
 
@@ -742,7 +744,7 @@ flowchart TD
 
 | 门禁 | 位置 | 触及它的地方 |
 |---|---|---|
-| 会话二进制闭包棘轮（183 / 177 / 176） | `e2e/sessiond_binary_boundary_test.go:136` | B2-1 经用户裁决（2026-12-12）登记 `store/pointer`：dot-sessiond 与并集各 +1（结构性增长，见 §0 例外）；`store/sessiontopology` 若进闭包须另行裁决；B10 每批收紧 |
+| 会话二进制闭包棘轮（184 / 179 / 177） | `e2e/sessiond_binary_boundary_test.go:136` | B2-1 登记 `store/pointer`（dot-sessiond 与并集各 +1）；B5 登记 `store/sessiontopology`（sessiond +2 = sessiontopology+pointer、dot-sessiond +1、并集 +1），理由：宿主首次启动写溯源、派发后写拓扑表，单写者要求由进程自己写盘。两次都是结构性增长（见 §0 例外）；B10 每批收紧 |
 | 退役符号计数棘轮 | `e2e/sessiond_binary_boundary_test.go:188` | B10 逐批下调 |
 | 角色装配表对协议全集、字段都要被用到 | `e2e/sessiond_role_assembly_gate_test.go:55,122` | 归零字段随批次删除；B10c 更新期望集 |
 | hub 无角色过滤 | `e2e/sessiond_role_closure_test.go:107` | 必须保持绿 |

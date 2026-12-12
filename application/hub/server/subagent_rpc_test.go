@@ -7,8 +7,49 @@ import (
 	"testing"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
+
+// TestSubagentListMergesGraphChildren 是 B6-2 的红转绿判据：图索引里的在册子会话
+// 必须出现在 execution.subagent_list 的回执里（B8 代理树与作业表的数据源），且与
+// 索引投影里的同一行按会话身份合并成一条——不是两条。
+func TestSubagentListMergesGraphChildren(t *testing.T) {
+	h, graph := lineageHarness(t)
+	graph.PutEdge(dto.SessionPointerEdge{
+		ParentID: "parent-1", ChildID: "child-1", MilestoneID: "ms-render", Active: true,
+	})
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID: "parent-1", State: contracthub.SessionStateActive,
+		Title: "上级", UpdatedAt: fixedNow, LastActiveAt: fixedNow,
+		// 索引投影里已有同一子会话的一行（旧形状没有里程碑）：合并后只留一条。
+		Subsessions: []contracthub.SubsessionSummary{{
+			SubsessionIdentity: contracthub.SubsessionIdentity{SubID: "child-1"},
+			SessionID:          "child-1",
+		}},
+	})
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID: "child-1", State: contracthub.SessionStateActive,
+		Title: "渲染实现", UpdatedAt: fixedNow, LastActiveAt: fixedNow,
+	})
+	c := h.dialAndHello()
+	reply := c.mustRequest(contracthub.MethodExecutionSubagentList,
+		map[string]any{"session_id": "parent-1"})
+	result := decodeResult[contracthub.SubagentListResult](t, reply)
+	if len(result.Subsessions) != 1 {
+		t.Fatalf("subsessions=%d want 1（图与投影同一条必须合并）：%s", len(result.Subsessions), mustJSON(result))
+	}
+	child := result.Subsessions[0]
+	if child.SessionID != "child-1" || child.SubID != "child-1" {
+		t.Fatalf("身份段 = %+v，期望 child-1", child)
+	}
+	if child.MilestoneID != "ms-render" {
+		t.Fatalf("MilestoneID = %q，期望取图里的 ms-render", child.MilestoneID)
+	}
+	if child.Title != "渲染实现" {
+		t.Fatalf("Title = %q，期望索引行里的标题", child.Title)
+	}
+}
 
 // 本文件是 `execution.subagent_list`（wi-m3-list）的四条判据 + 一条参数判据。
 //

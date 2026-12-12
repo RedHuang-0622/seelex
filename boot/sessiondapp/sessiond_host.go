@@ -158,6 +158,10 @@ type HostOptions struct {
 	// 子会话。这些事实只有宿主能报（host.approval.open / host.subsession.spawned
 	// 是宿主面方法），板子无法从 store 推出它们。
 	AfterRegister func(host *SessiondHost) error
+	// BeforeTurn 在每一条被受理的回合真正开跑前调用一次（plan §4.8 改动 5 /
+	// §5.3："每回合开始对账一次"）。错误只记日志、不拦回合——对账是只读的发现，
+	// 失败时作业表保持上一份名册，而不是让用户这一轮跑不起来。
+	BeforeTurn func(ctx context.Context)
 	// HeartbeatInterval 缺省取 hub 一侧的常量（HeartbeatInterval = TTL/3 = 10s）。
 	HeartbeatInterval time.Duration
 	// DrainDeadline 是优雅退出等待在途回合的上限（缺省 30s）。
@@ -686,6 +690,9 @@ func (h *SessiondHost) RunDeliveredTurn(ctx context.Context, turnID, input strin
 // 落盘），子进程自起的那一轮（`RunDeliveredTurn`）要拿它决定自己的**退出码**。
 func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliverParams) error {
 	turnID := params.TurnID
+	if h.opts.BeforeTurn != nil {
+		h.opts.BeforeTurn(ctx)
+	}
 	if h.opts.Inflight != nil {
 		mark := InflightMark{
 			SessionID: h.upid.SessionID, TurnID: turnID, Epoch: h.upid.Epoch,

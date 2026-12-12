@@ -194,6 +194,11 @@ v9 / v10 / v11 的 goal、P1 只读与账户/工作区读面沿用 `host.invoke`
 会话，显示由客户端按 `is_subsession` 过滤。名下有在跑下级的会话状态为 `pending` 且
 不进 LRU 候选；删除父会话先按图深度优先收掉后代。
 
+`execution.subagent_list`（B6-2）的回执是**索引投影与图索引的并集**：`session.create{child}`
+建档的下级只记在内存图里，索引投影的 `subsessions` 不会因此有行。两边同一条时按会话
+身份合并（身份与 `milestone_id` 取图，标题与可见状态由索引行/状态账本补，取不到就留空）；
+这是 B8 代理树与 `session_subagent` 作业表的唯一数据源，不再另建子会话列表。
+
 `Wake` 在图索引装配之后按会话指针图启动（B3）：先用 `Graph.Start` 把上级逐个叫醒
 （深度优先、菱形只处理一次），再拉目标自己；下级会话（索引行 `is_subsession`）以
 `--role=subsession`、父 UPID（取第一个在线的上级宿主）与 `--parents` 溯源拉起，

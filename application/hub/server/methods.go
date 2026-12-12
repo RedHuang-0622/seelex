@@ -385,7 +385,10 @@ func handleSessionCreate(ctx context.Context, s *Server, conn *connState, frame 
 	// 边先生效，turn.on 才会按图先把上级叫齐、并按图判归属。
 	if parentID != "" {
 		launch := &dto.SessionLaunch{Kind: params.Child.Kind, Profile: params.Child.Profile, ToolsPolicy: params.Child.ToolsPolicy, Workspace: params.Child.Workspace, Persistence: params.Child.Persistence}
-		s.opts.Graph.PutEdge(dto.SessionPointerEdge{ParentID: parentID, ChildID: sessionID, Active: true})
+		s.opts.Graph.PutEdge(dto.SessionPointerEdge{
+			ParentID: parentID, ChildID: sessionID, Active: true,
+			MilestoneID: strings.TrimSpace(params.Child.MilestoneID),
+		})
 		s.opts.Graph.PutProvenance(sessionID, dto.SessionProvenance{Parents: []string{parentID}, Launch: launch})
 	}
 	// 新建会话是**真实活动**（有人真的开了它）：LastActiveAt 从这里起算。

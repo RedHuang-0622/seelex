@@ -184,6 +184,47 @@ func (s *Store) Read(scope layout.Scope) (Topology, error) {
 	return Decode(head.Payload)
 }
 
+// ReadIn 是 Read 的显式作用域形态：给命名不了 layout.Scope 的 boot 层用
+// （拓扑表 reader 是上级会话进程，它知道 projectID 与 sessionID）。
+func (s *Store) ReadIn(projectID, sessionID string) (Topology, error) {
+	return s.Read(layout.Scope{
+		ProjectID: strings.TrimSpace(projectID),
+		SessionID: strings.TrimSpace(sessionID),
+	})
+}
+
+// UpdateIn 是 Update 的显式作用域形态：整份读改写在一把模块锁内完成，
+// 两个并发的里程碑写入不会互相覆盖。apply 返回 false 表示没有变化（不发布）。
+//
+// 它只服务上级会话进程对自己拓扑表的写入（里程碑增改）；关闭级联仍走
+// WriteTopo——hub 不是本会话的写者。
+func (s *Store) UpdateIn(projectID, sessionID string, apply func(*Topology) (bool, error)) error {
+	scope := layout.Scope{
+		ProjectID: strings.TrimSpace(projectID),
+		SessionID: strings.TrimSpace(sessionID),
+	}
+	lock := s.layout.Lock(scope, ModuleID)
+	lock.Lock()
+	defer lock.Unlock()
+	current, err := s.Read(scope)
+	if err != nil {
+		return err
+	}
+	changed, err := apply(&current)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return nil
+	}
+	normalized, err := current.Normalize()
+	if err != nil {
+		return err
+	}
+	_, err = s.layout.Publish(scope, ModuleID, "", normalized, time.Now().UTC())
+	return err
+}
+
 // Write 整份替换拓扑表（先规整，再经模块锁原子发布）。
 func (s *Store) Write(ctx context.Context, scope layout.Scope, topology Topology) error {
 	if err := ctx.Err(); err != nil {

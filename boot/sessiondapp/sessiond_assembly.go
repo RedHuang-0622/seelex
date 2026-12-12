@@ -268,7 +268,7 @@ func sessionHostRuntimeLimits(base limit.RuntimeLimits) limit.RuntimeLimits {
 // 跨会话破坏性操作（删/淘汰/退役/保留策略）一律交给 hub（见 store/writescope.go）。
 func RunSessionAssembly(storePath, sessionID, parentWorkspaceID string) (*SessionAssembly, error) {
 	return runSessionAssemblyWithScope(storePath, sessionID, parentWorkspaceID,
-		storesession.SessionScope(sessionID), shared.DefaultRoleAssembly(), nil)
+		storesession.SessionScope(sessionID), shared.DefaultRoleAssembly(), nil, childSessionPorts{})
 }
 
 func runSessionAssemblyWithScope(
@@ -276,6 +276,7 @@ func runSessionAssemblyWithScope(
 	scope *storesession.WriteScope,
 	table shared.RoleAssembly,
 	dotDigestRefresher DotDigestRefresher,
+	ports childSessionPorts,
 	extraToolRegistrars ...func(runtime *assemble.Runtime, storePath string, table shared.RoleAssembly),
 ) (*SessionAssembly, error) {
 	// 冷启动分段探针（观测先行）：每个既有装配阶段一行 `[probe] stage=<name> ms=<n>`。
@@ -300,6 +301,9 @@ func runSessionAssemblyWithScope(
 	probeStage("runtime", stageMark)
 	out.Runtime = runtime
 	out.closeStack = append(out.closeStack, runtime.Shutdown)
+	// 下级会话作业端口（B6-2）：工具注册发生在 RegisterBuiltins 里，所以端口必须在
+	// 那之前灌进 Runtime；实现与 hub 客户端的绑定由调用方在注册之后完成。
+	runtime.SetChildSessionPorts(ports.Children, ports.Milestones, ports.RegisterTools)
 	// 子进程进度上报点（wi-m2-progress-emit）：**装配面就把工具活动回调接上**。
 	//
 	// 这里是那条确证空洞的落点：全仓此前只有 `boot/app.go:434` 一处注入

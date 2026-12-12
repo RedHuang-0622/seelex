@@ -116,9 +116,13 @@ go test ./e2e/ -run 'PointerJudgment|StoreBoundary|EveryGoPackageDirectoryHasRea
 - `func (t Topology) End(pointerIDs []string, at time.Time) (Topology, bool)` — End 把给定的指针行置 end（在册的行才变更；不存在的 ID 忽略，重复置位幂等）。
 - `func Decode(payload json.RawMessage) (Topology, error)` — Decode 解码并规整一份拓扑表载荷。空载荷等于空表。
 - `func (s *Store) Read(scope layout.Scope) (Topology, error)` — Read 读回某个作用域下的拓扑表。缺失 = 空表（还没派发过下级），不是错误。
+- `func (s *Store) ReadIn(projectID, sessionID string) (Topology, error)` — ReadIn 是 Read 的显式作用域形态：给命名不了 layout.Scope 的 boot 层用
+- `func (s *Store) UpdateIn(projectID, sessionID string, apply func(*Topology) (bool, error)) error` — UpdateIn 是 Update 的显式作用域形态：整份读改写在一把模块锁内完成，
 - `func (s *Store) Write(ctx context.Context, scope layout.Scope, topology Topology) error` — Write 整份替换拓扑表（先规整，再经模块锁原子发布）。
 - `func (s *Store) Provenance(scope layout.Scope) (dto.SessionProvenance, error)` — Provenance 读回某个会话档案里的溯源（parents 与启动信息）。缺失的档案报
 - `func (s *Store) SetProvenance(scope layout.Scope, provenance dto.SessionProvenance) error` — SetProvenance 整份写入溯源（下级进程首次启动时按启动参数写；parents 经
+- `func (s *Store) AppendPointerIn(projectID, parentID, childID, milestoneID string) error` — AppendPointerIn 在上级自己的拓扑表里追加一行指针（派发成功后由上级进程调用）。
+- `func (s *Store) SetProvenanceIn(projectID, sessionID string, provenance dto.SessionProvenance) error` — SetProvenanceIn 是 SetProvenance 的显式作用域形态：给已经知道自己项目格的写者用
 - `func provenanceOf(guide layout.Guide) dto.SessionProvenance`
 - `func (s *Store) scope(sessionID string) (layout.Scope, error)`
 - `func (s *Store) ListTopo(_ context.Context, sessionID string) ([]dto.SessionPointerEdge, error)` — ListTopo 实现 apphub.SessionTopology：读上级会话的拓扑表并投影成边。会话目录不存在
@@ -135,3 +139,4 @@ go test ./e2e/ -run 'PointerJudgment|StoreBoundary|EveryGoPackageDirectoryHasRea
 - `func TestTopologyNormalizeRejectsStructuralDamage(t *testing.T)`
 - `func TestWriteTopoEndsOnlyActiveRowsIdempotently(t *testing.T)`
 - `func TestProvenanceRoundTripAndRemoveParent(t *testing.T)`
+- `func TestAppendPointerInIsIdempotent(t *testing.T)` — TestAppendPointerInIsIdempotent —— B5 步骤 4：上级派发成功后追加指针行；

@@ -225,7 +225,35 @@ func (r *Runtime) scopedToolsDeps() toolreg.Deps {
 		// 档位来自 seele.yaml limits.sandbox.mode（装配期已 fail fast 解析）。
 		Sandbox:     r.sandboxRunner,
 		SandboxMode: r.limits.Sandbox.Mode,
+		// 下级会话作业端口（B6-2）：实现由组合根注入，本层只透传；nil = 本角色
+		// 不管理下级会话（registry 的 job_* 保持本地登记表口径）。
+		RegisterChildSessionTools: r.registerChildSessionTools,
+		ChildSessions:             r.childSessions,
+		Milestones:                r.childMilestones,
 	}
+}
+
+// SetChildSessionPorts 是给组合根的装配入口：Runtime 已经构造出来之后（store 与
+// 宿主的绑定顺序由它决定）再灌入下级会话端口与角色开关。
+//
+// NewRuntime 的 RuntimeConfig 同名字段是声明式入口；两者写同一组字段，后写者生效。
+// 这里不建 Router、不触网：端口实现与 hub 客户端绑定都在组合根完成。
+func (r *Runtime) SetChildSessionPorts(children toolreg.ChildSessions, milestones toolreg.Milestones, register bool) {
+	if r == nil {
+		return
+	}
+	r.childSessions = children
+	r.childMilestones = milestones
+	r.registerChildSessionTools = register
+}
+
+// ReconcileChildSessions 是"每回合开始"的对账入口（plan §4.8 改动 5 / §5.3）：
+// 让作业表向 hub 发现一次下级名册。未装配端口或未注册工具面时是 no-op。
+func (r *Runtime) ReconcileChildSessions(ctx context.Context) error {
+	if r == nil || r.scopedTools == nil {
+		return nil
+	}
+	return r.scopedTools.ReconcileChildSessions(ctx)
 }
 
 // taskToolsDeps 把 Runtime 能力面注入 task 工具族（Deps 全部为闭包）。

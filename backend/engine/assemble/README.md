@@ -86,6 +86,12 @@ Teamwork 的 `SessionResetter` 可由组合根覆盖：mono 未注入时继续�
 `workunit_assembly.go` 的端口实现与三格适配器、`runtime_context.go` 的组件工厂与
 `runtime_tools.go` 的注册面——按 plan §2.5 与 workunit 端口设计文档明确留在装配处。
 全部判据已下沉；装配层只允许转发或接宿主读数，同一判据出现第二份即缺陷（AGENTS §8.3）。
+
+**下级会话作业端口（B6-2）**：`RuntimeConfig.ChildSessions` / `ChildMilestones` /
+`RegisterChildSessionTools` 是声明式装配输入，`Runtime.SetChildSessionPorts` 是
+Runtime 构造之后的同一组字段写入点（组合根在 store 与宿主连接就绪的时机注入）。
+本包只把三者透传给 `toolreg.Deps`，不构造实现、不落盘；`Runtime.ReconcileChildSessions`
+是"每回合开始对账一次"的薄转发（`toolreg.Router.ReconcileChildSessions` 的唯一实现）。
 **收口片已完成**：`ports.go` 的每一段都按域归位后**文件被删除**
 （R11-task 收掉 task/todolist 状态与薄转发面、R11-schedule / R11-mcp / R11-plugin / R11-node
 各收掉自己的宿主转发面、收口片 R11-ports-zero 把 plan / 历史检索 / actor 边界三段并回域文件）。

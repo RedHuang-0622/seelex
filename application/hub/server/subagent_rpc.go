@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
@@ -82,9 +83,94 @@ func handleExecutionSubagentList(ctx context.Context, s *Server, _ *connState,
 		SessionID:   entry.SessionID,
 		Subsessions: s.opts.SubagentProjection.List(entry.Subsessions),
 	}
+	// 图索引里的在册子会话也要并进来（B6-2）：下级会话由 session.create{child} 建档、
+	// hub 只把边记在内存图里，索引投影的 Subsessions 并不因此有行；不并的话，B8 的
+	// 代理树与 session_subagent 作业表永远看不到这些下级。同一子会话两边都有时以
+	// 图为准（身份与里程碑取图，标题/状态由索引与账本补，缺就留空）。
+	//
+	// 这是 `execution.subagent_list` 的**唯一**读法：作业端口、代理树都读它，不另建
+	// 第二份子会话列表。
+	if s.opts.Graph != nil {
+		result.Subsessions = s.mergeGraphChildren(ctx, entry.SessionID, result.Subsessions)
+	}
 	// 不在这里调 result.Validate()：索引行在 Put 时已经逐条校验过摘要（`SessionEntry.Validate`），
 	// 再校验一遍既拿不到新信息，还会把"索引里有一行坏数据"变成这条读面的失败。
 	return &result, nil
+}
+
+// mergeGraphChildren 把图索引里的在册下级并进列表投影（按会话身份去重）。
+//
+// 合并判据：
+//   - 行身份优先 SessionID；旧口径的进程内子代理没有 SessionID，退回到 SubID 匹配
+//     （当前流程里两者是同一个字面量，见契约 v34 的说明）；
+//   - 两边都有：身份与 MilestoneID 取图（图是"我名下有哪些下级"的权威来源），
+//     标题/状态/最近回合终态由索引行与状态账本补，取不到就保持原值（不伪造）；
+//   - 只在图里：新增一行（SubID = SessionID = 子会话 ID），索引里没有标题/状态就留空。
+func (s *Server) mergeGraphChildren(ctx context.Context, parentID string, rows []contracthub.SubsessionSummary) []contracthub.SubsessionSummary {
+	edges := s.opts.Graph.ChildrenOf(parentID)
+	if len(edges) == 0 {
+		return rows
+	}
+	position := make(map[string]int, len(rows))
+	for index, row := range rows {
+		key := strings.TrimSpace(row.SessionID)
+		if key == "" {
+			key = strings.TrimSpace(row.SubID)
+		}
+		if key != "" {
+			position[key] = index
+		}
+	}
+	added := make([]contracthub.SubsessionSummary, 0, len(edges))
+	for _, edge := range edges {
+		childID := strings.TrimSpace(edge.ChildID)
+		if childID == "" {
+			continue
+		}
+		index, merged := position[childID]
+		if !merged {
+			row := contracthub.SubsessionSummary{
+				SubsessionIdentity: contracthub.SubsessionIdentity{SubID: childID},
+				SessionID:          childID,
+				MilestoneID:        edge.MilestoneID,
+			}
+			row.Title, row.Status = s.childSessionFacts(ctx, childID)
+			added = append(added, row)
+			continue
+		}
+		row := rows[index]
+		row.SessionID = childID
+		row.MilestoneID = edge.MilestoneID
+		if title, status := s.childSessionFacts(ctx, childID); title != "" || status != (dto.SessionStatus(0)) {
+			if title != "" {
+				row.Title = title
+			}
+			if status != dto.SessionStatus(0) {
+				row.Status = status
+			}
+		}
+		rows[index] = row
+	}
+	return append(rows, added...)
+}
+
+// childSessionFacts 读一个子会话的标题与可见状态（upstream：索引行 + 状态账本）。
+//
+// 状态只在索引里**确实有这一行**时才给：没有行 = 事实不在，留空比伪造"空闲"诚实。
+func (s *Server) childSessionFacts(ctx context.Context, sessionID string) (string, dto.SessionStatus) {
+	if s.opts.Index == nil {
+		return "", 0
+	}
+	entry, err := s.opts.Index.Get(ctx, sessionID)
+	if err != nil {
+		return "", 0
+	}
+	observedRunning := s.statusLedger != nil && s.statusLedger.Running(sessionID)
+	pending := len(s.runningChildrenOf(sessionID)) > 0
+	if s.residency != nil {
+		entry.ApprovalCount = s.residency.ApprovalCount(sessionID)
+	}
+	return entry.Title, visibleStatusOf(entry, observedRunning, pending)
 }
 
 // handleExecutionSubagentDetail 是 `execution.subagent_detail`（v25，驱动 → 板，

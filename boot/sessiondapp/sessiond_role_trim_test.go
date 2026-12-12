@@ -111,7 +111,7 @@ func TestDotSessionDoesNotAssembleTeamworkBackend(t *testing.T) {
 	if err := os.MkdirAll(storePath, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	assembly, err := runSessionAssemblyWithScope(storePath, "s-dot-teamwork", "", storesession.SessionScope("s-dot-teamwork"), dotTable, nil)
+	assembly, err := runSessionAssemblyWithScope(storePath, "s-dot-teamwork", "", storesession.SessionScope("s-dot-teamwork"), dotTable, nil, childSessionPorts{})
 	if err != nil {
 		t.Fatalf("runSessionAssemblyWithScope(dot): %v", err)
 	}
@@ -137,7 +137,7 @@ func TestDotSessionDoesNotActivateDefaultPlugin(t *testing.T) {
 	if err := os.MkdirAll(storePath, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	assembly, err := runSessionAssemblyWithScope(storePath, "s-dot-plugin", "", storesession.SessionScope("s-dot-plugin"), dotTable, nil)
+	assembly, err := runSessionAssemblyWithScope(storePath, "s-dot-plugin", "", storesession.SessionScope("s-dot-plugin"), dotTable, nil, childSessionPorts{})
 	if err != nil {
 		t.Fatalf("runSessionAssemblyWithScope(dot): %v", err)
 	}
@@ -216,7 +216,7 @@ func TestSubsessionDoesNotAssembleDream(t *testing.T) {
 	if err := os.MkdirAll(storePath, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	assembly, err := runSessionAssemblyWithScope(storePath, "s-sub-dream", "", storesession.SubsessionScope("s-sub-dream", true), subTable, nil)
+	assembly, err := runSessionAssemblyWithScope(storePath, "s-sub-dream", "", storesession.SubsessionScope("s-sub-dream", true), subTable, nil, childSessionPorts{})
 	if err != nil {
 		t.Fatalf("runSessionAssemblyWithScope(subsession): %v", err)
 	}

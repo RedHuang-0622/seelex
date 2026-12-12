@@ -56,9 +56,15 @@ const (
 	//     sessiond 不含 `store/dot`，保持 177）。这是**结构性 +1**：板侧 `boot/hubapp` 必须
 	//     直接引用判定链且不许留转发层，指针核不能再留在 `store/dot` 里；不是为让某条
 	//     门禁转绿而放宽上限。只此一次，不得顺手动别的上限或别的条目。
-	sessiondClosureMax          = 183
-	sessiondBinaryClosureMax    = 177
-	dotSessiondBinaryClosureMax = 176
+	//   - 2026-12-12 B5「下级会话常驻」经用户授权（按建议推进）：会话宿主首次启动要把
+	//     自己的溯源写进档案、派发后往自己的拓扑表追加指针，因此 `boot/sessiondapp` 引入
+	//     `store/sessiontopology`（并 `store/pointer` 随之进入 sessiond 闭包）。
+	//     sessiond 177→179（+2：sessiontopology + pointer）、dot-sessiond 176→177（+1：
+	//     sessiontopology；dot 侧早已含 pointer）、并集 183→184。这是**结构性 +N**：
+	//     单写者要求这两侧由各自进程写盘，hub 不代写；不是为让门禁转绿。
+	sessiondClosureMax          = 184
+	sessiondBinaryClosureMax    = 179
+	dotSessiondBinaryClosureMax = 177
 )
 
 // sessiondTestOnlyPackages 是**只许出现在测试编译单元里**的包（2026-12-04 实测：

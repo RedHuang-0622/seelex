@@ -116,15 +116,18 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		// 不反向依赖权限域。
 		scheduler: schedule.NewStateWithStore(storeschedule.NewFileStore(cfg.ScheduledTasksPath)).
 			WithProfileResolver(policy.ResolveProfileValue),
-		toolEvents:          subagentsession.NewToolEventState(),
-		subagentLiveWindow:  cfg.SubagentLiveWindow,
-		toolCallTimeout:     cfg.ToolCallTimeout,
-		planDecisionTimeout: planDecisionTimeout,
-		approvalTimeout:     approvalTimeout,
-		heartbeatInterval:   heartbeatInterval,
-		limits:              cfg.Limits.WithDefaults(),
-		accountWindows:      account.NewWindowOverlay(cfg.AccountWindows),
-		plugins:             visibility.NewManager(),
+		toolEvents:                subagentsession.NewToolEventState(),
+		subagentLiveWindow:        cfg.SubagentLiveWindow,
+		toolCallTimeout:           cfg.ToolCallTimeout,
+		planDecisionTimeout:       planDecisionTimeout,
+		approvalTimeout:           approvalTimeout,
+		heartbeatInterval:         heartbeatInterval,
+		limits:                    cfg.Limits.WithDefaults(),
+		accountWindows:            account.NewWindowOverlay(cfg.AccountWindows),
+		childSessions:             cfg.ChildSessions,
+		childMilestones:           cfg.ChildMilestones,
+		registerChildSessionTools: cfg.RegisterChildSessionTools,
+		plugins:                   visibility.NewManager(),
 		permission: &toolreg.PermissionGate{
 			// 波 4 approval 会话级归属：权限审批随调度 ctx 归属发起会话。
 			SessionFromContext: seetelemetry.SessionIDFromContext,
