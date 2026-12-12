@@ -273,6 +273,9 @@ func (a *SessiondApp) Serve() error {
 		return err
 	}
 	a.assembly = assembly
+	// 下级会话首次启动：把启动参数里的溯源与启动信息写进自己的档案（B5/E4）。
+	// 写在本进程第一条记录开跑之前——hub 重启后重建图索引时这一侧已经落盘。
+	a.writeLaunchProvenance()
 	dataRoot := filepath.Dir(a.opts.StorePath)
 
 	// 阶段 4 子侧（wi-m4-child-write）：**本进程自己那条记录**（一文件一写者，
@@ -501,7 +504,10 @@ func (a *SessiondApp) Serve() error {
 	// 强杀路径的子侧兜底（wi-m1c-reap）：subsession 自己盯父进程，父没了就 drain 退出。
 	// 放在这里（而不是更早）：监控输出里那句"父 pid=…"与宿主回显同序；父若在这之前
 	// 就没了，子进程本来也连不上板、走的是另一条失败路。
-	if a.roleTable().WatchesParentProcess {
+	// 父进程监视只给**旧派工路径**（父进程自己起子进程）留兜底：hub 按档案拉起的
+	// 下级（带 --parents）与父宿主没有进程上的从属关系，父被淘汰/重启时它必须继续
+	// 活着（B5/D24）——watch 会把它误判成"父没了"然后自杀。
+	if a.roleTable().WatchesParentProcess && len(a.opts.Parents) == 0 {
 		stopParentWatch, _ := a.watchParentProcess()
 		defer stopParentWatch()
 	}

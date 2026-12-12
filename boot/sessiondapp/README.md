@@ -36,6 +36,7 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 | `sessiond_idle.go` | 空闲休眠策略；不关闭连接、不主动退出。 |
 | `sessiond_inflight.go` | 在途回合标记与恢复读数。 |
 | `subsession_*.go` | 子进程装配、身份、进度、回读与收尸。 |
+| `sessiond_provenance.go` | 下级会话首次启动时把自己的溯源（`--parents` + 启动信息）写进档案（B5/E4）。单写者：只有下级进程写这一块，hub 只读。hub 按档案拉起（带 `--parents`）的下级**不装父进程监控**——它与父宿主没有进程从属关系，父被淘汰/重启时它必须继续活着（D24）。 |
 | `sessiond_teammate.go` / `sessiond_spec.go` | teammate/master spec 与装配收窄。spec 形状的唯一事实源在 `boot/hostspec`（零依赖叶子，hub 的 launcher 共读）；本文件留同身份 alias + 一层转发（删除里程碑见 `sessiond_spec.go` 头注）。 |
 | `dot_steward_contract.go` | 共享内核交给 Dot 单二进制组合根的**最小契约**：`DotMasterContext` / `DotMasterHook` / `DotDigestRefresher`，以及纯管家工具白名单唯一事实源 `dotStewardToolWhitelist` / `ApplyDotStewardToolWhitelist`（`--role=dot-session` 装配点物理拔手，Dot 本体零代码读写/终端工具）。 |
 | [`boot/dotsessiondapp`](../dotsessiondapp/) | Dot 专属实现（2026-12-11 从 infra 归位）：Dot 工具面（im_send/media_parse/dot_*）、同室多 Dot 人设切换、群聊静默归并、Dream 摘要刷新；`Run` 把 `DotMasterHook` / `DotDigestRefresher` 接进本内核。本内核只留契约与装配点，不 import `store/dot`。 |

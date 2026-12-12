@@ -222,6 +222,12 @@ func (s *Store) SetProvenance(scope layout.Scope, provenance dto.SessionProvenan
 	return err
 }
 
+// SetProvenanceIn 是 SetProvenance 的显式作用域形态：给已经知道自己项目格的写者用
+// （会话宿主在 boot 层，命名不了 layout.Scope，但知道 projectID 与 sessionID）。
+func (s *Store) SetProvenanceIn(projectID, sessionID string, provenance dto.SessionProvenance) error {
+	return s.SetProvenance(layout.Scope{ProjectID: strings.TrimSpace(projectID), SessionID: strings.TrimSpace(sessionID)}, provenance)
+}
+
 func provenanceOf(guide layout.Guide) dto.SessionProvenance {
 	provenance := dto.SessionProvenance{Parents: dto.NormalizeSessionParents(guide.Parents)}
 	if guide.Launch != nil {
