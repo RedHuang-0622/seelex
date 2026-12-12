@@ -1,7 +1,6 @@
 package sessiondworkerapp
 
 import (
-	"os"
 	"path/filepath"
 	"time"
 
@@ -51,31 +50,9 @@ func registerAgentProfileTools(r *assemble.Runtime, storePath string, table shar
 	if r == nil || !table.RegisterAgentProfileTools {
 		return
 	}
-	if profiles, err := agentprofile.NewRegistry(resolveBuiltinAgentsDir(), filepath.Join(storePath, "..", "agents"), ""); err == nil {
+	if profiles, err := agentprofile.NewRegistry(agentprofile.ResolveBuiltinDir(), filepath.Join(storePath, "..", "agents"), ""); err == nil {
 		r.SetAgentProfileRegistry(profiles)
 		agentprofile.RegisterTools(r, profiles)
 		r.SetMainAgentOverlay(agentprofile.MainAgentOverlay(profiles))
 	}
-}
-
-func resolveBuiltinAgentsDir() string {
-	var candidates []string
-	if exe, err := os.Executable(); err == nil {
-		exeDir := filepath.Dir(exe)
-		candidates = append(candidates, filepath.Join(exeDir, "agents"), filepath.Join(exeDir, "..", "agents"))
-	}
-	if wd, err := os.Getwd(); err == nil {
-		for dir := wd; ; dir = filepath.Dir(dir) {
-			candidates = append(candidates, filepath.Join(dir, "agents"))
-			if parent := filepath.Dir(dir); parent == dir {
-				break
-			}
-		}
-	}
-	for _, c := range candidates {
-		if info, err := os.Stat(c); err == nil && info.IsDir() {
-			return c
-		}
-	}
-	return ""
 }

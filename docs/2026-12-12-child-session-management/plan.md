@@ -588,6 +588,7 @@ flowchart TD
   2. `buildLaunchCommand` 增加第三个分支：行是下级会话时角色取 `subsession`，追加 `--kind`、`--parents`、`--profile` 等装配参数，以及按档案写的启动 spec（沿用 `boot/hostspec.Spec`，`Task` 留空）。下级首次启动时按这些参数把自己的溯源与启动信息写进档案。
   3. Agent Profile 的解析复用 `backend/engine/agentprofile` 的 `ResolveForDispatch`。
 - **先红后绿**：`TestWakeLaunchesChildWithChildRole`（当前红：`--role=session`）。表驱动再钉三种反例：无溯源的顶层会话逐字不变、Dot 会话逐字不变、档案里的 profile 不存在时显式失败。
+- **落地记录（2026-12-12）**：下级启动分支在 `boot/hubapp/hub_launch.go`（`buildChildLaunchCommand` / `writeChildSpec`）；父 UPID 取图里第一个在线的上级宿主（`Wake` 的 `Start` 已把它们叫齐），无上级在线或无溯源时显式失败。`agentprofile` 新增 `ResolveBuiltinDir`（由 `boot/sessiondworkerapp` 下沉，单一实现），hub 与 Worker 工具面共用。`infra/sessiond` 新增 `--parents`（`SessiondOptions.Parents`）供 B5 写档案；B3 只带参数，不写溯源。
 
 ### 4.6 B4：hub 图判据与列表
 

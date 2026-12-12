@@ -13,6 +13,7 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/backend/engine/agentprofile"
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/boot/hostspec"
 	"github.com/RedHuang-0622/seelex/boot/shared"
@@ -167,6 +168,9 @@ func (l *SessiondLauncher) buildLaunchCommand(ctx context.Context, request apphu
 	}
 	binary := l.opts.Binary
 	role := shared.SessiondRoleSession
+	if request.IsSubsession {
+		return l.buildChildLaunchCommand(request, binary, workspaceID)
+	}
 	if isDot {
 		role = shared.SessiondRoleDotSession
 		binary = l.opts.DotBinary
@@ -204,6 +208,101 @@ func (l *SessiondLauncher) buildLaunchCommand(ctx context.Context, request apphu
 		}
 	}
 	return binary, args, nil
+}
+
+// buildChildLaunchCommand 按档案拉起一个下级会话（B3）：角色取 subsession，
+// 父身份取主上级宿主的 UPID，启动 spec 带上档案里的 kind / profile / tools_policy。
+//
+// 显式失败面：没有父 UPID、档案里的 Agent Profile 不存在或不可派发，都直接失败——
+// 一个"起了但没有身份"的下级比起不来更难查。
+func (l *SessiondLauncher) buildChildLaunchCommand(request apphub.LaunchRequest, binary, workspaceID string) (string, []string, error) {
+	sessionID := strings.TrimSpace(request.SessionID)
+	parentUPID := strings.TrimSpace(request.ParentUPID)
+	if parentUPID == "" {
+		return "", nil, fmt.Errorf("boot: 拉起下级会话缺少父 UPID（session=%s）", sessionID)
+	}
+	kind := shared.SessiondKindSubagent
+	if request.ChildLaunch != nil && strings.TrimSpace(request.ChildLaunch.Kind) != "" {
+		kind = strings.TrimSpace(request.ChildLaunch.Kind)
+	}
+	args := []string{
+		"--role=" + shared.SessiondRoleSubsession,
+		"--kind=" + kind,
+		"--session-id=" + sessionID,
+		"--parent-upid=" + parentUPID,
+	}
+	if parents := strings.Join(request.Parents, ","); parents != "" {
+		args = append(args, "--parents="+parents)
+	}
+	if workspaceID != "" {
+		args = append(args, "--workspace="+workspaceID)
+	}
+	if l.opts.StorePath != "" {
+		args = append(args, "--store="+l.opts.StorePath)
+	}
+	if l.opts.StateDir != "" {
+		args = append(args, "--state-dir="+l.opts.StateDir)
+	}
+	if l.opts.PipePath != "" {
+		args = append(args, "--pipe-path="+l.opts.PipePath)
+	}
+	specPath, err := l.writeChildSpec(request, workspaceID)
+	if err != nil {
+		return "", nil, err
+	}
+	if specPath != "" {
+		args = append(args, "--spec="+specPath)
+	}
+	return binary, args, nil
+}
+
+// writeChildSpec 生成下级会话的启动 spec（沿用 hostspec.Spec，Task 留空）。
+// profile 的解析复用 backend/engine/agentprofile.ResolveForDispatch：不存在或不可派发
+// 都显式失败。没有 profile 时只写执行面（kind / tools_policy），角色名留空。
+func (l *SessiondLauncher) writeChildSpec(request apphub.LaunchRequest, workspaceID string) (string, error) {
+	launch := request.ChildLaunch
+	if launch == nil {
+		return "", nil
+	}
+	member := dto.TeamMember{ToolsPolicy: strings.TrimSpace(launch.ToolsPolicy)}
+	if profileID := strings.TrimSpace(launch.Profile); profileID != "" {
+		profiles, err := agentprofile.NewRegistry(agentprofile.ResolveBuiltinDir(), filepath.Join(filepath.Dir(l.opts.StorePath), "agents"), "")
+		if err != nil {
+			return "", fmt.Errorf("boot: 打开 Agent Profile 注册表失败（profile=%s）: %w", profileID, err)
+		}
+		resolved, err := profiles.ResolveForDispatch(profileID)
+		if err != nil {
+			return "", fmt.Errorf("boot: 档案里的 Agent Profile 不可派发（profile=%s）: %w", profileID, err)
+		}
+		member.RoleName = resolved.Name
+		member.SystemPrompt = resolved.SystemPrompt
+		member.Plugins = resolved.Plugins
+		if member.ToolsPolicy == "" {
+			member.ToolsPolicy = resolved.ToolsPolicy
+		}
+		member.ModelPolicy = resolved.ModelPolicy
+	}
+	spec := hostspec.Spec{
+		TeamMember: member,
+		Execution: hostspec.Execution{
+			Surface:           "hub",
+			SessionID:         strings.TrimSpace(request.SessionID),
+			ParentUPID:        strings.TrimSpace(request.ParentUPID),
+			ParentWorkspaceID: strings.TrimSpace(workspaceID),
+		},
+	}
+	data, err := json.MarshalIndent(spec, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	path := masterSpecPath(filepath.Dir(l.opts.StorePath), request.SessionID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", err
+	}
+	if err := storeroot.WriteAtomic(path, data, 0o600); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 // Launch 起一个会话宿主进程并**立刻返回**（不等注册：注册是宿主的事，

@@ -101,6 +101,18 @@ type LaunchRequest struct {
 	// WorkspaceID 是该会话在绑定表里的项目归属（M3）：随启动参数带进 sessiond，
 	// 使宿主写作用域在启动瞬间对齐归属（I4），无需运行期 IPC 改绑定。
 	WorkspaceID string `json:"workspace_id,omitempty"`
+	// IsSubsession 表示这一行是下级会话：宿主必须以 --role=subsession 起（B3）。
+	IsSubsession bool `json:"is_subsession,omitempty"`
+	// Parents 是下级的溯源（上级会话 ID，升序去重）；subsession 启动参数与首个档案写入的
+	// 依据。空 = 顶层会话。
+	Parents []string `json:"parents,omitempty"`
+	// ParentUPID 是主上级宿主的 UPID Key（`<sid>|e<epoch>|p<pid>|<started_at>`）。
+	// 下级会话的 sessiond 仍以它为父身份（SubID 派生与进度归属都靠它）；hub 在拉起前
+	// 已按图把上级叫齐，所以这一刻主上级一定在线。
+	ParentUPID string `json:"parent_upid,omitempty"`
+	// ChildLaunch 是档案里的启动信息（kind / profile / tools_policy / workspace / persistence），
+	// 由 hub 从下级的 guide 读出，随启动 spec 交给宿主（B3）。
+	ChildLaunch *dto.SessionLaunch `json:"child_launch,omitempty"`
 }
 
 // HostLauncher 是"把 seelex-sessiond 拉起来"的端口。

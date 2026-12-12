@@ -34,6 +34,8 @@ func main() {
 
 	role := fs.String("role", shared.SessiondRoleSession, "session|subsession（缺省 session）")
 	parentUPID := fs.String("parent-upid", "", "父会话 UPID；--role=subsession 必填")
+	var parents listFlag
+	fs.Var(&parents, "parents", "下级的溯源（上级会话 ID，逗号分隔或可重复；hub 按档案拉起时带入）")
 	kind := fs.String("kind", sessiondapp.SessiondKindSubagent, "subagent（缺省 subagent；兼容旧值 teammate 一版）")
 	persistence := fs.String("persistence", "", "ephemeral|bound（缺省 ephemeral；旧 --kind=teammate 归一为 bound）")
 	roleName := fs.String("role-name", "", "subagent 角色名（权限与提示词都按它落地；--spec 里有则以 spec 为准）")
@@ -80,6 +82,7 @@ func main() {
 		Version:             buildinfo.Version,
 		Role:                *role,
 		ParentUPID:          *parentUPID,
+		Parents:             parents,
 		Kind:                *kind,
 		Persistence:         *persistence,
 		RoleName:            *roleName,

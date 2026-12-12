@@ -43,9 +43,12 @@ const (
 // PermissionGroups→PermissionGroups、ModelPolicy→ModelPolicy，SpecPath 是以上全部的
 // 打包形式。校验放在这里而不是 infra/（infra 只解析，见 infra-binaries-and-entries §2）。
 type SessiondOptions struct {
-	Version          string // internal/buildinfo.Version（ldflags 注入）
-	Role             string // session|subsession，缺省 session
-	ParentUPID       string // subsession 必填
+	Version    string // internal/buildinfo.Version（ldflags 注入）
+	Role       string // session|subsession，缺省 session
+	ParentUPID string // subsession 必填
+	// Parents 是下级会话的溯源（上级会话 ID，升序去重）。hub 按档案拉起下级时随
+	// `--parents` 带入；宿主首次启动把它写进自己的档案（B5）。顶层会话为空。
+	Parents          []string
 	Kind             string // subagent（兼容旧值 teammate 一版，内部归一为 subagent + bound）
 	Persistence      string // ephemeral|bound（缺省 ephemeral；旧 --kind=teammate 归一为 bound）
 	RoleName         string // subagent 角色名（权限与提示词都按它落地；spec 里有则以 spec 为准）

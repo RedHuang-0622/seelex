@@ -486,6 +486,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		EventHistory:        eventHistory,
 		Limits:              opts.Limits,
 		Launcher:            opts.Launcher,
+		Graph:               sessionGraph,
 		Reads:               reads,
 		EditFork:            editFork,
 		SubsessionReclaimer: subsessionReclaimer,

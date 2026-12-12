@@ -140,6 +140,9 @@ type Options struct {
 	FrontendKiller func(pid int) error
 	// HostInvokeTimeout 是 host.invoke 等回执的上限（缺省 DefaultHostInvokeTimeout = 15s）。
 	HostInvokeTimeout time.Duration
+	// Graph 是会话指针图的内存索引（B2-2 建、B3 起消费）：Wake 先按图把上级叫齐，
+	// 下级会话以 --role=subsession 拉起。nil = 不按图启动（旧行为，逐字不变）。
+	Graph *apphub.SessionGraph
 
 	// HistoryWindow 是驱动读面的窗口口径（`limits.history_window`，出厂 200）。
 	// 零值 = contracthub.DefaultReadLimit。**只此一处**：limit 收敛一律走

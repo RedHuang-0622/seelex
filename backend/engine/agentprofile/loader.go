@@ -241,3 +241,27 @@ func cleanList(in []string) []string {
 	}
 	return out
 }
+
+// ResolveBuiltinDir 定位出厂 agents 目录（可执行文件旁的 agents/ 或工作目录向上的 agents/）。
+// hub 按档案拉起下级与会话宿主的 agent_* 工具面共用这一份定位判据。
+func ResolveBuiltinDir() string {
+	var candidates []string
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		candidates = append(candidates, filepath.Join(exeDir, "agents"), filepath.Join(exeDir, "..", "agents"))
+	}
+	if wd, err := os.Getwd(); err == nil {
+		for dir := wd; ; dir = filepath.Dir(dir) {
+			candidates = append(candidates, filepath.Join(dir, "agents"))
+			if parent := filepath.Dir(dir); parent == dir {
+				break
+			}
+		}
+	}
+	for _, c := range candidates {
+		if info, err := os.Stat(c); err == nil && info.IsDir() {
+			return c
+		}
+	}
+	return ""
+}

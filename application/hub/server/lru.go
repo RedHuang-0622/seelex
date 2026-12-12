@@ -321,6 +321,31 @@ func (s *Server) waitUnbind(ctx context.Context, sessionID string, timeout time.
 // 顺序是"先让宿主自己 host.register 拿租约（store 给 epoch+1），再谈投递"：
 // 板子绝不自造 upid 或预发租约——那会让 epoch 与写权真相分家（D9）。
 func (s *Server) Wake(ctx context.Context, sessionID, reason string) (contracthub.UPID, error) {
+	// 图遍历先于单点唤醒（B3）：上级不在线的先递归叫醒，再拉目标自己。没有图索引时
+	// 退回单点唤醒，行为与接入图之前逐字一致。
+	if s.opts.Graph != nil {
+		if _, err := s.opts.Graph.Start(ctx, sessionID, apphub.StartHooks{
+			IsOnline: func(id string) bool {
+				_, _, ok := s.hostConn(id)
+				return ok
+			},
+			Wake: func(ctx context.Context, id string) error {
+				_, wakeErr := s.wakeOne(ctx, id, reason)
+				return wakeErr
+			},
+		}); err != nil {
+			return contracthub.UPID{}, err
+		}
+		if _, upid, ok := s.hostConn(sessionID); ok {
+			return upid, nil
+		}
+		return contracthub.UPID{}, ErrWakeTimeout
+	}
+	return s.wakeOne(ctx, sessionID, reason)
+}
+
+// wakeOne 拉起并等待一个会话的宿主注册（不处理上级遍历：那是 Wake 的编排）。
+func (s *Server) wakeOne(ctx context.Context, sessionID, reason string) (contracthub.UPID, error) {
 	if _, upid, ok := s.hostConn(sessionID); ok {
 		return upid, nil
 	}
@@ -354,11 +379,34 @@ func (s *Server) Wake(ctx context.Context, sessionID, reason string) (contracthu
 	if s.opts.WorkspaceBinder != nil {
 		workspaceID, _ = s.opts.WorkspaceBinder.SessionWorkspace(ctx, sessionID)
 	}
-	if launchErr := s.opts.Launcher.Launch(ctx, apphub.LaunchRequest{
+	request := apphub.LaunchRequest{
 		SessionID:   sessionID,
 		Reason:      reason,
 		WorkspaceID: workspaceID,
-	}); launchErr != nil {
+	}
+	if entry.IsSubsession && s.opts.Graph != nil {
+		parents := s.opts.Graph.ParentsOf(sessionID)
+		if len(parents) == 0 {
+			s.markDormant(ctx, sessionID)
+			return contracthub.UPID{}, fmt.Errorf("%w（session=%s 是下级会话但档案里没有溯源）", ErrLaunchFailed, sessionID)
+		}
+		request.IsSubsession = true
+		request.Parents = parents
+		request.ChildLaunch = s.opts.Graph.LaunchOf(sessionID)
+		// 主上级：取第一个在线的上级宿主（Wake 的 Start 已经把它们叫齐）。没有在线的
+		// 上级就显式失败——下级会话的身份（SubID 与进度归属）挂在父 UPID 上。
+		for _, parent := range parents {
+			if _, upid, ok := s.hostConn(parent); ok {
+				request.ParentUPID = upid.Key()
+				break
+			}
+		}
+		if request.ParentUPID == "" {
+			s.markDormant(ctx, sessionID)
+			return contracthub.UPID{}, fmt.Errorf("%w（session=%s 的上级都不在线）", ErrLaunchFailed, sessionID)
+		}
+	}
+	if launchErr := s.opts.Launcher.Launch(ctx, request); launchErr != nil {
 		s.markDormant(ctx, sessionID)
 		return contracthub.UPID{}, fmt.Errorf("%w: %w", ErrLaunchFailed, launchErr)
 	}

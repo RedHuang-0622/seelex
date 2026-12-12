@@ -185,6 +185,12 @@ v9 / v10 / v11 的 goal、P1 只读与账户/工作区读面沿用 `host.invoke`
 `bound ⇔ MasterSessionRef` 是 Dot 注册表的权威不变式。`Wake` 在索引缺行时经
 `healBoundDotMasterIndex` 按绑定幂等补一条 dormant 行再唤醒（与 `dot.start` 的补行
 共用 `seedDormantSessionRow`）；非 Dot 会话或注册表未装配时零影响。
+`Wake` 在图索引装配之后按会话指针图启动（B3）：先用 `Graph.Start` 把上级逐个叫醒
+（深度优先、菱形只处理一次），再拉目标自己；下级会话（索引行 `is_subsession`）以
+`--role=subsession`、父 UPID（取第一个在线的上级宿主）与 `--parents` 溯源拉起，
+档案里的 kind / profile / tools_policy 随启动 spec 交给宿主。没有图索引时退回单点
+唤醒，行为与接入图之前逐字一致；下级没有溯源或上级全不在线时显式失败。
+
 `prompt.optimize`（v30 D11）同样走这条激活门，错误映射复用 `wakeFailure`
 （会话不存在 → `SESSION_NOT_FOUND`，拉起失败 → `HOST_UNREACHABLE` + 身份包建议），
 不再把"索引查无此会话"一律折叠成宿主不可达。
