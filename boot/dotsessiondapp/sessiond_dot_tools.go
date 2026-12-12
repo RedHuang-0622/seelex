@@ -108,6 +108,10 @@ func registerDotTools(ctx sessiondapp.DotMasterContext) {
 	registerDotChatManageTools(assembly.Runtime, boardLink)
 	// v30 M3：任务派发四工具（看板读面 / 派发 / 级联刹停 / 人类锚点续跑）。
 	registerDotDispatchTools(assembly.Runtime, boardLink)
+	// B7：管家与 agent 用同一套下级会话作业工具（session_spawn / job_send /
+	// job_list / job_output / job_kill / job_close）；端口是派工账本（ctx 由
+	// sessiondapp 的工厂建好后带进来）。dot 不装 RegisterBuiltins，所以显式注册。
+	registerDotChildSessionTools(assembly.Runtime, ctx.ChildSessions)
 }
 
 // registerDotChatManageTools 注册管家侧群管理三工具（dot_chat_create / dot_chat_invite /

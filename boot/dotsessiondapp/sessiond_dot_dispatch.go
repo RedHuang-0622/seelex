@@ -241,11 +241,15 @@ func registerDotResumeWorkerTool(runtime dotToolRegister, link *stewardBoardLink
 			if link == nil {
 				return "", fmt.Errorf("dot_resume_worker: 上行通道未装配（本进程无板子可连）")
 			}
-			return link.call(ctx, contracthub.MethodDotResumeWorker, contracthub.DotResumeWorkerParams{
-				ActorDotID:       dotID,
-				WorkerSessionID:  input.WorkerSessionID,
-				ConsentMessageID: input.ConsentMessageID,
-				MandateUpgrade:   input.MandateUpgrade,
+			// B7：与 job_send 共用 sendDispatchWorkerCommand（唯一实现）。带同意锚点时
+			// 它直接走 dot.resume.worker，锚点的人类性/存在性仍由板侧唯一判据校验。
+			if _, err := sendDispatchWorkerCommand(ctx, link, dotID,
+				input.WorkerSessionID, "", input.ConsentMessageID, input.MandateUpgrade); err != nil {
+				return "", fmt.Errorf("dot_resume_worker: %w", err)
+			}
+			return encodeDotToolReply(dotToolReply{
+				Status: "resumed",
+				Detail: fmt.Sprintf("Worker %s 已带人类同意锚点续跑", strings.TrimSpace(input.WorkerSessionID)),
 			})
 		})
 }

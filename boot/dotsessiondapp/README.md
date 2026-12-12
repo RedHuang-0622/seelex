@@ -45,6 +45,7 @@ Dream 主观摘要刷新接到共享宿主内核 `boot/sessiondapp.RunSessiond` 
 | `sessiond_dot_roster.go` | `dot_roster` 公共职责名录工具（只读，走工具结果通道）。 |
 | `sessiond_dot_summon.go` | `dot_summon` 与懒拨号上行链 `stewardBoardLink`（Kind=dot-steward）。 |
 | `sessiond_dot_dispatch.go` | 任务派发四工具：`dot_task_board` / `dot_dispatch_workers` / `dot_cancel_dispatch` / `dot_resume_worker`。 |
+| `dot_dispatch_ledger.go` | B7 派工账本端口：`registry.ChildSessions` 的 dot 实现（List / Spawn / Send / Output / Stop / Close），以及 `job_send` 与 `dot_resume_worker` 共用的 `sendDispatchWorkerCommand`。 |
 | `*_test.go` | 工具面、归并与接力的判据用例；`*_live_test.go` 需显式环境变量才跑，缺省 skip。 |
 
 ## 核心实现
@@ -56,6 +57,12 @@ Dream 主观摘要刷新接到共享宿主内核 `boot/sessiondapp.RunSessiond` 
 - 工具白名单与「物理拔手」只在 `boot/sessiondapp` 维护一份；本包不得出现第二份词表。
 - 跨会话操作（派发 Worker、传唤其它 Dot）一律经 `tool calling → seelex-hub` 路由；
   本进程不直接写其它会话磁盘。
+- **B7 下级会话作业面**：管家与 agent 用同一套 `session_spawn` / `job_send` /
+  `job_list` / `job_output` / `job_kill` / `job_close`，端口实现是派工账本
+  （`dot_dispatch_ledger.go`），不是 `boot/sessiondapp` 的 hub 图索引适配器。dot 的
+  Worker 关系仍只记在派工账本：Worker 是顶层 `session`，创建走既有
+  `dot.dispatch.create`（不带 parents、不写会话图）。`job_send` 与
+  `dot_resume_worker` 共用 `sendDispatchWorkerCommand`；撞权限墙仍需人类同意锚点。
 
 ## 数据流与生命周期
 
@@ -65,6 +72,10 @@ infra/dot-sessiond argv/flag/--role 闸
   -> sessiondapp.RunSessiond（master 形态校验 + 装配，注入 DotMasterHook / DotDigestRefresher）
   -> --version / --health（只自检）或 app.Serve()（一会话一常驻进程）-> app.Shutdown()
 回合：host.deliver -> pendingMerge -> dotPersona（逐棒） -> MasterTurnRunner -> EngineTurnRunner
+作业面：session_spawn -> 账本端口 Spawn -> hub dot.dispatch.create（顶层 Worker + 首回合）
+        job_list/job_output -> 账本端口 List/Output -> dot.dispatch.list + session.snapshot
+        job_send -> 账本端口 Send -> turn.on（撞权限墙拒绝并要求 dot_resume_worker）
+        job_kill/job_close -> 账本端口 Stop/Close -> dot.cancel.dispatch（级联收口）
 Dream：周期尾 -> refreshDotOwnershipDigestsHook -> store/dream 读 -> store/dot 写 digest
 ```
 
@@ -103,6 +114,7 @@ Dream：周期尾 -> refreshDotOwnershipDigestsHook -> store/dream 读 -> store/
 
 ```text
 go test ./boot/dotsessiondapp -count=1
+go test ./boot/dotsessiondapp -run 'TestDotStewardGetsChildSessionTools|TestDotJobOutputReadsWorkerReply|TestDotJobSendUsesTurnOn' -count=1 -v
 go test ./infra/dot-sessiond ./boot/sessiondapp -count=1
 go test ./e2e -run 'TestSessiondBinaryClosureRatchet|TestDotSessiondClosureIsStrictlySmallerThanSessiond|TestDotClosureExcludesEngineeringToolPackages' -count=1 -v
 ```
@@ -110,6 +122,9 @@ go test ./e2e -run 'TestSessiondBinaryClosureRatchet|TestDotSessiondClosureIsStr
 ## 文件与函数索引
 
 入口：`Run`、`Usage`。注入面：`dotMasterHook`、`refreshDotOwnershipDigestsHook`、
-`RefreshDotOwnershipDigests`。注册面：`registerDotTools`、`registerDotChatManageTools`、
-`registerDotRosterTool`、`registerDotSummonTool`、`registerDotDispatchTools`。
+`RefreshDotOwnershipDigests`、`dotChildSessionPortsFactory`。注册面：`registerDotTools`、
+`registerDotChatManageTools`、`registerDotRosterTool`、`registerDotSummonTool`、
+`registerDotDispatchTools`、`registerDotChildSessionTools`。
+下级会话端口：`dotLedgerChildSessions.{List,Spawn,Send,Output,Stop,Close}`、
+`sendDispatchWorkerCommand`。
 装饰层：`dotPersonaTurnRunner.RunTurn`、`pendingMergeTurnRunner.RunTurn`。

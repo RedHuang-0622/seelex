@@ -27,9 +27,12 @@ import (
 //     定义都不存在（不是"注册了但不可见"——可见性收窄防不住 provider 直读）。
 
 // dotStewardForbiddenTools 是"Dot 本体绝不管代码"的禁运清单（S15：100% 不含）。
+// B7（plan §4.9 / §6.5 裁决 4、6、16）后 job_list / job_output / job_kill /
+// job_close 属于管家与 agent 共用的**下级会话作业面**（端口实现是派工账本），
+// 不再随 bash 族一起禁运；它们不是代码执行工具。
 var dotStewardForbiddenTools = []string{
 	"read_file", "write_file", "edit_file",
-	"bash", "bash_bg", "read_batch", "job_list", "job_output", "job_kill", "job_close",
+	"bash", "bash_bg", "read_batch",
 	"glob", "grep_search",
 	"computer_click", "computer_type", "computer_screenshot",
 	"subagents_dispatch", "subagents_list", "subagents_output", "subagents_send",

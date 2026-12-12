@@ -650,6 +650,8 @@ flowchart TD
 - **独占文件**：`boot/dotsessiondapp/`（新增账本适配器）、`boot/sessiondapp/dot_steward_contract.go`、`boot/shared/role_assembly.go`。
 - **改动**：`dot-session` 角色置 `RegisterChildSessionTools: true`；适配器以派工账本为清单。`dot_resume_worker` 与 `job_send` 并成一条路，撞权限墙仍要人类同意锚点。`dot_task_board`、`dot_cancel_dispatch` 保留。
 - **先红后绿**：`TestDotStewardGetsChildSessionTools`、`TestDotJobOutputReadsWorkerReply`、`TestDotJobSendUsesTurnOn`；既有 `hub_dot_dispatch_test.go` 保持绿；`TestDotSessiondClosureIsStrictlySmallerThanSessiond` 仍绿。
+- **落地记录（2026-12-12）**：`boot/dotsessiondapp/dot_dispatch_ledger.go` 实现 `ChildSessions`（`List` = `dot.dispatch.list`；`Spawn` = 既有 `dot.dispatch.create`→`spawnDispatchWorker`；`Send` 与 `dot_resume_worker` 共用 `sendDispatchWorkerCommand`；`Output` = 账本状态 + `session.snapshot` 最近一条回复；`Stop`/`Close` = `dot.cancel.dispatch`）。dot 角色走该工厂，**不注入 hub 版子会话适配器**；Worker 仍是顶层会话、不带 parents、不写会话图（裁决 16）。`Milestones` 在 dot 侧为 nil：带里程碑的 `session_spawn` 在工具层显式失败（账本没有里程碑）。闭包棘轮零变化（179 / 177）。四条待收口：账本无 profile/tools_policy 列（`Spawn` 诚实降级）、`Close` 与 `Stop` 同语义（账本无归档）、`RunRoleAssembly` 是为门禁新增的生产导出、`Output` 在 Worker 宿主离线时正文为空。
+
 
 **B8 前端过滤与代理树**
 

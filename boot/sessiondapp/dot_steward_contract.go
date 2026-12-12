@@ -7,7 +7,10 @@ import (
 	"strings"
 
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
+	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/kernel/dream"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
 // DotMasterContext 是共享内核交由 Dot 组合根（boot/dotsessiondapp；infra/dot-sessiond 只留薄壳）装配 Dot 专属工具与回合装饰层的最小上下文。
@@ -23,6 +26,49 @@ type DotMasterContext struct {
 	OwnerBase string
 	Out       io.Writer
 	ErrOut    io.Writer
+	// ChildSessions 是 dot-session 角色的下级会话端口（B7 派工账本适配器）。
+	// 由 Serve 按 DotChildSessionPortFactory 建好后带进来；纯管家组合根据此
+	// 注册同一套 session_spawn / job_* 工具面（实现不是 hub 图索引版）。
+	ChildSessions toolreg.ChildSessions
+}
+
+// DotChildSessionPortInput 是 dot-session 下级会话端口的装配输入。
+// 端口实现（派工账本适配器）住在 boot/dotsessiondapp；内核只转交这些事实。
+type DotChildSessionPortInput struct {
+	DotID       string
+	SessionID   string
+	WorkspaceID string
+	PipePath    string
+	StateDir    string
+	DataRoot    string
+}
+
+// DotChildSessionPorts 是工厂返回的一组端口。dot 管家没有拓扑表，Milestones 通常为空。
+type DotChildSessionPorts struct {
+	Children   toolreg.ChildSessions
+	Milestones toolreg.Milestones
+}
+
+// DotChildSessionPortFactory 由 boot/dotsessiondapp 注入：dot-session 角色装配时
+// 用它建派工账本适配器。返回 error = 装配失败（不得静默退回 hub 图索引实现）。
+type DotChildSessionPortFactory func(DotChildSessionPortInput) (DotChildSessionPorts, error)
+
+// RunRoleAssembly 用指定角色的装配表跑一次真实装配（不连宿主）。
+//
+// 供角色工具面门禁使用：它走与 Serve 相同的 runSessionAssemblyWithScope，
+// 因此"装配后注册表里有什么"就是生产路径的事实。ports 由调用方给（dot 用派工
+// 账本适配器，其它角色可传零值）。
+func RunRoleAssembly(storePath, sessionID, role string, ports DotChildSessionPorts) (*SessionAssembly, error) {
+	table, ok := shared.RoleAssemblyFor(role)
+	if !ok {
+		return nil, fmt.Errorf("--role=%q 未登记角色装配表", role)
+	}
+	return runSessionAssemblyWithScope(
+		storePath, sessionID, "",
+		storesession.SessionScope(sessionID),
+		table, nil,
+		childSessionPorts{Children: ports.Children, Milestones: ports.Milestones, RegisterTools: table.RegisterChildSessionTools},
+	)
 }
 
 // DotMasterHook 由 boot/dotsessiondapp 注入，负责注册 Dot 专属工具面并包上人设切换与静默归并装饰层。
@@ -86,13 +132,21 @@ var dotStewardToolWhitelist = map[string]struct{}{
 	"dot_dispatch_workers":      {},
 	"dot_cancel_dispatch":       {},
 	"dot_resume_worker":         {},
-	"get_time":                  {},
-	"read_tool_result":          {},
-	"read_plan":                 {},
-	"read_compressed_turn":      {},
-	"search_history":            {},
-	"compact_context":           {},
-	"ask_approve":               {},
+	// B7：管家与 agent 用同一套下级会话作业工具；端口实现是派工账本，
+	// 不是 boot/sessiondapp 的 hub 图索引适配器。
+	"session_spawn":        {},
+	"job_send":             {},
+	"job_list":             {},
+	"job_output":           {},
+	"job_kill":             {},
+	"job_close":            {},
+	"get_time":             {},
+	"read_tool_result":     {},
+	"read_plan":            {},
+	"read_compressed_turn": {},
+	"search_history":       {},
+	"compact_context":      {},
+	"ask_approve":          {},
 }
 
 // DotStewardToolWhitelist 返回 Dot 纯管家工具白名单（读面；测试与门禁用）。

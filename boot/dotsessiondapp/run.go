@@ -51,8 +51,10 @@ func Run(opts Options) (*sessiondapp.SessiondApp, error) {
 		IdleSuspend:        opts.IdleSuspend,
 		DotMasterHook:      dotMasterHook,
 		DotDigestRefresher: refreshDotOwnershipDigestsHook,
-		Out:                opts.Out,
-		ErrOut:             opts.ErrOut,
+		// B7：dot 的下级会话端口实现是派工账本（不是 hub 图索引适配器）。
+		DotChildSessionPortFactory: dotChildSessionPortsFactory,
+		Out:                        opts.Out,
+		ErrOut:                     opts.ErrOut,
 	})
 }
 
@@ -85,8 +87,11 @@ const usageText = `seelex-dot-sessiond — Seelex Dot 纯聊天管家宿主（�
   --idle-suspend=<dur>       空闲休眠阈值（缺省 30m；0|off 关闭）
 
 工具面（物理拔手）:
-  白名单 = im_send / media_parse / memory_* / get_time / 会话读面（read_tool_result
-  / read_plan / read_compressed_turn / search_history / compact_context）/ ask_approve。
+  白名单 = im_send / media_parse / get_time / 会话读面（read_tool_result
+  / read_plan / read_compressed_turn / search_history / compact_context）/
+  ask_approve / 派工四工具（dot_task_board 等）/ 下级会话作业面
+  （session_spawn / job_send / job_list / job_output / job_kill / job_close；
+  端口实现是派工账本）。
   read_file / write_file / edit_file / bash / glob / grep_search / computer_* 等
   工程工具在本进程注册表里不存在——看代码/改代码一律经 Hub 派发 WorkerAgent。
 

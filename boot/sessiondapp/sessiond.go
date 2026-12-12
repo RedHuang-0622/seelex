@@ -88,6 +88,9 @@ type SessiondOptions struct {
 	// 避免非 dot 入口（infra/sessiond）链接 store/dot、store/chatsession 与 backend/tool/dotchat（M6）。
 	DotMasterHook      DotMasterHook
 	DotDigestRefresher DotDigestRefresher
+	// DotChildSessionPortFactory 只服务 dot-session 角色（B7）：下级会话端口实现是
+	// 派工账本，由 boot/dotsessiondapp 建；其它角色不读它。
+	DotChildSessionPortFactory DotChildSessionPortFactory
 
 	Out    io.Writer // 装配回显（stdout）
 	ErrOut io.Writer // 警告（stderr）
@@ -263,17 +266,42 @@ func (a *SessiondApp) Serve() error {
 	}
 	// 下级会话作业端口（B6-2）：只有"能派发下级的角色"才装端口与工具面。
 	// 端口先建、后绑：hub 客户端要等 host.register 之后才有；拓扑表要等 store 打开。
+	// B7：dot-session 的端口实现是派工账本（组合根工厂注入），不是 hub 图索引适配器。
 	var childHub *childSessionHub
 	var childMilestones *childMilestonesHub
+	var dotChildren toolreg.ChildSessions
 	var ports childSessionPorts
 	if a.roleTable().RegisterChildSessionTools {
-		childHub = newChildSessionHub(a.opts.SessionID)
-		childHub.SetWarn(a.warnLine)
-		childMilestones = newChildMilestonesHub(childHub)
-		ports = childSessionPorts{
-			Children:      childHub,
-			Milestones:    childMilestones,
-			RegisterTools: true,
+		if a.roleTable().StewardToolWhitelist {
+			if a.opts.DotChildSessionPortFactory == nil {
+				return errors.New("boot: dot-session 角色缺下级会话端口工厂（组合根未注入 DotChildSessionPortFactory）")
+			}
+			built, buildErr := a.opts.DotChildSessionPortFactory(DotChildSessionPortInput{
+				DotID:       strings.TrimSpace(a.wiring.Dot.ID),
+				SessionID:   a.opts.SessionID,
+				WorkspaceID: strings.TrimSpace(a.opts.WorkspaceID),
+				PipePath:    a.opts.PipePath,
+				StateDir:    a.opts.StateDir,
+				DataRoot:    filepath.Dir(a.opts.StorePath),
+			})
+			if buildErr != nil {
+				return buildErr
+			}
+			dotChildren = built.Children
+			ports = childSessionPorts{
+				Children:      built.Children,
+				Milestones:    built.Milestones,
+				RegisterTools: true,
+			}
+		} else {
+			childHub = newChildSessionHub(a.opts.SessionID)
+			childHub.SetWarn(a.warnLine)
+			childMilestones = newChildMilestonesHub(childHub)
+			ports = childSessionPorts{
+				Children:      childHub,
+				Milestones:    childMilestones,
+				RegisterTools: true,
+			}
 		}
 	}
 	assembly, err := runSessionAssemblyWithScope(
@@ -380,6 +408,8 @@ func (a *SessiondApp) Serve() error {
 				OwnerBase: a.wiring.systemPrompt(assembly.Skills),
 				Out:       a.opts.Out,
 				ErrOut:    a.opts.ErrOut,
+				// B7：派工账本端口随装配面交给纯管家组合根，由它注册同一套作业工具。
+				ChildSessions: dotChildren,
 			})
 		}
 		if a.roleTable().StewardToolWhitelist {
