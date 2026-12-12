@@ -1,4 +1,5 @@
 import { escapeHtml } from "./components.js";
+import { agentTreeSourceOf } from "./agent-tree-source.js";
 import { computeContextUsageMetrics } from "./context-usage-bar.js";
 import { renderAvatar } from "./identicon.js";
 import { subagentAvatarSeed, workItemStatusToken, workTableView } from "./work-table.js";
@@ -129,20 +130,21 @@ function activeGoalTitle(snapshot) {
 }
 
 function collectSubagents(snapshot, workRows) {
-  const tree = Array.isArray(snapshot?.runtime?.subagent_tree) ? snapshot.runtime.subagent_tree : [];
+  const tree = agentTreeSourceOf(snapshot);
   const byId = new Map();
   const walk = items => {
     for (const item of items || []) {
       if (!item || typeof item !== "object") continue;
-      const id = String(item.id || "").trim();
+      if (item.kind !== "session") continue;
+      const id = String(item.sessionID || item.id || "").trim();
       if (id && !byId.has(id)) {
         const status = workItemStatusToken(item.status || "unknown");
         byId.set(id, {
           id,
-          name: String(item.role || item.name || item.assignee || id).trim(),
-          // 头像 seed 与工作台列表 / 拓扑同源：role 优先，缺 role 退稳定 id。
-          avatarKey: subagentAvatarSeed({ role: item.role, source_id: item.source_id, id }),
-          goal: firstLine(item.goal || item.summary || item.task || "", 44),
+          name: String(item.label || id).trim(),
+          // 头像 seed 与工作台列表 / 拓扑同源：缺 role 退稳定 id。
+          avatarKey: subagentAvatarSeed({ role: item.role, source_id: item.sessionID, id }),
+          goal: firstLine(item.label || "", 44),
           status,
           active: ACTIVE_STATUSES.has(status)
         });
@@ -150,7 +152,7 @@ function collectSubagents(snapshot, workRows) {
       if (Array.isArray(item.children)) walk(item.children);
     }
   };
-  walk(tree);
+  walk(Array.isArray(tree.children) ? tree.children : []);
 
   for (const row of workRows) {
     if (row.kind !== "subagent") continue;

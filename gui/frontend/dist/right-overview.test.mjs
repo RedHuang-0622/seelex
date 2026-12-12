@@ -59,15 +59,19 @@ test("renderRightIslandSummary 无活跃 Goal 时不渲染 GOAL，有活跃 Goal
 
   const payload = {
     snapshot: {
+      session: { id: "main-1" },
       runtime: {
         goal_governance: {
           active: true,
           stack: [{ id: "g-1", active: true, title: "重构右栏浮岛\n第二行不应出现在单行标题里" }]
         },
-        subagent_tree: [
-          { id: "sub-1", role: "前端", status: "running", goal: "实现胶囊组件" },
-          { id: "sub-2", role: "测试", status: "done", goal: "补全单测" }
-        ],
+        subagent_lists: [{
+          session_id: "main-1",
+          subsessions: [
+            { sub_id: "sub-1", session_id: "sub-1", title: "实现胶囊组件", status: "running" },
+            { sub_id: "sub-2", session_id: "sub-2", title: "补全单测", status: "done" }
+          ]
+        }],
         teamwork_board: {
           jobs: [
             { handle: "j1", state: "running" },
@@ -119,17 +123,26 @@ test("renderRightIslandSummary 无活跃 Goal 时不渲染 GOAL，有活跃 Goal
   assert.equal(meta.jobsMetaHtml, "3");
 });
 
-test("右栏概览的子代理头像 seed 优先 role，与工作台列表 / 拓扑同键", () => {
+test("右栏概览的子代理头像 seed 取稳定会话 id（回执没有 role）", () => {
   const fromTree = computeRightOverviewMeta({
-    snapshot: { runtime: { subagent_tree: [{ id: "s1", role: "code-review", status: "running" }], work_table: [] } }
+    snapshot: {
+      session: { id: "main-1" },
+      runtime: {
+        subagent_lists: [{
+          session_id: "main-1",
+          subsessions: [{ sub_id: "s1", session_id: "s1", title: "代码审查", status: "running" }]
+        }],
+        work_table: []
+      }
+    }
   });
-  assert.ok(fromTree.subagentMetaHtml.includes('data-identicon="agent:code-review"'));
+  assert.ok(fromTree.subagentMetaHtml.includes('data-identicon="agent:s1"'));
 
   // role 缺失时才退稳定 id（source_id），不拿展示名 / 会话标题当身份。
   const fromWorkTable = computeRightOverviewMeta({
     snapshot: {
       runtime: {
-        subagent_tree: [],
+        subagent_lists: [],
         work_table: [{ id: "subagent:n1", kind: "subagent", source_id: "n1", assignee: "subagent:s2", status: "running", task: "x" }]
       }
     }
@@ -141,9 +154,13 @@ test("右栏概览的子代理头像 seed 优先 role，与工作台列表 / 拓
 test("renderRightIslandSummary 转义恶意文本防注入", () => {
   const html = renderRightIslandSummary({
     snapshot: {
+      session: { id: "main-1" },
       runtime: {
         goal_governance: { active: true, stack: [{ active: true, title: "<script>alert(1)</script>" }] },
-        subagent_tree: [{ id: "s1", role: "<img src=x>", status: "running", goal: "<b>xss</b>" }],
+        subagent_lists: [{
+          session_id: "main-1",
+          subsessions: [{ sub_id: "s1", session_id: "s1", title: "<img src=x><b>xss</b>", status: "running" }]
+        }],
         work_table: [{ id: "t1", kind: "todo", status: "doing", task: "<svg onload=alert(1)>" }]
       }
     }

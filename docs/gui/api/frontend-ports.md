@@ -63,8 +63,8 @@
 | 能力 | 端口 | 位置 | 前端 |
 |---|---|---|---|
 | 详情 | `SubagentSessionDetail(nodeID, sessionID) (*protocol.SubagentDetail, error)` | `gui/bridge_team.go:20` | 已用（**当前每 1.5s 轮询整份**） |
-| 树（快照） | `runtime.subagent_tree` → `[]dto.SubAgentTreeNode`（id/parent_id/goal/**role**/status/summary/error/session_id/**main_session_id**/started_at/ended_at/context{goal,progress,message_count,token_estimate,findings}/children） | `contract/protocol/state.go:1063`、`contract/dto/subagent.go:70` | `app.js` / `subagent-graph.js` / `right-overview.js` / `activity-status.js` / `plan-dsl.js` |
-| 拓扑增量 | `board.changed`（`board=subagent` → `runtime.subagent_tree`） | `contract/protocol/event.go:29` | `protocol.js:300` |
+| 树（快照） | `runtime.subagent_lists` → hub `execution.subagent_list` 回执集合（每会话一份 `{session_id, subsessions[]}`；条目为 `SubsessionSummary`：`sub_id`/`session_id`/`title`/`status`/`last_turn_status`/`milestone_id`） | `contract/hub/subsession.go`（`SubagentListResult` / `SubsessionSummary`） | 唯一入口 `agent-tree-source.js`（`app.js` / `subagent-graph.js` / `page-subagent.js` / `page-status.js` / `right-overview.js` / `activity-status.js` / `plan-dsl.js` 只消费它的树） |
+| 拓扑增量 | 无独立 `board=subagent` 树投影（旧 `runtime.subagent_tree` 通道已从前端删除）；子树变化随 `execution.subagent_list` 回执刷新 | `contract/protocol/event.go:29`（`board.changed` 仍承载 `teamwork` 与工作表格行） | `protocol.js`（不再回写树） |
 | 节点状态事件 | `subagent.changed`（`{node_id, node, plan_status, progress}`） | `contract/protocol/event.go:22` | `protocol.js:227` |
 | 工具事件 | `subagent.tool.started` / `subagent.tool.completed`（`dto.SubagentToolEvent`） | `contract/protocol/event.go:23-24` | `protocol.js:232`（每节点上限 100） |
 | 工作台行 | `runtime.work_table`（`protocol.WorkItem`，含 `role` / `assignee` / `trace`） | `contract/protocol/state.go:1068`、`:779` | `work-table.js` |
@@ -93,7 +93,7 @@
 | 中断 / 恢复 / 重试 | 无"中断某子代理"端口。现有 `CancelChat`（主会话回合）、`ClearSubagentTree`（未接线且无回执）、Dot 专用取消/续跑。 |
 | 日志分页 | `SubagentAsyncRun` 只有有界尾窗 + 宿主绝对路径 `LogPath`（GUI 不可直读）。 |
 | 长会话分页 | `SubagentDetail.Conversation` 经截断（单条 ≤ `evidence_chars`、总 ≤ 50 条）。 |
-| `execution.subagent_list` / `execution.subagent_detail` | 契约层已有（`contract/hub/methods.go:57` / `:66`），**未映射到 Wails Bridge**。曾计划消费它的 `gui/frontend/dist/subagent-panel.js` 自右栏页面体系落地起零引用，已于 2026-12-12 删除（`gui/frontend/dist/dist-module-reachability.test.mjs`）；子代理列表现由 `page-subagent.js` 经 `runtime.subagent_tree` 取数。 |
+| `execution.subagent_list` / `execution.subagent_detail` | 契约层已有（`contract/hub/methods.go:57` / `:66`）。`execution.subagent_detail` 经 `SubagentSessionDetail` 上线；**`execution.subagent_list` 仍缺 Wails Bridge 方法**（B8-2 缺口）：前端数据源已切到 `runtime.subagent_lists`（形状 = `SubagentListResult` 集合），但 gui 的 `DriverPortSet` 尚未注入 `port.Subagents`，需要 Go 侧补一格桥面并在快照/推送里填充该键。`subagent-panel.js` 已于 2026-12-12 删除（`dist-module-reachability.test.mjs`）。 |
 
 ---
 
@@ -150,7 +150,7 @@
 |---|---|---|
 | `subagent.changed` | `{node_id, node, plan_status, progress}` | 改 `runtime.plan` 节点 |
 | `subagent.tool.started/completed` | `dto.SubagentToolEvent`（node_id/name/arguments/result/error/status/duration） | `runtime.plan.nodes[].tool_events`（上限 100） |
-| `board.changed` | `protocol.BoardChanged`（board/mutation/rows/revision/active_seq/persisted_seq/payload） | `board=subagent` → `runtime.subagent_tree`；`board=teamwork` → `runtime.teamwork_board` |
+| `board.changed` | `protocol.BoardChanged`（board/mutation/rows/revision/active_seq/persisted_seq/payload） | `board=teamwork` → `runtime.teamwork_board`（工作表格行经 `composeSnapshotBoards` 合成；代理树由 `agent-tree-source.js` 读 `runtime.subagent_lists`，不再走 `board=subagent`） |
 | `task.changed` | `{task_id, task}` | `runtime.work_table` 单行 upsert |
 | `chat.changed` | 整份 `ChatState`（running/queued_count/input_queue_items/error） | 整份替换 |
 | `runtime.changed` | 整份 `RuntimeState` | 整份替换 + `composeSnapshotBoards` |
@@ -176,5 +176,5 @@
 ## 6. 重构前必须决策的三件事
 
 1. **子代理实时内容**：是否先解跨进程事件上行，再开桥面订阅端口？（不做的话，副页面只能继续轮询整份详情。注：活性三态已落地，副页面至少能如实区分「在跑但内容不在本进程」与「已中断」。）
-2. **`execution.subagent_list` / `execution.subagent_detail`**：是否映射到 Wails Bridge，给子代理页一个独立的列表/详情读面？（旧孤儿件 `subagent-panel.js` 已删，不存在“变回正式页面”的对象。）
-3. **子代理拓扑的页面路由**：保留在子代理页内，还是独立成页？（端口已够：`runtime.subagent_tree` + `board.changed`。）
+2. **`execution.subagent_list` / `execution.subagent_detail`**：`subagent_detail` 已映射（`SubagentSessionDetail`）；`subagent_list` 是 B8-2 的待补桥面——前端数据源已就绪（`runtime.subagent_lists`），缺的是 gui 侧注入 `port.Subagents` 并在快照/推送里填这个键。
+3. **子代理拓扑的页面路由**：保留在子代理页内，还是独立成页？（数据源已定为 `agent-tree-source.js` 的代理树，即 hub `execution.subagent_list` 回执 + 权威会话目录。）

@@ -20,6 +20,7 @@ import {
   flattenAgentTree,
   renderAgentTreeHTML
 } from "./agent-tree.js";
+import { buildAgentTreeSource } from "./agent-tree-source.js";
 
 const INPUT = {
   workspace: { id: "ws-1", name: "seelex" },
@@ -44,16 +45,15 @@ const INPUT = {
       }
     ]
   },
-  subagentTree: [
-    {
-      id: "sa-1",
-      session_id: "sub-sess-1",
-      label: "独立子代理",
-      role: "code-review",
-      status: "done"
-    }
-  ],
-  workTable: []
+  // 代理树数据源（hub execution.subagent_list 回执 + 权威会话目录）
+  agentTree: buildAgentTreeSource({
+    session: { id: "main-1", name: "实现代理树" },
+    sessions: [{ id: "main-1", name: "实现代理树" }],
+    subagentLists: [{
+      session_id: "main-1",
+      subsessions: [{ sub_id: "sa-1", session_id: "sub-sess-1", title: "独立子代理", status: "done" }]
+    }]
+  })
 };
 
 test("四层路径与 label：project → mainagent → 里程碑 → subagent", () => {
@@ -85,12 +85,12 @@ test("四层路径与 label：project → mainagent → 里程碑 → subagent",
     "工作项必须是里程碑的子节点（不是平铺到主代理）"
   );
 
-  const standalone = flattenAgentTree(tree).map(row => row.node).find(node => node.key === "subagent:sa-1");
+  const standalone = flattenAgentTree(tree).map(row => row.node).find(node => node.key === "subagent:sub-sess-1");
   assert.ok(standalone, "独立 subagent 必须出现在树中");
   assert.equal(standalone.sessionID, "sub-sess-1");
   assert.deepEqual(standalone.path, ["seelex", "实现代理树", "独立子代理"]);
   assert.ok(
-    main.children.some(node => node.key === "subagent:sa-1"),
+    main.children.some(node => node.key === "subagent:sub-sess-1"),
     "无里程碑归属的 subagent 直接挂在主代理下"
   );
 });
@@ -141,7 +141,7 @@ test("树行是 button，带 kind/key/session/node 与 tree-fork 层级轨", () 
   assert.match(html, /data-agent-kind="subagent"/);
   assert.match(html, /data-agent-key="ms:M1"/);
   assert.match(html, /data-agent-key="wi:wi-1"/);
-  assert.match(html, /data-agent-key="subagent:sa-1"/);
+  assert.match(html, /data-agent-key="subagent:sub-sess-1"/);
   assert.match(html, /data-agent-session="wi-sess-1"/);
   assert.match(html, /data-agent-node="wi-1"/);
   assert.match(html, /class="tf-row tf-row--child tf-row--elbow/, "子行必须是 tree-fork 的轨道行");

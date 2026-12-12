@@ -28,7 +28,7 @@ import { createConversationSurface, DEFAULT_SURFACE_SKIN } from "./conversation-
 import { computeContextUsageMetrics, renderContextUsageBar } from "./context-usage-bar.js";
 import { contextCacheStatus } from "./context-cache.js";
 import { liveStatusFacts, renderSessionDot, sessionToneLabel } from "./session-status.js";
-import { countSubagentNodes } from "./subagent-graph.js";
+import { agentTreeSourceOf, countAgentTreeSessions } from "./agent-tree-source.js";
 
 export const NO_PROJECT_LABEL = "未选择项目";
 
@@ -191,7 +191,7 @@ function statusSignature(snapshot, perf, promptLayers, portsError) {
     snapshot?.revision ?? "",
     sessions,
     queuedCountOfChat(snapshot?.chat),
-    countSubagentNodes(runtime.subagent_tree),
+    countAgentTreeSessions(agentTreeSourceOf(snapshot)),
     cache ? [cache.available, cache.hits, cache.misses, cache.reused_chars].join("/") : "",
     runtime.context_usage?.updated_at || "",
     runtime.context_usage?.cache_hit_ratio ?? "",
@@ -232,7 +232,7 @@ function buildMetrics(doc, snapshot) {
   const tiles = [
     { value: cacheHitValue(snapshot), label: "缓存命中", title: "provider cache_hit_ratio；读不到显示 —（不做前端估算）" },
     { value: contextShareValue(snapshot), label: "上下文", title: "已注入分段占上下文窗口的比例" },
-    { value: String(countSubagentNodes(runtimeOf(snapshot).subagent_tree)), label: "子代理", title: "runtime.subagent_tree 节点数" },
+    { value: String(countAgentTreeSessions(agentTreeSourceOf(snapshot))), label: "子代理", title: "代理树里的下级会话数（hub execution.subagent_list）" },
     { value: String(queuedCountOfChat(snapshot?.chat)), label: "排队", title: "chat.queued_count（后端权威）" }
   ];
   for (const tile of tiles) {

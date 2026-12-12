@@ -193,7 +193,20 @@ function mountTopology({ tree = [], detail = null, recovery = "", project = "fla
     snapshot: {
       session: { id: mainSession },
       current_workspace: { name: project },
-      runtime: { subagent_tree: tree }
+      runtime: {
+        subagent_lists: [{
+          session_id: mainSession,
+          subsessions: (Array.isArray(tree) ? tree : []).map(node => ({
+            sub_id: node.id,
+            session_id: node.session_id || node.id,
+            title: node.goal || node.label || node.id,
+            status: node.status,
+            role: node.role,
+            elapsed: node.elapsed,
+            interrupted: node.interrupted === true
+          }))
+        }]
+      }
     }
   });
   return { doc, host, handle, calls, graphCalls };

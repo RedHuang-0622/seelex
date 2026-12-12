@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { renderSubagentList, renderWorkbenchSummary } from "./workbench-summary.js";
 import { buildSubagentGraphDSL } from "./subagent-graph.js";
+import { buildAgentTreeSource } from "./agent-tree-source.js";
+
+const agentTreeOf = subsessions => buildAgentTreeSource({
+  session: { id: "main" },
+  sessions: [],
+  subagentLists: [{ session_id: "main", subsessions }]
+});
 
 const rows = [
   { id: "todo-1", kind: "todo", task: "核对发布清单", description: "检查 artifacts", status: "doing", trace: [
@@ -63,15 +70,19 @@ test("same role yields the same avatar seed in the list and in the graph topolog
   const listHTML = renderSubagentList([row]);
   assert.match(listHTML, /data-identicon="agent:code-review"/);
 
-  // work_table 兜底节点（subagent_tree 里没有的条目）。
-  const graph = buildSubagentGraphDSL({ workTable: [row] });
+  // 拓扑只认 hub 回执（没有 role 字段）：seed 退回稳定会话 id，不冒充角色。
+  const graph = buildSubagentGraphDSL({
+    agentTree: agentTreeOf([{ sub_id: "n1", session_id: "n1", title: "审查安装脚本", status: "running" }])
+  });
   const graphNode = graph.nodes.find(node => node.id === "subagent:n1");
-  assert.equal(graphNode.avatarKey, "code-review");
+  assert.equal(graphNode.avatarKey, "n1");
 
-  // subagent_tree 节点：同一角色同样折成同一个 seed。
-  const tree = buildSubagentGraphDSL({ subagentTree: [{ id: "n1", role: "code-review", task: "审查安装脚本", status: "running" }] });
+  // 同一会话在两个拓扑读面折成同一张图案（seed 都是稳定 id）。
+  const tree = buildSubagentGraphDSL({
+    agentTree: agentTreeOf([{ sub_id: "n1", session_id: "n1", title: "审查安装脚本", status: "running" }])
+  });
   const treeNode = tree.nodes.find(node => node.id === "subagent:n1");
-  assert.equal(treeNode.avatarKey, "code-review");
+  assert.equal(treeNode.avatarKey, "n1");
 });
 
 test("empty role falls back to the stable subagent id on every surface", () => {
@@ -85,7 +96,9 @@ test("empty role falls back to the stable subagent id on every surface", () => {
   assert.match(html, /data-identicon="agent:n1"/);
   assert.doesNotMatch(html, /data-identicon="agent:测试助手"/);
 
-  const graph = buildSubagentGraphDSL({ workTable: [row] });
+  const graph = buildSubagentGraphDSL({
+    agentTree: agentTreeOf([{ sub_id: "n1", session_id: "n1", title: "运行回归测试", status: "running" }])
+  });
   assert.equal(graph.nodes.find(node => node.id === "subagent:n1").avatarKey, "n1", "拓扑 fallback 与列表同一键");
 });
 

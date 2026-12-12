@@ -4,13 +4,14 @@
 // 子代理会话；swarm 时左栏的子代理拓扑与这棵树消费**同一份**拓扑投影。
 //
 // 单一实现纪律（AGENTS §8）：
-//   · 归一化与里程碑分组只复用 subagent-graph.js 的 buildSubagentGraphDSL；
+//   · 树数据源与里程碑分组只复用 agent-tree-source.js（hub `execution.subagent_list`
+//     回执 + 权威会话目录），本文件不再读进程内内存树；
+//   · 拓扑投影复用 subagent-graph.js 的 buildSubagentGraphDSL（树与左栏画布同源）；
 //   · 层级树轨只复用 tree-fork.js 的 treeRowAttrs，不画第二套字符画；
 //   · 状态文案复用 subagent-graph.js 的 ganttStatusMeta（五态词表只有一份）。
 //
 // 边界：纯模型 + HTML 字符串；import 期不访问 window / document。节点身份
-// （sessionID）只从 snapshot 的 subagent_tree / teamwork_board.work_items /
-// work_table 读取，不从 label 或顺序猜。
+// （sessionID）只从代理树数据源与 teamwork_board.work_items 读取，不从 label 或顺序猜。
 
 import { escapeHtml } from "./components.js";
 import { buildSubagentGraphDSL, ganttStatusMeta } from "./subagent-graph.js";
@@ -38,26 +39,12 @@ function resolveSessionLabel(session, sessions) {
   return clean(row?.meta?.alias) || clean(row?.name) || "主会话";
 }
 
-function indexSubagentNodes(nodes, out = new Map()) {
-  for (const node of Array.isArray(nodes) ? nodes : []) {
-    if (!node || typeof node !== "object") continue;
-    const id = clean(node.id);
-    if (id) out.set(id, node);
-    indexSubagentNodes(node.children, out);
-  }
-  return out;
-}
-
-function indexWorkItems(teamworkBoard, workTable) {
+// indexWorkItems 只给 teamwork 工作项补会话号（数据源仍在团队看板，不是代理树）。
+function indexWorkItems(teamworkBoard) {
   const out = new Map();
   for (const item of Array.isArray(teamworkBoard?.work_items) ? teamworkBoard.work_items : []) {
     const id = clean(item?.id);
     if (id) out.set(id, item);
-  }
-  for (const row of Array.isArray(workTable) ? workTable : []) {
-    if (!row || typeof row !== "object") continue;
-    const sourceID = clean(row.source_id) || clean(row.id).replace(/^subagent:/, "");
-    if (sourceID && !out.has(sourceID)) out.set(sourceID, row);
   }
   return out;
 }
@@ -68,18 +55,18 @@ function makeNode({ kind, key, label, status, sessionID = "", nodeID = "", path,
 
 // buildAgentTree 把快照投影成四层代理树（根 = project 节点）。
 //
-//   workspace/session/sessions/teamworkBoard/subagentTree/workTable 都来自**同一份**
-//   Snapshot；dsl 可由调用方预先算好传入，避免同帧重复投影（app.js 与 swarm 画布共用）。
+//   workspace/session/sessions 来自快照；`agentTree` 是 agent-tree-source.js 的
+//   唯一代理树投影（含里程碑分组），`teamworkBoard` 只补 goal 工作项；dsl 可由
+//   调用方预先算好传入，避免同帧重复投影（app.js 与 swarm 画布共用）。
 export function buildAgentTree({
   workspace = null,
   session = null,
   sessions = [],
   teamworkBoard = null,
-  subagentTree = [],
-  workTable = [],
+  agentTree = null,
   dsl: providedDSL = null
 } = {}) {
-  const dsl = providedDSL || buildSubagentGraphDSL({ teamworkBoard, subagentTree, workTable });
+  const dsl = providedDSL || buildSubagentGraphDSL({ teamworkBoard, agentTree });
   const sessionID = clean(session?.id);
   const projectLabel = clean(workspace?.name) || "当前项目";
   const hasAnything = Boolean(sessionID) || Boolean(clean(workspace?.name)) || Boolean(clean(workspace?.id)) || dsl.mode !== "empty";
@@ -120,9 +107,9 @@ export function buildAgentTree({
     mainagent.children.push(milestone);
   }
 
-  // 子代理层：节点身份来自 raw 投影；分组/父子关系来自 DSL（不另做归一化）。
-  const rawSubagents = indexSubagentNodes(subagentTree);
-  const workItemByID = indexWorkItems(teamworkBoard, workTable);
+  // 子代理层：节点身份来自 DSL（DSL 只搬运代理树数据源的会话身份）；
+  // 分组/父子关系来自 DSL（不另做归一化）。
+  const workItemByID = indexWorkItems(teamworkBoard);
   const hierarchyParent = new Map();
   for (const edge of Array.isArray(dsl.edges) ? dsl.edges : []) {
     if (edge?.kind !== "hierarchy") continue;
@@ -132,13 +119,13 @@ export function buildAgentTree({
   for (const dslNode of Array.isArray(dsl.nodes) ? dsl.nodes : []) {
     if (!dslNode || dslNode.kind !== "subagent" || dslNode.id === dsl.root?.id) continue;
     const rawID = clean(dslNode.rawID || dslNode.detailID);
-    const rawNode = rawSubagents.get(rawID) || workItemByID.get(rawID) || null;
+    const workItem = workItemByID.get(rawID) || null;
     const node = makeNode({
       kind: "subagent",
       key: dslNode.id,
       label: clean(dslNode.label) || rawID || dslNode.id,
       status: dslNode.status || "pending",
-      sessionID: clean(rawNode?.session_id),
+      sessionID: clean(dslNode.sessionID) || clean(workItem?.session_id),
       nodeID: rawID || clean(dslNode.detailID),
       path: []
     });

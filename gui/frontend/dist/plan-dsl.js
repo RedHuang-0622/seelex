@@ -989,7 +989,7 @@ function formatEventTime(iso) {
   return date.toLocaleTimeString([], { hour12: false });
 }
 
-// ── 子代理树（fork 内存态可视化；数据源 snapshot.runtime.subagent_tree）──
+// ── 子代理树（纯渲染；数据源是 agent-tree-source.js 的代理树投影）──
 
 // renderSubagentTree 渲染 fork 子代理树：层级缩进（tree-fork 的缩进轨，非
 // 字符画）+ 状态着色 + goal/会话摘要；树节点行整行可点开详情弹窗
@@ -1061,18 +1061,18 @@ function renderSubagentTreeContext(context) {
   </div>`;
 }
 
-// subagentTreeNodeToDSL 把子代理树投影节点转换为详情弹窗可渲染的 DSL 节点
-// （fork 节点不在 Plan 快照里时（计划已清除）详情弹窗仍可打开：会话记录/
-// 上下文由 SubagentSessionDetail 数据面承载）。
+// subagentTreeNodeToDSL 把代理树数据源节点（或旧 fork 树投影）转换为详情弹窗
+// 可渲染的 DSL 节点（节点来自 agent-tree-source.js；会话记录/上下文由
+// SubagentSessionDetail 数据面承载）。
 export function subagentTreeNodeToDSL(treeNode) {
-  const id = textValue(treeNode?.id);
+  const id = textValue(treeNode?.nodeID) || textValue(treeNode?.id);
   const status = normalizeSubagentStatus(treeNode?.status);
   return {
     type: "node",
     key: id,
     id,
     parentKey: textValue(treeNode?.parent_id),
-    label: outputSummary(treeNode?.goal) || id || "子代理",
+    label: outputSummary(treeNode?.goal) || outputSummary(treeNode?.label) || id || "子代理",
     kind: "agent",
     status: subagentStatusToken(status),
     depth: 0,

@@ -21,7 +21,9 @@ export const SESSION_RUNTIME_KEYS = Object.freeze([
   "replan",
   "plan",
   "todo_items",
-  "subagent_tree",
+  // 代理树数据源（B8-2）：`execution.subagent_list` 回执集合，每会话一份
+  // （`{session_id, subsessions}`）。旧进程内内存树键已退场。
+  "subagent_lists",
   "goal_skill_active",
   "goal_governance",
   "active_skills",

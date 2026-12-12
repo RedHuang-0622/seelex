@@ -8,6 +8,7 @@ import {
   renderAgentTreeHTML
 } from "./agent-tree.js";
 import { buildSubagentGraphDSL, layoutSubagentGraph, mountSubagentGraphCanvas } from "./subagent-graph.js";
+import { agentTreeSourceOf, findAgentTreeSourceNode } from "./agent-tree-source.js";
 import { mountSubagentConversation } from "./page-subagent.js";
 import {
   createRightPages,
@@ -1640,7 +1641,7 @@ function render(snapshot, options = {}) {
   const conversationUnchanged = conversationRender === null;
   if (!conversationUnchanged) refreshInputIndex(snapshot);
   if (!conversationUnchanged) renderTrajectory(snapshot);
-  refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
+  refreshPlanDetailData(snapshot);
   syncTeamBoardProjection(snapshot);
   // 代理树 / swarm 左页与右栏页面同源同帧：同一份 snapshot 投影，不自己订阅事件。
   syncAgentTree(snapshot);
@@ -1699,7 +1700,7 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     renderRuntime(snapshot.runtime || {});
     renderPlugins(snapshot.runtime || {});
     renderAccounts(snapshot.runtime || {});
-    refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
+    refreshPlanDetailData(snapshot);
     syncTeamBoardProjection(snapshot);
     syncAgentTree(snapshot);
     renderScheduledTaskPanel(snapshot.runtime || {});
@@ -1711,7 +1712,7 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     return;
   }
   if (kind === "task.changed") {
-    refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
+    refreshPlanDetailData(snapshot);
     syncAgentTree(snapshot);
     renderRightOverview(snapshot);
     // 任务级变更可能带动激活 skill 变化；轨迹子页激活时刷新前缀注入层。
@@ -1719,7 +1720,7 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     return;
   }
   if (kind === "board.changed") {
-    refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
+    refreshPlanDetailData(snapshot);
     if (payload?.board === "teamwork") syncTeamBoardProjection(snapshot);
     syncAgentTree(snapshot);
     renderRightOverview(snapshot);
@@ -1732,7 +1733,7 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     return;
   }
   if (["subagent.changed", "subagent.tool.started", "subagent.tool.completed"].includes(kind)) {
-    refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
+    refreshPlanDetailData(snapshot);
     syncAgentTree(snapshot);
     if (activeNodeDetailKey) refreshOpenNodeDetail();
     renderRightOverview(snapshot);
@@ -3608,8 +3609,8 @@ function agentProjection(snapshot) {
     session: snapshot?.session || null,
     sessions: Array.isArray(snapshot?.sessions) ? snapshot.sessions : [],
     teamworkBoard: snapshot?.runtime?.teamwork_board || null,
-    subagentTree: Array.isArray(snapshot?.runtime?.subagent_tree) ? snapshot.runtime.subagent_tree : [],
-    workTable: Array.isArray(snapshot?.runtime?.work_table) ? snapshot.runtime.work_table : []
+    // 代理树数据源唯一入口：hub execution.subagent_list 回执 + 权威会话目录。
+    agentTree: agentTreeSourceOf(snapshot)
   };
 }
 
@@ -3629,8 +3630,7 @@ function syncAgentTree(snapshot) {
   const input = agentProjection(snapshot);
   agentTreeDSL = buildSubagentGraphDSL({
     teamworkBoard: input.teamworkBoard,
-    subagentTree: input.subagentTree,
-    workTable: input.workTable
+    agentTree: input.agentTree
   });
   lastAgentTree = buildAgentTree({ ...input, dsl: agentTreeDSL });
   const host = elements["agent-tree-host"];
@@ -4467,18 +4467,18 @@ elements["goal-detail-view"]?.addEventListener("click", event => {
 
 // lastPlanDsl 保存最近一次渲染的 Plan DSL（节点详情弹窗的数据源；
 // 权威 JSON 来自 snapshot.runtime.plan，弹窗只读展示）。
-// lastSubagentTree 保存子代理树投影（snapshot.runtime.subagent_tree；
-// fork 节点不在 Plan 快照里时详情弹窗的兜底数据源）。
+// lastAgentTreeSource 保存代理树投影（agent-tree-source.js；节点不在 Plan
+// 快照里时详情弹窗的兜底数据源）。
 let lastPlanDsl = null;
-let lastSubagentTree = [];
+let lastAgentTreeSource = null;
 
-// refreshPlanDetailData 只刷新详情弹窗的数据面（Plan DSL + 子代理树投影），
+// refreshPlanDetailData 只刷新详情弹窗的数据面（Plan DSL + 代理树投影），
 // 不做任何面板 DOM 渲染：工作台读面由页面模块（page-workbench.js /
-// page-subagent.js）消费同一份快照；详情弹窗数据源保持 Plan/子代理树
+// page-subagent.js）消费同一份快照；详情弹窗数据源保持 Plan/代理树
 // 权威投影（planToDSL 只算不改 DOM）。
-function refreshPlanDetailData(plan, subagentTree = null) {
-  lastPlanDsl = planToDSL(plan);
-  lastSubagentTree = Array.isArray(subagentTree) ? subagentTree : [];
+function refreshPlanDetailData(snapshot) {
+  lastPlanDsl = planToDSL(snapshot?.runtime?.plan);
+  lastAgentTreeSource = agentTreeSourceOf(snapshot);
 }
 
 // 工作表格 →面板 DOM 的渲染链已随旧工作台面板删除：任务分区只在
@@ -4486,18 +4486,9 @@ function refreshPlanDetailData(plan, subagentTree = null) {
 // page-subagent.js 里由拓扑 + 信息卡承载。app.js 不再有第二份摘要视图。
 
 
-// findSubagentTreeNode 在子代理树投影里按 id 找节点（含嵌套 children）。
+// findSubagentTreeNode 在代理树投影里按 id 找节点（遍历只有数据源一份）。
 function findSubagentTreeNode(nodeID) {
-  const walk = items => {
-    for (const item of items || []) {
-      if (!item || typeof item !== "object") continue;
-      if (item.id === nodeID) return item;
-      const found = walk(item.children);
-      if (found) return found;
-    }
-    return null;
-  };
-  return walk(lastSubagentTree);
+  return findAgentTreeSourceNode(lastAgentTreeSource, nodeID);
 }
 
 // renderScheduledTaskPanel 渲染定时周期任务面板：数据来自 snapshot.runtime

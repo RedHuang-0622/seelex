@@ -112,7 +112,10 @@ test("4. 正在执行工具：仅简洁英文动词短语，不拼接命令/文�
         }
       ],
       runtime: {
-        subagent_tree: [{ id: "sub-1", main_session_id: "s1", status: "running", goal: "长目标说明" }]
+        subagent_lists: [{
+          session_id: "s1",
+          subsessions: [{ sub_id: "sub-1", session_id: "sub-1", status: "running", title: "长目标说明" }]
+        }]
       }
     }
   });
@@ -140,30 +143,34 @@ test("4. 正在执行工具：仅简洁英文动词短语，不拼接命令/文�
   assert.equal(parallelTools.counts.tools, 3);
 });
 
-test("5. 多个子代理运行中（嵌套 subagent_tree + 会话过滤 + work_table 去重）", () => {
+test("5. 多个子代理运行中（嵌套回执 + 会话过滤 + work_table 去重）", () => {
   const status = deriveActivityStatus({
     snapshot: {
       session: { id: "main-1" },
       chat: { running: true },
       conversation: [{ id: "m1", role: "user", content: "并行排查" }],
       runtime: {
-        subagent_tree: [
+        subagent_lists: [
           {
-            id: "sub-1",
-            main_session_id: "main-1",
-            status: "running",
-            goal: "排查超时",
-            children: [
-              { id: "sub-2", main_session_id: "main-1", status: "running", goal: "查 hub" }
+            session_id: "main-1",
+            subsessions: [
+              { sub_id: "sub-1", session_id: "sub-1", status: "running", title: "排查超时" },
+              { sub_id: "sub-3", session_id: "sub-3", status: "pending", title: "查 telemetry" },
+              { sub_id: "sub-4", session_id: "sub-4", status: "running", title: "写测试" },
+              { sub_id: "sub-done", session_id: "sub-done", status: "completed", title: "已完成" }
             ]
           },
-          { id: "sub-3", main_session_id: "main-1", status: "pending", goal: "查 telemetry" },
-          { id: "sub-4", main_session_id: "main-1", status: "running", goal: "写测试" },
-          { id: "sub-done", main_session_id: "main-1", status: "completed", goal: "已完成" },
-          { id: "sub-other", main_session_id: "main-2", status: "running", goal: "其他会话" }
+          {
+            session_id: "sub-1",
+            subsessions: [{ sub_id: "sub-2", session_id: "sub-2", status: "running", title: "查 hub" }]
+          },
+          {
+            session_id: "main-2",
+            subsessions: [{ sub_id: "sub-other", session_id: "sub-other", status: "running", title: "其他会话" }]
+          }
         ],
         work_table: [
-          // sub-1 已在 subagent_tree 中统计，不应重复计数
+          // sub-1 已在回执中统计，不应重复计数
           { id: "subagent:sub-1", source_id: "sub-1", session_id: "main-1", kind: "subagent", status: "running", task: "排查超时" }
         ]
       }
@@ -183,9 +190,10 @@ test("6. 单个子代理运行中：不附带目标长文，即使主回合 chat
       chat: { running: false },
       conversation: [],
       runtime: {
-        subagent_tree: [
-          { id: "sub-1", main_session_id: "main-1", status: "running", goal: "验证跨进程 E2E" }
-        ]
+        subagent_lists: [{
+          session_id: "main-1",
+          subsessions: [{ sub_id: "sub-1", session_id: "sub-1", status: "running", title: "验证跨进程 E2E" }]
+        }]
       }
     }
   });
@@ -253,7 +261,10 @@ test("8. 会话激活与等待用户审批优先于工具与子代理", () => {
         { id: "m1", role: "tool", tool: { id: "t1", name: "bash", status: "running" } }
       ],
       runtime: {
-        subagent_tree: [{ id: "sub-1", main_session_id: "s1", status: "running", goal: "x" }]
+        subagent_lists: [{
+          session_id: "s1",
+          subsessions: [{ sub_id: "sub-1", session_id: "sub-1", status: "running", title: "x" }]
+        }]
       }
     }
   });

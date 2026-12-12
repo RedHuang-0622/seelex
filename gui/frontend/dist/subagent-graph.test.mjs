@@ -13,6 +13,16 @@ import {
   layoutSubagentGraph,
   diffSubagentGraphTransitions,
 } from "./subagent-graph.js";
+import { buildAgentTreeSource } from "./agent-tree-source.js";
+
+// agentTree 是 DSL 的唯一 subagent 数据源形状（hub execution.subagent_list 回执）。
+function agentTreeOf(subsessions, receipts = []) {
+  return buildAgentTreeSource({
+    session: { id: "main" },
+    sessions: [],
+    subagentLists: [{ session_id: "main", subsessions }, ...receipts],
+  });
+}
 
 test("甘特图状态颜色语义映射（interrupted 单列一格，与 team-board-view 只在这一格不同）", () => {
   assert.equal(normalizeGanttStatus("done"), "done");
@@ -62,23 +72,16 @@ test("空数据时返回 empty 模式，且根节点固定为 Seelex Main Agent"
 
 test("纯粹 subagent 树构建：根节点 Seelex Main Agent + 嵌套子 subagent 连线", () => {
   const dsl = buildSubagentGraphDSL({
-    subagentTree: [
-      {
-        id: "sa-1",
-        label: "后端接口实现",
-        role: "backend-coding",
-        status: "running",
-        children: [
-          { id: "sa-1-1", label: "编写单测", role: "test-case-building", status: "pending" },
-        ],
-      },
-      {
-        id: "sa-2",
-        label: "代码审查",
-        role: "code-review",
-        status: "completed",
-      },
-    ],
+    agentTree: agentTreeOf(
+      [
+        { sub_id: "sa-1", session_id: "sa-1", title: "后端接口实现", status: "running" },
+        { sub_id: "sa-2", session_id: "sa-2", title: "代码审查", status: "completed" },
+      ],
+      [{
+        session_id: "sa-1",
+        subsessions: [{ sub_id: "sa-1-1", session_id: "sa-1-1", title: "编写单测", status: "pending" }],
+      }]
+    ),
   });
 
   assert.equal(dsl.mode, "subagent");
@@ -91,7 +94,7 @@ test("纯粹 subagent 树构建：根节点 Seelex Main Agent + 嵌套子 subage
   assert.ok(dsl.edges.some(e => e.from === MAIN_AGENT_ROOT_ID && e.to === "subagent:sa-2"));
 
   const sa1 = dsl.nodes.find(n => n.id === "subagent:sa-1");
-  assert.equal(sa1.role, "backend-coding");
+  assert.equal(sa1.label, "后端接口实现");
   assert.equal(sa1.detailKind, "subagent");
   assert.equal(sa1.detailID, "sa-1");
 
@@ -183,7 +186,7 @@ test("生命周期动效 diff：覆盖 subagent 添加、workitem 派发、开�
       milestones: [{ id: "M1", title: "核心实现", status: "pending" }],
       work_items: [],
     },
-    subagentTree: [],
+    agentTree: null,
   }));
   const d0 = diffSubagentGraphTransitions(new Map(), layout0, 100);
   assert.equal(d0.transitions.length, 0, "首帧基线不触发迁移");
@@ -194,7 +197,7 @@ test("生命周期动效 diff：覆盖 subagent 添加、workitem 派发、开�
       milestones: [{ id: "M1", title: "核心实现", status: "pending" }],
       work_items: [{ id: "wi-1", name: "补齐探针", milestone: "M1", role: "engineer", status: "pending" }],
     },
-    subagentTree: [{ id: "sub-1", label: "代码审计", role: "reviewer", status: "pending" }],
+    agentTree: agentTreeOf([{ sub_id: "sub-1", session_id: "sub-1", title: "代码审计", status: "pending" }]),
   }));
   const d1 = diffSubagentGraphTransitions(d0.nextSnapshot, layout1, 200);
   assert.ok(d1.transitions.some(t => t.nodeID === "subagent:sub-1" && t.kind === "spawn"), "subagent 新增触发 spawn");
@@ -207,7 +210,7 @@ test("生命周期动效 diff：覆盖 subagent 添加、workitem 派发、开�
       milestones: [{ id: "M1", title: "核心实现", status: "running" }],
       work_items: [{ id: "wi-1", name: "补齐探针", milestone: "M1", role: "engineer", status: "running" }],
     },
-    subagentTree: [{ id: "sub-1", label: "代码审计", role: "reviewer", status: "running" }],
+    agentTree: agentTreeOf([{ sub_id: "sub-1", session_id: "sub-1", title: "代码审计", status: "running" }]),
   }));
   const d2 = diffSubagentGraphTransitions(d1.nextSnapshot, layout2, 600);
   assert.ok(d2.transitions.some(t => t.nodeID === "wi:wi-1" && t.kind === "start-work"), "wi-1 开始工作触发 start-work");
@@ -219,7 +222,7 @@ test("生命周期动效 diff：覆盖 subagent 添加、workitem 派发、开�
       milestones: [{ id: "M1", title: "核心实现", status: "review" }],
       work_items: [{ id: "wi-1", name: "补齐探针", milestone: "M1", role: "engineer", status: "review" }],
     },
-    subagentTree: [{ id: "sub-1", label: "代码审计", role: "reviewer", status: "review" }],
+    agentTree: agentTreeOf([{ sub_id: "sub-1", session_id: "sub-1", title: "代码审计", status: "review" }]),
   }));
   const d3 = diffSubagentGraphTransitions(d2.nextSnapshot, layout3, 1200);
   assert.ok(d3.transitions.some(t => t.nodeID === "wi:wi-1" && t.kind === "await-review"), "wi-1 进入等待审查触发 await-review");
@@ -230,7 +233,7 @@ test("生命周期动效 diff：覆盖 subagent 添加、workitem 派发、开�
       milestones: [{ id: "M1", title: "核心实现", status: "done" }],
       work_items: [{ id: "wi-1", name: "补齐探针", milestone: "M1", role: "engineer", status: "done" }],
     },
-    subagentTree: [{ id: "sub-1", label: "代码审计", role: "reviewer", status: "failed" }],
+    agentTree: agentTreeOf([{ sub_id: "sub-1", session_id: "sub-1", title: "代码审计", status: "failed" }]),
   }));
   const d4 = diffSubagentGraphTransitions(d3.nextSnapshot, layout4, 1800);
   assert.ok(d4.transitions.some(t => t.nodeID === "wi:wi-1" && t.kind === "finish-done"), "wi-1 完成触发 finish-done");
@@ -251,9 +254,9 @@ test("二维时间线×并发坐标系：并发 subagent 与 M1 同高并排，�
         { id: "wi-3", name: "集成验收", milestone: "M2", role: "qa", status: "pending" },
       ],
     },
-    subagentTree: [
-      { id: "sub-audit", label: "并发独立审计", role: "auditor", status: "running" },
-    ],
+    agentTree: agentTreeOf([
+      { sub_id: "sub-audit", session_id: "sub-audit", title: "并发独立审计", status: "running" },
+    ]),
   });
   const layout = layoutSubagentGraph(dsl);
   const g1 = layout.groupByID.get("ms:M1");

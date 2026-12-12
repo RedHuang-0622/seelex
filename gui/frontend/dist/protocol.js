@@ -319,9 +319,6 @@ function applyBoardChanged(snapshot, payload) {
     payload: payload.payload ?? previous.payload
   };
   snapshot.boards = boards;
-  if (payload.board === "subagent" && Array.isArray(payload.payload)) {
-    snapshot.runtime.subagent_tree = payload.payload;
-  }
   if (payload.board === "teamwork") {
     snapshot.runtime.teamwork_board = payload.payload || null;
   }

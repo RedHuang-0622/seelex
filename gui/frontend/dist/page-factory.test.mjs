@@ -417,12 +417,12 @@ test("页面助手只有一份：page-*.js 不再各自定义空句柄与样式�
   assert.deepEqual(offenders, [], `页面助手出现了第二份实现：\n${offenders.join("\n")}`);
 });
 
-test("子代理树节点计数只有一份实现，在子代理领域模块里", async () => {
+test("子代理树节点计数只有一份实现，在代理树数据源模块里", async () => {
   const sources = (await readdir(DIR)).filter(name => name.endsWith(".js"));
   const owners = [];
   for (const name of sources) {
     const source = await readFile(join(DIR, name), "utf8");
-    if (/export function countSubagentNodes\(/.test(source)) owners.push(name);
+    if (/export function countAgentTreeSessions\(/.test(source)) owners.push(name);
   }
-  assert.deepEqual(owners, ["subagent-graph.js"], "countSubagentNodes 的唯一实现必须在 subagent-graph.js");
+  assert.deepEqual(owners, ["agent-tree-source.js"], "countAgentTreeSessions 的唯一实现必须在 agent-tree-source.js");
 });

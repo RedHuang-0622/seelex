@@ -12,10 +12,11 @@
 //     7. 流式正文 / 思考 / 等待模型首字 → "Generating…" / "Thinking…" / "Waiting…"
 //
 // 纯模块边界：不 import DOM、不持有全局状态；由 components.js / app.js 传入快照与
-// 局部流式状态调用。
+// 局部流式状态调用。代理树读数统一走 agent-tree-source.js（不在这里另遍历一棵树）。
+
+import { ACTIVE_AGENT_TREE_STATUSES, agentTreeSourceOf, collectActiveAgentTreeSessions } from "./agent-tree-source.js";
 
 const RUNNING_TOOL_STATUSES = new Set(["running", "pending", "in_progress", "executing", "starting"]);
-const ACTIVE_SUBAGENT_STATUSES = new Set(["running", "pending", "queued", "starting", "working", "doing", "in_progress", "retry"]);
 const ACTIVE_BG_STATUSES = new Set(["running", "pending", "queued", "starting", "working", "doing", "in_progress", "retry"]);
 
 function escapeHtml(text) {
@@ -92,10 +93,12 @@ export function collectRunningTools(messages = []) {
   return running;
 }
 
-// collectActiveSubagents 从 runtime.subagent_tree（递归）与 runtime.work_table
-// 收集当前会话仍在运行中的子代理，按 ID 去重。
-export function collectActiveSubagents(runtime = {}, sessionID = "") {
+// collectActiveSubagents 从代理树数据源（agent-tree-source.js：hub
+// `execution.subagent_list` 回执）与 runtime.work_table 收集当前会话仍在运行的
+// 子代理，按 ID 去重。
+export function collectActiveSubagents(snapshot = null, sessionID = "", runtime = null) {
   const sid = String(sessionID || "").trim();
+  const effectiveRuntime = runtime || snapshot?.runtime || {};
   const seen = new Set();
   const active = [];
 
@@ -104,36 +107,29 @@ export function collectActiveSubagents(runtime = {}, sessionID = "") {
     return !sid || !owner || owner === sid;
   }
 
-  function walkTree(nodes) {
-    if (!Array.isArray(nodes)) return;
-    for (const node of nodes) {
-      if (!node || typeof node !== "object") continue;
-      if (ACTIVE_SUBAGENT_STATUSES.has(normalizeStatus(node.status)) && matchesSession(node.main_session_id)) {
-        const id = String(node.id || node.session_id || "").trim();
-        const key = id || `tree:${active.length}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          active.push({
-            id,
-            goal: truncateText(node.goal || node.context?.goal || node.summary || "", 40),
-            status: normalizeStatus(node.status),
-            source: "subagent_tree"
-          });
-        }
-      }
-      if (Array.isArray(node.children) && node.children.length > 0) {
-        walkTree(node.children);
-      }
-    }
+  const tree = agentTreeSourceOf({
+    session: snapshot?.session || { id: sid },
+    sessions: Array.isArray(snapshot?.sessions) ? snapshot.sessions : [],
+    runtime: effectiveRuntime
+  });
+  for (const node of collectActiveAgentTreeSessions(tree, { sessionID: sid })) {
+    const id = String(node.sessionID || node.id || "").trim();
+    const key = id || `tree:${active.length}`;
+    if (!id || seen.has(key)) continue;
+    seen.add(key);
+    active.push({
+      id,
+      goal: truncateText(node.label || "", 40),
+      status: normalizeStatus(node.status),
+      source: "subagent_list"
+    });
   }
 
-  walkTree(runtime?.subagent_tree);
-
-  const workTable = Array.isArray(runtime?.work_table) ? runtime.work_table : [];
+  const workTable = Array.isArray(effectiveRuntime?.work_table) ? effectiveRuntime.work_table : [];
   for (const row of workTable) {
     if (!row || typeof row !== "object") continue;
     if (normalizeStatus(row.kind) !== "subagent" && normalizeStatus(row.phase) !== "subagent") continue;
-    if (!ACTIVE_SUBAGENT_STATUSES.has(normalizeStatus(row.status))) continue;
+    if (!ACTIVE_AGENT_TREE_STATUSES.has(normalizeStatus(row.status))) continue;
     if (!matchesSession(row.session_id)) continue;
     const id = String(row.source_id || row.id || "").replace(/^subagent:/, "").trim();
     const key = id || `wt:${active.length}`;
@@ -332,7 +328,7 @@ export function deriveActivityStatus({
   const running = Boolean(effectiveChat.running);
   const activating = Boolean(effectiveChat.activation_pending);
   const runningTools = collectRunningTools(effectiveMessages);
-  const activeSubagents = collectActiveSubagents(effectiveRuntime, sessionID);
+  const activeSubagents = collectActiveSubagents(snapshot, sessionID, effectiveRuntime);
   const activeBgJobs = collectActiveBackgroundJobs(effectiveRuntime, sessionID);
 
   const counts = {

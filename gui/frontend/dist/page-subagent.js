@@ -11,7 +11,7 @@
 //      本页只提供数据源（SubagentSessionDetail + 轮分组）与展示词表。
 //
 // 边界：
-//   · 数据只有两条：拓扑与信息卡取 model.snapshot.runtime.subagent_tree（app.js
+//   · 数据只有两条：拓扑与信息卡取 agent-tree-source.js 的代理树投影（app.js
 //     经 rightPages.setModel 推进来的同一份快照），详情经 ports.invoke
 //     ("SubagentSessionDetail", nodeID, sessionID) 轮询（≥1.5s，destroy 清理）。
 //   · 不订阅 seelex:event、不建第二份快照、不恢复子代理实时流式端口。
@@ -28,8 +28,13 @@ import {
   STATUS_LABEL
 } from "./agent-conversation-view.js";
 import {
+  agentTreeSourceOf,
+  countAgentTreeSessions,
+  findAgentTreeSourceNode,
+  flattenAgentTreeSource
+} from "./agent-tree-source.js";
+import {
   buildSubagentGraphDSL,
-  countSubagentNodes,
   layoutSubagentGraph,
   mountSubagentGraphCanvas
 } from "./subagent-graph.js";
@@ -72,28 +77,25 @@ function on(node, type, handler) {
 }
 
 function subagentTreeOf(model) {
-  const tree = model?.snapshot?.runtime?.subagent_tree;
-  return Array.isArray(tree) ? tree : [];
+  return agentTreeSourceOf(model?.snapshot || null);
 }
 
-function flattenSubagentTree(nodes, out = new Map()) {
-  for (const node of Array.isArray(nodes) ? nodes : []) {
-    if (!node || typeof node !== "object") continue;
+// indexSubagentNodes 把树里的下级会话节点折成 id → 节点（里程碑与根不参与
+// 选中；遍历本身复用 agent-tree-source.js 的 flattenAgentTreeSource）。
+function indexSubagentNodes(tree) {
+  const out = new Map();
+  for (const node of flattenAgentTreeSource(tree)) {
+    if (node === tree || node.kind !== "session") continue;
     const id = clean(node.id);
     if (id) out.set(id, node);
-    flattenSubagentTree(node.children, out);
+    const nodeID = clean(node.nodeID);
+    if (nodeID && !out.has(nodeID)) out.set(nodeID, node);
   }
   return out;
 }
 
-function findSubagentNode(nodes, id) {
-  for (const node of Array.isArray(nodes) ? nodes : []) {
-    if (!node || typeof node !== "object") continue;
-    if (clean(node.id) === id) return node;
-    const found = findSubagentNode(node.children, id);
-    if (found) return found;
-  }
-  return null;
+function findSubagentNode(tree, id) {
+  return findAgentTreeSourceNode(tree, id);
 }
 
 function subagentName(node) {
@@ -131,7 +133,7 @@ export function subagentRoleText(node = null, detail = null) {
 // subagentSessionID 是「查看会话」的路由身份：子代理自己的会话号优先，
 // 树节点还没回填会话号时才退回节点 id（详情读仍用节点 id）。
 export function subagentSessionID(node = null, detail = null) {
-  return clean(node?.session_id) || clean(detail?.session_id) || clean(node?.id);
+  return clean(node?.session_id) || clean(node?.sessionID) || clean(detail?.session_id) || clean(node?.nodeID) || clean(node?.id);
 }
 
 export function subagentElapsed(node = null, detail = null) {
@@ -317,7 +319,7 @@ export function mount(host, ports = {}) {
     const node = state.selectedNode;
     if (!node) return null;
     return {
-      nodeID: clean(node.id),
+      nodeID: clean(node.nodeID) || clean(node.id),
       subID: subagentSessionID(node, currentDetail()),
       name: subagentName(node)
     };
@@ -348,7 +350,7 @@ export function mount(host, ports = {}) {
   }
 
   function renderGraph() {
-    const dsl = buildSubagentGraphDSL({ subagentTree: state.tree });
+    const dsl = buildSubagentGraphDSL({ agentTree: state.tree });
     const layout = dsl.mode === "empty" ? null : layoutSubagentGraph(dsl);
     const width = Number(host.clientWidth) || 0;
     const zoom = layout && width > 0 && layout.width > width
@@ -387,11 +389,12 @@ export function mount(host, ports = {}) {
       return;
     }
     try {
+      const detailNodeID = clean(node.nodeID) || clean(node.id) || id;
       const [detailResult, recovery] = await Promise.all([
-        invoke("SubagentSessionDetail", clean(node.id) || id, sessionID)
+        invoke("SubagentSessionDetail", detailNodeID, sessionID)
           .then(value => ({ value }))
           .catch(error => ({ error })),
-        readSubagentRecovery(invoke, clean(node.id) || id, sessionID, node)
+        readSubagentRecovery(invoke, detailNodeID, sessionID, node)
       ]);
       if (state.selectedID !== id) return;
       if (detailResult.error) throw detailResult.error;
@@ -414,7 +417,7 @@ export function mount(host, ports = {}) {
     const id = clean(raw.rawID || String(raw.id ?? "").replace(/^subagent:/, "")) || clean(raw.detailID);
     if (!id) return;
     state.selectedID = id;
-    state.selectedNode = state.nodes.get(id) || raw;
+    state.selectedNode = state.nodes.get(id) || findSubagentNode(state.tree, id) || raw;
     state.detail = null;
     state.detailNodeID = "";
     state.detailError = "";
@@ -456,8 +459,8 @@ export function mount(host, ports = {}) {
   function update(model) {
     state.model = model || null;
     state.tree = subagentTreeOf(model);
-    state.nodes = flattenSubagentTree(state.tree);
-    countBadge.textContent = `${countSubagentNodes(state.tree)} 个`;
+    state.nodes = indexSubagentNodes(state.tree);
+    countBadge.textContent = `${countAgentTreeSessions(state.tree)} 个`;
     if (state.selectedID) {
       const next = state.nodes.get(state.selectedID) || null;
       state.selectedNode = next;

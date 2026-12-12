@@ -195,7 +195,13 @@ function fixtureSnapshot() {
     runtime: {
       account: "agent-1",
       accounts: [{ name: "agent-1", provider: "anthropic", model: "claude-sonnet", role: "main" }],
-      subagent_tree: [{ id: "a", status: "running" }, { id: "b", status: "done" }],
+      subagent_lists: [{
+        session_id: "s1",
+        subsessions: [
+          { sub_id: "a", session_id: "a", status: "running" },
+          { sub_id: "b", session_id: "b", status: "done" }
+        ]
+      }],
       context_cache: {
         available: true,
         hits: 3,
