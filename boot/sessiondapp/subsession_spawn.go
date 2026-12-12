@@ -160,6 +160,9 @@ type SubsessionSpawnerOptions struct {
 	// Now 可注入（测试用），零值 = time.Now。
 	Now func() time.Time
 
+	// OnChildSpawned 是派发成功后的单点回调（子进程已 Start、已在册）。上级进程用它
+	// 往自己的拓扑表追加指针行（B5 步骤 4）；nil = 不记录（测试/旧装配）。
+	OnChildSpawned func(childSessionID string)
 	// SelfIsSubsession 说明**本进程自己**是不是 subsession（wi-m1d-depth）。
 	//
 	// 层数的语义是"我有几层 subsession 祖先"（`normalizeSessiond` 的判据是 `>= 1` 即拒），
@@ -476,6 +479,9 @@ func (s *SubsessionSpawner) start(subID string, who subsessionWho, spec []byte, 
 		now:      s.opts.Now,
 	}
 	s.track(process)
+	if s.opts.OnChildSpawned != nil {
+		s.opts.OnChildSpawned(subID)
+	}
 	// 身份不全时**如实说一句**：空着的那几格是"派工现场没给"，不是"报了 0"。
 	// 不说这一句，读回显的人会把空 role 当成 bug 去查一个不存在的编码错误。
 	if identity.Role == "" || identity.Kind == "" || identity.WorkItemID == "" {

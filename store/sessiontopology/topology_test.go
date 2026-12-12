@@ -190,3 +190,28 @@ func TestProvenanceRoundTripAndRemoveParent(t *testing.T) {
 		t.Fatalf("RemoveParent(ghost) = %v", err)
 	}
 }
+
+// TestAppendPointerInIsIdempotent —— B5 步骤 4：上级派发成功后追加指针行；
+// 同一 child 在册时不重复追加，落盘后 Edges 能读到这条边。
+func TestAppendPointerInIsIdempotent(t *testing.T) {
+	store, shared, exists := newTestStore(t)
+	parent := ensure(t, shared, exists, "parent-1")
+	if err := store.AppendPointerIn(parent.ProjectID, parent.SessionID, "child-a", ""); err != nil {
+		t.Fatalf("AppendPointerIn: %v", err)
+	}
+	if err := store.AppendPointerIn(parent.ProjectID, parent.SessionID, "child-a", ""); err != nil {
+		t.Fatalf("重复追加必须幂等: %v", err)
+	}
+	read, err := store.Read(parent)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	edges := read.Edges(parent.SessionID)
+	if len(edges) != 1 || edges[0].ChildID != "child-a" || !edges[0].Active {
+		t.Fatalf("拓扑表应有且只有一条 child-a 在册边，实得 %+v", edges)
+	}
+	// 带不存在的里程碑：显式拒绝（不静默丢掉那一格）。
+	if err := store.AppendPointerIn(parent.ProjectID, parent.SessionID, "child-b", "no-such-milestone"); err == nil {
+		t.Fatal("指向不存在的里程碑必须失败")
+	}
+}

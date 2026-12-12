@@ -222,6 +222,51 @@ func (s *Store) SetProvenance(scope layout.Scope, provenance dto.SessionProvenan
 	return err
 }
 
+// AppendPointerIn 在上级自己的拓扑表里追加一行指针（派发成功后由上级进程调用）。
+//
+// 作用域显式给出（boot 层命名不了 layout.Scope）。同一 child 已有在册行时不重复追加；
+// 之前的行已结束时追加一条新行（一次派发一条记录，账本语义与 Dot 指针一致）。
+func (s *Store) AppendPointerIn(projectID, parentID, childID, milestoneID string) error {
+	scope := layout.Scope{ProjectID: strings.TrimSpace(projectID), SessionID: strings.TrimSpace(parentID)}
+	parentID = strings.TrimSpace(parentID)
+	childID = strings.TrimSpace(childID)
+	if parentID == "" || childID == "" {
+		return errors.New("session topology: 追加指针需要 parent 与 child")
+	}
+	lock := s.layout.Lock(scope, ModuleID)
+	lock.Lock()
+	defer lock.Unlock()
+	current, err := s.Read(scope)
+	if err != nil {
+		return err
+	}
+	for _, row := range current.Rows {
+		if row.SessionID == childID && row.State == pointer.PointerStateActive {
+			return nil // 已经在册：幂等
+		}
+	}
+	// MilestoneID 指向不存在的里程碑时 Normalize 会显式拒绝：派发方要么先在
+	// 拓扑表里登记里程碑，要么不带它。
+	now := time.Now().UTC()
+	current.Rows = append(current.Rows, Row{
+		Pointer: pointer.Pointer{
+			ID:        pointer.NewPointerID(),
+			SessionID: childID,
+			Owner:     parentID,
+			State:     pointer.PointerStateActive,
+			CreatedAt: now,
+			UpdatedAt: now,
+		},
+		MilestoneID: strings.TrimSpace(milestoneID),
+	})
+	normalized, err := current.Normalize()
+	if err != nil {
+		return err
+	}
+	_, err = s.layout.Publish(scope, ModuleID, "", normalized, now)
+	return err
+}
+
 // SetProvenanceIn 是 SetProvenance 的显式作用域形态：给已经知道自己项目格的写者用
 // （会话宿主在 boot 层，命名不了 layout.Scope，但知道 projectID 与 sessionID）。
 func (s *Store) SetProvenanceIn(projectID, sessionID string, provenance dto.SessionProvenance) error {

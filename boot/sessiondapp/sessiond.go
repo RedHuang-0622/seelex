@@ -504,10 +504,7 @@ func (a *SessiondApp) Serve() error {
 	// 强杀路径的子侧兜底（wi-m1c-reap）：subsession 自己盯父进程，父没了就 drain 退出。
 	// 放在这里（而不是更早）：监控输出里那句"父 pid=…"与宿主回显同序；父若在这之前
 	// 就没了，子进程本来也连不上板、走的是另一条失败路。
-	// 父进程监视只给**旧派工路径**（父进程自己起子进程）留兜底：hub 按档案拉起的
-	// 下级（带 --parents）与父宿主没有进程上的从属关系，父被淘汰/重启时它必须继续
-	// 活着（B5/D24）——watch 会把它误判成"父没了"然后自杀。
-	if a.roleTable().WatchesParentProcess && len(a.opts.Parents) == 0 {
+	if shouldWatchParent(a.roleTable(), a.opts.Parents) {
 		stopParentWatch, _ := a.watchParentProcess()
 		defer stopParentWatch()
 	}
@@ -589,7 +586,10 @@ func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable,
 		SelfIsSubsession: a.roleTable().SelfIsSubsession,
 		// 父侧读结果（阶段 4 父侧）：子进程写的是同一棵树，父在 `Wait()` 之后读它。
 		WorkUnits: ledger,
-		Out:       a.opts.Out, ErrOut: a.opts.ErrOut,
+		// 派发成功后把这条边记进**自己的**拓扑表（B5 步骤 4；单写者：上级进程写
+		// 上级侧）。hub 另从 host.subsession.spawned 的投影看到这个子会话。
+		OnChildSpawned: a.recordChildPointer,
+		Out:            a.opts.Out, ErrOut: a.opts.ErrOut,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintf(a.opts.ErrOut,
