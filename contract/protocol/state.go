@@ -2,6 +2,7 @@
 package model
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -364,7 +365,21 @@ type RuntimeState struct {
 	InputSuggestions []dto.Suggestion `json:"input_suggestions,omitempty"`
 	// SubAgentTree 是 fork 子代理树的权威投影（内存态，不落盘；GUI 树视图
 	// 数据源）。节点状态由 fork 子代理会话生命周期投影，随节点事件增量刷新。
+	//
+	// 2026-12-12 B8 起前端代理树**不再读它**（`runtime.subagent_tree` 已退役，
+	// 数据源换成下面的 `SubagentLists`）；字段留给仍在读内存树的旧消费方，
+	// 删除归 B10-d。
 	SubAgentTree []dto.SubAgentTreeNode `json:"subagent_tree,omitempty"`
+	// SubagentLists 是 `execution.subagent_list` 回执的集合（每会话一份
+	// `{session_id, subsessions}`）；split GUI 快照由驱动读取后填充，前端代理树
+	// （`gui/frontend/dist/agent-tree-source.js`）只按它 + 权威会话目录建树。
+	//
+	// 为什么是 `json.RawMessage` 而不是 `[]contracthub.SubagentListResult`：
+	// 回执形状的 owner 是 `contract/hub`，但 hub 反向 import 本包（多条回执直接
+	// 复用本包形状），本包 import hub 会形成环形依赖；镜像一份字段声明又会给同一
+	// 形状造第二份真相。这里原样承载回执 JSON 字节，字段级一致性由
+	// `state_subagent_lists_test.go` 把 hub 回执写进去再解回来钉住。
+	SubagentLists []json.RawMessage `json:"subagent_lists,omitempty"`
 	// GoalSkillActive 是 goal skill 激活投影（右侧栏「目标」面板 badge）。
 	GoalSkillActive bool `json:"goal_skill_active,omitempty"`
 	// GoalGovernance 是本会话 goal 治理只读视图（无 goal 时为 nil；前端

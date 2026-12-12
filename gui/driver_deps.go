@@ -38,7 +38,7 @@ package gui
 //	Observations    ← Observations             observer.register/ack          已接（补驱动身份，换代先注销）
 //	Residency       ← Residency                board.shutdown                 已接（原样交端口）
 //	SubagentDetail  ← SubagentDetail           execution.subagent_detail      已接（v25 详情读，隧道到归属宿主）
-//	Subagents       ← —（Detail 的线上通道是上一格；ClearTree 是写面不过界）      未接（见下）
+//	Subagents       ← Subagents.SubagentList   execution.subagent_list        已接（快照 runtime.subagent_lists，代理树读面）
 //	Composer        ← MediaActions             media.attach/resolve/read      已接（输入框图片）
 //	Accounts/Switches/Goals/RoleSettings/Completion/Prompts/Perf/MessageEdit/
 //	Queue/Conversation/HistorySearch/References/WorkspaceCatalog/WorkspaceActions/
@@ -55,7 +55,10 @@ package gui
 //     split 形态下保持显式未接线。所以 `DriverPortSet` 收的是窄面 `SubagentDetailReader`
 //     而不是 `port.SubagentInspector`：收下一个半数方法没有落点的宽接口就是装饰字段（D17）。
 //     弹窗回退链：`SubagentDetail`（线上）→ `Subagents.Detail`（mono 测试回退）→
-//     unwired 显式报错。
+//     unwired 显式报错。**列表读面走另一格**：`DriverPortSet.Subagents`（
+//     `port.Subagents`，只有 `SubagentList`）由 `ViewSnapshot` 消费，填快照的
+//     `runtime.subagent_lists`；它与 `gui.Dependencies.Subagents`（Inspector）是
+//     两个概念，后者保持 unwired 不假装有列表。
 //  2. **`Orphans` 同理**：板上确实有 `orphan.list/dispose`，但 `gui.Dependencies` **没有**
 //     这一格（GUI 的孤儿卡走视图事件通道），所以装配器也不收它。
 //  3. **没有 error 通道的格**（`Switches.SessionReleaseWindow` / `ToolRecords.Board|Enabled`
@@ -110,6 +113,11 @@ type DriverPortSet struct {
 	// SubagentDetail 是 `execution.subagent_detail`（v25）：子代理/后台作业详情
 	// 的线上窄面（sessionID 是隧道路由键）。nil = 老板子，弹窗回退 unwired 并如实报错。
 	SubagentDetail port.SubagentDetailReader
+	// Subagents 是 `execution.subagent_list`：每会话的子代理摘要集合，只有读面
+	// （快照据此填 `runtime.subagent_lists`，前端代理树唯一数据源）。它与
+	// `gui.Dependencies.Subagents`（`port.SubagentInspector` 的 Detail/ClearTree）
+	// 不是同一件事：那个是详情/清理，这里是线上列表读。
+	Subagents port.Subagents
 	// GoalActions is the explicit-session goal write shape.
 	GoalActions           port.GoalActions
 	ToolRecordActions     port.ToolRecordActions
@@ -404,6 +412,7 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 			view: view, accounts: ports.AccountViewActions,
 			catalog: ports.Catalog, lifecycle: ports.Lifecycle,
 			draft: draft, workspace: ports.WorkspaceReadActions,
+			subagents: ports.Subagents,
 		},
 		History:        &driverHistory{view: view},
 		EventReads:     ports.EventReads,
@@ -503,6 +512,9 @@ type driverViewSnapshot struct {
 	lifecycle port.SessionLifecycle
 	draft     DraftStarter
 	workspace port.WorkspaceReadActions
+	// subagents 是 `execution.subagent_list` 读面（nil = 老板子/未装配，快照
+	// 不产出 `runtime.subagent_lists`，代理树按空树渲染）。
+	subagents port.Subagents
 }
 
 var _ ViewSnapshot = (*driverViewSnapshot)(nil)
@@ -545,7 +557,63 @@ func (a *driverViewSnapshot) Snapshot(ctx context.Context) (protocol.Snapshot, e
 		}
 	}
 	a.view.setInputSuggestions(snapshot.Runtime.InputSuggestions)
+	// 代理树是**派生读面**：它读失败不能拖垮整份快照（否则一次子代理读抖动会把
+	// 整个界面打成空白）。collectSubagentLists 内部逐层上报并保留已有回执。
+	snapshot.Runtime.SubagentLists = a.collectSubagentLists(ctx, a.view.SessionID())
 	return snapshot, nil
+}
+
+// subagentListMaxDepth 是代理树回执的读取层数上限：根会话 1 层 + 两级下级。
+// 上限落在驱动侧是因为它是**展示深度**，不是领域事实；没有上限时一条环状
+// 拓扑（或错误的 parent 指向）会让快照无限递归。
+const subagentListMaxDepth = 3
+
+// collectSubagentLists 递归读取 `execution.subagent_list` 回执（广度优先）。
+//
+// 读法只有一份：`port.Subagents.SubagentList`（hubclient 已上线），本方法只负责
+// 遍历与去重，不复制任何 hub 读逻辑。每一层最多 3 层、同一会话只读一次（visited），
+// 任一调用失败记一行 report 后继续——已取到的回执原样保留。
+func (a *driverViewSnapshot) collectSubagentLists(ctx context.Context, rootSessionID string) []json.RawMessage {
+	if a.subagents == nil || strings.TrimSpace(rootSessionID) == "" {
+		return nil
+	}
+	visited := map[string]bool{rootSessionID: true}
+	frontier := []string{rootSessionID}
+	var lists []json.RawMessage
+	for depth := 0; depth < subagentListMaxDepth && len(frontier) > 0; depth++ {
+		var next []string
+		for _, sessionID := range frontier {
+			result, err := a.subagents.SubagentList(ctx, sessionID)
+			if err != nil {
+				if a.view != nil && a.view.report != nil {
+					a.view.report(fmt.Sprintf(
+						"execution.subagent_list 失败（代理树按已有部分渲染，不代表该会话没有下级）：session=%s：%v",
+						sessionID, err))
+				}
+				continue
+			}
+			raw, marshalErr := json.Marshal(result)
+			if marshalErr != nil {
+				if a.view != nil && a.view.report != nil {
+					a.view.report(fmt.Sprintf(
+						"execution.subagent_list 回执无法序列化（代理树跳过该会话）：session=%s：%v",
+						sessionID, marshalErr))
+				}
+				continue
+			}
+			lists = append(lists, raw)
+			for _, summary := range result.Subsessions {
+				child := strings.TrimSpace(summary.SessionID)
+				if child == "" || visited[child] {
+					continue
+				}
+				visited[child] = true
+				next = append(next, child)
+			}
+		}
+		frontier = next
+	}
+	return lists
 }
 
 // driverCompletion applies the shared input policy to the completion catalog

@@ -200,6 +200,7 @@ func splitGUIDependencies(ports DriverPorts, driverID string, report func(string
 		Observations:          ports.Observations,
 		Residency:             ports.Residency,
 		SubagentDetail:        ports.SubagentDetail,
+		Subagents:             ports.Subagents, // execution.subagent_list → 快照 runtime.subagent_lists（代理树）
 		GoalActions:           ports.GoalActions,
 		ToolRecordActions:     ports.ToolRecordActions,
 		ReferenceActions:      ports.ReferenceActions,

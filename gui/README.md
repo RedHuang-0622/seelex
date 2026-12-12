@@ -1371,6 +1371,7 @@ deps, view := gui.DriverDependencies(gui.DriverPortSet{
     Catalog: ports.Catalog, Reads: ports.Reads, Lifecycle: ports.Lifecycle,
     Turns: ports.Turns, Answers: ports.Answers,
     Observations: ports.Observations, Residency: ports.Residency,
+    Subagents: ports.Subagents, // execution.subagent_list → runtime.subagent_lists
 }, gui.DriverOptions{DriverID: "seelex-gui", InitialSessionID: sessionID, Report: logLine})
 ```
 
@@ -1396,6 +1397,12 @@ deps, view := gui.DriverDependencies(gui.DriverPortSet{
 - **已接（快照本地面）**：`Completion` 使用
   `session.snapshot.runtime.input_suggestions` 的权威候选目录，在驱动内复用
   `application/input` 的前缀过滤与排序；没有新增补全 RPC；
+- **已接（代理树读面）**：`Subagents`（`port.Subagents.SubagentList`，
+  `execution.subagent_list`）由 `ViewSnapshot` 按当前会话递归读取（最多 3 层、
+  visited 去重），折成 `runtime.subagent_lists` 的每会话回执集合；单层读失败只
+  `report` 一行并保留已有部分，不让快照整体失败。前端 `agent-tree-source.js`
+  是唯一消费点，`runtime.subagent_tree` 在 GUI 侧已退役。`Dependencies.Subagents`
+  （`port.SubagentInspector` 的 Detail/ClearTree）是另一个概念，仍是 unwired 兜底；
 - **未接**（`gui/driver_stubs.go`）：账号/旋钮/目标/角色设定/Prompts/Perf/消息编辑/
   队列/统一会话/历史检索/引用/工作区/定时任务/工作项/子代理详情/角色会话/工具台账/
   SSH/分叉/删除/归档的剩余语义——桩方法返回 `*gui.UnwiredError`，文案点名缺哪个端口、对应

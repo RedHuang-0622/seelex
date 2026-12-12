@@ -7,13 +7,14 @@
 - 声明端口接口：`Catalog`（会话列表）、`Turns`（`turn.on` / `turn.off`）、
   `Observations`（观察者注册 / ack）、`Reads`（快照 / 历史翻页）、`Answers`
   （裁决待决项）、`Residency`（单个 frontend 关闭与全局 shutdown）、
-  `OrphanDisposals`（孤儿审批读与处置）。
+  `OrphanDisposals`（孤儿审批读与处置）、`Subagents`（`execution.subagent_list`
+  子代理摘要读面；GUI 快照据此填 `runtime.subagent_lists`，TUI 面板共用同一读数）。
 - 提供**只读投影 DTO**：`SessionSummary`、`Row`、`Window`、`Interaction`、`Push`、`HostEventView`、`OrphanApproval` 等。字段够驱动渲染与判定用，不承诺与 `application.Snapshot` 一一对应。
 - 固化两条判定口径：回执的 `Accepted` 只表示「板受理了」；回合真实起止只认 `event` 推送里的 `turn.started` / `turn.completed|interrupted|failed`（D16）。
 
 ## 非职责
 
-- **不 import 任何 seelex 内部包**，只 import 标准库。出现内部包就是分层塌了（判据在 [`test/driver_imports_test.go`](../../test/driver_imports_test.go)）。
+- **不 import 任何 seelex 实现包**，只允许标准库与零依赖契约 `contract/hub`。出现实现包就是分层塌了（判据在 [`test/driver_imports_test.go`](../../test/driver_imports_test.go)）。
 - 不做传输、不拨号、不拆双工（Windows 命名管道的句柄复制是装配层的平台知识）。
 - 不合并出「驱动宽接口」：端口按 owner 切分，一个端口一个用例组。
 - 不为**契约里还没有线上方法**的能力先声明接口（补全 / 档位 / 队列 / 工具记录至今未有线上方法）——先声明等于给第二份真相留门。

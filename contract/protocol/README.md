@@ -46,6 +46,15 @@
 `pending`（名下有在跑的下级、自己没有在飞回合的上级）以
 `SessionStatusPending` 别名暴露，词表仍只有 `contract/dto` 一份。
 
+代理树数据源（2026-12-12 B8-3）：`RuntimeState.SubagentLists`（JSON
+`subagent_lists`）承载 `execution.subagent_list` 的回执集合（每会话一份
+`{session_id, subsessions}`），由 split GUI 驱动读取后填充；前端
+`agent-tree-source.js` 只按它 + `sessions` 目录建树，`runtime.subagent_tree`
+在 GUI 侧已零引用。回执形状的 owner 是 `contract/hub.SubagentListResult`，但 hub
+反向依赖本包（import 会成环），所以这里以 `[]json.RawMessage` 原样承载回执
+JSON，不镜像第二份字段声明；跨包一致性由
+`state_subagent_lists_test.go` 把 hub 回执写进快照再解回来钉住。
+
 ## 数据流
 
 领域协调器构造本包值类型，Application 组装 Snapshot，`middle/protocol/event`

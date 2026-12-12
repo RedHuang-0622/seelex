@@ -6,7 +6,11 @@ package model
 // 而这一族是内聚的纯复制逻辑、与契约字段声明无耦合——按"长大先拆"把整块挪出来，
 // 不改任何函数体、不改预算表。
 
-import "github.com/RedHuang-0622/seelex/contract/dto"
+import (
+	"encoding/json"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
+)
 
 // CloneSnapshot returns an independent copy suitable for concurrent readers.
 func CloneSnapshot(snapshot Snapshot) Snapshot {
@@ -88,6 +92,7 @@ func CloneRuntimeState(runtime RuntimeState) RuntimeState {
 		copyRuntime.Plan = &planCopy
 	}
 	copyRuntime.SubAgentTree = cloneSubAgentTree(runtime.SubAgentTree)
+	copyRuntime.SubagentLists = cloneRawMessages(runtime.SubagentLists)
 	copyRuntime.WorkTable = CloneWorkItems(runtime.WorkTable)
 	copyRuntime.Boards = CloneBoardSnapshots(runtime.Boards)
 	copyRuntime.WorkTableBatches = CloneWorkTableBatches(runtime.WorkTableBatches)
@@ -163,6 +168,19 @@ func cloneSubAgentTree(nodes []dto.SubAgentTreeNode) []dto.SubAgentTreeNode {
 	cloned := append([]dto.SubAgentTreeNode(nil), nodes...)
 	for index := range cloned {
 		cloned[index].Children = cloneSubAgentTree(nodes[index].Children)
+	}
+	return cloned
+}
+
+// cloneRawMessages 深拷贝原样 JSON 切片：外层切片与每段底层字节都必须独立
+// （快照是并发读者的共享值，浅拷贝会让克隆方与源快照共用同一段字节）。
+func cloneRawMessages(values []json.RawMessage) []json.RawMessage {
+	if len(values) == 0 {
+		return nil
+	}
+	cloned := make([]json.RawMessage, len(values))
+	for index, value := range values {
+		cloned[index] = append(json.RawMessage(nil), value...)
 	}
 	return cloned
 }
