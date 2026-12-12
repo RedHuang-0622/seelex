@@ -16,7 +16,9 @@
 // 刻意不做的事：不从对话正文推断状态（`contract/protocol.SessionInfo` 是唯一事实源）、
 // 不持有 DOM、不做持久化（未读/失败事实属于后端，见 plan §4 M2）。
 
-const RUNNING_STATUSES = new Set(["running", "queued", "restoring"]);
+// pending（名下有在跑的下级、自己没有在飞回合）与 running/queued/restoring 同属
+// "忙"的语气：会话仍在推进，只是推进者在下级。词表仍由 contract/dto 给出。
+const RUNNING_STATUSES = new Set(["running", "queued", "restoring", "pending"]);
 const AWAITING_STATUS = "awaiting_approval";
 
 // 状态点的 5 种语气（tone）。颜色本身只在 styles.css 的 `--status-*` token 上，
@@ -50,6 +52,7 @@ const STATUS_LABELS = Object.freeze({
   running: "进行中",
   queued: "排队中",
   restoring: "恢复中",
+  pending: "等待中",
   draft: "草稿",
   archived: "已归档"
 });

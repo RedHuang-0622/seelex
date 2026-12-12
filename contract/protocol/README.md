@@ -39,6 +39,13 @@
 事件不会让实时 delta 与持久 user 行各自派号；助手流式占位使用独立的
 `turn:<request_id>:assistant` 身份，由最终 `message.added` 的持久 ID 收敛。
 
+会话目录（2026-12-12 子会话管理）：`SessionInfo.IsSubsession`（JSON
+`is_subsession`）标记下级会话。hub 的 `session.list` **保留**这些行，过滤是
+客户端的事——GUI 用 `session-list-filter.js` 的 `sessionListRows`，TUI 用
+`tui/sidebar.go` 的 `sessionRowVisible`；字段缺失按顶层处理。状态词
+`pending`（名下有在跑的下级、自己没有在飞回合的上级）以
+`SessionStatusPending` 别名暴露，词表仍只有 `contract/dto` 一份。
+
 ## 数据流
 
 领域协调器构造本包值类型，Application 组装 Snapshot，`middle/protocol/event`

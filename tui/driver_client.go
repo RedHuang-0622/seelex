@@ -193,6 +193,18 @@ func (h *DriverClient) enterSession(ctx context.Context) (string, error) {
 		// （/new 也会回到同一个入口）。headless 的 driverDraft 走同一条 create→resume。
 		return h.beginFirstSession(ctx)
 	}
+	// 自动选会话与列表同一判据（B8-1/E11）：下级会话不进候选，否则最近活跃的下级
+	// 会把 TUI 拉进一个不该作为主视图的会话。判据只有 sidebar.go 的 sessionRowVisible。
+	visible := make([]port.SessionSummary, 0, len(entries))
+	for _, entry := range entries {
+		if sessionRowVisible(entry.IsSubsession) {
+			visible = append(visible, entry)
+		}
+	}
+	if len(visible) == 0 {
+		return "", fmt.Errorf("session.list 只有下级会话（%d 行），没有可自动进入的顶层会话", len(entries))
+	}
+	entries = visible
 	chosen := entries[0]
 	for _, entry := range entries[1:] {
 		if activityOf(entry).After(activityOf(chosen)) {

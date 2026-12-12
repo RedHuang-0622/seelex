@@ -124,6 +124,11 @@ func (model Model) pendingSessions() []protocol.SessionInfo {
 	}
 	var pending []protocol.SessionInfo
 	for _, item := range model.snapshot.Sessions {
+		// 下级会话不进 TUI 的会话行（B8-1/E11）：判据只有 sidebar.go 的
+		// sessionRowVisible，目录是同一份 session.list 索引。
+		if !sessionRowVisible(item.IsSubsession) {
+			continue
+		}
 		if item.Status == awaitingApprovalStatus {
 			pending = append(pending, item)
 		}

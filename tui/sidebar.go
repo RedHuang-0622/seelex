@@ -71,6 +71,17 @@ var (
 	sidebarTabActive = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#A78BFA"))
 )
 
+// sessionRowVisible 是**会话列表过滤的唯一判据**（B8-1，plan E11）：hub 的
+// `session.list` 保留下级会话行（B4 已反转服务端过滤），客户端自己按
+// `is_subsession` 剔除。TUI 的两处消费点（`pendingSessions` 的目录行、
+// `enterSession` 的自动选会话）都调用它，不再各写一份 if。
+//
+// 与 GUI 的关系：同一语义在 `gui/frontend/dist/session-list-filter.js` 的
+// `sessionListRows`。跨语言不能共用代码，因此两侧用例钉同一张输入/输出表——
+// 下级剔除、顶层保留、pending 照常保留、字段缺失按顶层、字段只认布尔 true
+// （`tui/session_list_filter_test.go` 与 `session-list-filter.test.mjs`）。
+func sessionRowVisible(isSubsession bool) bool { return !isSubsession }
+
 // sidebarTaskListMsg 是一次 `schedule.list` 的读取结果。
 //
 // SessionID 原样带回：结果回来时视图可能已经切到别的会话，那时这份读数属于

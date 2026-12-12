@@ -127,6 +127,7 @@ func summaryOf(entry contracthub.SessionEntry) port.SessionSummary {
 		ApprovalCount: entry.ApprovalCount,
 		Unread:        entry.Unread,
 		FailureKind:   entry.FailureKind,
+		IsSubsession:  entry.IsSubsession,
 	}
 	if len(entry.BusyReasons) > 0 {
 		reasons := make([]string, 0, len(entry.BusyReasons))

@@ -58,6 +58,9 @@ type SessionSummary struct {
 	ApprovalCount int
 	Unread        bool
 	FailureKind   string
+	// IsSubsession 逐字搬运板侧的 `is_subsession`（B8-1）：hub 的
+	// `session.list` 保留下级会话行，过滤是客户端的事，驱动不得替板子剔除。
+	IsSubsession bool
 }
 
 // TurnRequest 是一条输入（`turn.on`）。

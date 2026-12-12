@@ -222,6 +222,10 @@ const (
 	// SessionStatusRestoring 表示会话正在后台冷加载（运行中切换到未驻留
 	// 会话的异步路径）：视图已切到目标空壳，内容装载完成后由事件发布基线。
 	SessionStatusRestoring = dto.SessionStatusRestoring
+	// SessionStatusPending 表示名下有在跑的下级、自己却没有在飞回合的上级会话
+	// （docs/2026-12-12-child-session-management/plan.md）：事实由 hub 从会话图
+	// 索引推导、不落盘。词表仍只有 `contract/dto` 一份，这里只做别名。
+	SessionStatusPending = dto.SessionStatusPending
 )
 
 type ToolCall struct {
@@ -1028,6 +1032,11 @@ type SessionInfo struct {
 	// 清除时机（用户裁决）：用户重试（新回合开始）或删除会话——**打开会话不清**它
 	// （看过了不等于重试过）。投影方是侧栏状态点（红点）。
 	FailureKind string `json:"failure_kind,omitempty"`
+	// IsSubsession 表示这一行是某个上级会话的下级会话。hub 的 `session.list`
+	// **保留**这些行（B4/E11）；过滤是客户端的事：GUI 由
+	// `gui/frontend/dist/session-list-filter.js` 剔除，TUI 由 `tui/sidebar.go`
+	// 的 `sessionRowVisible` 剔除。字段缺失 = 顶层会话（旧 hub 兼容）。
+	IsSubsession bool `json:"is_subsession,omitempty"`
 }
 
 // SessionMeta 描述"用户怎么看这个会话"，不参与执行与存储归属。

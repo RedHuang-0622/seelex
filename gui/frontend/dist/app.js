@@ -170,6 +170,9 @@ import {
   writeTitleTails,
   sessionTitleFromMessages
 } from "./sidebar.js";
+// 会话列表的客户端过滤：hub 的 session.list 保留下级会话行，GUI 自己剔除
+// （判据唯一在 session-list-filter.js；sidebar 渲染入口只调用一次）。
+import { sessionListRows } from "./session-list-filter.js";
 // 节点详情弹窗的行兜底：与工作台页同一份行投影（work-table.js），不另写过滤。
 import { workTableView } from "./work-table.js";
 // 会话状态点：颜色与精确词的**唯一判据**在 session-status.js，渲染层只调用；
@@ -2262,6 +2265,9 @@ function syncPreviewWorkspace(snapshot) {
 }
 
 function renderSessions(sessions, current, capabilities, sessionWorkspaces, workspaces) {
+  // 下级会话不进侧栏（B8-1/E11）：hub 的 session.list 保留它们，过滤在这里做，
+  // 且整个前端只有这一处——判据见 session-list-filter.js。
+  sessions = sessionListRows(sessions);
   lastSessionsRender = { sessions, current, capabilities, sessionWorkspaces, workspaces };
   const currentID = current.id || "";
   // The durable title is committed with the application turn. Until that

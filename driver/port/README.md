@@ -49,6 +49,9 @@ board 推送帧 ─> hubclient.Observe ─> chan Push ─> 驱动（按 Method �
 - `SessionSummary.Status/ApprovalCount/Unread/FailureKind` 是板侧读时投影的状态事实
   （2026-12-11 F4）：逐字透传，缺字段 = 板子没给（旧 hub / 未上报），驱动**不得**补
   `idle`/`false` 伪装事实。
+- `SessionSummary.IsSubsession` 同样逐字透传（2026-12-12 B8-1）：hub 的
+  `session.list` 保留下级会话行，**剔除是客户端的事**，驱动不得替板子过滤；
+  `Status` 里的 `pending` 也原样过界（词表在 `contract/dto`）。
 
 ## Review 指南
 

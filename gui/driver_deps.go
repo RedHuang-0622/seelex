@@ -1319,6 +1319,7 @@ func (a *driverSessionCatalog) ListSessions(ctx context.Context) []protocol.Sess
 			ApprovalCount: summary.ApprovalCount,
 			Unread:        summary.Unread,
 			FailureKind:   summary.FailureKind,
+			IsSubsession:  summary.IsSubsession,
 		})
 	}
 	return sessions

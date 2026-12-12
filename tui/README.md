@@ -62,7 +62,7 @@ Snapshot/Event，会话归属由 application 投递端判定，TUI 不自行判�
 | `goalteam.go` | 目标治理（Alt+G）与团队看板（Alt+T）的只读面板：投影 + 面板键 + 团队读面的异步取值。Agent Team 成员表读面已随退场删除（2026-10-12 J-1a）。注意力四层判据（🔔/⟳/✔/·）也在这里：`attentionTierOf` 一族是唯一判据，团队看板与侧栏共用。 |
 | `tool_record_panel.go` | Alt+T 面板下半段的**工具记录看板**（2026-10-15）：读 `Application.ToolRecordBoard()`（可选读面 + 类型断言，未装配整块退场），与 GUI「状态 → 工具记录」同源；成功与失败都记（开关关着或没记过时整块退场）。 |
 | `subagents.go` | **子代理读面**（Alt+S，2026-11-09）：唯一数据源是驱动回执 `execution.subagent_list`（`contract/hub.SubagentListResult`，与 `board.state` 的 `sessions[].subsessions` 同源同形）。列表逐格取 `SubsessionSummary`（身份六格 + state + seq），详情就是选中那一行的摘要（state / seq / updated_at，**不走**已砍的 `host.query{op:"subagent.detail"}`）；读面是拉——面板开着时按 3s 节拍与"事件叫醒"重读，`subsessions` 为 `[]` 是常态并给明确空态文案，未装配读端时说"未装配"（两件事不混）。 |
-| `sidebar.go` | **侧栏三看板**（M5，2026-11-11）：主对话列右侧的固定窄列（F2 折叠、Tab/Alt+N 切页），三块数据与 GUI 同源同形——后台定时/周期任务（`ScheduledTaskReader` = 整张 `port.ScheduledTaskActions`，只消费 `schedule.list` 一格；`schedule.*` 结构事件不经前端事件面，前端载体是 `runtime.changed` 携带的 `Runtime.ScheduledTasks`，侧栏用 runtime.changed 叫醒 + 3s 对账）、子代理（复用 `subagents.go` 的同一份回执）、队友（`Snapshot.Runtime.TeamworkBoard`）。三档布局（<90 隐藏 / 90-115 单页轮换 / ≥116 三节堆叠），键位只认 F2/Tab/Esc/Alt+1..3，审批/队列/输入全部让位；纯投影 + 只读。 |
+| `sidebar.go` | **侧栏三看板**（M5，2026-11-11）：主对话列右侧的固定窄列（F2 折叠、Tab/Alt+N 切页），三块数据与 GUI 同源同形——后台定时/周期任务（`ScheduledTaskReader` = 整张 `port.ScheduledTaskActions`，只消费 `schedule.list` 一格；`schedule.*` 结构事件不经前端事件面，前端载体是 `runtime.changed` 携带的 `Runtime.ScheduledTasks`，侧栏用 runtime.changed 叫醒 + 3s 对账）、子代理（复用 `subagents.go` 的同一份回执）、队友（`Snapshot.Runtime.TeamworkBoard`）。三档布局（<90 隐藏 / 90-115 单页轮换 / ≥116 三节堆叠），键位只认 F2/Tab/Esc/Alt+1..3，审批/队列/输入全部让位；纯投影 + 只读。文件同时承载**会话列表过滤的唯一判据** `sessionRowVisible`（B8-1/E11：hub 保留 `is_subsession` 行，TUI 的待批会话行与自动选会话各自调用它，不写第二份 if）。 |
 | `suggest_view.go` | `/`、`#`、`$` suggestions。 |
 | `state.go` / `types.go` | UI cell、message 和内部状态。 |
 | `styles.go` | Lipgloss 主题。 |
@@ -250,7 +250,7 @@ go test ./tui/... -count=1
 
 ### sidebar.go
 
-- `func fetchScheduledTasks(reader ScheduledTaskReader, sessionID string) tea.Cmd` — fetchScheduledTasks 发一次 `schedule.list`（IO 只在 Cmd 里，Update 不做阻塞调用）。
+- `func sessionRowVisible(isSubsession bool) bool` — sessionRowVisible 是**会话列表过滤的唯一判据**（B8-1，plan E11）：hub 的
 - `func sidebarTickEvery() tea.Cmd` — sidebarTickEvery 排下一次刷新节拍。节奏复用 subagentRefreshEvery（3s），
 - `func (model Model) sidebarColumnActive() bool` — sidebarColumnActive 报告终端宽度够不够放下侧栏列。
 - `func (model Model) sidebarStacked() bool` — sidebarStacked 报告当前是否三块纵向堆叠同屏（宽终端形态）。

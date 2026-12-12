@@ -54,6 +54,9 @@
   `dto.ComposerImage` 后写入 Application 请求与用户行。带图提交不会退回只发正文。
 - `Reads.History` 的 `beforeSeq` 含接缝行，翻页把当前页第一行的 `Seq` 传回去即可。
 - `CodeOf` 按线上错误码分支（`SESSION_NOT_FOUND` 重读列表、`HOST_UNREACHABLE` 等宿主重连、`VERSION_UNSUPPORTED` 换二进制）；靠消息文本分支一定会被措辞漂移打穿。
+- 会话行的字段映射只有 `summaryOf` 一份（`session.list` / `session.create` / pin
+  共用）：`IsSubsession` 与 `pending` 状态逐字透传，驱动不替 hub 过滤下级会话
+  （2026-12-12 B8-1；过滤在 GUI/TUI 客户端）。
 
 ## 数据流
 
