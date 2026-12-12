@@ -479,7 +479,7 @@ application 层直接调用旧树的位置（删除前必须先改读 hub）：`
 
 ### 4.0 依赖向与修改顺序
 
-依赖方向：**绿基线 → 设计文档 → 契约 → 存储 → hub → 子宿主 → 作业工具 → dot → 前端 → 切换 → 删除 → 文档 → 真机验收。**
+依赖方向：**绿基线 → 设计文档 → 契约 → 存储 → hub → 子宿主 → 作业工具 → dot → 前端 → 切换 → 删除 → 批量运维 → 文档 → 真机验收。**
 
 后端线（B1–B7）与前端线（F1–F4）文件互斥，可以并行；两线在 B8 汇合。
 
@@ -523,7 +523,8 @@ flowchart TD
 | B8 | 前端过滤与代理树 | B7、F4 | `feat(gui,tui): filter child sessions client side and source the agent tree from the hub` |
 | B9 | 切换 | B8 | `feat(sessiondapp): stop installing the in-process dispatch system` |
 | B10 | 删除执行面与 teamwork | B9 | 分五批，见 §4.11 |
-| B11 | 文档同步 | B10 | `docs: sync session graph, web bridge and page system docs` |
+| B13 | 批量子会话派发与批量运维 | B10 | 分批，见 §4.15（B10 之后、B11 之前） |
+| B11 | 文档同步 | B10、B13 | `docs: sync session graph, web bridge and page system docs` |
 | B12 | 真机验收 | B11 | 无提交 |
 
 ### 4.1 S0：修 TUI 测试桩
@@ -679,6 +680,8 @@ flowchart TD
 | d | `store/teamwork`、`kernel/board` 的 teamwork 投影、application 层读面与 `runtime.subagent_tree` | `contract/protocol` 的 `TeamworkBoard` 字段删除；前端零引用门禁 |
 | e | 共用包里的执行面部分：`store/workunit` 的记录、`backend/workunit` 的派发相关声明 | 只许收缩的门禁全绿；`god_type_methods.json` 收紧 |
 
+**落地记录（2026-12-13，B10a）**：删除 `backend/tool/fork`（1226 行）、`application/workstream`（355 行）、`internal/host/workstream_ports.go`、`runtime_subagents_tools.go`、`runtime_subagent_manage.go`、`job_subagent.go` 与旧执行面测试；`InstallDispatchPort` 字段删除；权限/路由/委派名单/提示词/README 同步；新门禁 `e2e/deleted_subagent_surface_gate_test.go` 钉住零引用。闭包上限收紧到 182 / 177 / 175。**B9 遗留缺口（B10c 必须收口）**：子侧旧记录写者停挂后，父补写的失败原因只有 `子进程退出(exit=N)`，预算等原因留在子 stderr——`boot/sessiondapp/integration` 的预算用例已改为记录该缺口；B10c 的父侧回读要把子 stderr 的失败原因带上来。`application/goal.InFlightDispatches` 暂时无生产者，B10b 接新作业端口或同批删除。`Runtime.runForkSubagent` 仅剩测试消费者，随 B10b 执行面一起删。
+
 - 顺序有硬约束：b 之前里程碑必须已经在拓扑表上可用（B6 完成）；d 之前 `hub_reclaim.go` 必须已经改读图索引（B4 完成）。
 - 每批先写会红的零引用门禁再删；台账条目同步移除；被删的测试随实现同批删。
 - **D14 的处置**：不单独修。若 B9 之前需要发版，补上 `bteam-*` 分支的归档与释放，并在 release notes 写明。
@@ -741,6 +744,76 @@ flowchart TD
 | `backend/multiagent/teamwork`、`store/teamwork` 的用例 | 删除（随实现）；里程碑相关的断言改写到拓扑表的用例里 |
 | `gui/frontend/dist` 的 `subagent-panel.test.mjs`、`explorer-pages.test.mjs`、`endpoint-quota.test.mjs` | 删除（随模块） |
 | `agent-conversation-routing.test.mjs`、六个 `legacy-*-zero-reference.test.mjs` | 保留 |
+
+### 4.15 B13：批量子会话派发与批量运维（B10 之后）
+
+**领域归属**：批量是「上级会话一次派发/管理多个下级」的应用用例。判据仍然只有 hub 的图有：每父在册配额、无环、嵌套闸门、归属。批次本身是**派生视图**，不是事实源——事实仍是每个会话与两侧落盘的指针；批次可以丢，会话不能丢。
+
+**为什么判据必须在 hub 成批，而不是客户端起协程扇出**（两条硬理由，不是性能偏好）：
+
+1. **每父配额是跨对象不变量**。N 个并发的 `session.create{child}` 各自过一遍配额，必然超卖；要防超卖就得在 hub 里对父加一把锁，把 N 个请求串行——那等于用 N 次往返换同一把锁。参照物：PostgreSQL 的多行 `INSERT` 是服务端一条语句内判定；Kubernetes 的 `create` 是逐对象，因为对象之间没有跨对象的硬不变量；本用例有，所以落在 hub。
+2. **部分失败与批次身份只有一处能定义**。客户端扇出时，"哪些成功、哪些失败、失败原因怎么聚合"要在 hub 适配器和 dot 适配器各写一遍（两份同义聚合），且工具回执一旦丢掉，批次就没有任何稳定身份供 `job_kill` 使用。
+
+**接口形态：只有批量，没有单次（2026-12-13 裁决）**
+
+子会话管理面的每个请求与回执都是**数组对数组**：`toolcall(object[]) -> result[]`，长度 ≥ 1、一一对应（除整批格式错误外，逐项结果同序同长）。单次操作就是长度 1 的批量——**不保留并行的单次形态**，避免同一业务出现两套形状、两套判据入口。`session.create` 上的 `Child *ChildLaunchParams`（v34 临时加的可选段）随 v36 删除；它从未发布，无迁移成本。
+
+**mailbox fire 协议（v36 规范，先于批量实现敲定）**
+
+「fire」指：请求只表示**已入该会话的待跑队列**，不等待回合开始或结束。逐条规范：
+
+1. **回执形状**：`{items:[{session_id?, accepted: bool, turn_id?, error?:{code,message}}]}`，与请求同序同长。`accepted=true` 只表示入队成功；回合的真实起止由事件给出（`turn.started` / `turn.completed|failed|interrupted`，带 `turn_id`）。
+2. **原子性分两层**：整批请求的结构/身份错误（未知方法、缺父、非直接上级、批次超上限）→ **整批拒绝**，零入队；逐项业务拒绝（每父配额、嵌套闸门、无环、里程碑未就绪、会话不存在）→ 该项 `accepted=false` 并给 `error`，**其余项照常**。这条与 PostgreSQL 单语句批量同构：语句级失败全无，行级失败部分成功。
+3. **幂等**：每项可带 `client_msg_id`；同 `(session_id, client_msg_id)` 重复投递返回**同一个** `turn_id`，不重复入队（沿用 v33 `turn.on` 的既有语义，不新造）。
+4. **顺序**：同一会话的 mailbox 是 FIFO、服务端 append-only；**不保证跨会话顺序**——批量里第 3 项可能先于第 1 项开始。
+5. **背压**：每会话待跑队列有上限（沿用现有 pending 队列上限；不新增第二个数）。超限的项 `accepted=false, error.code=BUSY`，不阻塞其余项、不阻塞整批。
+6. **失败可见**：受理后的失败（宿主崩溃、回合失败）**不会**回写到这次 fire 的回执（回执已出线），只以事件与 `job_output` 的终态呈现。调用方不得把 `accepted` 当成功。
+7. **停机语义**：板收尾（`board.shutdown`）期间整批 `CAPABILITY_MISSING`；已受理的项照常收尾落盘。
+
+**协议（v36）**
+
+- 新增 `session.create_children{children:[ChildLaunchParams...], batch_id?}` → `{batch_id, items:[{session_id, accepted, turn_id?, error?}]}`。建档与首回合投递是**一个** fire 请求：每项先建档（父会话粒度锁内先算整批配额余量，再逐项过嵌套闸门/无环/里程碑闸门），成功的项写索引行 + 内存图边，随后逐项投递首回合；任何一项的投递失败只回填该项 `accepted=false`，不撤销已建档案（档案是事实，投递是动作）。
+- 新增 `execution.subagent_send{sends:[{session_id, text, client_msg_id?}]}` → 逐项 fire 回执（规范同上）。后续追问走它，不再借 `turn.on` 的单次形态做管理面。
+- 新增 `execution.subagent_stop{session_ids:[...]}` → `{items:[{session_id, stopped, error?}]}`。**输入是会话 ID 数组，不接 `batch_id`**：批次只是读面过滤器，停止的对象必须是具体会话（避免"批中批"的判据分叉）。先对全部目标发停止信号，再逐个汇总，不让某一项的 drain 阻塞下一项。
+- 驱动/前端仍在用的单次面 `session.create`、`turn.on`、`turn.off` **逐字不变**（E7 判据继续管它们）；管理面（子会话）只有批量。
+
+**工具面（数组对数组，一个工具名一个形态）**
+
+- `session_spawn{children:[{title, input, profile?, tools_policy?, milestone?, client_msg_id?}]}` → `{children:[{handle?, accepted, error?}]}`（长度同请求；只有 `accepted` 项有 `handle`）。仍 fire：建档 + 投首回合后立刻返回。
+- `job_send{sends:[{handle, text, client_msg_id?}]}` → 逐项 fire 回执。
+- `job_kill{session_ids:[...]}` / `job_close{session_ids:[...]}` → 逐项 `{session_id, ok, error?}`；长度同请求。
+- `job_output{session_ids:[...], wait_ms?}` → 逐项当前状态与回复；`wait_ms` 是**整批预算**（上限 30s），不是每项 30s。
+- `job_list{state?, batch_id?}`：`batch_id` 只做**读过滤**（批次内的会话行）；`job_list` 的输出仍是数组。
+- 审批：上述入口在委派面**问一次**（按一次调用问，不按项问）。
+
+**批次身份的生命周期（v1 的取舍，明确写清）**：`batch_id` 由 hub 生成（父进程不生成，避免两处 ID 词法），只存 hub 内存并随回执返回，**不落盘**；它只是 `job_list` 的读过滤键与回执里的分组标签。停止/输出/关闭一律按会话 ID 数组操作，所以批次丢失不影响任何运维动作。若以后需要"跨重启按批过滤"，二期在拓扑表的指针行加可选 `batch_id`（由上级进程写，仍然单写者），本批不做。
+
+**执行编排**：hub 内**逐项执行**——`Start` 只跑一次（上级叫齐），随后逐项 wake/deliver；并行度只用协程包住"投递"这一段，建档判定始终在同一把父锁内串行。不做"客户端多协程调单次方法"的形态（理由见上）。
+
+**先红后绿**（`application/hub/server`、`backend/tool/registry`、两个适配器）：
+
+1. 长度 1 即单次：一项请求的回执是一元数组（证明"批量覆盖单次"）；
+2. 全成功：3 项回执同序同长、都有 `session_id`/`turn_id`，索引与图各 3 条边；
+3. 配额边界：余量 2、请求 3 → 前 2 项 `accepted=true`、第 3 项 `error.code=QUOTA`，已建档案与边保留；
+4. 逐项闸门：一项 milestone 未就绪只拒该项；
+5. 并发两批对同一父：两批总成功数不超过配额（同一把父锁）；
+6. 整批拒绝：非直接上级/缺父/批次超上限 → 回执里零入队（每项都是同一整批错误或请求级错误码）；
+7. 幂等：同 `(session_id, client_msg_id)` 的项重复请求返回同一 `turn_id`；
+8. 批量 stop：三项都在跑 → 全停并逐项回执；一项已停 → 该项幂等成功；
+9. 批量 output：整批预算到期即返回已有结果（不逐项等 30s）；
+10. `job_list{batch_id}` 只回本批；批次不可跨父；
+11. dot 适配器：账本批量派发/停止逐项回执，部分失败可读。
+
+**版本与门禁同步**：v36 升 `ProtoVersion`（新增两个方法：`contract/hub/methods.go`、`version.go`、`read_test.go` 的 `previous`、`hub_test.go` 的方法总数与版本史、`server` 的 handler 表与 `want`、驱动端口与实现、`test/driver_*_test.go` 台账——九处清单同 §5.1）；`e2e/sessiond_role_assembly_gate_test.go` 的方法全集期望更新；权限声明与路由组按"新增工具四处同步"，但**工具名不变**，因此只加参数分支。
+
+**已由 2026-12-13 裁决敲定**：只有批量形态（长度 ≥ 1）、mailbox fire 语义如上、`batch_id` 仅作读过滤、批量 stop 只接受会话 ID 数组。
+
+**仍需你确认的两点（给了默认）**：
+
+1. 每会话待跑队列上限沿用现有 pending 队列上限，不新增配置键（默认：沿用）。
+2. `job_output` 的整批预算能否按"项数 × 单次上限"放大（例如 8 项 → 240s）还是固定 30s（默认：固定 30s，超时返回已有结果）。
+
+**占用文件**：`contract/hub`、`application/hub/server`、`backend/tool/registry`、`boot/sessiondapp/child_sessions_hub.go`、`boot/dotsessiondapp/dot_dispatch_ledger.go`、`kernel/prompt/assets`、`backend/limit/policy`、`test/`、`e2e/` 台账。
 
 ---
 
