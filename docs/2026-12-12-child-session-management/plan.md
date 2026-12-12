@@ -683,6 +683,7 @@ flowchart TD
 **落地记录（2026-12-13，B10a）**：删除 `backend/tool/fork`（1226 行）、`application/workstream`（355 行）、`internal/host/workstream_ports.go`、`runtime_subagents_tools.go`、`runtime_subagent_manage.go`、`job_subagent.go` 与旧执行面测试；`InstallDispatchPort` 字段删除；权限/路由/委派名单/提示词/README 同步；新门禁 `e2e/deleted_subagent_surface_gate_test.go` 钉住零引用。闭包上限收紧到 182 / 177 / 175。**B9 遗留缺口（B10c 必须收口）**：子侧旧记录写者停挂后，父补写的失败原因只有 `子进程退出(exit=N)`，预算等原因留在子 stderr——`boot/sessiondapp/integration` 的预算用例已改为记录该缺口；B10c 的父侧回读要把子 stderr 的失败原因带上来。`application/goal.InFlightDispatches` 暂时无生产者，B10b 接新作业端口或同批删除。`Runtime.runForkSubagent` 仅剩测试消费者，随 B10b 执行面一起删。
 
 - 顺序有硬约束：b 之前里程碑必须已经在拓扑表上可用（B6 完成）；d 之前 `hub_reclaim.go` 必须已经改读图索引（B4 完成）。
+- **批次重排（2026-12-13，实施中发现）**：`backend/multiagent/subagent` 被**进程内契约**钉住（`contract.RuntimePort` 的树/恢复/fork 成员 + `internal/host` 的编译期断言），只删实现只能造空壳（§8 红线）。因此 b/c/d 的边界调整为：**b 合并为「旧 agent-team 整体下线」**——契约成员退役与实现删除同批完成，一次删 `backend/multiagent/{subagent,teamwork,agentsession,resume}`、`backend/tool/node` 与 assemble 执行面；**c** 只做 wire 协议（`host.subsession.*`、`execution.subagent_detail`）与 sessiond 子会话文件，升 v35；**d** 只做 `store/teamwork`、看板投影与剩余读面。契约退役是进程内 API 删除，无数据迁移；wire 兼容口径仍在 c。
 - 每批先写会红的零引用门禁再删；台账条目同步移除；被删的测试随实现同批删。
 - **D14 的处置**：不单独修。若 B9 之前需要发版，补上 `bteam-*` 分支的归档与释放，并在 release notes 写明。
 
