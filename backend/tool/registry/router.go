@@ -47,6 +47,14 @@ type Deps struct {
 	// AsyncBatchID 解析某会话当前的 chat 请求 ID（= 工作表格的批次键）。后台执行
 	// 派发时要盖上它，否则投影出来的行会掉进"早期任务"批次里，看不出是谁起的。
 	AsyncBatchID func(sessionID string) string
+	// RegisterChildSessionTools 打开下级会话工具面（session_spawn / job_send）。
+	// 角色差异由 boot/shared 的装配表给出：本包不读角色名。
+	RegisterChildSessionTools bool
+	// ChildSessions 是下级会话端口（实现由装配处注入：B6-2 hub 适配器 / B7 dot 账本）。
+	// nil = 本角色不管理下级会话。
+	ChildSessions ChildSessions
+	// Milestones 是里程碑读写的窄端口（实现读写上级会话的拓扑表）。
+	Milestones Milestones
 	// Sandbox 是**沙箱执行面**（组合根注入 backend/limit/sandbox.Manager；nil =
 	// NewRouter 内部构造默认 Manager）。进程类工具（bash/bash_bg）的执行必经
 	// 它——"router 必须调 sandbox"由 execution_gateway.go 的调用结构保证，
@@ -74,6 +82,8 @@ type Router struct {
 	// 所以这里要有一个能挂上去的口，而不是让 registry 认识"子代理记录"。
 	retireMu   sync.RWMutex
 	retireHook func(JobEvent)
+	// children 是下级会话名册的只读对账缓存（见 child_sessions.go）。
+	children childSessionRows
 }
 
 // NewRouter constructs the scoped tool router with injected deps.
@@ -171,6 +181,10 @@ func (r *Router) Register() {
 		r.deps.RegisterTool("read_batch", readBatchDescription(), readBatchSchema(), r.scopedReadBatch)
 		// job 域按动词拆分（设计文档 §7）：list / output / kill / close。
 		r.RegisterJobVerbTools()
+		// 下级会话面与后台作业并列：同一个 async 开关；角色差异由装配表给出。
+		if r.deps.RegisterChildSessionTools {
+			r.RegisterChildSessionTools()
+		}
 	}
 }
 

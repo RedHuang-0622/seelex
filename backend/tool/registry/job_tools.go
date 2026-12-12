@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-
-	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // 作业契约的**工具面**（打点 L-1/L-2/L-3）：
@@ -16,8 +14,8 @@ import (
 //	job_list / job_output / job_kill / job_close —— Manage：按动词拆分的四个管理工具
 //
 // 管理面不再是一个"名字 + op 入参"的单工具：一个动词一个工具后，"能不能对多条做"
-// 这类约束落在工具签名上，而不是运行期判据。job_* 只认 bt-*（后台工具作业）；
-// 子代理句柄走 subagents_*，跨表一律显式报错（判据见 requireOwnedJobHandles）。
+// 这类约束落在工具签名上，而不是运行期判据。job_* 同时管理 bt-* 与下级会话句柄：
+// 动词入口先按句柄分流到 ChildSessions 端口，其余走本地登记表（plan §4.8）。
 
 // jobManageInput 是四个 job_* 动词共用的内部执行入参；它不是对外工具名。
 type jobManageInput struct {
@@ -86,10 +84,8 @@ func (r *Router) scopedJobManage(ctx context.Context, argsJSON string) (string, 
 		// 重读历史段落请用 fetch 的 offset（那条路径已明确不动游标）。
 		return "", fmt.Errorf("job: op=peek 不接受 offset/max_bytes/full（要看历史段落请用 op=fetch 带 offset）")
 	}
-	// 句柄必须属于**本表**（仅 bt-* 后台工具作业）：见 requireOwnedJobHandles。
-	if err := requireOwnedJobHandles(handles); err != nil {
-		return "", err
-	}
+	// 句柄路由：bt-* 走本地登记表；下级会话 ID 由 job_* 的动词入口在调用本函数之前
+	// 分流到 ChildSessions 端口（plan §4.8：删除跨表拒绝判据）。
 	manager := &jobManager{router: r}
 	var (
 		payload []byte
@@ -146,28 +142,7 @@ func markedJobPayload(_ context.Context, _ string, payload []byte) string {
 	return string(payload)
 }
 
-// requireOwnedJobHandles 校验每个句柄都属于**后台工具作业面**（仅 bt-*）。
-//
-// 为什么只放行 bt-*：子代理作业（bs-* / bteam-*）的观察、取回、终止与验收销项全部收口到
-// subagents_*；job_* 仅管理后台 shell/read 工具作业（bt-*），收到子代理句柄
-// 一律显式报错并指引改用 subagents_*。
-//
-// 判据只此一处，且**正向白名单**（只认 JobNamespaceToolJob）：将来再加新命名空间默认拒绝。
-func requireOwnedJobHandles(handles []string) error {
-	for _, handle := range handles {
-		namespace, known := dto.JobNamespaceOf(handle)
-		if known && namespace == dto.JobNamespaceToolJob {
-			continue
-		}
-		return fmt.Errorf("job_*: 句柄 %q 不是后台工具作业的句柄（本工具仅管理 %s-* 后台命令/批量读作业）："+
-			"子代理作业句柄（%s-* / %s-*）请改用 subagents_* 管理",
-			handle, dto.JobNamespaceToolJob, dto.JobNamespaceSubagent, dto.JobNamespaceTeamwork)
-	}
-	return nil
-}
-
-// observeToolJobs 只列出本会话的后台工具作业（排除 Kind=subagent / bs-*），
-// 避免 job_list() 把子代理作业混入 bgjob 列表。
+// observeToolJobs 只列出本会话的后台作业（bt-* / bs-* 同表同列，不再按 Kind 跳过）。
 func (r *Router) observeToolJobs(sessionID string) ([]byte, error) {
 	if r == nil || r.async == nil {
 		return nil, fmt.Errorf("job: %s", asyncDisabledText)
@@ -175,9 +150,6 @@ func (r *Router) observeToolJobs(sessionID string) ([]byte, error) {
 	infos := r.async.infos()
 	lines := make([]string, 0, len(infos))
 	for _, info := range infos {
-		if info.Kind == asyncKindSubagent {
-			continue
-		}
 		if sessionID != "" && info.SessionID != sessionID {
 			continue
 		}

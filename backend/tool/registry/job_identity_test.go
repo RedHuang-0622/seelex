@@ -8,13 +8,12 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
-// 作业身份层的判据（2026-10-15 审计 D1）：**句柄自带来源** + **拿错工具显式报错**。
+// 作业身份层的判据（2026-10-15 审计 D1）：**句柄自带来源** + **未知句柄显式报错**。
 //
 // 缺陷本体（真实会话证据见 docs/2026-10-15-teamwork-defect-audit/README.md）：两张作业表
 // 各自维护派发序号却共用同一套句柄形状（都从 `a1` 起），于是同一个会话里能同时存在两条
-// `a5`；把其中一条交给另一张表的管理工具会**静默命中无关作业**（leader 想停 teammate 的
-// `a5`，`op=done` 销掉的是一条无关后台作业，还回了"成功"）。这两条用例钉住修复：
-// 句柄带命名空间 token，且跨表调用必须**响亮失败**。
+// `a5`；把其中一条交给另一张表的管理工具会**静默命中无关作业**。命名空间 token 防住了
+// 静默命中；plan §4.8 之后 job_* 统一管理同一张表里的子代理作业，不再有跨表拒绝判据。
 
 // TestJobHandlesCarryTheirTableToken：三类后台作业各自铸造的句柄必须带自己的 token。
 func TestJobHandlesCarryTheirTableToken(t *testing.T) {
@@ -62,10 +61,9 @@ func TestJobHandlesCarryTheirTableToken(t *testing.T) {
 	})
 }
 
-// TestBgManageRefusesHandlesFromOtherTables：跨表调用必须在工具边界**显式报错并点名对偶
-// 工具**——静默命中不可能再发生（命名空间不相交），但"不可能命中"必须表现为一句能照做的
-// 错误，否则模型只会看到"未知句柄"这类无从下手的回执。
-func TestBgManageRefusesHandlesFromOtherTables(t *testing.T) {
+// TestBgManageErrorsOnUnknownHandles：未知句柄必须在工具边界报错——不再有"跨表一律
+// 拒绝"的判据（plan §4.8），但"找不到这条作业"仍要响亮失败，不得静默成功。
+func TestBgManageErrorsOnUnknownHandles(t *testing.T) {
 	router := asyncTestRouter(t, true)
 	ctx := asyncTestCtx(t.TempDir(), "sess-ns")
 	own := dispatchForTest(t, router, ctx, "echo ns").Handle
@@ -74,8 +72,8 @@ func TestBgManageRefusesHandlesFromOtherTables(t *testing.T) {
 		name   string
 		handle string
 	}{
-		{"子代理作业的句柄", dto.JobHandle(dto.JobNamespaceSubagent, 3)},
-		{"团队作业的句柄", dto.JobHandle(dto.JobNamespaceTeamwork, 7)},
+		{"未登记的子代理句柄", dto.JobHandle(dto.JobNamespaceSubagent, 3)},
+		{"未登记的团队句柄", dto.JobHandle(dto.JobNamespaceTeamwork, 7)},
 		{"旧形态（无 token）", "a5"},
 		{"外来字符串", "handle-from-nowhere"},
 	}
@@ -85,14 +83,9 @@ func TestBgManageRefusesHandlesFromOtherTables(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = router.scopedJobManage(ctx, string(args))
-			if err == nil {
-				t.Fatalf("op=%s handle=%q（%s）必须被拒：跨表句柄不许在本表执行",
+			if _, err = router.scopedJobManage(ctx, string(args)); err == nil {
+				t.Fatalf("op=%s handle=%q（%s）必须报未知句柄",
 					op, testCase.handle, testCase.name)
-			}
-			if !strings.Contains(err.Error(), "job_*") {
-				t.Fatalf("op=%s handle=%q 的拒绝文案必须点名对偶工具 job_*：%v",
-					op, testCase.handle, err)
 			}
 		}
 	}
@@ -107,29 +100,29 @@ func TestBgManageRefusesHandlesFromOtherTables(t *testing.T) {
 	}
 }
 
-// TestJobNamespaceGuardIsPositiveWhitelist：守卫必须按**正向白名单**（只认本表的 token），
-// 而不是"不认得就放行"——后者在第三张作业表出现时会静默漏掉一类跨表调用。
-func TestJobNamespaceGuardIsPositiveWhitelist(t *testing.T) {
-	if err := requireOwnedJobHandles([]string{
-		dto.JobHandle(dto.JobNamespaceToolJob, 1),
-	}); err != nil {
-		t.Fatalf("本表句柄被拒：%v", err)
+// TestJobManageAcceptsRegisteredSubagentHandles：已登记的子代理作业句柄现在由 job_*
+// 同一张表管理（plan §4.8 改动 4：删除跨表拒绝与跳过）。
+func TestJobManageAcceptsRegisteredSubagentHandles(t *testing.T) {
+	router := asyncTestRouter(t, true)
+	ctx := asyncTestCtx(t.TempDir(), "sess-ns-merge")
+	handle, err := router.AddSubagentJob(JobSpec{
+		SessionID: "sess-ns-merge", Title: "子代理作业", Command: "probe",
+	}, nil)
+	if err != nil {
+		t.Fatalf("AddSubagentJob: %v", err)
 	}
-	for _, handle := range []string{
-		dto.JobHandle(dto.JobNamespaceSubagent, 2),
-		dto.JobHandle(dto.JobNamespaceTeamwork, 1),
-		"a1",
-		"",
-	} {
-		if err := requireOwnedJobHandles([]string{handle}); err == nil {
-			t.Fatalf("句柄 %q 必须被拒", handle)
-		}
+	out, err := router.scopedJobManage(ctx, `{"op":"observe","handle":"`+handle+`"}`)
+	if err != nil {
+		t.Fatalf("job_* 必须接受同一张表里的子代理句柄 %q: %v", handle, err)
+	}
+	if !strings.Contains(string(out), handle) {
+		t.Fatalf("观察结果必须包含句柄 %q: %s", handle, out)
 	}
 }
 
-// TestBgManageObserveExcludesSubagentJobs：job_list() 无句柄列表只返回
-// 后台工具作业（bt-*），不得把子代理作业（bs-* / Kind=subagent）混进 bgjob 列表。
-func TestBgManageObserveExcludesSubagentJobs(t *testing.T) {
+// TestBgManageObserveIncludesSubagentJobs：job_list() 无句柄列表现在把同表的
+// 子代理作业一并列出（旧口径是跳过；plan §4.8 改动 4 反转）。
+func TestBgManageObserveIncludesSubagentJobs(t *testing.T) {
 	router := asyncTestRouter(t, true)
 	ctx := asyncTestCtx(t.TempDir(), "sess-observe-filter")
 
@@ -152,8 +145,8 @@ func TestBgManageObserveExcludesSubagentJobs(t *testing.T) {
 	if !strings.Contains(out, toolHandle) {
 		t.Fatalf("job_* observe 缺少后台工具作业 %s: %q", toolHandle, out)
 	}
-	if strings.Contains(out, subHandle) || strings.Contains(out, "subagent") {
-		t.Fatalf("job_* observe 不得包含子代理作业 %s: %q", subHandle, out)
+	if !strings.Contains(out, subHandle) {
+		t.Fatalf("job_* observe 必须包含子代理作业 %s（一张作业表）: %q", subHandle, out)
 	}
 }
 

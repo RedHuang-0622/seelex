@@ -189,6 +189,8 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				"subagent_dispatch", "subagent_message", "subagent_context", "subagent_items",
 				"subagent_accept", "subagent_fail", "subagent_recover",
 				"subagents_dispatch", "subagents_send", "subagents_settle",
+				// 新作业契约：下级会话派发与追问（与 subagents_dispatch 同属委派面）。
+				"session_spawn", "job_send",
 				// im_send（2026-11-21，v26 Dot-IM）：Dot master 的 IM 发送面。归 ctl
 				// 而非 rw：它不写项目与会话的任何持久事实（正文经 dot.send 事件过
 				// 板落盘，工具本身零写），是"会话对外发一条消息"的循环控制面——

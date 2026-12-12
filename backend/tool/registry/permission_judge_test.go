@@ -36,6 +36,7 @@ var judgeProbeTools = []string{
 	"read_file", "write_file", "bash", "subagents_list", "subagents_kill",
 	"computer_click", "im_send", "memory_delete", "web_search",
 	"subagents_dispatch", "goal_plan", "subagent_dispatch", "team_plan", "team_dispatch", "task_complete",
+	"session_spawn", "job_send",
 	"scheduled_task_manage",
 }
 

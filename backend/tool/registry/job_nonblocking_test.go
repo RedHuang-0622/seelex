@@ -7,13 +7,16 @@ import (
 	"time"
 )
 
-func TestBgManageSchemaHasNoWaitMSAndReturnsImmediately(t *testing.T) {
+func TestBgManageWaitMSIsChildOnlyAndBTReturnsImmediately(t *testing.T) {
 	props, ok := jobOutputSchema()["properties"].(map[string]interface{})
 	if !ok {
 		t.Fatalf("jobOutputSchema missing properties")
 	}
-	if _, exists := props["wait_ms"]; exists {
-		t.Fatal("job_* schema must not expose blocking wait_ms parameter")
+	if _, exists := props["wait_ms"]; !exists {
+		t.Fatal("job_output schema must expose wait_ms for child sessions")
+	}
+	if !strings.Contains(jobOutputDescription(), "child sessions") {
+		t.Fatalf("wait_ms 必须只对下级会话声明: %q", jobOutputDescription())
 	}
 
 	router := asyncTestRouter(t, true)

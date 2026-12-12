@@ -87,6 +87,9 @@ type RoleAssembly struct {
 	SubsessionProgressReporter bool
 	// RegisterGoalTools：注册 goal_begin/update/status/done。
 	RegisterGoalTools bool
+	// RegisterChildSessionTools：注册下级会话工具面（session_spawn / job_send）。
+	// 只有能派发下级的角色为真；subsession 受嵌套闸门约束，不装。
+	RegisterChildSessionTools bool
 	// RegisterSkillActivateTool：注册 skill_activate。
 	RegisterSkillActivateTool bool
 	// ScheduledTaskCapability：注册调度能力并恢复已落盘的定时任务。
@@ -176,6 +179,7 @@ var sessionRoleAssembly = RoleAssembly{
 	AssembleTeamwork:            true,
 	SubsessionProgressReporter:  true,
 	RegisterGoalTools:           true,
+	RegisterChildSessionTools:   true,
 	RegisterSkillActivateTool:   true,
 	ScheduledTaskCapability:     true,
 	InstallSubsessionSpawner:    true,
@@ -220,13 +224,14 @@ var subsessionRoleAssembly = RoleAssembly{
 
 // dotRoleAssembly 是 Dot 纯管家宿主（M5：仅装白名单工具与 Q2 必需调用面，零工程死重量）。
 var dotRoleAssembly = RoleAssembly{
-	Role:                 SessiondRoleDotSession,
-	AppName:              "seelex-dot-sessiond",
-	RejectsParent:        true,
-	MasterSpec:           true,
-	StewardToolWhitelist: true,
-	AssembleDream:        true,
-	Methods:              dotHostInvokeMethods,
+	Role:                      SessiondRoleDotSession,
+	AppName:                   "seelex-dot-sessiond",
+	RejectsParent:             true,
+	MasterSpec:                true,
+	StewardToolWhitelist:      true,
+	RegisterChildSessionTools: true,
+	AssembleDream:             true,
+	Methods:                   dotHostInvokeMethods,
 }
 
 // roleAssemblyOrder 是登记顺序：查表与报错文案都按它（缺省角色排在第一）。

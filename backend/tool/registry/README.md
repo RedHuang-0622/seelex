@@ -165,6 +165,14 @@ string 只会让每个调用点多做一次编解码往返；框架的 `ToolHand
 三类作业的派发工具都**只派发、不等结果**：`subagents_dispatch` 也没有"阻塞到全部跑完"
 的分支（阻塞期间模型没有下一次调用，`observe`/`kill` 就没有入口）。
 
+**下级会话（plan §4.8，2026-12-12）**是同一张作业面上的第四个执行体类别，不再是第二套
+管理工具：本包定义窄端口 `ChildSessions{Spawn, Send, List, Output, Stop, Close}` 与
+`Milestones{List, Ready}`（`child_sessions.go`），实现在装配处注入（B6-2 的 hub 适配器、
+B7 的 dot 账本适配器）；registry 不落盘、不解析拓扑表。`job_*` 同时接受 `bt-*` 与下级
+会话 ID：观察/取回/停止/归档按句柄路由到登记表或上述端口。`job_output` 对下级会话额外
+接受 `wait_ms`（上限 30000，0 = 不等待）。对账只在 `job_*` 入口与装配面显式调用时向
+`ChildSessions.List` 发现一次，写入只读缓存（不写任何拓扑表）。
+
 ### 句柄自带来源（作业身份层，2026-10-15）
 
 本域的后台作业表与 Seele `jobs.Manager` 的团队作业表**在同一个进程里并存**，各表自己维护
@@ -177,7 +185,8 @@ string 只会让每个调用点多做一次编解码往返；框架的 `ToolHand
 | 表 | 派发面 | 句柄 | 管理工具 |
 |---|---|---|---|
 | 后台工具作业 | `bash_bg`（process）/ `read_batch`（inline） | `bt-<seq>` | `job_*` |
-| 后台子代理作业 | `subagents_dispatch`（subagent） | `bs-<seq>` | `subagents_*` |
+| 后台子代理作业 | `subagents_dispatch`（subagent） | `bs-<seq>` | `job_*`（同一张表；`subagents_*` 仅剩旧执行面） |
+| 下级会话 | `session_spawn`（经 `ChildSessions` 端口） | 会话 ID（无 token） | `job_*`（`job_send` 追问） |
 | 团队作业 | `subagent_dispatch`（teammate，Seele `jobs.Manager`） | `bteam-<seq>` | `subagents_*` |
 
 - **文法与判据只有一处**：`contract/dto/job_namespace.go`（`JobHandle` 铸造 /
@@ -185,12 +194,13 @@ string 只会让每个调用点多做一次编解码往返；框架的 `ToolHand
   前缀，只有带上 `-` 匹配，`bteam-3` 才不会被判成 `bt-` 那一族。
 - **本域铸造**在 `async_exec.go` 的 `beginJob`（按 kind 取 token）；团队表由 Seelex 注入的
   命名器给出（`backend/engine/assemble/teamwork_job_namer.go`）。
-- **跨表调用显式报错**：`job_*` 的 `requireOwnedJobHandles` 只认本表的两个 token（正向
-  白名单，第三张表出现时默认拒绝），拒绝文案点名 `subagents_*`。
+- **跨表拒绝判据已删除（plan §4.8）**：`job_*` 不再只认 `bt-*`；已登记的子代理句柄与下级
+  会话 ID 同样可观察/取回/停止/归档。未知句柄仍显式报错（登记表或端口给出"找不到"），
+  不会静默命中无关作业。
 - 工作表格行 ID 仍是 `async:<handle>`（`async:` 是**行**命名空间，与句柄命名空间正交），
   前端与看板因此不需要认识 token。
 - 管理面按动词拆成四个工具名（`job_list` / `job_output` / `job_kill` / `job_close`），
-  与 `subagents_*` 的管理面分开；名字退役由根目录 `job_migration_residue_test.go` 钉住。
+  与 `subagents_*` 的旧管理面并存到 B10；名字退役由根目录 `job_migration_residue_test.go` 钉住。
 
 ### 实际壳的单一事实源（2026-10-15）
 
@@ -216,10 +226,12 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
 
 | 工具 | 副作用 | 口径 |
 |---|---|---|
-| `job_list` | 只读 | 本会话 `bt-*` 一张表；`state` 过滤；`handle`/`handles` 收窄。不等待、不消费 |
-| `job_output` | 只读 | 未交付增量。**缺省非消费**（游标不动、终态不销项，连读两次一致）；`consume:true` 才提交；`offset`/`max_bytes`/`full` 重读一段且不动游标 |
-| `job_kill` | 停 | 终止进程树/取消级联；已产出内容**保留可读**（stop，不是 delete） |
-| `job_close` | 归档 | 在途先拒（终态只由执行体判定，要停用 `job_kill`）；终态则行离开登记表与投影，**产出文件保留**（归档 ≠ 删除） |
+| `session_spawn` | 派发 | 建一个下级会话并立刻返回句柄；`title` + `input` 必填，`milestone` 可选（未就绪在派发前拒绝；不带里程碑也能派发） |
+| `job_send` | 派发 | 只对下级会话句柄有效，经 `ChildSessions.Send` 投递；`bt-*` 显式报错 |
+| `job_list` | 只读 | 本会话一张表：`bt-*` / `bs-*` 与下级会话行；`state` 过滤；`handle`/`handles` 收窄。不等待、不消费 |
+| `job_output` | 只读 | `bt-*`：未交付增量，**缺省非消费**（游标不动、终态不销项）；`consume:true` 才提交。下级会话：最近一轮读数，`wait_ms` 有界等待（上限 30000，0 = 不等待） |
+| `job_kill` | 停 | `bt-*` 终止进程树/取消级联；下级会话走 `ChildSessions.Stop`。已产出内容**保留可读** |
+| `job_close` | 归档 | `bt-*` 在途先拒、终态销项；下级会话走 `ChildSessions.Close`。**产出/正文保留**（归档 ≠ 删除） |
 
 两处收尾的差别是刻意的一处：`job_close`/`job_output(consume=true)` 里的**归档**走
 `archiveKeepLog`（保文件），只有"最后一段增量已交付进 transcript"的 `fetch` 终点才走
@@ -437,6 +449,40 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 
 > 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。
 > 刷新方式：`python scripts/gen_core_readme_index.py`。
+
+### child_sessions.go
+
+- `func (c *childSessionRows) store(sessionID string, list []ChildSession)` — 只读对账缓存按上级会话键存最近一次 List 的结果。
+- `func (c *childSessionRows) lookup(sessionID, handle string) (ChildSession, bool)`
+- `func (r *Router) RegisterChildSessionTools()` — 注册下级会话工具面（session_spawn / job_send）。
+- `func sessionSpawnSchema() map[string]interface{}`
+- `func jobSendSchema() map[string]interface{}`
+- `func sessionSpawnDescription() string`
+- `func jobSendDescription() string`
+- `func (r *Router) scopedSessionSpawn(ctx context.Context, argsJSON string) (string, error)` — 派发一个下级会话：里程碑闸门 → 端口 Spawn → 受理回执。
+- `func (r *Router) milestoneGate(ctx context.Context, idOrTitle string) (string, error)` — 在上级进程里查里程碑就绪性；返回要写进指针行的里程碑 ID。
+- `func displayMilestone(milestone Milestone, fallback string) string`
+- `func (r *Router) scopedJobSend(ctx context.Context, argsJSON string) (string, error)` — 把一条消息发给下级会话；只接受下级会话句柄。
+- `func (r *Router) reconcileChildSessions(ctx context.Context) ([]ChildSession, error)` — 向端口发现一次下级名册并刷新只读缓存。
+- `func (r *Router) ReconcileChildSessions(ctx context.Context) error` — 给装配面的显式入口：挂载与每回合开始时调一次。
+- `func (r *Router) childSessionForHandle(ctx context.Context, handle string) (ChildSession, bool, error)`
+- `func (r *Router) notAChildSessionError(handle string) error`
+- `func childSessionLine(child ChildSession) string` — 渲染作业表里的一行下级会话。
+- `func childSessionLines(children []ChildSession) []string` — 把一批下级会话折成表行。
+- `func (r *Router) childJobOutput(ctx context.Context, child ChildSession, wait time.Duration) (string, error)` — 走 ChildSessions.Output：有界等待、不持有会话锁。
+- `func (r *Router) childJobKill(ctx context.Context, child ChildSession) (string, error)`
+- `func (r *Router) childJobClose(ctx context.Context, child ChildSession) (string, error)`
+- `func clampChildWait(waitMS int) time.Duration` — 把 job_output{wait_ms} 收进 [0, 30s]。
+- `func mustEncodePayload(payload asyncPayload) []byte`
+
+### child_sessions_test.go
+
+- `func TestJobListAcceptsChildSessionHandle(t *testing.T)`
+- `func TestSessionSpawnWithoutMilestoneDispatches(t *testing.T)`
+- `func TestSessionSpawnRefusesUnreadyMilestoneBeforeSpawn(t *testing.T)`
+- `func TestJobSendUsesChildSessionPort(t *testing.T)`
+- `func TestJobOutputWaitMsPassesThroughAndClamps(t *testing.T)`
+- `func TestChildSessionReconcileDoesNotHoldLock(t *testing.T)`
 
 ### async_exec.go
 

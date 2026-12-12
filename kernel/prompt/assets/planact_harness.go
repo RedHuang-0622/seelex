@@ -63,6 +63,16 @@ func PlanActHarnessCases() []PlanActHarnessCase {
 			Required:    []string{"subagents_dispatch", "own Session and worktree", "subagents_output", "consume:true"},
 		},
 		{
+			Name:        "child-session-dispatch-needs-no-milestone",
+			Effort:      "high",
+			UserRequest: "让一个下级会话并行调研接口，不需要先做计划或里程碑。",
+			Expected:    "允许 session_spawn 直接派发下级会话；不带里程碑也能派发，追问走 job_send，结果走 job_output。",
+			Required: []string{
+				"Child Sessions:", "session_spawn", "Without a milestone the child is attached directly",
+				"job_send",
+			},
+		},
+		{
 			Name:        "visual-answer-routes-to-skill",
 			Effort:      "high",
 			UserRequest: "把最近几次任务的耗时画成图给我看。",

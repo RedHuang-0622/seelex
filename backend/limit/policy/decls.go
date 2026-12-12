@@ -98,6 +98,18 @@ var toolDeclRows = []ToolDeclRow{
 			Risk:   defaultpolicy.Routine,
 		},
 	},
+	{
+		// 下级会话派发与追问属于委派面：人类确认只发生在"要不要派"这一步，
+		// 任何档位（含 full）都 ask first（plan §4.8 改动 7；名单同
+		// policy.DelegationAskTools）。job_send 与 session_spawn 同一份声明。
+		Package: "backend/tool/registry",
+		Tools:   []string{"session_spawn", "job_send"},
+		Decl: defaultpolicy.Decl{
+			Effect:    defaultpolicy.FSWrite | defaultpolicy.Proc,
+			Risk:      defaultpolicy.Dangerous,
+			AlwaysAsk: true,
+		},
+	},
 
 	// ── backend/tool/computer：共享桌面（观察 / 输入注入两档风险） ──
 	{

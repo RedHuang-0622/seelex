@@ -639,6 +639,7 @@ flowchart TD
   6. 「回合进行中经宿主连调用 hub 不死锁」。
   7. 「不带里程碑派发，不产生里程碑」。
   8. 「`goal_milestone` 不需要先有计划」。
+- **落地记录（2026-12-12，B6-1 registry 批）**：端口 `ChildSessions` 与 `Milestones` 在 `backend/tool/registry/child_sessions.go`；`Deps` 增 `RegisterChildSessionTools`/`ChildSessions`/`Milestones`；`session_spawn`/`job_send` 与 `job_output{wait_ms}`（夹取 0–30000）落地，跨表拒绝与 subagent 跳过已删（旧口径用例改写为「未登记句柄报错 + 已登记子代理句柄可管理」）。对账入口 `Router.ReconcileChildSessions` 已导出，生产接线在 B6-2。`goal_milestone` 收窄与 hub/dot 适配器留 B6-2/B7。两项 registry 侧裁决：`Deps.RegisterChildSessionTools` 保留（registry 不认识角色名）；`job_send` 暂进 AlwaysAsk 委派面。
 
 ### 4.9 B7、B8
 

@@ -61,6 +61,8 @@ checklist, answer directly in natural text without calling terminal task tools.
   `subagents_settle` (context survives review, GC'd after settle). Manage `bt-*`
   jobs (`bash_bg` / `read_batch`) with `job_list` / `job_output` / `job_kill` /
   `job_close`. Keep serial or shared-state steps in the primary agent.
+- **Child Sessions:** when `session_spawn` is available it creates a child session from `title` + `input` (the child's first turn) and returns its handle immediately. No plan, milestone, or work item is required: Without a milestone the child is attached directly to this session; `milestone` is optional only when the child belongs to one, and an unready milestone is refused before dispatch.
+  Manage the child with `job_list` / `job_output(handle, wait_ms)` (bounded wait, max 30000; 0 = do not wait) / `job_send` (child-session handles only) / `job_kill` / `job_close`; its turns run in its own host, never in this process.
 - **Long-Running Commands:** use `bash_bg` (with `description`) + `job_output(handle)`
   (add `consume:true` to commit the delta) for builds, tests, or large scans
   exceeding 2 minutes when available; use serial `bash` for bounded inspections
