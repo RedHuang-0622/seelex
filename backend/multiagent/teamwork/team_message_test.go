@@ -40,20 +40,3 @@ func TestDecodeTeammateMessageRequestDefaultsAndBoundsWait(t *testing.T) {
 		t.Fatalf("等待必须夹到硬上限 %s，得到 %s", TeammateMessageMaxWait, tooLong.Wait)
 	}
 }
-
-func TestTeamMessageSchemaNamesTheWorkItemWindow(t *testing.T) {
-	schema := TeamMessageSchema()
-	raw, ok := schema["required"].([]string)
-	if !ok {
-		t.Fatalf("required 形状错误: %#v", schema["required"])
-	}
-	required := strings.Join(raw, ",")
-	for _, field := range []string{"role", "item", "message"} {
-		if !strings.Contains(required, field) {
-			t.Fatalf("team_message 必填字段缺 %s: %v", field, raw)
-		}
-	}
-	if desc := TeamMessageDescription(); !strings.Contains(desc, "Work Item") || !strings.Contains(desc, "does not") {
-		t.Fatalf("描述必须说明 WorkItem 窗口与不改变状态: %q", desc)
-	}
-}

@@ -14,7 +14,6 @@ package assemble
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +21,6 @@ import (
 	"github.com/RedHuang-0622/Seele/types"
 
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
-	seeletelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
 	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 )
 
@@ -190,147 +188,5 @@ func (p *pluginChainProbe) nextRound(t *testing.T) pluginChainRound {
 	case <-time.After(5 * time.Second):
 		t.Fatal("派出去的作业没有在窗口内跑起角色回合（三跳里有一跳断了）")
 		return pluginChainRound{}
-	}
-}
-
-// TestDispatchChainCarriesPluginsFromPlanToWorkerContext 是 G：从 `team_plan` 一路断到
-// `WorkerRequest.Plugins`（items.go 的 DispatchItem）与**本轮 ctx 的装配集合**
-// （runtime_teamwork.go 的 workerRoleRoundSpec）。
-//
-// 判别力：中途任何一跳丢掉 Plugins，`rolePluginAssembly` 就落到"角色自带"（本用例没注入
-// ⇒ 空集），探针这一轮的 ctxPlugins 会是 nil、可见面会是宿主面（cad_*）——与断言相反。
-func TestDispatchChainCarriesPluginsFromPlanToWorkerContext(t *testing.T) {
-	runtime := newAssemblyChainRuntime(t)
-	defer runtime.Shutdown()
-	const sessionID = "s-plugin-chain"
-	st := &memPlanStore{}
-	if err := runtime.SetTeamworkBackend(teamworkTestBackend(st, sessionID)); err != nil {
-		t.Fatalf("SetTeamworkBackend: %v", err)
-	}
-	probe := newPluginChainProbe(runtime)
-	runtime.SetRoleEngineFactory(func(string) (roleEngine, error) { return probe, nil })
-	ctx := seeletelemetry.WithSessionID(context.Background(), sessionID)
-
-	// ① 声明面：leader 写 plan。
-	if _, err := runtime.teamPlanHandler(ctx, `{
-		"team_id": "t-plugin-chain",
-		"milestones": [{"id": "m-1", "name": "装配链路"}],
-		"members": [{"role": "exec", "plugins": ["docs"]}]
-	}`); err != nil {
-		t.Fatalf("team_plan: %v", err)
-	}
-	// ② 排活面。
-	if _, err := runtime.teamWorkHandler(ctx, `{
-		"milestone": "m-1",
-		"items": [{"id": "wi-1", "role": "exec", "name": "把声明带进载荷"}]
-	}`); err != nil {
-		t.Fatalf("team_work: %v", err)
-	}
-	// ③ 派发面（受理即返回，作业后台跑）。
-	receipt, err := runtime.teamDispatchHandler(ctx, `{"item":"wi-1","workspace":"main"}`)
-	if err != nil {
-		t.Fatalf("team_dispatch: %v", err)
-	}
-	// ④ 执行面：这一轮真的跑起来了，且这一轮的装配就是声明的那一份。
-	round := probe.nextRound(t)
-	if !assemblyChainSameStrings(round.ctxPlugins, []string{assemblyChainDocsPlugin}) {
-		t.Fatalf("这一轮的 ctx 装配 = %v，want [docs]（三跳里有一跳把 Plugins 丢了）", round.ctxPlugins)
-	}
-	if !assemblyChainSameStrings(round.visible, []string{"doc_read", "doc_edit"}) {
-		t.Fatalf("这一轮可见工具 = %v，want docs 面的 [doc_read doc_edit]（装配没落到工具面）", round.visible)
-	}
-	// ⑤ 回执读数与运行事实同判据（同一份声明的两次计算）。
-	var dispatched struct {
-		Item       string `json:"item"`
-		PluginFace struct {
-			Role            string   `json:"role"`
-			Mode            string   `json:"mode"`
-			Plugins         []string `json:"plugins"`
-			PluginFaceTools int      `json:"plugin_face_tools"`
-			TotalTools      int      `json:"total_tools"`
-			Faulted         bool     `json:"plugin_face_faulted"`
-			Note            string   `json:"plugin_face_note"`
-		} `json:"plugin_face"`
-	}
-	if err := json.Unmarshal([]byte(receipt), &dispatched); err != nil {
-		t.Fatalf("派发回执不是可解析的 JSON（%v）：%s", err, receipt)
-	}
-	if dispatched.PluginFace.PluginFaceTools != len(round.visible) || dispatched.PluginFace.Faulted {
-		t.Fatalf("派发回执的装配读数 %#v 与这一轮的实际工具面 %v 不是同一判据",
-			dispatched.PluginFace, round.visible)
-	}
-}
-
-// TestDispatchReceiptReportsFaultedFaceAfterRevoke 是 C ③ 的**端到端**版本：先把插件
-// 撤掉，**再派发**去用它——回执必须说清"失灵、工具面为空"，而不是报满面；运行面必须
-// 真的是空的；两个数必须相等。
-func TestDispatchReceiptReportsFaultedFaceAfterRevoke(t *testing.T) {
-	runtime := newAssemblyChainRuntime(t)
-	defer runtime.Shutdown()
-	const sessionID = "s-plugin-revoked"
-	st := &memPlanStore{}
-	if err := runtime.SetTeamworkBackend(teamworkTestBackend(st, sessionID)); err != nil {
-		t.Fatalf("SetTeamworkBackend: %v", err)
-	}
-	probe := newPluginChainProbe(runtime)
-	runtime.SetRoleEngineFactory(func(string) (roleEngine, error) { return probe, nil })
-	ctx := seeletelemetry.WithSessionID(context.Background(), sessionID)
-
-	if _, err := runtime.teamPlanHandler(ctx, `{
-		"team_id": "t-plugin-revoked",
-		"milestones": [{"id": "m-1", "name": "撤销之后"}],
-		"members": [{"role": "exec", "plugins": ["docs"]}]
-	}`); err != nil {
-		t.Fatalf("team_plan: %v", err)
-	}
-	if _, err := runtime.teamWorkHandler(ctx, `{
-		"milestone": "m-1",
-		"items": [{"id": "wi-revoked", "role": "exec", "name": "撤销之后再用它"}]
-	}`); err != nil {
-		t.Fatalf("team_work: %v", err)
-	}
-	// 声明仍然在计划里，插件定义没了（root 撤销 / 名字漂了）。
-	runtime.UndefinePlugin(assemblyChainDocsPlugin)
-
-	receipt, err := runtime.teamDispatchHandler(ctx, `{"item":"wi-revoked","workspace":"main"}`)
-	if err != nil {
-		t.Fatalf("team_dispatch 不该因为插件失灵而拒收（失灵是运行面的事实，排活已成立）：%v", err)
-	}
-	round := probe.nextRound(t)
-	if len(round.visible) != 0 {
-		t.Fatalf("失灵必须空工具面（不放宽成宿主面），得 %v", round.visible)
-	}
-	if !assemblyChainSameStrings(round.ctxPlugins, []string{assemblyChainDocsPlugin}) {
-		t.Fatalf("失灵时声明仍然要进 ctx（是「失灵」不是「没声明」），得 %v", round.ctxPlugins)
-	}
-
-	var dispatched struct {
-		PluginFace struct {
-			Mode            string   `json:"mode"`
-			Plugins         []string `json:"plugins"`
-			PluginFaceTools int      `json:"plugin_face_tools"`
-			Faulted         bool     `json:"plugin_face_faulted"`
-			Missing         []string `json:"plugin_face_missing"`
-			Note            string   `json:"plugin_face_note"`
-		} `json:"plugin_face"`
-	}
-	if err := json.Unmarshal([]byte(receipt), &dispatched); err != nil {
-		t.Fatalf("派发回执不是可解析的 JSON（%v）：%s", err, receipt)
-	}
-	face := dispatched.PluginFace
-	if face.PluginFaceTools != len(round.visible) {
-		t.Fatalf("回执报 %d 个工具面，运行面是 %d 个——回执不得与运行事实相反（修前报的是满面）",
-			face.PluginFaceTools, len(round.visible))
-	}
-	if !face.Faulted || !assemblyChainSameStrings(face.Missing, []string{assemblyChainDocsPlugin}) {
-		t.Fatalf("回执必须标明失灵与失灵的名字，得 %#v", face)
-	}
-	for _, want := range []string{"失灵", assemblyChainDocsPlugin, "工具面为空"} {
-		if !strings.Contains(face.Note, want) {
-			t.Fatalf("失灵读数 %q 必须包含 %q", face.Note, want)
-		}
-	}
-	if face.Mode != assemblyModeReplace {
-		t.Fatalf("失灵不是「没装配」：模式仍是 replace，得 %q", face.Mode)
 	}
 }

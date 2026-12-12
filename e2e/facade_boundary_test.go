@@ -311,7 +311,7 @@ var facadeClosureAllowList = []string{
 	// M2-C：审批实现从 application/approval 搬到这里——同一份代码换落点，
 	// 清单规模不变（等量替换，见 D-M2-11）；契约层因此**少**了 application/approval。
 	// M2-B：ReAct 循环上限的判据层（从 application/prompt + wiring/adapters +
-	// backend/tool/fork 抽出）。自身闭包 = 标准库，属"干净叶子"新模块。
+	// 抽出）。自身闭包 = 标准库，属"干净叶子"新模块。
 	"github.com/RedHuang-0622/seelex/kernel/limit/loop",
 	// M2-E（plan §2.8）：effort 档位策略表从 application/prompt 拆出。**新增登记的
 	// 理由**：prompt 仍承担 EffortManager 的宿主动作，策略表移到 limit/effort 后
@@ -336,7 +336,6 @@ var facadeClosureAllowList = []string{
 	"github.com/RedHuang-0622/seelex/backend/engine/assemble",
 	"github.com/RedHuang-0622/seelex/backend/engine/obs",
 	"github.com/RedHuang-0622/seelex/backend/engine/account",
-	"github.com/RedHuang-0622/seelex/backend/tool/fork",
 	"github.com/RedHuang-0622/seelex/backend/tool/io/fs",
 	"github.com/RedHuang-0622/seelex/backend/tool/io/imageattach",
 	// M4-J2b：会话媒体与随图的域下沉（见上限常量处的说明）。

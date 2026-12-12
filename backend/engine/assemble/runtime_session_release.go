@@ -20,7 +20,7 @@ import (
 //
 // **拒绝释放**（返回 false，调用方保持驻留不做半途释放）的三种情形：
 //   - 该会话是桥的活跃别名（activeSessionID）：legacy 读面仍指着它；
-//   - 子代理派发（subagents_dispatch）在飞（含这一批子代理作业还在跑）：子代理要写回父会话；
+//   - 旧子代理派发面已删除（B10a）；在途后台命令仍要写回父会话；
 //   - 还有在途后台命令：它们的结果要落回该会话。
 //
 // 已经不在注册表里 ⇒ 返回 false（幂等：重复释放没有副作用）。
@@ -28,9 +28,8 @@ func (r *Runtime) ReleaseSessionBundle(sessionID string) bool {
 	if r == nil {
 		return false
 	}
-	// 判据（三种拒绝情形 + 顺序）在中间层：本层只把四格宿主读数接进去。
+	// 判据（拒绝情形 + 顺序）在中间层：本层只把宿主读数接进去。
 	return switching.ReleaseBundle(sessionID, switching.BundleReleaseDeps{
-		ForkInFlight: r.ForkInFlight,
 		AsyncPending: r.AsyncPendingFor,
 		TakeBundle:   r.takeSessionBundle,
 		DropResidue:  r.dropSessionResidue,

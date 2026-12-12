@@ -70,7 +70,7 @@ func New(deps Deps) *Application {
 	return &Application{deps: deps, inFlightFn: deps.InFlightDispatches}
 }
 
-// SetInFlightDispatches wires the live workstream in-flight counter into goal_done.
+// SetInFlightDispatches wires the live in-flight subagent counter into goal_done.
 func (application *Application) SetInFlightDispatches(fn func(sessionID string) int) {
 	if application == nil {
 		return

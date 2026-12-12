@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/RedHuang-0622/seelex/backend/limit/gate"
@@ -74,14 +73,6 @@ type Router struct {
 	// async 是后台命令登记表（切片关闭时闲置）：句柄表、去重键、输出文件。
 	// 装在一次 Runtime 装配的 Router 上（RegisterBuiltins 只调一次）。
 	async *asyncRegistry
-	// retireHook 在**销项**（`job_close(handle)`）成功之后被调用一次。
-	//
-	// 为什么需要这条与 `SetJobObserver` 平行的窄口：观察者报的是"起/止"（begin/finish），
-	// 而"销项"是另一个时刻——模型确认收到这一行、把它从打点表上划掉。子代理面把节点
-	// 记录的删除时机钉在这个时刻（收口不删、销项才删，2026-11-25 生命周期修复 P2），
-	// 所以这里要有一个能挂上去的口，而不是让 registry 认识"子代理记录"。
-	retireMu   sync.RWMutex
-	retireHook func(JobEvent)
 	// children 是下级会话名册的只读对账缓存（见 child_sessions.go）。
 	children childSessionRows
 }

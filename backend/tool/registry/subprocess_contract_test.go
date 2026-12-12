@@ -91,7 +91,6 @@ func TestJobContractToolFaceRoutingTable(t *testing.T) {
 		{"job_output", policy.GroupBash, "取回/终止/销项管的正是 bash 起的执行体"},
 		// 循环控制流 / 能力面。
 		{"task_complete", policy.GroupCTL, "结束 loop"},
-		{"subagents_dispatch", policy.GroupCTL, "派生执行结构"},
 		{"switch_plugin", policy.GroupADM, "改变能力面本身"},
 		{"computer_click", policy.GroupRWDesktop, "共享外设"},
 	}

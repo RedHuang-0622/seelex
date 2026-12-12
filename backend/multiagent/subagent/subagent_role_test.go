@@ -3,7 +3,6 @@ package session
 import (
 	"testing"
 
-	"github.com/RedHuang-0622/seelex/backend/tool/fork"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
@@ -12,7 +11,7 @@ import (
 // 子代理长成两张脸。Profile 就是角色名，落到节点的 Role（trim 后）。
 func TestRegisterForkProjectsProfileAsNodeRole(t *testing.T) {
 	tree := NewSubagentTree(nil)
-	tree.RegisterFork("sess-main", dto.MainAgentNodeID, []fork.SubagentSpec{
+	tree.RegisterFork("sess-main", dto.MainAgentNodeID, []dto.SubagentDispatchItem{
 		{ID: "node-code", Profile: "  code-reviewer  ", Goal: "review"},
 		{ID: "node-plain", Goal: "no profile"},
 	})

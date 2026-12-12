@@ -13,7 +13,6 @@ import (
 
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/provider"
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/snapshot"
-	"github.com/RedHuang-0622/seelex/backend/tool/fork"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
@@ -69,7 +68,7 @@ type subagentNodeRecord struct {
 	id       string
 	parentID string
 	goal     string
-	// role 是派发该子代理的 Agent Profile id（fork.SubagentSpec.Profile）。
+	// role 是派发该子代理的 Agent Profile id（SubagentDispatchItem.Profile）。
 	// 它是 GUI identicon 的稳定 seed：后台列表与 subagent 拓扑必须用同一个值
 	// 才能画出同一张头像（不是会话角色，也不是展示标题）。
 	role      string
@@ -123,7 +122,7 @@ func NewSubagentTree(trace provider.TraceSource) *SubagentTree {
 // subagentNodeRecord.mainSessionID）。嵌套 fork（父节点是子代理）从父节点继承
 // 归属——链上的每个节点都属于同一个主会话，ctx 会话键在嵌套链上不是归属的
 // 权威来源（角色会话/节点会话都可能出现在那里）。
-func (s *SubagentTree) RegisterFork(mainSessionID, parentID string, specs []fork.SubagentSpec) {
+func (s *SubagentTree) RegisterFork(mainSessionID, parentID string, specs []dto.SubagentDispatchItem) {
 	if s == nil || len(specs) == 0 {
 		return
 	}

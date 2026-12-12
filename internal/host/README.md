@@ -287,7 +287,6 @@ go test ./e2e/ -run 'Boundary|Store|Facade|Session' -count=1
 - `func (port RuntimePort) PermissionTier() string`
 - `func (port RuntimePort) SetPermissionTierFor(sessionID, tier string) error`
 - `func (port RuntimePort) PerSessionExecution() bool`
-- `func (port RuntimePort) ForkInFlight(sessionID string) bool`
 - `func (port RuntimePort) SetRuntimeVisibilityProjection(projection assemble.RuntimeVisibilityProjection)`
 - `func (port RuntimePort) SetParentEvidenceProjection(projection assemble.ParentEvidenceProjection)`
 - `func (port RuntimePort) DrainSubagentContexts() []string`

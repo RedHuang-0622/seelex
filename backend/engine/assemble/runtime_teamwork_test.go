@@ -98,7 +98,7 @@ func TestTeamworkToolsRegisteredOnlyWithBackend(t *testing.T) {
 		t.Fatalf("SetTeamworkBackend: %v", err)
 	}
 	r.registerTeamworkTools()
-	for _, name := range []string{"goal_plan", "subagent_dispatch", "goal_join", "goal_close"} {
+	for _, name := range []string{"goal_plan", "goal_join", "goal_close"} {
 		if _, ok := r.registry.FindTool(name); !ok {
 			t.Fatalf("注入 backend 后 %s 应在工具面里", name)
 		}
@@ -144,22 +144,6 @@ func TestTeamworkPlanHandlerPersistsPlan(t *testing.T) {
 		if member.RoleSessionID == "" {
 			t.Fatalf("成员 %q 的 role_session_id 应被派生补齐", member.Role)
 		}
-	}
-}
-
-func TestTeamworkDispatchRefusesUnenrolledRole(t *testing.T) {
-	r := newTestRuntime(t)
-	defer r.Shutdown()
-	st := &memPlanStore{}
-	if err := r.SetTeamworkBackend(teamworkTestBackend(st, "s-team")); err != nil {
-		t.Fatalf("SetTeamworkBackend: %v", err)
-	}
-	ctx := seeletelemetry.WithSessionID(context.Background(), "s-team")
-	if _, err := r.teamPlanHandler(ctx, `{"team_id":"t","milestones":[{"id":"m-req"}],"members":[{"role":"pm"}]}`); err != nil {
-		t.Fatalf("team_plan: %v", err)
-	}
-	if _, err := r.teamDispatchHandler(ctx, `{"role":"ghost","goal":"x"}`); err == nil {
-		t.Fatal("派发不在编的角色应被显式拒绝")
 	}
 }
 

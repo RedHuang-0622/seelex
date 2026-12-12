@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 )
 
 // 作业契约（打点 K-1）：**凡"有进程添加与管理"的工具都实现这两个函数**。
@@ -365,16 +364,6 @@ func (m *jobManager) Done(ctx context.Context, handle JobHandle) ([]byte, error)
 	if !m.router.async.archiveKeepLog(handle.Handle) {
 		return nil, fmt.Errorf("job: 句柄 %q 无法销项（已被销项或驱逐）", handle.Handle)
 	}
-	// 销项成功 = "这一行从打点表上划掉了"：下游（子代理记录回收）据此动手。
-	// 通知在返回回执之前发：回执是"已销项"的承诺，回收若失败也不该让回执说谎。
-	m.router.notifyJobRetired(JobEvent{
-		Handle:    run.handle,
-		Kind:      string(run.kind),
-		SessionID: run.sessionID,
-		Title:     run.description,
-		Running:   false,
-		At:        time.Now(),
-	})
 	return renderRetired(run)
 }
 

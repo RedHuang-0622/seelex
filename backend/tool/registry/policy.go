@@ -146,9 +146,6 @@ func isGoalTool(name string) bool {
 func sceneScopeExcludedTool(name string) bool {
 	switch name {
 	case "task_complete", "task_failed", "task_needs_user_decision",
-		"subagents_dispatch", "subagent_dispatch", // 递归派生子代理一律禁止（深度上限 = 1）
-		"subagent_message", "subagent_context", "subagent_items",
-		"subagent_accept", "subagent_fail", "subagent_recover",
 		"agent_list", "agent_get", "agent_create", "agent_update", "agent_delete",
 		"switch_plugin", "switch_mode", "skill_activate",
 		// compact_context 压缩的是**共享会话**的可变 transcript：子代理并行

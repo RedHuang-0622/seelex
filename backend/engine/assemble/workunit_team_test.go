@@ -480,9 +480,14 @@ func TestWorkerRoundPersistsTheUnitRecord(t *testing.T) {
 		engine.id = sessionID
 		return engine, nil
 	})
-	if _, err := fixture.runtime.teamDispatchHandler(ctx, `{"item":"wi-1"}`); err != nil {
-		t.Fatalf("team_dispatch: %v", err)
+	coordinator, err := fixture.runtime.coordinatorFor(ctx)
+	if err != nil {
+		t.Fatalf("coordinatorFor: %v", err)
 	}
+	if _, err := coordinator.DispatchItemWith(ctx, "wi-1", teamwork.DispatchOptions{}); err != nil {
+		t.Fatalf("dispatch item: %v", err)
+	}
+	fixture.runtime.afterTeamworkMutation(ctx)
 	waitTeamUnitRecordStatus(t, fixture, "exec-wi-1", teamUnitStatusDone)
 	record := singleTeamRecord(t, fixture.nodeStore, "exec-wi-1")
 	if strings.TrimSpace(record.Summary) == "" {

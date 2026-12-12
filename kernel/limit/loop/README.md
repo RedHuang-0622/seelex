@@ -23,7 +23,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| [`loop.go`](loop.go) | `Profile`/`Budget` 类型、档位数字表、`MaxLoops`/`BudgetFor`/`Levels`、`Effective`、`ValidateSubagentMaxLoops` |
+| [`loop.go`](loop.go) | `Profile`/`Budget` 类型、档位数字表、`MaxLoops`/`BudgetFor`/`Levels`、`Effective` |
 | [`loop_test.go`](loop_test.go) | 档位数字的精确钉住、解析口径、子代理校验的边界与错误文案 |
 
 ## 核心实现
@@ -33,7 +33,6 @@ For(level) → Profile{Level, MaxLoops, Budget}
 MaxLoops(level)      → 未识别档位返回 0（不猜档位）
 BudgetFor(level)     → 未识别档位兜底 lite（迁移前的既有口径）
 Effective(pin, fallback) → pin > 0 ? pin : fallback
-ValidateSubagentMaxLoops(id, maxLoops, ceiling) → 负数 / 越天花板各一条错误
 ```
 
 档位数字（迁移前取自 `application/prompt/effortProfiles`，逐字未改）：
@@ -68,7 +67,6 @@ application/prompt 的档位表 ──→ loop.For(level) ──→ MaxLoops / B
                                             │
 internal/host（会话钉住值）──→ loop.Effective(pin, 进程默认) ──→ engine.SetMaxLoops
                                             │
-backend/tool/fork（子代理声明）──→ loop.ValidateSubagentMaxLoops(…, ceiling)
 ```
 
 ## 依赖方向
@@ -81,8 +79,8 @@ backend/tool/fork（子代理声明）──→ loop.ValidateSubagentMaxLoops(�
 ## 并发、存储与错误语义
 
 - 本包**无状态、无锁、无 IO**：所有函数都是纯函数，可并发调用。
-- 错误语义：`ValidateSubagentMaxLoops` 只返回"声明不合法"的错误（文案即用户可见面），
-  不做兜底修正；调用方拿到错误就拒绝这次调用，不静默改成合法值。
+- 错误语义：纯计算不做兜底修正；调用方拿到错误就拒绝这次调用，不静默改成合法值。
+  旧子代理循环声明校验（`ValidateSubagentMaxLoops`）已随 B10a 删除。
 
 ## 扩展方式
 
@@ -108,7 +106,7 @@ go test ./internal/host/... ./backend/tool/fork/... -count=1
 ```
 
 关键用例：`TestTierTableExactValues`（唯一数字表）、`TestEffectiveResolution`、
-`TestValidateSubagentMaxLoopsUsesProcessCeiling`、`…MessagesUnchanged`；
+
 `application/prompt` 的 `TestEffortLoopReadingsComeFromSingleJudgment` 是跨实现一致性用例
 （同一档位名，两个入口必须给同一判定）。
 
@@ -120,8 +118,6 @@ go test ./internal/host/... ./backend/tool/fork/... -count=1
 | `TestUnknownLevelDoesNotGuess` | 未识别档位：`MaxLoops`=0、`BudgetFor` 兜底 lite |
 | `TestLevelNameNormalization` | 档位名大小写/空白口径 |
 | `TestEffectiveResolution` | 有效上限解析的 5 种输入 |
-| `TestValidateSubagentMaxLoopsUsesProcessCeiling` | 子代理校验的 6 个边界（含等于天花板放行） |
-| `TestValidateSubagentMaxLoopsMessagesUnchanged` | 两条错误文案逐字不变 |
 
 ## 文件与函数索引
 
@@ -136,7 +132,6 @@ go test ./internal/host/... ./backend/tool/fork/... -count=1
 - `func BudgetFor(level string) Budget` — BudgetFor 返回档位的工具预算；未识别的档位兜底到 lite（与迁移前一致）。
 - `func Levels() []string` — Levels 返回全部已登记的档位名。
 - `func Effective(pinned, fallback int) int` — Effective 解析"这次用多少轮"：会话钉住值优先，否则回退进程默认值。
-- `func ValidateSubagentMaxLoops(id string, maxLoops, ceiling int) error` — ValidateSubagentMaxLoops 判一条子代理自己声明的循环次数能不能用。
 
 ### loop_test.go
 
@@ -144,5 +139,3 @@ go test ./internal/host/... ./backend/tool/fork/... -count=1
 - `func TestUnknownLevelDoesNotGuess(t *testing.T)` — TestUnknownLevelDoesNotGuess：未识别档位的两个既有口径必须保住——
 - `func TestLevelNameNormalization(t *testing.T)` — TestLevelNameNormalization：档位名的解析口径（大小写与首尾空白不敏感）与 effort 侧一致。
 - `func TestEffectiveResolution(t *testing.T)` — TestEffectiveResolution 钉住"这次用多少轮"的解析：会话钉住值优先，否则进程默认值；
-- `func TestValidateSubagentMaxLoopsUsesProcessCeiling(t *testing.T)` — TestValidateSubagentMaxLoopsUsesProcessCeiling：循环声明的判据只有**进程级天花板**。
-- `func TestValidateSubagentMaxLoopsMessagesUnchanged(t *testing.T)` — TestValidateSubagentMaxLoopsMessagesUnchanged：错误文案是用户可见面的既有事实，

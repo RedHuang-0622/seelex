@@ -39,9 +39,6 @@ func (port RuntimePort) SetAllowDesktopFor(sessionID string, allow bool) {
 func (port RuntimePort) PerSessionExecution() bool {
 	return port.Runtime.PerSessionExecution()
 }
-func (port RuntimePort) ForkInFlight(sessionID string) bool {
-	return port.Runtime.ForkInFlight(sessionID)
-}
 func (port RuntimePort) SetRuntimeVisibilityProjection(projection assemble.RuntimeVisibilityProjection) {
 	port.Runtime.SetRuntimeVisibilityProjection(projection)
 }

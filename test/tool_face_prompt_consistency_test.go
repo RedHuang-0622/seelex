@@ -71,7 +71,7 @@ func TestPromptToolFacesMatchTheRegistrationSurface(t *testing.T) {
 	// ── 方向 1：注册面 → 提示词 ────────────────────────────────────────
 	registeredOrchTools := make([]string, 0)
 	for name := range registered {
-		if strings.HasPrefix(name, "subagent_") ||
+		if strings.HasPrefix(name, "goal_") ||
 			name == "team_plan" || name == "team_work" || name == "team_item" ||
 			name == "team_milestone" || name == "team_join" || name == "team_close" {
 			registeredOrchTools = append(registeredOrchTools, name)
@@ -124,6 +124,10 @@ func TestPromptToolFacesMatchTheRegistrationSurface(t *testing.T) {
 	// ── 方向 3：句柄命名空间同源 ───────────────────────────────────────
 	want := map[string]struct{}{}
 	for _, namespace := range dto.JobNamespaces {
+		// B10a：子代理作业表（bs-*）随 subagents_* 工具一起退役，不再要求模型面教它。
+		if namespace == dto.JobNamespaceSubagent {
+			continue
+		}
 		want[string(namespace)] = struct{}{}
 	}
 	taught := map[string]struct{}{}

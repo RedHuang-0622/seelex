@@ -45,10 +45,8 @@ var permissionToolNames = []string{
 	"task_add", "taskadd", "project_refresh", "plugin_create", "skill_create",
 	// 长期记忆：读面（ro）与写入面（rw 项目簇）；2026-10-30 新增
 	"memory_read", "memory_search", "memory_write", "memory_delete",
-	// subagents_* 只读管理动词：列表与非消费/消费取回。
-	"subagents_list", "subagents_output",
-	// job_* 四个动词与子代理终止/销项：管理执行体与现场。
-	"job_list", "job_output", "job_kill", "job_close", "subagents_kill", "subagents_close",
+	// job_* 四个动词：管理执行体与现场。
+	"job_list", "job_output", "job_kill", "job_close",
 	// rw 写簇（会话工作台）
 	"compact_context",
 	// rw 写簇（共享外设）
@@ -56,12 +54,10 @@ var permissionToolNames = []string{
 	"computer_type", "computer_keys", "computer_focus",
 	// ctl 叫停 loop 簇
 	"task_complete", "task_failed", "task_needs_user_decision", "task_check_node",
-	"ask_approve", "subagents_dispatch", "subagents_send", "subagents_settle",
+	"ask_approve",
 	"goal_begin", "goal_update", "goal_done",
-	// Goal 计划面与 Subagent 执行面（ctl 簇，旧 team_* alias 已退场）
+	// Goal 计划面（ctl 簇，旧 team_* alias 与 subagent_* 执行面已删除）
 	"goal_plan", "goal_work", "goal_item", "goal_milestone", "goal_join", "goal_close",
-	"subagent_dispatch", "subagent_message", "subagent_context", "subagent_items",
-	"subagent_accept", "subagent_fail", "subagent_recover",
 	// adm 属主簇
 	"switch_plugin", "switch_mode", "plugins_reload", "mcp_create", "mcp_load",
 }

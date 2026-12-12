@@ -6,7 +6,7 @@ import (
 
 	frameworkSession "github.com/RedHuang-0622/Seele/session"
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx"
-	"github.com/RedHuang-0622/seelex/backend/tool/fork"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // subagent_lifecycle_release_test.go — 子代理"完成后"的生命周期释放验收：
@@ -20,7 +20,7 @@ import (
 // TestSubagentTreeReleasesLiveSessionOnComplete 钉住终态即摘活会话引用。
 func TestSubagentTreeReleasesLiveSessionOnComplete(t *testing.T) {
 	tree := NewSubagentTree(nil)
-	tree.RegisterFork("", "", []fork.SubagentSpec{{ID: "node-1"}, {ID: "node-2"}})
+	tree.RegisterFork("", "", []dto.SubagentDispatchItem{{ID: "node-1"}, {ID: "node-2"}})
 	tree.NoteSession("node-1", &frameworkSession.Session{})
 	if record := tree.nodes["node-1"]; record == nil || record.session == nil {
 		t.Fatal("活跃节点应当持有活会话引用（运行期实时投影要用）")

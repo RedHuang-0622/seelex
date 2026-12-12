@@ -131,7 +131,6 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				// 能力面收窄由 policy.go 的子代理可见性（sceneScopeExcludedTool）与员工的
 				// 插件装配各自负责，不再靠"每次问人"兜。
 				"skill_activate",
-				"subagents_list", "subagents_output",
 				"computer_screenshot", "computer_windows", "computer_scroll_targets", "computer_wait",
 			},
 		},
@@ -142,10 +141,6 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 			Default:  toolspermission.ActionAllow,
 			Match: []string{
 				"write_file", "edit_file",
-				// 子代理管理动词是会话作业面的管理工具（observe/fetch/kill/done），
-				// 也管理 teammate 等非 shell 作业，因此留在项目写簇；bash_bg 与 job_*
-				// 只管理本会话 shell 执行体，归独立的 bash 簇。
-				"subagents_kill", "subagents_close",
 				"todo_init", "todo_add", "todo_done",
 				"todolist_init", "todolist_add", "todolist_done",
 				"task_add", "taskadd",
@@ -184,12 +179,9 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				// goal 栈是主代理的治理状态：policy.go 对子代理整族不可见，
 				// 因此跟着 ctl 一起断位（比设计稿 §3.2 的 rw 更贴合现有口径）。
 				"goal_begin", "goal_update", "goal_done",
-				// M3/M8 统一 Goal 计划面与 Subagent 执行面（旧 team_* alias 已彻底删除）。
+				// Goal 计划面（旧 team_* alias 与 subagent_* 执行面已删除）。
 				"goal_plan", "goal_work", "goal_item", "goal_milestone", "goal_join", "goal_close",
-				"subagent_dispatch", "subagent_message", "subagent_context", "subagent_items",
-				"subagent_accept", "subagent_fail", "subagent_recover",
-				"subagents_dispatch", "subagents_send", "subagents_settle",
-				// 新作业契约：下级会话派发与追问（与 subagents_dispatch 同属委派面）。
+				// 新作业契约：下级会话派发与追问（委派面）。
 				"session_spawn", "job_send",
 				// im_send（2026-11-21，v26 Dot-IM）：Dot master 的 IM 发送面。归 ctl
 				// 而非 rw：它不写项目与会话的任何持久事实（正文经 dot.send 事件过
@@ -216,7 +208,7 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 			// sched（定时任务运维，2026-11-22）：建 / 改 / 启停 / 删 / 立即运行的
 			// 写入口 scheduled_task_manage。**与 ctl 分开成独立窄组**：worker agent
 			// 就是 seelex agent 的 session，master 与 worker 都要能管理自动化任务
-			// （用户裁决），但 ctl 还承载 subagents_dispatch / team_* / im_send 这些控制
+			// （用户裁决），但 ctl 还承载 goal_* / team_* / im_send 这些控制
 			// 面——放宽 ctl 会连带把"谁有权编排、谁有权对外发言"开放给子代理，是
 			// 控制面越权。因此这里只开"改调度台账"这一件事：不写项目文件、不写
 			// 会话工作台，组位 x（能执行这一类运维动作）。

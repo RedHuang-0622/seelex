@@ -15,8 +15,7 @@ import (
 )
 
 // delegationAskTools 是"委派面"工具的**唯一名单**：人类确认发生在"要不要派"
-// 这一步（subagents_dispatch = 子代理派发；goal_plan/subagent_dispatch = 计划编排与
-// 子代理派发；session_spawn / job_send = 新作业契约里的下级会话派发与追问），
+// 这一步（goal_plan = 计划编排；session_spawn / job_send = 下级会话派发与追问），
 // 而不是被委派者执行的每一步。
 //
 // 名单只有这一份：声明表（decls.go）按它给 `AlwaysAsk: true`（判定实际读这一份），
@@ -24,8 +23,6 @@ import (
 // 因为"全权"是对执行面的授权，不是对"再派一个 agent"的授权。
 var delegationAskTools = []string{
 	"goal_plan",
-	"subagent_dispatch",
-	"subagents_dispatch",
 	"session_spawn",
 	"job_send",
 }

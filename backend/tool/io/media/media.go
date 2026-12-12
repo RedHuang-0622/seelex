@@ -239,7 +239,7 @@ type mediaBytes struct {
 //
 // 刻意不读 Router 的活跃写作用域、也不用 MainSessionID 兜底：并行子代理执行
 // 期间视图可能已经切到别的会话，用它们解析会把截图写进另一个项目（子代理
-// 记录持久化踩过同一个坑，见 `runtime_subagent_recovery.go` 的同款注释）。
+// 记录持久化踩过同一个坑）。
 func (m *SessionMedia) ProjectIDFor(ctx context.Context, sessionID string) string {
 	if m != nil && m.host != nil {
 		if projectID := m.host.SessionProjectID(sessionID); projectID != "" {

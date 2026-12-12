@@ -6,7 +6,6 @@
 package loop
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -105,22 +104,4 @@ func Effective(pinned, fallback int) int {
 		return pinned
 	}
 	return fallback
-}
-
-// ValidateSubagentMaxLoops 判一条子代理自己声明的循环次数能不能用。
-//
-// 判据只有**进程级循环天花板**（limits.input_loop_limit）。effort 档位的节点上限
-// （SubagentPolicy.MaxNodeLoops）在这里**不出现**——它是主代理历史 Plan 节点的判据，
-// 拿来卡子代理就等于"设一下 reasoning effort，子代理的次数跟着变"（2026-10-08 口径）。
-// 0 = 没声明（不是"零轮"），留给本批默认；负数才是非法。
-//
-// 错误文案是用户可见面的既有事实，逐字保留（含 `must be >= 1` 这条对负数说的口径）。
-func ValidateSubagentMaxLoops(id string, maxLoops, ceiling int) error {
-	if maxLoops < 0 {
-		return fmt.Errorf("subagents_dispatch: subagent %q max_loops must be >= 1 (got %d)", id, maxLoops)
-	}
-	if ceiling > 0 && maxLoops > ceiling {
-		return fmt.Errorf("subagents_dispatch: subagent %q max_loops=%d exceeds the process loop ceiling %d", id, maxLoops, ceiling)
-	}
-	return nil
 }

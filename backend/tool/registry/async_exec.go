@@ -381,25 +381,6 @@ func (g *asyncRegistry) countRunningFor(sessionID string) int {
 	return count
 }
 
-// countRunningKindFor 在锁内数"某会话仍在跑的某一类作业"（不做任何文件 I/O）：
-// 它是 `Runtime.ForkInFlight` 的作业侧读面——门控会被每次用户输入读到，不能顺带
-// 采样每个作业的日志文件（那是探针的活）。
-func (g *asyncRegistry) countRunningKindFor(sessionID, kind string) int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	count := 0
-	for _, run := range g.runs {
-		if run.kind != kind || run.state != asyncStateRunning {
-			continue
-		}
-		if sessionID != "" && run.sessionID != sessionID {
-			continue
-		}
-		count++
-	}
-	return count
-}
-
 // evictLocked 驱逐最老的已完成记录（连带去重键）把表封顶，返回**待删的输出文件
 // 路径**（调用方在锁外删）。在途项永不丢。
 //

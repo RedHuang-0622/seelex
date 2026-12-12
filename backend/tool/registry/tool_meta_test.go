@@ -25,7 +25,6 @@ func TestDeclaredToolMetaFollowsRouteTable(t *testing.T) {
 		{"compact_context", frameworktools.ToolKindWrite, policy.GroupRWSession},
 		{"computer_click", frameworktools.ToolKindWrite, policy.GroupRWDesktop},
 		{"task_complete", frameworktools.ToolKindControl, policy.GroupCTL},
-		{"subagents_dispatch", frameworktools.ToolKindControl, policy.GroupCTL},
 		{"switch_plugin", frameworktools.ToolKindAdmin, policy.GroupADM},
 		{"mcp_custom_tool", "", ""}, // 动态第三方工具：不猜
 	}

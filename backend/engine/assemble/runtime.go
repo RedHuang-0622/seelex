@@ -29,7 +29,6 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/limit/gate"
 	subagentsession "github.com/RedHuang-0622/seelex/backend/multiagent/subagent"
 	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
-	"github.com/RedHuang-0622/seelex/backend/tool/fork"
 	"github.com/RedHuang-0622/seelex/backend/tool/io/fs"
 	toolmedia "github.com/RedHuang-0622/seelex/backend/tool/io/media"
 	seenode "github.com/RedHuang-0622/seelex/backend/tool/node"
@@ -37,7 +36,6 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/tool/task"
 	"github.com/RedHuang-0622/seelex/backend/tool/worktree"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
-	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/docker"
 	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
@@ -203,15 +201,11 @@ type Runtime struct {
 	// enabled=false 时派发入参出现 worktree 一律显式拒绝（E_WORKTREE_NOT_PERMITTED），
 	// enabled=true 时按该段真建 worktree 并把子进程 cwd 绑进去。
 	subagentWorktree SubagentWorktreeSetting
-	forkTool         *fork.Tool // subagents_dispatch 执行编排（fork/ 域）
-	forkMu           sync.Mutex
-	forkActive       map[string]int // 会话 → 进行中的 fork 数（ForkBegin/ForkEnd 维护）
 	agentProfilesMu  sync.RWMutex
-	agentProfiles    ProfileResolver       // Agent Profile 窄解析端口（*agentprofile.Registry 结构满足）
-	dispatchPort     contract.DispatchPort // M2 统一派发端口（workstream.Dispatcher）
-	mainAgentOverlay string                // agents/main-agent/agent.md 主代理 overlay 提示词
-	tasks            *task.TaskRegistry    // task 注册表 actor（task/；todolist 融合为 kind=todo 的 task）
-	scheduler        *schedule.State       // 定时周期任务 actor（scheduler/ 域）
+	agentProfiles    ProfileResolver    // Agent Profile 窄解析端口（*agentprofile.Registry 结构满足）
+	mainAgentOverlay string             // agents/main-agent/agent.md 主代理 overlay 提示词
+	tasks            *task.TaskRegistry // task 注册表 actor（task/；todolist 融合为 kind=todo 的 task）
+	scheduler        *schedule.State    // 定时周期任务 actor（scheduler/ 域）
 	toolEvents       *subagentsession.ToolEventState
 	// live 是**子代理第一视角实时流分发器**（P21-2「域方法随类型走」下沉到
 	// `backend/multiagent/subagent` 的 `LiveDispatcher`）：状态、广播循环、事件源接线与
@@ -332,14 +326,6 @@ type Runtime struct {
 	// 本层若 import boot，依赖方向就反了（引擎 → 组合根）。
 	subsessionSpawnerMu sync.RWMutex
 	subsessionSpawner   workunit.SubsessionSpawner
-
-	// subagentJobIDs 把子代理作业句柄映射回**它派的是哪个 subagent**（句柄→id）。
-	//
-	// 为什么需要这张表：销项钩子（`toolreg.Router.SetJobRetireHook`）只拿得到句柄与标题，
-	// 而节点记录回收要的是 id（存储键就是它）。从标题里解析 id 是脆的（id 与 goal 都
-	// 允许含 `:`），所以在登记那一刻把两者钉死。
-	subagentJobMu  sync.Mutex
-	subagentJobIDs map[string]string
 
 	// 上下文控制接线（seelebridge/context_components.go）：
 	// 窗口策略（RuntimeConfig.WindowConfig 构造）、会话上下文存储与

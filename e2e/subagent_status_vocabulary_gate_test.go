@@ -94,14 +94,12 @@ var statusVocabularyScopes = []statusVocabularyScope{
 	{
 		name: "后台作业状态",
 		files: map[string]string{
-			"backend/tool/fork/tool.go":                "写：子代理作业化派发的受理回执（jobs[].state 那一栏）与整批终态",
 			"backend/tool/registry/async_exec.go":      "写：登记表的状态词表（本层常量）与状态迁移",
 			"backend/tool/registry/async_payload.go":   "写：回执状态的渲染/编码（4ebcac8f 从 async_exec.go 拆分出来的同一张回执词表）",
 			"backend/tool/registry/async_probe.go":     "读：探针把状态折进工作表格/观察行",
 			"backend/tool/registry/async_run.go":       "写：执行体落终态",
 			"backend/tool/registry/job_contract.go":    "读：作业面把执行域状态映射成契约状态",
 			"backend/tool/registry/job_run.go":         "写：作业面执行体落终态",
-			"backend/tool/registry/job_subagent.go":    "读：子代理作业的终态判定",
 			"backend/tool/registry/job_tools.go":       "读：job_* 的回答里带状态",
 			"application/assembly/async_completion.go": "读：终态触发对话（done/failed 触发，killed 不触发）",
 			"kernel/worktable/async.go":                "读：折成工作表格的权威状态（killed 归 failed）",

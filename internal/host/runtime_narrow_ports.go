@@ -311,7 +311,6 @@ var (
 	_ interface {
 		SessionContextStoreFor(string) goaldomain.SessionContextPort
 	} = RuntimePort{}
-	_ interface{ ForkInFlight(string) bool }  = RuntimePort{}
 	_ interface{ PerSessionExecution() bool } = RuntimePort{}
 	_ interface {
 		TaskSnapshotFor(string) []dto.TaskRecord

@@ -2,9 +2,8 @@ package assemble
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strings"
-	"time"
 
 	frameworkevent "github.com/RedHuang-0622/Seele/event"
 	"github.com/RedHuang-0622/Seele/session"
@@ -13,13 +12,10 @@ import (
 
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/provider"
 	"github.com/RedHuang-0622/seelex/backend/engine/obs"
-	"github.com/RedHuang-0622/seelex/backend/tool/fork"
 	seenode "github.com/RedHuang-0622/seelex/backend/tool/node"
-	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/backend/tool/worktree"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/model"
-	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
 	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
@@ -32,8 +28,12 @@ type SubagentWorktreeSetting struct {
 	RetainDays int
 }
 
-// ErrWorktreeNotPermitted 是"设置未开启却出现 worktree 入参"的显式结论（唯一判据在 fork 域）。
-var ErrSubagentWorktreeNotPermitted = fork.ErrWorktreeNotPermitted
+// ErrWorktreeNotPermitted 是"设置未开启却出现 worktree 入参"的唯一判据（E_WORKTREE_NOT_PERMITTED）。
+//
+// 只在装配层定义一次，DispatchSubagentUnit 出现即报、不静默忽略（忽略会让调用方
+// 误以为拿到了隔离）。
+var ErrSubagentWorktreeNotPermitted = errors.New(
+	"E_WORKTREE_NOT_PERMITTED: 用户未在设置中开启 subagents.worktree，请去掉 worktree 参数")
 
 // SetSubagentWorktree 注入 subagents.worktree 授权段（启动期写一次，运行期只读）。
 func (r *Runtime) SetSubagentWorktree(enabled bool, retainDays int) {
@@ -99,29 +99,6 @@ func (r *Runtime) SetSubagentPolicyFor(sessionID string, policy dto.SubagentPoli
 	r.subagentPolicyBySID[sessionID] = policy
 }
 
-// currentSubagentPolicy 返回执行 ctx 所属会话的策略；未建槽时回退默认槽。
-func (r *Runtime) currentSubagentPolicy(ctx context.Context) dto.SubagentPolicy {
-	if r == nil {
-		return dto.SubagentPolicy{}
-	}
-	r.subagentPolicyMu.RLock()
-	policy := r.subagentPolicy
-	if sessionID := seetelemetry.SessionIDFromContext(ctx); sessionID != "" {
-		if sessionPolicy, ok := r.subagentPolicyBySID[sessionID]; ok {
-			policy = sessionPolicy
-		}
-	}
-	r.subagentPolicyMu.RUnlock()
-	// 可选路由限制只做更窄的 min：默认不启用时策略原样；启用时同时收窄
-	// “未设上限”（0）与更大的人工策略，绝不反向放大。
-	route := r.limits.Concurrency.Subagent
-	if route.Enabled && route.Max > 0 &&
-		(policy.MaxForkConcurrency <= 0 || policy.MaxForkConcurrency > route.Max) {
-		policy.MaxForkConcurrency = route.Max
-	}
-	return policy
-}
-
 // agentDispatch 统一工具分发入口（agent.DirectDispatch 语义等价）。
 func (r *Runtime) agentDispatch(ctx context.Context, name, argsJSON string) (string, error) {
 	if r.agt == nil {
@@ -172,25 +149,6 @@ func (r *Runtime) finishNodeWorktree(ctx context.Context, nodeID string, wt *wor
 	return r.worktreeMgr.Finish(ctx, nodeID, wt)
 }
 
-// forkDeps 把 Runtime 能力面注入 fork 域（Deps 全部为闭包，域内不依赖根包）。
-func (r *Runtime) forkDeps() fork.Deps {
-	return fork.Deps{
-		CurrentSubagentPolicy:    r.currentSubagentPolicy,
-		RunSubagent:              r.runForkSubagent,
-		TaskResolveByKeyFor:      r.ResolveTaskByKeyFor,
-		TaskAddFor:               r.TaskAddFor,
-		TaskSetStatusFor:         r.TaskSetStatusFor,
-		TaskAttachParticipant:    r.TaskAttachParticipant,
-		SubagentTreeRegisterFork: r.subagentTree.RegisterFork,
-		SubagentTreeSummaryFor:   r.subagentTree.SummaryFor,
-		ForkTimeoutSec:           r.limits.ForkTimeoutSec,
-		PlanNodeMaxLoops:         r.limits.PlanNodeMaxLoops,
-		LoopLimitCeiling:         r.limits.InputLoopLimit,
-		Jobs:                     r.subagentJobs(),
-		SubagentWorktreeEnabled:  r.subagentWorktreeEnabled(),
-	}
-}
-
 // runForkSubagent 直接执行一条 fork 子代理：按一份 spec 起一个子代理会话并
 // 收尾，不经过 DAG/依赖/屏障。
 //
@@ -217,150 +175,6 @@ func (r *Runtime) runForkSubagent(ctx context.Context, id, goal, taskID string, 
 	}
 	agentNode := seenode.NewAgentNode(spec, r.nodeDeps())
 	return agentNode.Run(ctx, nil)
-}
-
-// subagentJobsAdapter 把作业域暴露给 fork 域的 SubagentJobs 端口。
-type subagentJobsAdapter struct{ runtime *Runtime }
-
-// Add 登记一条子代理作业并挂取消口。
-func (a subagentJobsAdapter) Add(spec fork.SubagentJobSpec, cancel context.CancelFunc) (string, error) {
-	router := a.router()
-	if router == nil {
-		return "", fmt.Errorf("子代理作业面不可用（工具路由未装配）；子代理派发只走作业面，不退化成阻塞调用")
-	}
-	handle, err := router.AddSubagentJob(toolreg.JobSpec{
-		Kind:      toolreg.JobKindSubagent,
-		SessionID: spec.SessionID,
-		Command:   spec.Goal,
-		Title:     "子代理 " + spec.ID + ": " + spec.Goal,
-	}, cancel)
-	if err != nil {
-		return "", err
-	}
-	a.runtime.rememberSubagentJob(handle, spec.ID)
-	return handle, nil
-}
-
-// Note 追加子代理的已产出内容（kill 后仍可 fetch）。
-func (a subagentJobsAdapter) Note(handle, text string) {
-	if router := a.router(); router != nil {
-		_ = router.NoteJob(handle, text)
-	}
-}
-
-// Complete 合成终态（运行体系被动 done）。
-func (a subagentJobsAdapter) Complete(handle string, state dto.AsyncState) {
-	if router := a.router(); router != nil {
-		router.CompleteJob(handle, state)
-	}
-}
-
-// router 延迟解析工具路由：fork 域在 NewRuntime 构造期就拿到这个端口（那时
-// 工具路由还没装配），必须在调用时现取。
-func (a subagentJobsAdapter) router() *toolreg.Router {
-	if a.runtime == nil {
-		return nil
-	}
-	return a.runtime.scopedTools
-}
-
-// subagentJobs 返回子代理作业端口（延迟解析）。
-func (r *Runtime) subagentJobs() fork.SubagentJobs {
-	if r == nil {
-		return nil
-	}
-	return subagentJobsAdapter{runtime: r}
-}
-
-// rememberSubagentJob 记下"作业句柄 → 子代理 id"。
-//
-// 这张表服务于**销项即回收**（P2）：`job_close` 只给句柄与标题，而节点记录的
-// 存储键是 id；从标题里去猜 id 是脆的（id 与 goal 都允许含冒号），所以在登记那一刻钉死。
-func (r *Runtime) rememberSubagentJob(handle, id string) {
-	handle, id = strings.TrimSpace(handle), strings.TrimSpace(id)
-	if r == nil || handle == "" || id == "" {
-		return
-	}
-	r.subagentJobMu.Lock()
-	if r.subagentJobIDs == nil {
-		r.subagentJobIDs = map[string]string{}
-	}
-	r.subagentJobIDs[handle] = id
-	r.subagentJobMu.Unlock()
-}
-
-// forgetSubagentJob 取走并忘掉某句柄对应的子代理 id（销项那一刻调用一次）。
-func (r *Runtime) forgetSubagentJob(handle string) string {
-	handle = strings.TrimSpace(handle)
-	if r == nil || handle == "" {
-		return ""
-	}
-	r.subagentJobMu.Lock()
-	id := r.subagentJobIDs[handle]
-	delete(r.subagentJobIDs, handle)
-	r.subagentJobMu.Unlock()
-	return id
-}
-
-// archiveSubagentRecord 把一条子代理记录**归档**（`Closed=true`），而不是删除。
-//
-// 生命周期纪律（本文件 1.1 缺陷修复）：收口（done/failed）≠ 销项。
-//   - 收口只表示"这一轮活干完了"，记录与正文必须保留，用户随时能追问；
-//   - 销项（close）才把记录标成只读归档，但**仍在盘上**——删掉索引就再也找不到正文，
-//     这正是历史缺陷（done 即删档）的成因。
-//
-// 归档幂等：记录不存在（可能已被会话清理兜底带走）不算错；已归档直接返回。
-func (r *Runtime) archiveSubagentRecord(id string) error {
-	id = strings.TrimSpace(id)
-	if r == nil || r.nodeSessionStore == nil || id == "" {
-		return nil
-	}
-	mainID := strings.TrimSpace(r.MainSessionID())
-	if mainID == "" {
-		return nil
-	}
-	projectID := r.sessionProjectIDFor(mainID)
-	if projectID == "" {
-		projectID = r.nodeSessionStore.ProjectID()
-	}
-	record, err := r.nodeSessionStore.Load(projectID, mainID, id)
-	if err != nil {
-		// 记录已被会话清理带走：归档是幂等的，删不到不等于失败。
-		return nil
-	}
-	if record.Closed {
-		return nil
-	}
-	record.Closed = true
-	record.UpdatedAt = time.Now()
-	if err := r.nodeSessionStore.Save(projectID, mainID, record); err != nil {
-		return err
-	}
-	return nil
-}
-
-// onSubagentJobRetired 是作业销项钩子的落点：**只摘内存登记，不删记录**。
-//
-// 历史实现（P2「销项即回收」）在这里 Delete 记录，导致 `op=done` 之后子代理记忆
-// 不可达（本轮实测：`bs-1` 销项后 roster 为空）。按生命周期纪律，收口不删档；
-// 真正归档只发生在显式 close（见 archiveSubagentRecord）。
-func (r *Runtime) onSubagentJobRetired(handle string) {
-	if r == nil {
-		return
-	}
-	// 句柄→id 这张内存表只服务销项；销项之后句柄不再可用，摘掉即可。
-	r.forgetSubagentJob(handle)
-}
-
-// forkSubagentsHandler 是 subagents_dispatch 的执行入口（委托 fork.Tool.Handle）。
-func (r *Runtime) forkSubagentsHandler(ctx context.Context, argsJSON string) (string, error) {
-	if r == nil || r.forkTool == nil {
-		return "", fmt.Errorf("%s: fork tool is not configured", SubagentsDispatchToolName)
-	}
-	sessionID := seetelemetry.SessionIDFromContext(ctx)
-	r.ForkBegin(sessionID)
-	defer r.ForkEnd(sessionID)
-	return r.forkTool.Handle(ctx, argsJSON)
 }
 
 // nodeDeps 把 Runtime 能力面注入 node 域（Deps 全部为闭包，域内不依赖根包）。

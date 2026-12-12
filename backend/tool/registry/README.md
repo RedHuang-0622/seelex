@@ -84,7 +84,7 @@ flowchart TB
    `permission_worker_gate.go` 的 `AccessRefusal` 落成一行结构化理由。
 2. **AlwaysAsk 结构性不可绕过**：`Decl.AlwaysAsk` 由 Judge 自己返回 ask（框架
    `Gate.lift` 只是第二道保险）；被委派面同样折成 deny。委派点
-   （`subagents_dispatch` / `goal_plan` / `subagent_dispatch`）就靠它表达"任何模式都先问人"。
+   （`goal_plan` / `session_spawn` / `job_send`）就靠它表达"任何模式都先问人"。
 
 **接线点**：`registry_state.go` 的 `gate()` 设 `Policy: state.judgePolicy(...)` 并把
 `Checker` / `Enforcer` **都留 nil**——两条判据并存会让"谁说了算"取决于代码顺序
@@ -160,10 +160,10 @@ string 只会让每个调用点多做一次编解码往返；框架的 `ToolHand
 |---|---|---|---|
 | `process` | `bash_bg` | 后台 shell 子进程（进程树可终止） | 运行体系（`awaitAsync` 被动） |
 | `inline` | `read_batch` | 进程内读扇出（取消靠 ctx） | 运行体系（goroutine 收尾，被动） |
-| `subagent` | `subagents_dispatch` | plan 节点编排（取消靠 ctx） | 运行体系（`CompleteJob`，被动）+ 模型侧 `done` 销项 |
 
-三类作业的派发工具都**只派发、不等结果**：`subagents_dispatch` 也没有"阻塞到全部跑完"
-的分支（阻塞期间模型没有下一次调用，`observe`/`kill` 就没有入口）。
+两类作业的派发工具都**只派发、不等结果**：后台命令与扇出读都没有"阻塞到全部跑完"
+的分支（阻塞期间模型没有下一次调用，`observe`/`kill` 就没有入口）。B10a 起旧的
+`subagent` 作业类别与 `subagents_*` 管理工具已删除。
 
 **下级会话（plan §4.8，2026-12-12）**是同一张作业面上的第四个执行体类别，不再是第二套
 管理工具：本包定义窄端口 `ChildSessions{Spawn, Send, List, Output, Stop, Close}` 与
@@ -189,22 +189,21 @@ B7 的 dot 账本适配器）；registry 不落盘、不解析拓扑表。`job_*
 | 表 | 派发面 | 句柄 | 管理工具 |
 |---|---|---|---|
 | 后台工具作业 | `bash_bg`（process）/ `read_batch`（inline） | `bt-<seq>` | `job_*` |
-| 后台子代理作业 | `subagents_dispatch`（subagent） | `bs-<seq>` | `job_*`（同一张表；`subagents_*` 仅剩旧执行面） |
 | 下级会话 | `session_spawn`（经 `ChildSessions` 端口） | 会话 ID（无 token） | `job_*`（`job_send` 追问） |
-| 团队作业 | `subagent_dispatch`（teammate，Seele `jobs.Manager`） | `bteam-<seq>` | `subagents_*` |
+| 团队作业 | `goal_work`（teammate，Seele `jobs.Manager`） | `bteam-<seq>` | `goal_*` 团队面 |
 
 - **文法与判据只有一处**：`contract/dto/job_namespace.go`（`JobHandle` 铸造 /
   `JobNamespaceOf` 识别 / `JobHandleSeq` 解析）。分隔符是文法的一部分——`bt` 是 `bteam` 的
   前缀，只有带上 `-` 匹配，`bteam-3` 才不会被判成 `bt-` 那一族。
 - **本域铸造**在 `async_exec.go` 的 `beginJob`（按 kind 取 token）；团队表由 Seelex 注入的
   命名器给出（`backend/engine/assemble/teamwork_job_namer.go`）。
-- **跨表拒绝判据已删除（plan §4.8）**：`job_*` 不再只认 `bt-*`；已登记的子代理句柄与下级
-  会话 ID 同样可观察/取回/停止/归档。未知句柄仍显式报错（登记表或端口给出"找不到"），
-  不会静默命中无关作业。
+- **跨表拒绝判据已删除（plan §4.8）**：`job_*` 不再只认 `bt-*`；下级会话 ID 同样可
+  观察/取回/停止/归档。未知句柄仍显式报错（登记表或端口给出"找不到"），不会静默命中
+  无关作业。
 - 工作表格行 ID 仍是 `async:<handle>`（`async:` 是**行**命名空间，与句柄命名空间正交），
   前端与看板因此不需要认识 token。
-- 管理面按动词拆成四个工具名（`job_list` / `job_output` / `job_kill` / `job_close`），
-  与 `subagents_*` 的旧管理面并存到 B10；名字退役由根目录 `job_migration_residue_test.go` 钉住。
+- 管理面按动词拆成四个工具名（`job_list` / `job_output` / `job_kill` / `job_close`）；旧
+  `subagents_*` 管理面已在 B10a 删除。
 
 ### 实际壳的单一事实源（2026-10-15）
 
@@ -287,7 +286,7 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
   （MCP 等）登记保守声明（`Proc` / `Dangerous`）并打一条日志，不静默放行。
   静态声明表只有一份，在 `backend/limit/policy/decls.go`；本文件只补"静态表里没有"的
   动态工具，静态命中优先。
-- `job_run.go` / `job_subagent.go`：等待预算、子代理作业的登记与被动收尾入口。
+- `job_run.go`：等待预算与执行体收尾入口。
 - `async_exec.go`：句柄表与状态机（`running/done/failed/killed`）、载荷渲染。
 - `async_run.go`：派发、`awaitAsync` 收尾、进程树与输出目录回收。
 - `async_probe.go`：只读探针（`AsyncRuns` / `AsyncRunEvents` / `AsyncOutputTail`）——回答界面上的
@@ -339,8 +338,7 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
   路径"的缓存纪律约束。宿主投影编排见 `application/execution/table/runtime.go`。
 - 开关（`Deps.AsyncExecEnabled` ⇐ `limits.async_exec.enabled`，**出厂 true**；结构零值仍
   false，旧配置文件缺这段 = 关）：关闭时作业工具（`bash_bg` / `read_batch` /
-  `job_*`）都不注册、`bash` 收到旧入参 `background=true` 与
-  `subagents_dispatch`（它只走作业面）都直接报错。**关就是关**，不得静默降级成同步执行
+  `job_*`）都不注册、`bash` 收到旧入参 `background=true` 也直接报错。**关就是关**，不得静默降级成同步执行
   （与 `backend/limit/gate/sandbox.go` 头注同源）。常驻开的已知代价：这几个入口的 schema
   每轮常驻（实测三个入口约 213 token/轮，A/B 报告 §4 r1）。
 - 完成回填（打点 K-5）：终态迁移那一刻算一次**有界摘要**（≤512B：状态 + 退出码 +
@@ -720,7 +718,6 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func TestJobKillPreservesProducedContent(t *testing.T)` — L-4：kill 不丢已产出内容。非进程作业没有进程树，取消口是 ctx；但**已经写进正文
 - `func TestReadBatchDispatchesJobsAndReturnsImmediately(t *testing.T)` — L-3：批量读**派发即返回**，一批 N 个句柄，且这些句柄与进程作业同一张表
 - `func TestJobManageEntryRejectsInvalidCalls(t *testing.T)` — K-6：管理动作的入口口径（表驱动）。每条都是一次可观测的判定：
-- `func TestSubagentJobContract(t *testing.T)` — L-5：子代理作业纳入契约。四件事必须都能从**模型侧**做到：
 - `func TestJobAcceptedReceiptMatchesLegacyShape(t *testing.T)` — L-1：bash_bg 的派发回执与旧 `bash(background=true)` **逐字段等价**。
 
 ### job_run.go
@@ -728,25 +725,10 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func awaitAsyncDeadline(ctx context.Context, done <-chan struct{}, waitMS int)` — awaitAsyncDeadline 等到执行体收尾、等待预算用尽或调用被取消——三者都返回，
 - `func clampAsyncWaitMS(waitMS int) int` — clampAsyncWaitMS 归一 wait_ms：负数 = 不等待（立刻交付当前增量）；0/省略 =
 
-### job_subagent.go
-
-- `func (t *subagentTool) Add(ctx context.Context, spec JobSpec) ([]byte, error)` — Add 登记一条子代理作业并回受理回执。
-- `func (t *subagentTool) Status(ctx context.Context, handle JobHandle) ([]byte, error)` — Status / Fetch / Kill / Done 委派给 jobManager（三类作业同一份实现）。
-- `func (t *subagentTool) Fetch(ctx context.Context, handle JobHandle) ([]byte, error)`
-- `func (t *subagentTool) Kill(ctx context.Context, handle JobHandle) ([]byte, error)`
-- `func (t *subagentTool) Done(ctx context.Context, handle JobHandle) ([]byte, error)`
-- `func (r *Router) AddSubagentJob(spec JobSpec, cancel func()) (string, error)` — AddSubagentJob 是**运行体系**的登记入口：登记一条子代理作业并挂上取消口，
-- `func (r *Router) NoteJob(handle, text string) error` — NoteJob 追加子代理作业的正文（节点摘要 / 中途发现）。运行体系在执行过程中调用它，
-- `func (r *Router) CompleteJob(handle string, state dto.AsyncState) bool` — CompleteJob 是运行体系的**被动 done** 入口：执行体收尾时合成终态。
-- `func (r *Router) RunningSubagentJobsFor(sessionID string) int` — RunningSubagentJobsFor 报告某会话**仍在跑**的子代理作业数（只读，不采样文件）。
-- `func (r *Router) SubagentJobHandles(sessionID string) []string` — SubagentJobHandles 返回本会话在册的**子代理作业**句柄（运行体系对账用：会话销毁、
-- `func JobReceiptHandle(payload []byte) string` — JobReceiptHandle 从受理回执字节里取句柄（运行体系跨层传递时用；与
-
 ### job_tools.go
 
 - `func (r *Router) scopedJobManage(ctx context.Context, argsJSON string) (string, error)` — scopedJobManage 是 Manage 的唯一工具入口。
 - `func markedJobPayload(ctx context.Context, tool string, payload []byte) string` — markedJobPayload 给**本地**作业回执补上执行面两格（保持原键不动，加法式改动）。
-- `func requireOwnedJobHandles(handles []string) error` — requireOwnedJobHandles 校验每个句柄都属于**本表**拥有的命名空间（后台工具作业 / 子代理作业）。
 - `func requestedHandles(input jobManageInput) []string` — requestedHandles 把 handle / handles 两个入参合并成一份去重后的句柄表
 - `func handleRequests(handles []string, waitMS int) []JobHandle` — handleRequests 把句柄名折成请求结构（同一个 wait_ms 摊给整批：一次调用只有一份预算）。
 - `func (r *Router) scopedBashBg(ctx context.Context, argsJSON string) (string, error)` — scopedBashBg 派发一条后台命令：解析 workdir → Add → 返回受理回执。

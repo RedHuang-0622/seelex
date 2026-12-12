@@ -38,7 +38,7 @@ package assemble
 // 状态（A07，2026-10-15；权限 v2 S3a 2026-11-22 更新）：本层是**活动执行链**。
 // `runRoleRound` 的两个消费者（leader 派发的 worker 作业 / ADVISOR 评审）都活着，
 // 起手的 `WithDelegatedExecution`（按构造携带派工单：零审批卡 + 沙箱档）是权限与
-// 审批归属的边界；`teammateToolFace` 的 fork 入口硬移除同理。员工主体条目
+// 审批归属的边界；员工主体条目
 // （emp_<role>）与逐格授权已随主体层删除。业务上消失的只有"员工库登记 / 入职面板 /
 // 席位轮转"这些**入口与调度**，不是角色执行与权限本身。
 
@@ -490,8 +490,7 @@ func (r *Runtime) newRoleEngineWithHistory(sessionID, systemPrompt string, resum
 	sessionFactory := agentsession.New(agentsession.Deps{
 		Components: func() session.SessionComponents {
 			return session.SessionComponents{
-				// Agent 是 teammate 工具面：在框架 Agent 之上硬移除 subagents_dispatch。
-				Agent:     teammateToolFace(r.agt),
+				Agent:     r.agt,
 				Context:   context,
 				Telemetry: r.hook,
 				Config:    session.SessionConfig{MaxLoops: roleTurnMaxLoops},
@@ -662,67 +661,3 @@ func (r *Runtime) RoleSessionIDs() []string {
 	}
 	return ids
 }
-
-// teammateExcludedTools 是 teammate（员工 / ADVISOR 评审者）角色会话**硬移除**的
-// 工具名（D6：不设开关）。
-//
-// 为什么是硬移除而不是开关或运行期判断：
-//   - 一角色一 teammate 已经定死（D8），若 teammate 还能 fork 子代理，嵌套分叉会
-//     **绕过人数上限**——"限制在编 teammate"这条产品约束当场失效；
-//   - teammate 绑 worktree，子代理会派生**孙 worktree**；生命周期说不清就会留下
-//     删不干净的检查点与孤儿作业（正是 D6 要堵的那条路）；
-//   - 需要并行广度时的正确做法是 **leader 多派几个 teammate**，而不是让 teammate
-//     再分叉。
-//
-// 为什么 `subagents_dispatch` 也必须在这里（2026-12-10 工具面按动词拆分后新增）：
-// 它合并了 fork 派发与按工作项派发两条入口，**不带 `item` 时直通
-// `forkSubagentsHandler`**（见 runtime_subagents_tools.go 的分支）。只挡旧名等于
-// 留了第二扇门：teammate 改叫新名字就能嵌套分叉。判据是"这条路最终会不会 fork"，
-// 不是"工具叫什么"，所以凡是汇入 fork 的入口名都在这一张清单里。
-var teammateExcludedTools = []string{"subagents_dispatch"}
-
-// teammateAgent 是 teammate 角色会话的**工具面收窄层**：在框架 Agent 之上把
-// teammateExcludedTools 从可见面剔除，并在派发口直接拒绝（防手写调用绕过可见面）。
-//
-// 收窄是**装配期**决定的（工具面在角色会话建起来的那一刻就是收窄的），而不是每
-// 一轮再判断一次——"装配即无此工具"比"运行时记得拦它"可靠。
-type teammateAgent struct {
-	inner    session.Agent
-	excluded map[string]struct{}
-}
-
-// teammateToolFace 把框架 Agent 包成 teammate 工具面。inner 为 nil 时原样返回 nil，
-// 保持"未装配 agent"的既有错误语义（不把 nil 包成一个非 nil 的空壳）。
-func teammateToolFace(inner session.Agent) session.Agent {
-	if inner == nil {
-		return nil
-	}
-	excluded := make(map[string]struct{}, len(teammateExcludedTools))
-	for _, name := range teammateExcludedTools {
-		excluded[name] = struct{}{}
-	}
-	return &teammateAgent{inner: inner, excluded: excluded}
-}
-
-func (a *teammateAgent) LLM() types.ChatCompleter { return a.inner.LLM() }
-
-func (a *teammateAgent) VisibleTools(ctx context.Context) []types.Tool {
-	tools := a.inner.VisibleTools(ctx)
-	filtered := make([]types.Tool, 0, len(tools))
-	for _, tool := range tools {
-		if _, banned := a.excluded[tool.Function.Name]; banned {
-			continue
-		}
-		filtered = append(filtered, tool)
-	}
-	return filtered
-}
-
-func (a *teammateAgent) Dispatch(ctx context.Context, name, argsJSON string) (string, error) {
-	if _, banned := a.excluded[name]; banned {
-		return "", fmt.Errorf("角色回合：%s 不在 teammate 工具面内（D6 硬移除；需要并行广度请让 leader 再派 teammate）", name)
-	}
-	return a.inner.Dispatch(ctx, name, argsJSON)
-}
-
-var _ session.Agent = (*teammateAgent)(nil)

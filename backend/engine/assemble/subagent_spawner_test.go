@@ -12,7 +12,6 @@ import (
 
 	"github.com/RedHuang-0622/seelex/backend/engine/agentprofile"
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin/visibility"
-	"github.com/RedHuang-0622/seelex/backend/tool/fork"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/testutil"
@@ -353,7 +352,7 @@ func TestDispatchSubagentUnitTracksLifecycleInSubagentTree(t *testing.T) {
 			EndedAt: time.Now(),
 		}
 		r.SetSubsessionSpawner(spawner)
-		r.subagentTree.RegisterFork("sess-main", mainAgentNodeID, []fork.SubagentSpec{
+		r.subagentTree.RegisterFork("sess-main", mainAgentNodeID, []dto.SubagentDispatchItem{
 			{ID: "node-ok", Goal: "audit module"},
 		})
 
@@ -442,7 +441,7 @@ func TestDispatchSubagentUnitTracksLifecycleInSubagentTree(t *testing.T) {
 		spawner := newLifecycleM2Spawner()
 		spawner.spawnErr["node-spawn-err"] = errors.New("exec not found")
 		r.SetSubsessionSpawner(spawner)
-		r.subagentTree.RegisterFork("sess-main", mainAgentNodeID, []fork.SubagentSpec{
+		r.subagentTree.RegisterFork("sess-main", mainAgentNodeID, []dto.SubagentDispatchItem{
 			{ID: "node-spawn-err", Goal: "spawn failure"},
 		})
 
@@ -465,7 +464,7 @@ func TestDispatchSubagentUnitTracksLifecycleInSubagentTree(t *testing.T) {
 		spawner := newLifecycleM2Spawner()
 		_, started := spawner.prepare("node-cancel")
 		r.SetSubsessionSpawner(spawner)
-		r.subagentTree.RegisterFork("sess-main", mainAgentNodeID, []fork.SubagentSpec{
+		r.subagentTree.RegisterFork("sess-main", mainAgentNodeID, []dto.SubagentDispatchItem{
 			{ID: "node-cancel", Goal: "long task"},
 		})
 

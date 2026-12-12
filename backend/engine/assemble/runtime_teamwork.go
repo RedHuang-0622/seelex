@@ -24,7 +24,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/RedHuang-0622/Seele/jobs"
 	teamdomain "github.com/RedHuang-0622/seelex/backend/multiagent/team"
@@ -32,10 +31,8 @@ import (
 
 	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	"github.com/RedHuang-0622/seelex/backend/tool/worktree"
-	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	seeletelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
-	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 )
 
 // TeamworkBackend 是组合根注入的 teamwork 持久面与作用域解析。
@@ -211,9 +208,8 @@ func teamworkJobLimit(maxJobs int) int {
 // registerTeamworkTools 注册 leader 编排面（RegisterBuiltins 内调用；未装配 backend
 // 时注册面为空——没有后端就不摆出一族永远报错的工具）。
 //
-// 工具集（M8 起只有 Goal 计划面 + Subagent 执行面）：goal_plan / goal_close（整队收口，
-// 唯一的回收点）+ subagent_context（成员上下文只读面）；子代理作业的管理动词是
-// RegisterBuiltins 统一注册的 subagents_* 七个工具，不在本函数里重复注册。
+// 工具集（B10a 后只剩 Goal 计划面）：goal_plan / goal_close（整队收口，唯一的回收点）。
+// 旧 subagent_* 执行面与 subagents_* 管理动词已随 B10a 删除，不在本函数里重复注册。
 func (r *Runtime) registerTeamworkTools() {
 	if !r.teamworkEnabled() {
 		return
@@ -274,103 +270,6 @@ func (r *Runtime) teamPlanHandler(ctx context.Context, argsJSON string) (string,
 	})
 }
 
-// dispatchAssemblyReading 给**派发回执**补一条装配读数（与运行面同一判据：见
-// pluginFaceJudgement）。
-//
-// 为什么派发这一跳也要读数：`team_plan` 的读数只能表达"声明当时合法"——未知名在那一步
-// 就被**显式拒绝**了，所以"声明过、之后被撤销"这种失灵在计划的回执里永远不会出现。
-// 而失灵的后果正落在派发之后的运行面上（空工具面）。于是派发回执是唯一能把失灵**说出来**
-// 的回执：leader 因此看到的是"声明 docs，现已失灵，工具面为空"，而不是等员工跑完才发现
-// 一个工具都没有（那时已经烧掉一整轮）。
-//
-// 失灵**不拒绝派发**：排活/派发是既定事实，失灵是运行面的读数（拒绝会把"插件被撤"变成
-// 另一个语义完全不同的错误）。
-func (r *Runtime) dispatchAssemblyReading(ctx context.Context, coordinator *teamwork.Coordinator, role string) *rolePluginAssemblyView {
-	if r == nil || coordinator == nil {
-		return nil
-	}
-	role = strings.TrimSpace(role)
-	if role == "" {
-		return nil
-	}
-	plan, err := coordinator.Plan(ctx)
-	if err != nil {
-		return nil
-	}
-	member, ok := teamwork.MemberOf(plan, role)
-	if !ok {
-		return nil
-	}
-	views := r.assemblyViews([]storeteamwork.Member{member})
-	if len(views) == 0 {
-		return nil
-	}
-	return &views[0]
-}
-
-// dispatchItemRole 在计划里按工作项 id 找它的执行角色（派发回执的读数要按**这个工作项**
-// 的执行人算，而不是按 leader 在参数里写的角色）。
-func dispatchItemRole(ctx context.Context, coordinator *teamwork.Coordinator, itemID string) string {
-	if coordinator == nil {
-		return ""
-	}
-	plan, err := coordinator.Plan(ctx)
-	if err != nil {
-		return ""
-	}
-	// 查询（trim + 按 id 找执行角色）只有一份实现，在团队域 plan_query.go。
-	return teamwork.ItemRole(plan, itemID)
-}
-
-func (r *Runtime) teamDispatchHandler(ctx context.Context, argsJSON string) (string, error) {
-	raw, err := teamwork.DecodeDispatchRequest(argsJSON)
-	if err != nil {
-		return "", fmt.Errorf("subagent_dispatch: 参数解析失败: %w", err)
-	}
-	coordinator, err := r.coordinatorFor(ctx)
-	if err != nil {
-		return "", err
-	}
-	// Work Item 口径：给了 item 就按甘特节点派发（屏障 + 依赖 + 一 Work Item 一套
-	// 会话与 worktree 都归编排面管）。没给就是 teammate 级的老口径。
-	if itemID := raw.Item; itemID != "" {
-		options := teamwork.DispatchOptions{Workspace: teamwork.WorkspaceMode(raw.Workspace)}
-		handle, err := coordinator.DispatchItemWith(ctx, itemID, options)
-		if err != nil {
-			var workspaceErr *WorkspaceCreateError
-			if errors.As(err, &workspaceErr) {
-				return "", fmt.Errorf(
-					"subagent_dispatch: %w。请先调用 ask_approve 逐次请求用户批准；批准后显式使用 workspace=main 重试",
-					err,
-				)
-			}
-			return "", fmt.Errorf("subagent_dispatch: %w", err)
-		}
-		r.afterTeamworkMutation(ctx)
-		return jsonReceipt(map[string]any{
-			"ok": true, "handle": string(handle), "item": itemID,
-			// 装配读数：这一轮真的会按哪份装配跑（**失灵在这里被说出来**——plan 的回执
-			// 表达不了它，见 dispatchAssemblyReading）。
-			"plugin_face": r.dispatchAssemblyReading(ctx, coordinator, dispatchItemRole(ctx, coordinator, itemID)),
-			"hint":        "受理回执即返回，不等待：继续你的关键路径，需要时用 subagents_list / subagents_output 或 goal_join 观察。",
-		})
-	}
-	if raw.Workspace != "" {
-		return "", fmt.Errorf("subagent_dispatch: workspace 只适用于 WorkItem（item）派发，不能用于 role/goal 旧口径")
-	}
-	role := raw.Role
-	handle, err := coordinator.Dispatch(ctx, role, raw.Goal)
-	if err != nil {
-		return "", fmt.Errorf("subagent_dispatch: %w", err)
-	}
-	r.afterTeamworkMutation(ctx)
-	return jsonReceipt(map[string]any{
-		"ok": true, "handle": string(handle),
-		"plugin_face": r.dispatchAssemblyReading(ctx, coordinator, role),
-		"hint":        "受理回执即返回，不等待：继续你的关键路径，需要时用 subagents_list / subagents_output 或 goal_join 观察。",
-	})
-}
-
 // teamWorkHandler 给一个里程碑**排活**（分里程碑排活：依赖未完成的里程碑会被拒）。
 func (r *Runtime) teamWorkHandler(ctx context.Context, argsJSON string) (string, error) {
 	milestone, specs, err := teamwork.DecodeWorkRequest(argsJSON)
@@ -403,117 +302,6 @@ func (r *Runtime) teamItemHandler(ctx context.Context, argsJSON string) (string,
 	}
 	r.afterTeamworkMutation(ctx)
 	return jsonReceipt(map[string]any{"ok": true, "id": itemID})
-}
-
-// teamAcceptHandler 是 leader 的**验收通过**：工作项 → done，并结束这件事的执行隔离。
-func (r *Runtime) teamAcceptHandler(ctx context.Context, argsJSON string) (string, error) {
-	itemID, note, err := teamwork.DecodeItemNoteRequest(argsJSON)
-	if err != nil {
-		return "", fmt.Errorf("team_accept: 参数解析失败: %w", err)
-	}
-	coordinator, err := r.coordinatorFor(ctx)
-	if err != nil {
-		return "", err
-	}
-	if err := coordinator.AcceptItem(ctx, itemID, note); err != nil {
-		return "", fmt.Errorf("team_accept: %w", err)
-	}
-	r.afterTeamworkMutation(ctx)
-	return jsonReceipt(map[string]any{"ok": true, "id": itemID})
-}
-
-// teamFailHandler 判定一件工作不通过（现场与记忆都留着，可重派）。
-func (r *Runtime) teamFailHandler(ctx context.Context, argsJSON string) (string, error) {
-	itemID, note, err := teamwork.DecodeItemNoteRequest(argsJSON)
-	if err != nil {
-		return "", fmt.Errorf("team_fail: 参数解析失败: %w", err)
-	}
-	coordinator, err := r.coordinatorFor(ctx)
-	if err != nil {
-		return "", err
-	}
-	if err := coordinator.FailItem(ctx, itemID, note); err != nil {
-		return "", fmt.Errorf("team_fail: %w", err)
-	}
-	r.afterTeamworkMutation(ctx)
-	return jsonReceipt(map[string]any{"ok": true, "id": itemID})
-}
-
-// teamRecoverHandler 做中断恢复（额度中断 / 重启）：读回计划与绑定，把"句柄已作废、
-// 可重派"显式化。它**不动**任何会话与工作区——记忆与现场都要留着。
-//
-// 同一次调用还做契约 `Lifecycle.Recover` 那一半（见 workunit_team.go 的 RecoverTeamworkUnits）：
-// 认领团队现场（**在 Prune 之前**）→ 读回 teammate 单元的会话记录 → 把"记录说在跑、
-// 本进程已无它的执行面"判成**中断** → 给该角色下一次装配注入恢复说明（一次性读完即消）。
-// 两半共用一次读：`resume` 就是各成员"回到哪一步"的读数，不再另取一份进度真相。
-func (r *Runtime) teamRecoverHandler(ctx context.Context, _ string) (string, error) {
-	if _, err := r.coordinatorFor(ctx); err != nil {
-		return "", err
-	}
-	sessionID := strings.TrimSpace(seeletelemetry.SessionIDFromContext(ctx))
-	recovery, err := r.RecoverTeamworkUnits(ctx, sessionID)
-	if err != nil {
-		return "", fmt.Errorf("team_recover: %w", err)
-	}
-	r.afterTeamworkMutation(ctx)
-	return jsonReceipt(map[string]any{
-		"ok": true, "report": recovery.Report,
-		// 契约侧的读数：认领回来的现场数 / 回灌回来的会话数 / 中断清单（记录说在跑、
-		// 本进程已无执行面 → 可重派或待人工处置）。恢复说明已经记在该角色会话名下，
-		// 等它下一次装配时读走。
-		"resume": recovery.Resume,
-		"hint":   "现场与会话都不动：重派同一工作项会复用它的会话号（记忆建在这上面）。",
-	})
-}
-
-// teamItemsHandler 读回全部工作项（甘特图的数据面）。
-func (r *Runtime) teamItemsHandler(ctx context.Context, _ string) (string, error) {
-	coordinator, err := r.coordinatorFor(ctx)
-	if err != nil {
-		return "", err
-	}
-	items, err := coordinator.Items(ctx)
-	if err != nil {
-		return "", fmt.Errorf("team_items: %w", err)
-	}
-	r.invalidateTeamworkBoard()
-	return jsonReceipt(map[string]any{"ok": true, "items": items})
-}
-
-// teamMessageHandler 把一轮 teammate 对话交给统一的 AgentConversationPort。
-// 它只解析 role + item 并定位 WorkItem Session；不 settle、不验收、不改变计划状态。
-func (r *Runtime) teamMessageHandler(ctx context.Context, argsJSON string) (string, error) {
-	request, err := teamwork.DecodeTeammateMessageRequest(argsJSON)
-	if err != nil {
-		return "", fmt.Errorf("team_message: %w", err)
-	}
-	coordinator, err := r.coordinatorFor(ctx)
-	if err != nil {
-		return "", err
-	}
-	ref, err := coordinator.TeammateConversationRef(ctx, request.Role, request.Item)
-	if err != nil {
-		return "", err
-	}
-	port, ok := any(r).(contract.AgentConversationPort)
-	if !ok {
-		return "", errors.New("team_message: 统一 ConversationSession.Chat 适配器未装配")
-	}
-	receipt, err := port.ChatAgentConversation(ctx, ref, dto.ConversationChatRequest{
-		Message: request.Message,
-		WaitMS:  int(request.Wait / time.Millisecond),
-	})
-	if err != nil {
-		return "", fmt.Errorf("team_message: %w", err)
-	}
-	return jsonReceipt(map[string]any{
-		"ok":         true,
-		"role":       request.Role,
-		"item":       request.Item,
-		"session_id": ref.SessionID,
-		"chat":       receipt,
-		"hint":       "这是 WorkItem Session 的一轮对话；不会改变 WorkItem 状态，也不会自动 merge/accept。",
-	})
 }
 
 func (r *Runtime) teamJoinHandler(ctx context.Context, argsJSON string) (string, error) {

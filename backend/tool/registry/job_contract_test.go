@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
-
-	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // 作业契约本身的判据（打点 K-1 / K-2 / K-6 与 L-1 / L-3 / L-4）。
@@ -259,109 +257,6 @@ func TestJobManageEntryRejectsInvalidCalls(t *testing.T) {
 	}
 }
 
-// L-5：子代理作业纳入契约。四件事必须都能从**模型侧**做到：
-//
-//	① observe 只读看它在干什么（带 kind=subagent，不推进游标）；
-//	② kill 提前终止（取消口 + 已产出内容保留）；
-//	③ 执行体自己收尾（CompleteJob = 被动 done）；
-//	④ done 销项（终态行从投影里划掉，重复 done 无副作用）。
-//
-// 不需要 OS 进程化：这一整套只依赖句柄契约（设计文档 §B.3）。
-func TestSubagentJobContract(t *testing.T) {
-	router := asyncTestRouter(t, true)
-	ctx := asyncTestCtx(t.TempDir(), "sess-sub")
-
-	cancelled := false
-	handle, err := router.AddSubagentJob(JobSpec{
-		SessionID: "sess-sub", Command: "audit module A", Title: "子代理: s1",
-	}, func() { cancelled = true })
-	if err != nil || handle == "" {
-		t.Fatalf("AddSubagentJob: handle=%q err=%v", handle, err)
-	}
-	if got := router.SubagentJobHandles("sess-sub"); len(got) != 1 || got[0] != handle {
-		t.Fatalf("子代理作业句柄清单 = %v, want [%s]", got, handle)
-	}
-
-	// ① observe：只读读数（不推进游标、不消费输出）。
-	manager := &jobManager{router: router}
-	observed, err := manager.Status(ctx, JobHandle{Handle: handle})
-	if err != nil {
-		t.Fatalf("observe 子代理: %v", err)
-	}
-	var observedPayload asyncPayload
-	if err := json.Unmarshal(observed, &observedPayload); err != nil {
-		t.Fatal(err)
-	}
-	if observedPayload.Status != "observed" || !strings.Contains(observedPayload.Output, "subagent") {
-		t.Fatalf("子代理观察读数不对: %+v", observedPayload)
-	}
-
-	// ② 运行体系把已产出的发现写进正文（产出载体与其他作业一致）。
-	if err := router.NoteJob(handle, "发现：module A 的入口在 main.go\n"); err != nil {
-		t.Fatalf("NoteJob: %v", err)
-	}
-
-	// ③ kill：取消口被调用，且**已产出内容保留**。
-	killed, err := manager.Kill(ctx, JobHandle{Handle: handle})
-	if err != nil {
-		t.Fatalf("kill 子代理: %v", err)
-	}
-	if !cancelled {
-		t.Fatal("kill 没有触发子代理作业的取消口")
-	}
-	var killedPayload asyncPayload
-	if err := json.Unmarshal(killed, &killedPayload); err != nil {
-		t.Fatal(err)
-	}
-	if killedPayload.Status != "killed" {
-		t.Fatalf("kill 回执 = %+v, want killed", killedPayload)
-	}
-	// 执行体收尾（被动 done）：终态迁移一次，重复调用无副作用。
-	if !router.CompleteJob(handle, dto.AsyncStateKilled) {
-		t.Fatal("CompleteJob 没能合成终态")
-	}
-	if router.CompleteJob(handle, dto.AsyncStateKilled) {
-		t.Fatal("重复 CompleteJob 又迁移了一次终态（终态只迁移一次）")
-	}
-	fetched, err := manager.Fetch(ctx, JobHandle{Handle: handle})
-	if err != nil {
-		t.Fatalf("取回被 kill 的子代理: %v", err)
-	}
-	var fetchedPayload asyncPayload
-	if err := json.Unmarshal(fetched, &fetchedPayload); err != nil {
-		t.Fatal(err)
-	}
-	if fetchedPayload.State != asyncStateKilled {
-		t.Fatalf("终态 = %q, want killed", fetchedPayload.State)
-	}
-	if !strings.Contains(fetchedPayload.Output, "module A 的入口") {
-		t.Fatalf("kill 前的发现丢了: %+v", fetchedPayload)
-	}
-
-	// ④ 重复 done 无副作用（销项之后句柄不在册，但必须说清而不是报未知句柄）。
-	if _, err := manager.Done(ctx, JobHandle{Handle: handle}); err != nil {
-		t.Fatalf("销项: %v", err)
-	}
-	repeat, err := manager.Done(ctx, JobHandle{Handle: handle})
-	if err != nil {
-		t.Fatalf("重复 done 不该报错（幂等）：%v", err)
-	}
-	var repeatPayload asyncPayload
-	if err := json.Unmarshal(repeat, &repeatPayload); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(repeatPayload.Output, "已销项") {
-		t.Fatalf("重复 done 的说明不对: %+v", repeatPayload)
-	}
-	if got := router.SubagentJobHandles("sess-sub"); len(got) != 0 {
-		t.Fatalf("销项后仍报在册子代理: %v", got)
-	}
-}
-
-// L-1：bash_bg 的派发回执与旧 `bash(background=true)` **逐字段等价**。
-//
-// 等价不是"看着像"：回执只由 renderJobAccepted 渲染一条路径产出，这条用例钉住它
-// 带着 handle / log_path / state=running / exit_code=-1（模型侧的观感必须连续）。
 func TestJobAcceptedReceiptMatchesLegacyShape(t *testing.T) {
 	router := asyncTestRouter(t, true)
 	ctx := asyncTestCtx(t.TempDir(), "sess-receipt")

@@ -106,7 +106,7 @@ func TestCompletionTriggersTeamworkJobWithNamespacedKey(t *testing.T) {
 		t.Fatalf("triggered keys = %+v", triggered)
 	}
 	if !strings.Contains(prompt, "teammate: builder（工作项 item-1）") ||
-		!strings.Contains(prompt, "subagents_settle(outcome=accept|fail)") {
+		!strings.Contains(prompt, "goal_join") {
 		t.Fatalf("teamwork prompt = %q", prompt)
 	}
 }
@@ -128,47 +128,4 @@ func TestCompletionIgnoresNonTerminalAndOrphanJobs(t *testing.T) {
 		EvidenceChars: func() int { return 8 },
 	})
 	application.TriggerAsyncCompletions(map[string]struct{}{})
-}
-
-func TestCompletionPromptsSubagentManageForSubagentAsyncJob(t *testing.T) {
-	var prompts []string
-	application := NewCompletion(CompletionDeps{
-		AsyncRuns: func() []dto.AsyncRunRecord {
-			return []dto.AsyncRunRecord{
-				{
-					Handle: "bs-1", SessionID: "session-a", Kind: "subagent",
-					State: dto.AsyncStateDone, ExitCode: 0, Description: "audit module",
-				},
-				{
-					Handle: "bt-2", SessionID: "session-a", Kind: "process",
-					State: dto.AsyncStateDone, ExitCode: 0, Description: "go test",
-				},
-			}
-		},
-		SessionIdle: func(string) bool { return true },
-		SubmitConversation: func(_ context.Context, _ string, prompt string) error {
-			prompts = append(prompts, prompt)
-			return nil
-		},
-		EvidenceChars: func() int { return 32 },
-	})
-
-	triggered := map[string]struct{}{}
-	if pending := application.TriggerAsyncCompletions(triggered); pending != 0 {
-		t.Fatalf("pending = %d, want 0", pending)
-	}
-	if len(prompts) != 2 {
-		t.Fatalf("submitted %d prompts, want 2", len(prompts))
-	}
-	subPrompt, toolPrompt := prompts[0], prompts[1]
-	if !strings.Contains(subPrompt, `subagents_output(handle="bs-1")`) ||
-		!strings.Contains(subPrompt, `subagents_close(handle="bs-1")`) ||
-		strings.Contains(subPrompt, "job_output") {
-		t.Fatalf("subagent completion prompt should direct to subagents_* only: %q", subPrompt)
-	}
-	if !strings.Contains(toolPrompt, `job_output(handle="bt-2")`) ||
-		!strings.Contains(toolPrompt, `job_close(handle="bt-2")`) ||
-		strings.Contains(toolPrompt, "subagents_output") {
-		t.Fatalf("tool job completion prompt should direct to job_* only: %q", toolPrompt)
-	}
 }

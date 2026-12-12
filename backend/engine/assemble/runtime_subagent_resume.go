@@ -2,7 +2,6 @@ package assemble
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/RedHuang-0622/seelex/backend/multiagent/resume"
 	subagentsession "github.com/RedHuang-0622/seelex/backend/multiagent/subagent"
-	"github.com/RedHuang-0622/seelex/backend/tool/fork"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
@@ -52,7 +50,7 @@ type subagentResumeState struct {
 	mu           sync.Mutex
 	notes        workunit.ResumeNotes
 	parentRepair func(sessionID string) error
-	// redispatch 覆盖“同键重跑”的传输实现（默认 DirectDispatch subagents_dispatch；
+	// redispatch 覆盖“同键重跑”的传输实现（默认 DispatchSubagentUnit；
 	// 测试与替换传输用）。与 parentRepair 同锁保护。
 	redispatch func(ctx context.Context, nodeID, goal string) (string, error)
 }
@@ -93,7 +91,7 @@ func (r *Runtime) clearSubagentResumeNote(nodeID string) {
 }
 
 // setSubagentRedispatchHook 覆盖同键重跑的传输实现（nil = 默认
-// DirectDispatch subagents_dispatch）。测试与替换传输用，不扩大公开契约。
+// DirectDispatch 旧子代理工具）。测试与替换传输用，不扩大公开契约。
 func (r *Runtime) setSubagentRedispatchHook(fn func(ctx context.Context, nodeID, goal string) (string, error)) {
 	if r == nil {
 		return
@@ -211,27 +209,14 @@ func (r *Runtime) ResumeSubagent(ctx context.Context, sessionID, nodeID string) 
 
 // ForkSubagents 直接派发一批子代理（自动化/冒烟入口）。
 //
-// 与模型调用 subagents_dispatch 走同一条执行链：fork DAG → 真实子代理会话
-// （worktree/预算/skill 全走既有路径）→ summary 汇总 → 结论回流。它只是
-// 把"由模型决定派发"换成"由调用方指定派发"，不新增旁路；子代理依旧不是
-// AgentTeam 成员（AT1）。
+// B10a 起只走**唯一**跨进程执行入口 DispatchSubagentUnit（SubsessionSpawner），
+// 不再经旧 fork 编排；调用方指定派发与模型派发因此仍是同一条执行链。
 func (r *Runtime) ForkSubagents(ctx context.Context, sessionID string, specs []dto.SubagentForkSpec) (string, error) {
-	if r == nil || r.agt == nil {
-		return "", fmt.Errorf("fork subagents: agent is not assembled")
+	if r == nil || r.currentSubsessionSpawner() == nil {
+		return "", fmt.Errorf("fork subagents: subsession spawner is not assembled")
 	}
 	if len(specs) == 0 {
 		return "", fmt.Errorf("fork subagents: at least one subagent is required")
-	}
-	input := fork.Input{Subagents: make([]fork.SubagentSpec, 0, len(specs))}
-	for _, spec := range specs {
-		if strings.TrimSpace(spec.ID) == "" || strings.TrimSpace(spec.Goal) == "" {
-			return "", fmt.Errorf("fork subagents: subagent %q must have id and goal", spec.ID)
-		}
-		input.Subagents = append(input.Subagents, fork.SubagentSpec{ID: spec.ID, Goal: spec.Goal})
-	}
-	args, err := json.Marshal(input)
-	if err != nil {
-		return "", fmt.Errorf("fork subagents: encode input: %w", err)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -239,7 +224,22 @@ func (r *Runtime) ForkSubagents(ctx context.Context, sessionID string, specs []d
 	if sessionID != "" {
 		ctx = seetelemetry.WithSessionID(ctx, sessionID)
 	}
-	return r.agt.DirectDispatch(ctx, SubagentsDispatchToolName, string(args))
+	outputs := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		if strings.TrimSpace(spec.ID) == "" || strings.TrimSpace(spec.Goal) == "" {
+			return "", fmt.Errorf("fork subagents: subagent %q must have id and goal", spec.ID)
+		}
+		out, err := r.DispatchSubagentUnit(ctx, dto.SubagentDispatchItem{
+			ID:          spec.ID,
+			Goal:        spec.Goal,
+			Persistence: dto.SubagentPersistenceEphemeral,
+		})
+		if err != nil {
+			return "", err
+		}
+		outputs = append(outputs, out)
+	}
+	return strings.Join(outputs, "\n"), nil
 }
 
 // resumeNoteRole 报告实际注入过的恢复说明 role（未注入 → 空串）。
@@ -392,11 +392,6 @@ func (p *subagentResumePort) Reexecute(ctx context.Context, unit resume.Unit, _ 
 	if goal == "" {
 		return resume.Outcome{}, fmt.Errorf("subagent %q has no goal to re-dispatch", unit.Key)
 	}
-	input := fork.Input{Subagents: []fork.SubagentSpec{{ID: unit.Key, Goal: goal}}}
-	args, err := json.Marshal(input)
-	if err != nil {
-		return resume.Outcome{}, fmt.Errorf("encode fork input: %w", err)
-	}
 	p.runtime.subagentResume.mu.Lock()
 	redispatch := p.runtime.subagentResume.redispatch
 	p.runtime.subagentResume.mu.Unlock()
@@ -409,11 +404,14 @@ func (p *subagentResumePort) Reexecute(ctx context.Context, unit resume.Unit, _ 
 	}
 	dispatchCtx := ctx
 	if p.mainSessionID != "" {
-		// fork 的 plan_run 按会话登记事件与工具结果：必须把主会话 ID
-		// 重新注入 ctx，绝不能落进 legacy 默认槽。
+		// 子会话按会话登记事件与工具结果：必须把主会话 ID 重新注入 ctx。
 		dispatchCtx = seetelemetry.WithSessionID(ctx, p.mainSessionID)
 	}
-	result, err := p.runtime.agt.DirectDispatch(dispatchCtx, SubagentsDispatchToolName, string(args))
+	result, err := p.runtime.DispatchSubagentUnit(dispatchCtx, dto.SubagentDispatchItem{
+		ID:          unit.Key,
+		Goal:        goal,
+		Persistence: dto.SubagentPersistenceEphemeral,
+	})
 	if err != nil {
 		return resume.Outcome{}, err
 	}

@@ -7,9 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RedHuang-0622/Seele/agent"
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/snapshot"
-	"github.com/RedHuang-0622/seelex/backend/tool/fork"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
@@ -22,7 +20,7 @@ func TestSubAgentTreeRegisterForkProjection(t *testing.T) {
 	runtime := newTestRuntime(t)
 	defer runtime.Shutdown()
 
-	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []fork.SubagentSpec{
+	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []dto.SubagentDispatchItem{
 		{ID: "s1", Goal: "audit module A"},
 		{ID: "s2", Goal: "audit module B"},
 	})
@@ -53,7 +51,7 @@ func TestSubAgentTreeRegisterForkProjection(t *testing.T) {
 func TestSubAgentTreeContextProjection(t *testing.T) {
 	runtime := newTestRuntime(t)
 	defer runtime.Shutdown()
-	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []fork.SubagentSpec{
+	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []dto.SubagentDispatchItem{
 		{ID: "done-node", Goal: "audit"},
 		{ID: "live-node", Goal: "live"},
 	})
@@ -101,7 +99,7 @@ func TestSubAgentTreeContextProjection(t *testing.T) {
 func TestSubAgentTreeLifecycleTransitions(t *testing.T) {
 	runtime := newTestRuntime(t)
 	defer runtime.Shutdown()
-	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []fork.SubagentSpec{
+	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []dto.SubagentDispatchItem{
 		{ID: "ok", Goal: "g1"},
 		{ID: "bad", Goal: "g2"},
 	})
@@ -207,9 +205,9 @@ func TestRegisterForkTagsOwningMainSession(t *testing.T) {
 	runtime := newTestRuntime(t)
 	defer runtime.Shutdown()
 
-	runtime.subagentTree.RegisterFork("session-a", mainAgentNodeID, []fork.SubagentSpec{{ID: "a", Goal: "top"}})
+	runtime.subagentTree.RegisterFork("session-a", mainAgentNodeID, []dto.SubagentDispatchItem{{ID: "a", Goal: "top"}})
 	// 嵌套 fork 传了一个不该信的会话号 → 仍随父节点归 session-a。
-	runtime.subagentTree.RegisterFork("subagent-bogus", "a", []fork.SubagentSpec{{ID: "a1", Goal: "nested"}})
+	runtime.subagentTree.RegisterFork("subagent-bogus", "a", []dto.SubagentDispatchItem{{ID: "a1", Goal: "nested"}})
 
 	for _, want := range []struct{ id, owner string }{
 		{"a", "session-a"},
@@ -226,8 +224,8 @@ func TestRegisterForkTagsOwningMainSession(t *testing.T) {
 func TestSubAgentTreeClearRemovesEverything(t *testing.T) {
 	runtime := newTestRuntime(t)
 	defer runtime.Shutdown()
-	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []fork.SubagentSpec{{ID: "a", Goal: "top"}})
-	runtime.subagentTree.RegisterFork("", "a", []fork.SubagentSpec{{ID: "a1", Goal: "nested"}})
+	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []dto.SubagentDispatchItem{{ID: "a", Goal: "top"}})
+	runtime.subagentTree.RegisterFork("", "a", []dto.SubagentDispatchItem{{ID: "a1", Goal: "nested"}})
 	runtime.node.CompleteSubagentNode("a1", "nested done", errors.New("boom"))
 	if err := runtime.subagentTree.Clear(); err != nil {
 		t.Fatalf("clear: %v", err)
@@ -242,8 +240,8 @@ func TestSubAgentTreeClearRemovesEverything(t *testing.T) {
 func TestSubAgentTreeNestedFork(t *testing.T) {
 	runtime := newTestRuntime(t)
 	defer runtime.Shutdown()
-	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []fork.SubagentSpec{{ID: "a", Goal: "top"}})
-	runtime.subagentTree.RegisterFork("", "a", []fork.SubagentSpec{{ID: "a1", Goal: "nested"}})
+	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []dto.SubagentDispatchItem{{ID: "a", Goal: "top"}})
+	runtime.subagentTree.RegisterFork("", "a", []dto.SubagentDispatchItem{{ID: "a1", Goal: "nested"}})
 
 	// 嵌套子代理运行中 → 挂在父节点 a 下。
 	root := runtime.SubAgentTree()[0]
@@ -282,7 +280,7 @@ func TestSubAgentTreeEmptyAndOrphan(t *testing.T) {
 		t.Fatalf("empty tree = %+v, want nil", tree)
 	}
 	// 模拟父节点缺失（正常路径不会发生，防御性兜底）：父节点未注册 → 孤儿归主代理。
-	runtime.subagentTree.RegisterFork("", "gone", []fork.SubagentSpec{{ID: "orphan", Goal: "x"}})
+	runtime.subagentTree.RegisterFork("", "gone", []dto.SubagentDispatchItem{{ID: "orphan", Goal: "x"}})
 	runtime.subagentTree.CompleteSubagentNode("orphan", "done", nil)
 	root := runtime.SubAgentTree()[0]
 	if len(root.Children) != 1 || root.Children[0].ID != "orphan" || root.Children[0].ParentID != "gone" {
@@ -292,42 +290,6 @@ func TestSubAgentTreeEmptyAndOrphan(t *testing.T) {
 	var nilRuntime *Runtime
 	if tree := nilRuntime.SubAgentTree(); tree != nil {
 		t.Fatal("nil runtime tree must be nil")
-	}
-}
-
-// TestForkSubagentsRecordsTree 验证 fork 全链路：两个并行子代理跑完后树
-// 保留 done 节点（有界），详情数据面（上下文快照/会话记录）仍在
-// nodeSessions 注册表独立保留。
-func TestForkSubagentsRecordsTree(t *testing.T) {
-	runtime := newAsyncTestRuntime(t)
-	defer runtime.Shutdown()
-	runtime.RegisterBuiltins()
-	injectScriptedCompleters(t, runtime, map[string]agent.Completer{
-		"sub-1": newScriptedNodeCompleter("fork-left: audit module A done"),
-		"sub-2": newScriptedNodeCompleter("fork-right: audit module B done"),
-	})
-
-	batch := forkRun(t, runtime,
-		`{"subagents":[{"id":"s1","goal":"audit module A"},{"id":"s2","goal":"audit module B"}]}`)
-	for _, handle := range batch.Handles {
-		if batch.States[handle] != "done" {
-			t.Fatalf("子代理作业 %s 终态 = %q, want done（读数 %+v）", handle, batch.States[handle], batch.States)
-		}
-	}
-	// 两个子代理都完成后树保留 done 节点（工作表格被动证据）。
-	tree := runtime.SubAgentTree()
-	if tree == nil || len(tree[0].Children) != 2 {
-		t.Fatalf("tree must retain done fork nodes, got %+v", tree)
-	}
-	for _, child := range tree[0].Children {
-		if child.Status != dto.SubAgentDone || !strings.Contains(child.Summary, "done") {
-			t.Fatalf("fork node must be done with summary, got %+v", child)
-		}
-	}
-	// 详情数据面独立保留：完整快照/会话记录仍可经 nodeSessions 注册表读取。
-	snap, ok := runtime.NodeContextSnapshot("s1")
-	if !ok || snap == nil || snap.Goal != "audit module A" {
-		t.Fatalf("node context snapshot missing after fork: %+v", snap)
 	}
 }
 
@@ -353,7 +315,7 @@ func TestSubAgentTreeEventsChannelNotifiesOnForkLifecycle(t *testing.T) {
 		}
 	}
 
-	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []fork.SubagentSpec{{ID: "s1", Goal: "g"}})
+	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []dto.SubagentDispatchItem{{ID: "s1", Goal: "g"}})
 	waitSignal(1) // fork 注册
 
 	runtime.node.CompleteSubagentNode("s1", "done", nil)
@@ -372,9 +334,9 @@ func TestSubAgentTreeRetainsBoundedDoneNodes(t *testing.T) {
 	runtime := newTestRuntime(t)
 	defer runtime.Shutdown()
 
-	specs := make([]fork.SubagentSpec, 0, 55)
+	specs := make([]dto.SubagentDispatchItem, 0, 55)
 	for index := 0; index < 55; index++ {
-		specs = append(specs, fork.SubagentSpec{ID: fmt.Sprintf("s%d", index), Goal: "g"})
+		specs = append(specs, dto.SubagentDispatchItem{ID: fmt.Sprintf("s%d", index), Goal: "g"})
 	}
 	runtime.subagentTree.RegisterFork("", mainAgentNodeID, specs)
 	for index := 0; index < 55; index++ {
@@ -387,7 +349,7 @@ func TestSubAgentTreeRetainsBoundedDoneNodes(t *testing.T) {
 	}
 
 	// failed 节点不受 done 上限影响。
-	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []fork.SubagentSpec{{ID: "f1", Goal: "g"}})
+	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []dto.SubagentDispatchItem{{ID: "f1", Goal: "g"}})
 	runtime.node.CompleteSubagentNode("f1", "x", errors.New("boom"))
 	if got := treeNode(t, runtime, "f1"); got.Status != dto.SubAgentFailed {
 		t.Fatalf("failed node = %+v, want failed", got)
@@ -445,7 +407,7 @@ func TestLiveRunningSubagentSurvivesSessionSwitchRestore(t *testing.T) {
 	runtime := newTestRuntime(t)
 	defer runtime.Shutdown()
 
-	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []fork.SubagentSpec{{ID: "live-1", Goal: "keep working"}})
+	runtime.subagentTree.RegisterFork("", mainAgentNodeID, []dto.SubagentDispatchItem{{ID: "live-1", Goal: "keep working"}})
 	runtime.node.MarkStarted("live-1")
 	if got := treeNode(t, runtime, "live-1").Status; got != dto.SubAgentRunning {
 		t.Fatalf("precondition: live node status = %q, want running", got)

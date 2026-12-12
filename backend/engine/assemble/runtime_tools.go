@@ -132,15 +132,6 @@ func (r *Runtime) registerProjectScopedTools() {
 	if observer != nil {
 		router.SetJobObserver(observer)
 	}
-	// 收口不删档：子代理作业被 `subagents_settle` 结清的那一刻，只摘掉句柄→id 的
-	// 内存登记，**不删记录**——记录与正文是用户追问细节的唯一索引。真正归档走显式
-	// close（见 archiveSubagentRecord）。
-	router.SetJobRetireHook(func(event toolreg.JobEvent) {
-		if event.Kind != string(toolreg.JobKindSubagent) {
-			return
-		}
-		r.onSubagentJobRetired(event.Handle)
-	})
 }
 
 // SetJobObserver 注册作业生命周期观察者（起/止），nil = 注销。
@@ -350,12 +341,10 @@ func (r *Runtime) RegisterBuiltins() {
 	// teamwork leader 六件套：仅在注入了 teamwork backend 时注册
 	// （未装配 = 不摆出一族永远报错的工具）。
 	r.registerTeamworkTools()
-	r.registerSubagentsTools()
 	r.scopedToolsReady = true
-	// Seele workplan 工具面已退役（2026-10-17 用户裁决：teamwork 足够）。
-	// subagents_dispatch 已改为直接执行子代理（`runForkSubagent`），不再依赖 Plan
-	// 执行器；plan_load/plan_run/plan_status/plan_clear/plan_validate/plan_export
-	// 不再注册。内部 Plan 执行器仅保留给历史用例（runPlanToolForTest）。
+	// Seele workplan 工具面已退役（2026-10-17 用户裁决：teamwork 足够）；
+	// plan_load/plan_run/plan_status/plan_clear/plan_validate/plan_export 不再注册。
+	// 旧子代理执行面（subagents_* / subagent_*）已在 B10a 随 fork 编排删除。
 }
 func (r *Runtime) RegisterTool(
 	name, description string,

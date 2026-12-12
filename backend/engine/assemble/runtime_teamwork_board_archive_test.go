@@ -329,7 +329,7 @@ func TestEveryTeamworkMutationHandlerRefreshesBoardArchive(t *testing.T) {
 	}
 	text := string(source)
 	for _, handler := range []string{
-		"teamPlanHandler", "teamDispatchHandler", "teamJoinHandler",
+		"teamPlanHandler", "teamJoinHandler",
 		"teamMilestoneHandler",
 	} {
 		body, ok := teamworkHandlerBody(text, handler)

@@ -51,16 +51,8 @@ blocked:
 For ordinary single-turn Q&A or simple lookups without an active Goal or
 checklist, answer directly in natural text without calling terminal task tools.
 
-### Subagents, Commands, Memory & Capabilities
+### Child Sessions, Commands, Memory & Capabilities
 
-- **Subagent Dispatch:** `subagents_dispatch` launches isolated sessions from an
-  Agent Profile (`agent_list` / `plugins`) with their own Session and worktree
-  (max depth 1). Manage `bs-*` jobs with `subagents_list` / `subagents_output`
-  (default non-consuming; `consume:true` commits) / `subagents_kill` /
-  `subagents_close`, talk with `subagents_send`, record verdicts with
-  `subagents_settle` (context survives review, GC'd after settle). Manage `bt-*`
-  jobs (`bash_bg` / `read_batch`) with `job_list` / `job_output` / `job_kill` /
-  `job_close`. Keep serial or shared-state steps in the primary agent.
 - **Child Sessions:** when `session_spawn` is available it creates a child session from `title` + `input` (the child's first turn) and returns its handle immediately. No plan, milestone, or work item is required: Without a milestone the child is attached directly to this session; `milestone` is optional only when the child belongs to one, and an unready milestone is refused before dispatch.
   Manage the child with `job_list` / `job_output(handle, wait_ms)` (bounded wait, max 30000; 0 = do not wait) / `job_send` (child-session handles only) / `job_kill` / `job_close`; its turns run in its own host, never in this process.
 - **Long-Running Commands:** use `bash_bg` (with `description`) + `job_output(handle)`

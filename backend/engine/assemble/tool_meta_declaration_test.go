@@ -33,7 +33,6 @@ func TestBuiltinToolsDeclareGroupsAndMetas(t *testing.T) {
 		{"read_file", "ro"},
 		{"bash", "bash"},
 		{"todo_init", "rw"},
-		{SubagentsDispatchToolName, "ctl"},
 	}
 	for _, tc := range cases {
 		meta, ok := metas[tc.tool]

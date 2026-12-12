@@ -63,7 +63,7 @@ var repositoryModules = []string{
 	"boot", "internal/host", "internal/startup",
 	"internal/buildinfo", "internal/frontmatter", "plugins", "plugins/default",
 	"plugins/mbd-studio", "plugins/impeccable", "scripts",
-	"backend/engine/assemble", "backend/engine/obs", "backend/tool/fork", "backend/tool/io/fs",
+	"backend/engine/assemble", "backend/engine/obs", "backend/tool/io/fs",
 	"backend/tool/io/media", "internal/config",
 	"backend/workunit",
 	"backend/multiagent/teamwork",

@@ -10,46 +10,15 @@ package teamwork
 // 门禁咬合：`test/tool_face_prompt_consistency_test.go` 从**注册面**扫工具名并与 leader 的 SKILL
 // 对账——工具名常量因此声明在这里（注册点跨包引用它），扫描器按声明包名解析。
 
-import "time"
-
 const (
-	// M3/M8 唯一规范工具名（Goal 计划面 + Subagent 执行面；旧 team_* 别名已彻底删除）。
-	GoalPlanToolName         = "goal_plan"
-	GoalWorkToolName         = "goal_work"
-	GoalItemToolName         = "goal_item"
-	GoalMilestoneToolName    = "goal_milestone"
-	GoalJoinToolName         = "goal_join"
-	GoalCloseToolName        = "goal_close"
-	SubagentDispatchToolName = "subagent_dispatch"
-	SubagentMessageToolName  = "subagent_message"
-	SubagentContextToolName  = "subagent_context"
-	SubagentItemsToolName    = "subagent_items"
-	SubagentAcceptToolName   = "subagent_accept"
-	SubagentFailToolName     = "subagent_fail"
-	SubagentRecoverToolName  = "subagent_recover"
+	// Goal 计划面唯一规范工具名（旧 subagent_* 执行面与 team_* 别名已删除）。
+	GoalPlanToolName      = "goal_plan"
+	GoalWorkToolName      = "goal_work"
+	GoalItemToolName      = "goal_item"
+	GoalMilestoneToolName = "goal_milestone"
+	GoalJoinToolName      = "goal_join"
+	GoalCloseToolName     = "goal_close"
 )
-
-func TeamMessageDescription() string {
-	return "Message one teammate through its Work Item Session (role + item are required). " +
-		"This appends one chat turn and waits up to wait_ms (default 30s); on timeout it returns the job handle. " +
-		"It does not create work, change Work Item status, settle, accept, merge, or expose a long-lived role chat."
-}
-
-func TeamMessageSchema() map[string]interface{} {
-	return map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"role":    map[string]interface{}{"type": "string", "description": "执行该 WorkItem 的在编 teammate"},
-			"item":    map[string]interface{}{"type": "string", "description": "Work Item id；必填，用于定位这个 WorkItem 自己的持久 Session"},
-			"message": map[string]interface{}{"type": "string", "description": "追加给 teammate 的一轮 user 输入"},
-			"wait_ms": map[string]interface{}{
-				"type": "integer", "minimum": 1, "maximum": int(TeammateMessageMaxWait / time.Millisecond),
-				"description": "有界等待毫秒数；缺省 30000。超时返回 job handle，不取消这一轮对话",
-			},
-		},
-		"required": []string{"role", "item", "message"},
-	}
-}
 
 func TeamPlanDescription() string {
 	return "Define or replace the team's hard orchestration plan (milestones, members and the work inside them). " +
@@ -133,27 +102,6 @@ func TeamPlanSchema() map[string]interface{} {
 	}
 }
 
-func TeamDispatchDescription() string {
-	return "Dispatch one teammate's job and return immediately with a handle (never waits). Refuses an unenrolled role " +
-		"and refuses to exceed the teammate ceiling (explicitly, never silently queued); a repeated dispatch of the same " +
-		"role collapses onto the job already running."
-}
-
-func TeamDispatchSchema() map[string]interface{} {
-	return map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"role": map[string]interface{}{"type": "string", "description": "在编角色名（须已在 goal_plan 的 members 里）"},
-			"item": map[string]interface{}{"type": "string", "description": "Work Item id（给了它就按甘特节点派发：屏障与依赖闸门、一 Work Item 一套 Session + worktree 都由编排面管；与 role 二选一）"},
-			"goal": map[string]interface{}{"type": "string", "description": "本轮交给该 teammate 的工作正文（也是作业行标题）"},
-			"workspace": map[string]interface{}{
-				"type": "string", "enum": []string{"worktree", "main"},
-				"description": "工作区策略；缺省 worktree。main 只能在用户批准 worktree 创建失败后显式重试使用，并会标记为“主工作区（已批准）”。",
-			},
-		},
-	}
-}
-
 func TeamWorkDescription() string {
 	return "Arrange the work INSIDE one milestone: append work items (name / role / description / goal / depends_on). " +
 		"Milestones are barriers — a milestone may only be arranged after every milestone it depends on is done, " +
@@ -208,70 +156,9 @@ func TeamItemSchema() map[string]interface{} {
 	}
 }
 
-func TeamAcceptDescription() string {
-	return "Accept one work item after your review (status -> done). Acceptance also ends that item's execution isolation: " +
-		"its git worktree is released, but its Session contents are NOT cleared. Session cleanup happens only at goal_close. " +
-		"A work item whose upstream dependencies are not done cannot be dispatched, so acceptance is " +
-		"also what opens the next step of a within-milestone DAG. " +
-		"Acceptance is the LAST link of the settle chain — merge worktree -> enqueue receipt -> status -> your review -> accept — " +
-		"so a work item whose job is still running is refused: releasing its worktree mid-flight would race the automatic merge. " +
-		"Wait for its receipt (subagent_items) or kill the job first."
-}
-
-func TeamAcceptSchema() map[string]interface{} {
-	return map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"id":   map[string]interface{}{"type": "string", "description": "工作项 id"},
-			"note": map[string]interface{}{"type": "string", "description": "验收结论（写回工作项，看板直接显示）"},
-		},
-		"required": []string{"id"},
-	}
-}
-
-func TeamFailDescription() string {
-	return "Rule one work item as failed after your review. The worktree現場 and the Session memory are kept, so re-dispatching " +
-		"the same item resumes in the SAME Session (this is what makes the interrupted-run memory survive)."
-}
-
-func TeamFailSchema() map[string]interface{} {
-	return map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"id":   map[string]interface{}{"type": "string", "description": "工作项 id"},
-			"note": map[string]interface{}{"type": "string", "description": "判失败的理由（写回工作项）"},
-		},
-		"required": []string{"id"},
-	}
-}
-
-func TeamRecoverDescription() string {
-	return "Recover after an interruption (quota exhaustion / process restart): read the plan and the worktree binding ledger back, " +
-		"and make explicit which work items are re-dispatchable (their job handle only lives in memory, so a restarted process " +
-		"cannot see it). It touches NOTHING: sessions and worktrees stay alive so the memory and the现场 survive — that is why " +
-		"re-dispatching reuses the same Session id."
-}
-
-func TeamRecoverSchema() map[string]interface{} {
-	return map[string]interface{}{"type": "object", "properties": map[string]interface{}{}}
-}
-
-func TeamItemsDescription() string {
-	return "Read the work items (the gantt data): status, owner, milestone, dependencies, live binding (Session + worktree) and " +
-		"whether a running item is interrupted (its handle is gone from this process's job table). " +
-		"Each item also carries `gate` (where it is stuck right now: gate:依赖未 done / job:running / " +
-		"job:句柄已作废（可重派） / merge:改动未合并待处置 / review:等你裁决 / failed:待人工处置 / " +
-		"ready:可派发 / done:已验收) and `next` (the action that clears that gate) — read them instead of " +
-		"inferring progress from the status yourself."
-}
-
-func TeamItemsSchema() map[string]interface{} {
-	return map[string]interface{}{"type": "object", "properties": map[string]interface{}{}}
-}
-
 func TeamJoinDescription() string {
 	return "Bounded join: wait up to budget_ms for the given handles, then return their read-only records. " +
-		"Use it only at a real dependency point; it observes but never consumes output (that is subagents_* op=fetch)."
+		"Use it only at a real dependency point; it observes but never consumes output."
 }
 
 func TeamJoinSchema() map[string]interface{} {
@@ -309,7 +196,7 @@ func TeamCloseDescription() string {
 		"and neither re-seals nor re-audits. Takes no arguments: closure is a team-level act — it is the ONLY way a round ends " +
 		"(the old per-member exit tool has been removed). " +
 		"Refused while any work item is unsettled (running / awaiting review / failed): closing is the one place that tears down every " +
-		"per-item worktree, so settle the account first — subagent_accept (or subagent_fail) an item awaiting review, wait for a running item's " +
+		"per-item worktree, so settle the account first — finish review an item awaiting review, wait for a running item's " +
 		"receipt (or kill the job), and resolve a failed item's worktree by hand (conflicts, rebase, merge) before accepting it."
 }
 

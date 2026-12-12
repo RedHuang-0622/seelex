@@ -65,9 +65,9 @@ func BuildTraceBlock(input TraceInputs) string {
 	budget := TraceMaxLines - 3
 	hint := ""
 	if len(asyncLines) > 0 {
-		hint = "async:<句柄> 行是作业（bash_bg 后台命令 / read_batch 扇出读 / subagent）：" +
+		hint = "async:<句柄> 行是作业（bash_bg 后台命令 / read_batch 扇出读）：" +
 			"字节数=已产出输出量；在途行带标题，完成行带摘要（exit/行数/末行采样）。" +
-			"句柄自带来源（工具作业 bt-3 / 子代理作业 bs-7）。" +
+			"句柄形如 bt-3（本机工具作业表）。" +
 			"取结果用 job_output(handle)（缺省非消费，consume:true 才推进游标）、" +
 			"只读看进展用 job_list、终止用 job_kill、归档用 job_close（归档不删正文）。"
 		budget--
@@ -75,8 +75,7 @@ func BuildTraceBlock(input TraceInputs) string {
 	if len(teamworkLines) > 0 {
 		hint += "teamwork:<句柄> 行是 teammate 作业（leader 派出去的活）：" +
 			"句柄形如 bteam-7（团队作业表；拿错工具会被显式拒绝，不会静默命中别的作业）。" +
-			"结论用 subagent_context（非消费读）、产物正文用 subagents_output(handle)，" +
-			"复核完用 subagents_settle(outcome=accept|fail) 收口（验收通过即销掉那条作业行，不必自己销项）。"
+			"结论与产物走团队工具面（goal_join 一族）。"
 		if len(asyncLines) == 0 {
 			budget--
 		}

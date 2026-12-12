@@ -27,7 +27,6 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"github.com/RedHuang-0622/seelex/backend/limit/sandbox"
 	subagentsession "github.com/RedHuang-0622/seelex/backend/multiagent/subagent"
-	"github.com/RedHuang-0622/seelex/backend/tool/fork"
 	"github.com/RedHuang-0622/seelex/backend/tool/io/fs"
 	toolmedia "github.com/RedHuang-0622/seelex/backend/tool/io/media"
 	seenode "github.com/RedHuang-0622/seelex/backend/tool/node"
@@ -133,7 +132,6 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 			SessionFromContext: seetelemetry.SessionIDFromContext,
 		},
 		subagentSessions: subagentsession.NewSubagentSessions(tracer),
-		forkActive:       map[string]int{},
 		subagentTree:     subagentsession.NewSubagentTree(tracer),
 		subagentContext:  subagentsession.NewSubagentContextActor(tracer),
 
@@ -351,7 +349,6 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		RootFor:    r.ProjectRootForSession,
 		KnownRoots: func() []string { return r.projectScope.Roots() },
 	})
-	r.forkTool = fork.NewTool(r.forkDeps())
 	// telemetry 钩子链统一由 Chain 组装（最外层→最内层，见
 	// internal/telemetry/chain.go）：
 	// 1) DiagnosticHook：bash 停滞诊断，bracket telemetry.After（这是工具
@@ -385,7 +382,6 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	}
 	r.agentFactory = planAgentFactory
 	// 生命周期登记（装配序；Shutdown 逆序关停）。只登记真实资源持有者；
-	// forkTool 无自有 goroutine，不登记。
 	r.lifecycle = nil
 	if r.tasks != nil {
 		r.lifecycle = append(r.lifecycle, r.tasks.Close)

@@ -131,7 +131,7 @@ func classifyToolFailure(toolName string, err error) (Presented, bool) {
 			module:  "工具执行",
 			method:  method,
 			summary: "失败原因 [wrong_job_table]：句柄所属作业表与当前管理工具不匹配。",
-			next:    "请区分两张作业表：bt-*（bash_bg / read_batch 的后台工具作业）用 job_list / job_output / job_kill / job_close；bs-*（subagents_dispatch 派发的子代理作业）用 subagents_list / subagents_output / subagents_kill / subagents_close；bteam-*（teammate 作业）用 goal_join / subagent_items 一族。",
+			next:    "请区分作业表：bt-*（bash_bg / read_batch 的后台工具作业）用 job_list / job_output / job_kill / job_close；bteam-*（teammate 作业）用 goal_join 一族的团队工具面。",
 		}, true
 	case strings.Contains(msg, "old_string not found"):
 		return Presented{
@@ -188,12 +188,11 @@ func safeToolName(name string) string {
 
 // isJobManagementTool 判定"这个工具是不是作业管理面"。
 //
-// 为什么用清单而不是前缀匹配：`job_*` / `subagents_*` 是唯一规范面，清单把能接住
+// 为什么用清单而不是前缀匹配：`job_*` 是唯一规范面，清单把能接住
 // "拿错表的句柄"错误的动词列全，其它工具失败应落到各自的分类里。
 func isJobManagementTool(name string) bool {
 	switch name {
-	case "job_list", "job_output", "job_kill", "job_close",
-		"subagents_list", "subagents_output", "subagents_settle", "subagents_kill", "subagents_close":
+	case "job_list", "job_output", "job_kill", "job_close":
 		return true
 	}
 	return false

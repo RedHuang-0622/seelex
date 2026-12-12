@@ -25,17 +25,12 @@ func TestFetchRangeReadsWholeOutputInPages(t *testing.T) {
 	router := asyncTestRouter(t, true)
 	ctx := asyncTestCtx(t.TempDir(), "sess-range")
 
-	handle, err := router.AddSubagentJob(JobSpec{
-		SessionID: "sess-range", Command: "long audit", Title: "子代理 s1: long audit",
-	}, func() {})
-	if err != nil || handle == "" {
-		t.Fatalf("AddSubagentJob: handle=%q err=%v", handle, err)
+	handle := addTestJob(t, router, "sess-range", "long audit")
+	if err := router.async.appendNote(handle, strings.Repeat("作业正文片段-", 3000)); err != nil {
+		t.Fatalf("appendNote: %v", err)
 	}
-	if err := router.NoteJob(handle, strings.Repeat("子代理正文片段-", 3000)); err != nil {
-		t.Fatalf("NoteJob: %v", err)
-	}
-	if !router.CompleteJob(handle, dto.AsyncStateDone) {
-		t.Fatal("CompleteJob 没能合成终态")
+	if !completeTestJob(router, handle, dto.AsyncStateDone) {
+		t.Fatal("completeTestJob 没能合成终态")
 	}
 
 	manager := &jobManager{router: router}
@@ -97,18 +92,13 @@ func TestFetchRangeHandlesEdgesAndKeepsCursor(t *testing.T) {
 	router := asyncTestRouter(t, true)
 	ctx := asyncTestCtx(t.TempDir(), "sess-range2")
 
-	handle, err := router.AddSubagentJob(JobSpec{
-		SessionID: "sess-range2", Command: "short", Title: "子代理 s2: short",
-	}, func() {})
-	if err != nil || handle == "" {
-		t.Fatalf("AddSubagentJob: handle=%q err=%v", handle, err)
-	}
+	handle := addTestJob(t, router, "sess-range2", "short")
 	body := "第一段\n第二段\n"
-	if err := router.NoteJob(handle, body); err != nil {
-		t.Fatalf("NoteJob: %v", err)
+	if err := router.async.appendNote(handle, body); err != nil {
+		t.Fatalf("appendNote: %v", err)
 	}
-	if !router.CompleteJob(handle, dto.AsyncStateDone) {
-		t.Fatal("CompleteJob 没能合成终态")
+	if !completeTestJob(router, handle, dto.AsyncStateDone) {
+		t.Fatal("completeTestJob 没能合成终态")
 	}
 	manager := &jobManager{router: router}
 
@@ -139,4 +129,36 @@ func TestFetchRangeHandlesEdgesAndKeepsCursor(t *testing.T) {
 	if !strings.Contains(page.Output, body) {
 		t.Fatalf("区间读动了消费游标：老 fetch 拿到 %q, want 含 %q", page.Output, body)
 	}
+}
+
+// addTestJob 登记一条进程内作业（测试用；不再依赖已删除的子代理作业入口）。
+func addTestJob(t *testing.T, router *Router, sessionID, title string) string {
+	t.Helper()
+	run, _, err := router.async.beginJob(JobSpec{
+		Kind: JobKindInline, SessionID: sessionID, Command: title, Title: title,
+	})
+	if err != nil {
+		t.Fatalf("beginJob: %v", err)
+	}
+	return run.handle
+}
+
+// completeTestJob 合成终态（测试用；与执行体被动 done 同一迁移）。
+func completeTestJob(router *Router, handle string, state dto.AsyncState) bool {
+	snapshot, ok := router.async.snapshot(handle)
+	if !ok || snapshot.state != asyncStateRunning {
+		return false
+	}
+	switch state {
+	case dto.AsyncStateDone:
+		router.async.finish(handle, 0)
+	case dto.AsyncStateFailed:
+		router.async.finish(handle, 1)
+	case dto.AsyncStateKilled:
+		router.async.markKilled(handle)
+		router.async.finish(handle, asyncKilledExit)
+	default:
+		return false
+	}
+	return true
 }

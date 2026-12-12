@@ -61,7 +61,7 @@ func TestSceneScopeVisibilityFiltersSubagentTools(t *testing.T) {
 	// （goal skill 未激活时 plan 隐藏，plan.md §6；显式关闭测试基座的默认激活）。
 	runtime.SetRuntimeVisibilityProjection(RuntimeVisibilityProjection{})
 	all := toolNames(runtime.VisibleTools(context.Background()))
-	for _, want := range []string{"read_file", "task_complete", "web_search", "todolist_init", SubagentsDispatchToolName} {
+	for _, want := range []string{"read_file", "task_complete", "web_search", "todolist_init", "bash"} {
 		if !containsName(all, want) {
 			t.Fatalf("main agent tools = %v, missing %q", all, want)
 		}

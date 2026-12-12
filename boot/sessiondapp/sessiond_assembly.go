@@ -13,7 +13,6 @@ import (
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/application/assembly"
 	applicationsessionhistory "github.com/RedHuang-0622/seelex/application/session/history"
-	"github.com/RedHuang-0622/seelex/application/workstream"
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
@@ -261,21 +260,6 @@ func sessionHostRuntimeLimits(base limit.RuntimeLimits) limit.RuntimeLimits {
 	return base
 }
 
-// stripLegacyExecutionFaceTools 把旧派发执行面的内联工具从本进程注册表物理移除。
-//
-// `RegisterBuiltins` 会无条件注册 `subagents_*` 七件（subsession 角色仍在用这一族，
-// 直到 B10 删除）；session 角色已不装配 teamwork 后端，留着它们只会变成"注册着、
-// 一调就报错"的选项。旧 `subagent_*` 与 `goal_*` 计划面由 SetTeamworkBackend 注册，
-// 该角色压根没走过那一步，这里的前缀判据只是兜底。
-func stripLegacyExecutionFaceTools(runtime *assemble.Runtime) {
-	if runtime == nil {
-		return
-	}
-	runtime.RetainInlineTools(func(name string) bool {
-		return !strings.HasPrefix(name, "subagent_") && !strings.HasPrefix(name, "subagents_")
-	})
-}
-
 // RunSessionAssembly 装配一个会话宿主的全部依赖（与主程序同一数据根）。
 //
 // storePath 是**数据根下的 sessions 目录**（`-store` 解析后的值，与 boot.Run 同口径）。
@@ -404,15 +388,6 @@ func runSessionAssemblyWithScope(
 	// 定时任务运维工具（scheduled_task_*）与 Agent Profile 目录（agent_*）已于 M4-2
 	// 下沉到工程入口（infra/sessiond）的 ExtraToolRegistrars，按 RoleAssembly 字段守卫，
 	// 避免共享内核包级链接进 dot-sessiond。
-	// M2 统一跨进程派发端口（workstream.Dispatcher → subagents_dispatch & goal_done 在飞门禁）。
-	var workstreamDispatcher *workstream.Dispatcher
-	if table.InstallDispatchPort {
-		workstreamDispatcher = workstream.NewDispatcher(
-			&host.WorkstreamExecutorAdapter{Runtime: runtime},
-			&host.WorkstreamJobLedgerAdapter{Runtime: runtime},
-		)
-		runtime.SetDispatchPort(workstreamDispatcher)
-	}
 	if table.ActivateDefaultPlugin {
 		if err := ActivateDefaultPlugin(pluginManager, nil); err != nil {
 			return fail(err)
@@ -515,10 +490,6 @@ func runSessionAssemblyWithScope(
 	if components.Session.Domain != nil {
 		runtime.SetRoleTurnCancelRegistrar(components.Session.Domain.RegisterRoleTurn)
 	}
-	// M3 D14：将 workstream 在飞计数接进 goal_done 门禁（生产路径实时生效）。
-	if workstreamDispatcher != nil {
-		components.Admin.Goal.SetInFlightDispatches(workstreamDispatcher.InFlightCount)
-	}
 	// Goal 工具族（goal_begin/update/status/done）是 `$goal` skill 的入口，也是
 	// goal_* 计划面可见性门禁的开关（GoalActive）。它必须在 Application 装配后
 	// 注册——handler 就是 Goal 应用本身；注册完再跑一次声明门禁，因为启动门禁
@@ -539,13 +510,6 @@ func runSessionAssemblyWithScope(
 			}
 			return skill.Skill{Name: info.Name, Description: info.Description, Prompt: info.Prompt}, nil
 		})
-	}
-	// B9 切换：不装 teamwork 后端的角色（session）不再保留旧派发执行面。工具名的
-	// 注册本来由 RegisterBuiltins（registerSubagentsTools）统一完成——subsession
-	// 角色仍需要它；session 角色这里按装配表把它物理移除，工具面只剩作业契约。
-	// 判据只看装配面字段，内核不读角色名；实现到 B10 整批删除。
-	if !table.AssembleTeamwork {
-		stripLegacyExecutionFaceTools(runtime)
 	}
 	if err := runtime.ValidateToolDeclarations(); err != nil {
 		return fail(err)

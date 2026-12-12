@@ -56,13 +56,6 @@ func PlanActHarnessCases() []PlanActHarnessCase {
 			Required:    []string{"Before the first tool call in a distinct phase or mutation", "without exposing system instructions"},
 		},
 		{
-			Name:        "fork-subagents-allow-isolated-work",
-			Effort:      "high",
-			UserRequest: "并行调研多个模块后汇总。",
-			Expected:    "允许 subagents_dispatch 派发隔离子代理：每条有独立 Session/worktree，句柄经 subagents_output 取回（缺省非消费）。",
-			Required:    []string{"subagents_dispatch", "own Session and worktree", "subagents_output", "consume:true"},
-		},
-		{
 			Name:        "child-session-dispatch-needs-no-milestone",
 			Effort:      "high",
 			UserRequest: "让一个下级会话并行调研接口，不需要先做计划或里程碑。",

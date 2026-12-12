@@ -20,8 +20,6 @@ func TestNoNewTeammateIdentifier(t *testing.T) {
 	files := []string{
 		filepath.Join(repoRoot, "contract", "dto", "subagent_dispatch.go"),
 		filepath.Join(repoRoot, "contract", "dispatch.go"),
-		filepath.Join(repoRoot, "application", "workstream", "dispatcher.go"),
-		filepath.Join(repoRoot, "internal", "host", "workstream_ports.go"),
 		filepath.Join(repoRoot, "backend", "engine", "agentprofile", "loader.go"),
 		filepath.Join(repoRoot, "backend", "engine", "agentprofile", "registry.go"),
 		filepath.Join(repoRoot, "backend", "engine", "agentprofile", "tools.go"),

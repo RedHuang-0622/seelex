@@ -3,7 +3,7 @@ package node
 // SeelexNodeInput 是子代理节点的输入负载。
 //
 // 它原先定义在 Plan 包（产品 DSL 的节点负载），但真正执行它的 AgentNode
-// 属于 node 域；Plan 执行器退役后，subagents_dispatch 仍按这份输入构造单条
+// 属于 node 域；Plan 执行器退役后，旧子代理派发仍按这份输入构造单条
 // 子代理。放在 node 域可以避免 node 反向依赖 Plan。
 type SeelexNodeInput struct {
 	ID    string `json:"id"`

@@ -2,7 +2,6 @@ package registry
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -49,16 +48,6 @@ func TestJobHandlesCarryTheirTableToken(t *testing.T) {
 			assertNamespace(t, job.Handle, dto.JobNamespaceToolJob)
 		}
 	})
-
-	t.Run("subagent", func(t *testing.T) {
-		handle, err := router.AddSubagentJob(JobSpec{
-			SessionID: "sess-ns", Title: "子代理作业", Command: "probe",
-		}, nil)
-		if err != nil {
-			t.Fatalf("AddSubagentJob: %v", err)
-		}
-		assertNamespace(t, handle, dto.JobNamespaceSubagent)
-	})
 }
 
 // TestBgManageErrorsOnUnknownHandles：未知句柄必须在工具边界报错——不再有"跨表一律
@@ -97,56 +86,6 @@ func TestBgManageErrorsOnUnknownHandles(t *testing.T) {
 	}
 	if _, err := router.scopedJobManage(ctx, string(args)); err != nil {
 		t.Fatalf("本表句柄 %q 不该被拒：%v", own, err)
-	}
-}
-
-// TestJobManageAcceptsRegisteredSubagentHandles：已登记的子代理作业句柄现在由 job_*
-// 同一张表管理（plan §4.8 改动 4：删除跨表拒绝与跳过）。
-func TestJobManageAcceptsRegisteredSubagentHandles(t *testing.T) {
-	router := asyncTestRouter(t, true)
-	ctx := asyncTestCtx(t.TempDir(), "sess-ns-merge")
-	handle, err := router.AddSubagentJob(JobSpec{
-		SessionID: "sess-ns-merge", Title: "子代理作业", Command: "probe",
-	}, nil)
-	if err != nil {
-		t.Fatalf("AddSubagentJob: %v", err)
-	}
-	out, err := router.scopedJobManage(ctx, `{"op":"observe","handle":"`+handle+`"}`)
-	if err != nil {
-		t.Fatalf("job_* 必须接受同一张表里的子代理句柄 %q: %v", handle, err)
-	}
-	if !strings.Contains(string(out), handle) {
-		t.Fatalf("观察结果必须包含句柄 %q: %s", handle, out)
-	}
-}
-
-// TestBgManageObserveIncludesSubagentJobs：job_list() 无句柄列表现在把同表的
-// 子代理作业一并列出（旧口径是跳过；plan §4.8 改动 4 反转）。
-func TestBgManageObserveIncludesSubagentJobs(t *testing.T) {
-	router := asyncTestRouter(t, true)
-	ctx := asyncTestCtx(t.TempDir(), "sess-observe-filter")
-
-	toolHandle := dispatchForTest(t, router, ctx, "echo tool-job").Handle
-	waitAsyncTerminalForTest(t, router, toolHandle)
-
-	subHandle, err := router.AddSubagentJob(JobSpec{
-		SessionID: "sess-observe-filter",
-		Title:     "fork subagent task",
-		Command:   "probe",
-	}, func() {})
-	if err != nil {
-		t.Fatalf("AddSubagentJob: %v", err)
-	}
-
-	out, err := router.scopedJobManage(ctx, `{"op":"observe"}`)
-	if err != nil {
-		t.Fatalf("job_* observe: %v", err)
-	}
-	if !strings.Contains(out, toolHandle) {
-		t.Fatalf("job_* observe 缺少后台工具作业 %s: %q", toolHandle, out)
-	}
-	if !strings.Contains(out, subHandle) {
-		t.Fatalf("job_* observe 必须包含子代理作业 %s（一张作业表）: %q", subHandle, out)
 	}
 }
 

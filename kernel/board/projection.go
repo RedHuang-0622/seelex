@@ -352,19 +352,17 @@ var projectBoardTriggerTable = map[string]struct {
 	// off：投影关掉（一行都不落）。
 	ProjectBoardHookModeOff: {},
 	// todo_list（**默认档**）：只看"活"变了没有——todolist 四个动作与 task 的两个端点，
-	// 加上 goal_*/subagent_* 里**会改看板**的那几个动作。
+	// 加上 goal_* 里**会改看板**的那几个动作。
 	//
 	// 为什么它们必须在这里（2026-10-30 现场实测）：投影的**唯一**写入口是
 	// `OnToolComplete`，而它对不在本表里的工具名直接返回——于是
-	// `goal_plan` / `goal_work` / `subagent_dispatch` 改变了活（计划、工作项、作业行），
+	// `goal_plan` / `goal_work` 改变了活（计划、工作项、作业行），
 	// 默认档下 teamwork.jsonl 却**一行都不会追加**（等 5 秒也不会，不是抖动）：
 	// 实测同一会话里派发之后 mtime 不动、行数不变，直到下一次 todo_* 才被撞醒。
-	// 只收**变更面**：subagent_context / subagent_items / goal_join / subagent_message
-	// 是读面，收进来只会制造无谓唤醒（虽然指纹去重会挡掉写盘，但那等于用去重掩盖错配）。
+	// 只收**变更面**：goal_join 是读面，收进来只会制造无谓唤醒。
 	ProjectBoardHookModeTodoList: {names: []string{
 		"todo_init", "todo_add", "todo_done", "todo_status", "task_add", "task_complete",
-		"goal_plan", "goal_work", "goal_item", "goal_milestone", "subagent_dispatch",
-		"subagent_accept", "subagent_fail", "subagent_recover", "goal_close",
+		"goal_plan", "goal_work", "goal_item", "goal_milestone", "goal_close",
 		"team_plan", "team_work", "team_item", "team_milestone", "team_dispatch",
 		"team_accept", "team_fail", "team_recover", "team_close",
 	}},

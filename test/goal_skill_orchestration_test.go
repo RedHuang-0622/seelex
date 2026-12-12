@@ -38,8 +38,7 @@ func TestGoalSkillOwnsOrchestrationTools(t *testing.T) {
 	text := string(raw)
 	required := []string{
 		"goal_plan", "goal_work", "goal_item", "goal_milestone", "goal_join", "goal_close",
-		"subagent_dispatch", "subagent_message", "subagent_context", "subagent_items",
-		"subagent_accept", "subagent_fail", "subagent_recover",
+		"session_spawn", "job_send", "job_output", "job_close",
 	}
 	for _, name := range required {
 		if !strings.Contains(text, name) {

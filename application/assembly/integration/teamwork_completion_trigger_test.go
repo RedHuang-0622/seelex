@@ -55,15 +55,11 @@ func TestTeamworkCompletionTriggersIdleSessionTurn(t *testing.T) {
 	// 正文必须自带"谁跑完了、去哪收口"：它是一条用户行，模型与人都只有它可读。
 	for _, want := range []string{
 		"teammate: exec（工作项 wi-impl）", "handle: ab7", "状态: done",
-		"subagent_context", `subagents_output(handle="ab7")`, "subagents_settle(outcome=accept|fail)",
+		"goal_join",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("触发回合的正文缺少 %q：%q", want, body)
 		}
-	}
-	// **不能**指向 job 域：那是 bt-* 那张表的取回工具，拿它取 teammate 作业会取不到。
-	if strings.Contains(body, "job_output(handle=") {
-		t.Fatalf("teammate 作业的正文指错了取回工具（job_* 属于另一张表）：%q", body)
 	}
 }
 

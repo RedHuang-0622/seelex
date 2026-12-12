@@ -138,7 +138,7 @@ func findSubagentTreeNodeByID(nodes []dto.SubAgentTreeNode, nodeID string) *dto.
 
 // subagentTaskTerminal 报告**任务表**里这个子代理的行是否已终态。
 //
-// 行由既有写点建（backend/tool/fork 的 TaskAddFor、application/execution/table 的
+// 行由既有写点建（application/execution/table 的
 // syncSubagentTask），认领方式 = Phase=subagent + SourceID=节点 id；这里只读，不建行。
 func (r *Runtime) subagentTaskTerminal(nodeID string) bool {
 	if r == nil || r.tasks == nil {

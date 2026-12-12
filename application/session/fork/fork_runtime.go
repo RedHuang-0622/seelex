@@ -17,7 +17,7 @@ import (
 //
 // 口径声明：这是 **ForkSession（会话分叉）**——产出独立项目级会话，继承规则
 // 与可达集合裁剪见 `session_runtime/fork.go` 头部（那条路只服务本入口）。
-// **ForkSubagent（`subagents_dispatch` 子代理派发）不是同一条路**：它经 workplan
+// **ForkSubagent（旧子代理派发）不是同一条路**：它经 workplan
 // DAG 建子代理现场，存储侧落 `subagent_<hash>/` 子树、不建独立 blob 目录、
 // 大工具输出引用主会话 `big_tool_result`（见 `store/fork_store.go` 头部、
 // my_design §8.1/§8.2），派发链不经过 `PrepareFork`，因此没有这条按 ref 裁剪。

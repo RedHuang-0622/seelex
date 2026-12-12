@@ -24,7 +24,6 @@ func TestSubagentCannotSeeAgentTools(t *testing.T) {
 		{Type: "function", Function: types.ToolFunction{Name: "read_file"}},
 		{Type: "function", Function: types.ToolFunction{Name: "agent_list"}},
 		{Type: "function", Function: types.ToolFunction{Name: "agent_create"}},
-		{Type: "function", Function: types.ToolFunction{Name: "subagent_dispatch"}},
 		{Type: "function", Function: types.ToolFunction{Name: "goal_plan"}},
 	}
 	filtered := p.Filter(ctx, tools)
