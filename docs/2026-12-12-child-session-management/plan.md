@@ -666,6 +666,8 @@ flowchart TD
 - **独占文件**：`boot/shared/role_assembly.go`、`boot/sessiondapp/sessiond_assembly.go`。
 - **改动**：`session` 角色停装执行面与 teamwork（`InstallDispatchPort`、`InstallSubsessionSpawner`、`SubsessionProgressReporter`、`AttachSubSessionStore`、`AssembleTeamwork` 置 false）；`subsession` 角色停写旧记录。
 - **先红后绿**：`TestSessionRoleExposesOnlyJobContractTools`：工具面有 `session_spawn`、`job_*` 与 `goal_milestone`；没有 `subagents_*`，也没有 `goal_plan` 一族与旧的 `subagent_*`（当前红）。`go test ./test/ -count=1` 全绿。
+- **落地记录（2026-12-12，B9 切换批）**：`session` 角色把 `InstallDispatchPort`、`InstallSubsessionSpawner`、`SubsessionProgressReporter`、`AttachSubSessionStore`、`AssembleTeamwork` 置 false；`WritesSubsessionRecord` 字段删除（零引用）并停挂 `sessiond.go` 的旧记录写者。`subagents_*` 由 `RegisterBuiltins` 无条件注册，B9 在 boot 侧用既有 `Runtime.RetainInlineTools` 物理剥离（`!AssembleTeamwork` 时执行），B10a 再删注册实现。翻新用例：`TestRunSessionAssemblyOmitsInProcessExecutionFace`（原断言旧面存在）、派工器强制/记录写者用例改用 subsession 角色装配表。`test/` 全量与 e2e 角色/闭包门禁绿。
+
 
 ### 4.11 B10：删除执行面与 teamwork（分五批，每批一个 commit，批次内先做 front-review 列全文件）
 

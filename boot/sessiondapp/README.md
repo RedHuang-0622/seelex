@@ -59,14 +59,17 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   `subagents.worktree` 段读 `enabled`/`retain_days`，经 `SetupPermissionGate` 注入 Runtime。
   默认关闭；未开启时派发入参出现 `worktree` 一律显式拒绝（`E_WORKTREE_NOT_PERMITTED`），
   不静默退回主工作区。
-- **子代理会话记录的实时可见性**：`sessiond_record.go` 的 `noteRound` 每回合把本轮正文的
-  有界预览（role=assistant，单条 ≤8 KiB）追加进 `Record.History`，整段最多 40 条 / 64 KiB；
-  `finish` 在从未 `noteRound` 时补一条终态预览。跨进程子代理的父侧（GUI 子代理详情）
-  只能读这条记录，因此"跑着但记录为空"会被当成卡死；这条写入是可见性判据，不是缓存。
+- **子代理会话记录的实时可见性（B9 起停用）**：`sessiond_record.go` 的 `noteRound` 曾把每回合
+  正文的有界预览追加进 `Record.History`，`finish` 补终态预览。B9 切换后宿主不再构造这个
+  记录写者（`subsession` 不再写旧 workunit 记录，读侧改由 hub 的子会话快照承担）；
+  实现与用例保留到 B10c 随执行面整批删除。
 - **角色装配表（M1）**：角色差异只存在于 `boot/shared/role_assembly.go` 的三张 `RoleAssembly` 表；内核按 `opts.Role` 查表（`RunSessiond` 定稿，裸构造走 `roleTable()` 懒解析），只读字段、不读角色名。裁剪掉的 host.invoke 方法返回 `ErrCapabilityNotProvided`（"本宿主角色不提供 X"），不许静默成功；表里登记但本进程没装出来的方法保持缺席（`METHOD_NOT_IMPLEMENTED`），不伪装成可用。
   装配链（`sessiond_assembly.go`）同样按表守卫：内建工具面、默认插件激活、子会话存储挂载、
   产品工具面、定时任务工具、Agent Profile、派发端口、teamwork 后端、进度上报器、goal 工具、
-  skill_activate、调度能力共 12 个面各由一个字段控制；M1b 三张表全开（行为不变），M5/M6 按角色收窄。
+  skill_activate、调度能力各由一个字段控制；M5/M6 按角色收窄。**B9 切换**：`session` 角色把
+  派发端口、本地子会话派生器、进度上报器、子会话记录存储与 teamwork 后端五项置 false，
+  并把 `subagents_*` 从注册表物理移除——工具面只剩作业契约（`session_spawn` / `job_*` /
+  `goal_milestone`）；`subsession` 角色暂时保留旧面，B10 整批删除实现。
 - **Dot master 装配（v26）**：`--role=session` + `--spec`（spec.dot 必填，缺 parent/task/lease）= master 宿主：身份包走与 teammate 同一份 `applyTeammateWiring`，回合执行器是 `MasterTurnRunner`（只带能力轴——root 主体不套员工权限轴），`host.register` 自报 `pinned`（C-3，板侧复用 user_pinned 记账），装配事实落会话首事件（role=session / member_kind=dot / dot 身份 / spec_hash）。
 - **数据根装配与同源比对**：`RunSessiond` 把 `-store` 按启动根绝对化一次，启动首行回显
   `session storage root=<abs>`，并用 `internal/startup.CheckSessionRootMarker` 与 hub 写在
@@ -81,7 +84,8 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   不改阶段顺序、不改错误语义；`logs/` 属用户数据区，禁止任何清理逻辑。
 - `host.resolve` 把用户裁决交给宿主 owner 的审批 broker，审批不以板侧记账代替执行。
 - 权限 v2 声明门禁（S1）：静态工具面注册完成（`RegisterBuiltins` / `RegisterProductTools` /
-  `RegisterScheduledTaskTools` / `ConfigureTeamwork` 的 `team_*` 与 `subagents_*`）后调用
+  `RegisterScheduledTaskTools`；仅当装配表声明 `AssembleTeamwork` 时还有 `ConfigureTeamwork` 的
+  `team_*` 与 `subagents_*`）后调用
   `runtime.ValidateToolDeclarations()`；任一已注册工具缺 `defaultpolicy.Decl`（Effect / Risk /
   AlwaysAsk / PathArgs）即装配失败并点名工具（fail-closed，不做运行期降级）。MCP 等运行时
   注册的工具在挂载适配器里登记保守声明（`Proc` / `Dangerous`）并打一条日志。
@@ -150,9 +154,10 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 - `RuntimeLimits` 是最近一次 Runtime 装配的只读快照；主程序与 sessiond 共用同一实现。
 - `ConfigureTeamwork` 在 `RegisterBuiltins` 之后注入 PlanStore/KeyFor，并注册
   `goal_plan`、`goal_work`、`subagent_dispatch`、`subagent_context`、`subagent_accept`、
-  `goal_close` 与 `subagents_*`。`goal_milestone` **不在这里**：它的唯一注册点是
-  `backend/tool/registry`（与 `session_spawn` 同一角色开关），本包的
-  `childMilestonesHub.Upsert` 只提供里程碑端口实现。
+  `goal_close` 与 `subagents_*`。B9 起它只对装配表声明 `AssembleTeamwork` 的角色
+  （`subsession`）生效；`session` 角色不装 teamwork，也不再暴露这一族工具。
+  `goal_milestone` **不在这里**：它的唯一注册点是 `backend/tool/registry`
+  （与 `session_spawn` 同一角色开关），本包的 `childMilestonesHub.Upsert` 只提供里程碑端口实现。
 
 ## 数据流与生命周期
 

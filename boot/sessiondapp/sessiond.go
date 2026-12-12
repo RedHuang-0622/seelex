@@ -333,14 +333,9 @@ func (a *SessiondApp) Serve() error {
 	a.writeLaunchProvenance()
 	dataRoot := filepath.Dir(a.opts.StorePath)
 
-	// 阶段 4 子侧（wi-m4-child-write）：**本进程自己那条记录**（一文件一写者，
-	// 父只读）。用的是装配刚打开的那一份会话存储（`assembly.WorkUnits`），
-	// 不另开一份。坐标/身份不全 = nil = 不写（并留一行原因，见 attachSubsessionRecord）。
-	record := a.attachSubsessionRecord(assembly)
-	// 开跑前先写一条：Status=running + 身份栏。放在注册**之前**——子进程若崩在
-	// register 或第一个回合里，盘上那条 running 就是"它来过"的唯一事实（父侧按
-	// §2.4 的判据补终态；不写的话父那边只能看到 ErrNotFound）。
-	record.begin()
+	// B9 切换：宿主不再挂旧 workunit 记录写者（plan §4.10「subsession 角色停写旧记录」）。
+	// 记录实现与用例保留到 B10c 随执行面整批删除；这里只停止构造写者，
+	// 不再有 `record.begin()/wrapTurn/finish` 三处注入。
 
 	// 子进程委派（wi-m1-spawn）：M2 起跨进程派生是**强制产品路径**，没有同进程回退；
 	// 旧的 `SEELEX_SUBSESSION_PROCESS=0` 产品开关已退役（`subsessionProcessEnabled` 已随之删除）。
@@ -360,7 +355,6 @@ func (a *SessiondApp) Serve() error {
 	var firstEvent map[string]any
 	if a.roleTable().TeammateTurnFace && !a.wiring.IsZero() {
 		if err := a.applyTeammateWiring(assembly); err != nil {
-			record.finish(err)
 			_ = a.Shutdown()
 			return err
 		}
@@ -379,7 +373,6 @@ func (a *SessiondApp) Serve() error {
 	var dotTurnPlugins []string
 	if a.wiring.IsMaster() {
 		if err := a.applyTeammateWiring(assembly); err != nil {
-			record.finish(err)
 			_ = a.Shutdown()
 			return err
 		}
@@ -423,9 +416,7 @@ func (a *SessiondApp) Serve() error {
 	if a.roleTable().SubsessionScene {
 		turn = &subsessionSceneTurnRunner{Inner: turn}
 	}
-	// 记录装饰层包在**最外层**：每回合的产出与结论落进"本进程那条记录"
-	// （身份栏不在这里、也不在这之后被改写——见 sessiond_record.go 的纪律 3）。
-	turn = record.wrapTurn(turn)
+	// 记录装饰层已随旧记录写者停用（B9）：回合产出不再投影进 workunit 记录。
 
 	var hostFacts HostFactWriter
 	if assembly.Store != nil && assembly.Store.Router != nil {
@@ -563,7 +554,6 @@ func (a *SessiondApp) Serve() error {
 		},
 	})
 	if err != nil {
-		record.finish(err)
 		_ = a.Shutdown()
 		return err
 	}
@@ -586,10 +576,7 @@ func (a *SessiondApp) Serve() error {
 		_, _ = fmt.Fprintf(a.opts.ErrOut, "[sessiond] RSS 读数失败: %v\n", rssErr)
 	}
 	serveErr := a.serveHost(host)
-	// 收口：先把终态写进本进程那条记录（done/failed + Summary/ResultJSON/Error/
-	// ExitCode/EndedAt），再释放装配——顺序不能反：`a.Shutdown()` 会关掉 store，
-	// 关掉之后就没有写者了（记录就成了永远 running 的半条证据）。
-	record.finish(serveErr)
+	// 收口：旧记录写者已停用（B9），这里只剩释放装配。
 	// 收尾顺序：先 drained → deregister（Shutdown 内部），再释放装配。
 	if shutdownErr := a.Shutdown(); shutdownErr != nil && serveErr == nil {
 		serveErr = shutdownErr
@@ -700,11 +687,11 @@ func (a *SessiondApp) serveHost(host *SessiondHost) error {
 //
 // 三件事各自有判据：
 //  1. **复用既有回合执行器**：走 `SessiondHost.RunDeliveredTurn`＝与 `host.deliver` 同一个
-//     受理面（`TeammateTurnRunner` / 记录装饰层 / 场景标记都还在原位，装配在 Serve 里早已完成）；
+//     受理面（`TeammateTurnRunner` / 场景标记都还在原位，装配在 Serve 里早已完成）；
 //  2. **回合号由父给**（`task.TurnID`），空则按本会话 ID 派生一个——两处各编一个就成了
 //     两条对不上的时间线；
-//  3. **返回错误 = 本进程要以非零码退出**（`Serve` 把它交给 `record.finish` 与
-//     `infra/sessiond/main.go` 的退出码映射），成功返回 nil（退出码 0）。
+//  3. **返回错误 = 本进程要以非零码退出**（`infra/sessiond/main.go` 的退出码映射），
+//     成功返回 nil（退出码 0）。
 func (a *SessiondApp) runHandedTurn(host *SessiondHost, task TeammateTask) error {
 	turnID := strings.TrimSpace(task.TurnID)
 	if turnID == "" {

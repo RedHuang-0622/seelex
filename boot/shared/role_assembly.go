@@ -44,8 +44,6 @@ type RoleAssembly struct {
 	// —— 生命周期面 ——
 	// SubsessionScope：会话写作用域用 SubsessionScope（否则 SessionScope）。
 	SubsessionScope bool
-	// WritesSubsessionRecord：写本进程那条 workunit 记录（坐标不全则不写并留原因）。
-	WritesSubsessionRecord bool
 	// SubsessionIdentity：register 时带 parent 块（子会话身份）。
 	SubsessionIdentity bool
 	// SelfIsSubsession：spawner 认为"本进程自己算一层"（子进程祖先层数 +1、派生早拒）。
@@ -171,20 +169,23 @@ var sessionRoleAssembly = RoleAssembly{
 	MasterTurnPluginsFromWiring: true,
 	RegisterBuiltinTools:        true,
 	ActivateDefaultPlugin:       true,
-	AttachSubSessionStore:       true,
-	RegisterProductTools:        true,
-	RegisterScheduledTaskTools:  true,
-	RegisterAgentProfileTools:   true,
-	InstallDispatchPort:         true,
-	AssembleTeamwork:            true,
-	SubsessionProgressReporter:  true,
-	RegisterGoalTools:           true,
-	RegisterChildSessionTools:   true,
-	RegisterSkillActivateTool:   true,
-	ScheduledTaskCapability:     true,
-	InstallSubsessionSpawner:    true,
-	AssembleDream:               true,
-	Methods:                     allHostInvokeMethods,
+	// B9 切换：session 角色不再装进程内派发执行面与 teamwork。派活改走作业契约
+	// （session_spawn / job_* / goal_milestone），下级由 hub 拉起；这几项留给 subsession
+	// 角色，直到 B10 整批删除实现。
+	AttachSubSessionStore:      false,
+	RegisterProductTools:       true,
+	RegisterScheduledTaskTools: true,
+	RegisterAgentProfileTools:  true,
+	InstallDispatchPort:        false,
+	AssembleTeamwork:           false,
+	SubsessionProgressReporter: false,
+	RegisterGoalTools:          true,
+	RegisterChildSessionTools:  true,
+	RegisterSkillActivateTool:  true,
+	ScheduledTaskCapability:    true,
+	InstallSubsessionSpawner:   false,
+	AssembleDream:              true,
+	Methods:                    allHostInvokeMethods,
 }
 
 // subsessionRoleAssembly 是子会话宿主（一进程一活）。
@@ -198,7 +199,6 @@ var subsessionRoleAssembly = RoleAssembly{
 	NestingGate:                true,
 	TeammateSpec:               true,
 	SubsessionScope:            true,
-	WritesSubsessionRecord:     true,
 	SubsessionIdentity:         true,
 	SelfIsSubsession:           true,
 	SubsessionScene:            true,

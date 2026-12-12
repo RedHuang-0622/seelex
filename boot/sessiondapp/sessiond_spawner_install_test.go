@@ -46,9 +46,11 @@ func TestSpawnerIsMandatory(t *testing.T) {
 	app := &SessiondApp{
 		opts: SessiondOptions{
 			Version: "test",
-			Role:    SessiondRoleSession,
-			Out:     &out,
-			ErrOut:  &errOut,
+			// B9：session 角色不再装本地派生器（派活走 session_spawn → hub）。强制
+			// 跨进程的判据只对仍装派生器的 subsession 角色成立（B10 整批删除）。
+			Role:   SessiondRoleSubsession,
+			Out:    &out,
+			ErrOut: &errOut,
 		},
 	}
 	install := &fakeSpawnerInstall{}

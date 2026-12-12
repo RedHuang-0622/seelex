@@ -567,7 +567,9 @@ func (f *fakeSubsessionPort) SetSubsessionSpawner(spawner workunit.SubsessionSpa
 func TestSubsessionProcessSwitchGatesDelegation(t *testing.T) {
 	helper := buildSubsessionHelper(t)
 	app := &SessiondApp{opts: SessiondOptions{
-		Role:      SessiondRoleSession,
+		// B9：session 角色已不装本地派生器；「默认开、旧开关退役」的判据落在仍装它的
+		// subsession 角色上（B10 删除派生器时本用例随实现同批删除）。
+		Role:      SessiondRoleSubsession,
 		StorePath: filepath.Join(t.TempDir(), "sessions"), StateDir: t.TempDir(),
 		Out: io.Discard, ErrOut: io.Discard,
 	}}

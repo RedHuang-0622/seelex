@@ -1,13 +1,19 @@
 package sessiondapp
 
 import (
-	"context"
-	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 )
 
-func TestRunSessionAssemblyRegistersTeamworkToolsInSplitHost(t *testing.T) {
+// TestRunSessionAssemblyOmitsInProcessExecutionFace 是 B9 切换后 `session` 装配面的事实：
+// 不再注册进程内派发执行面（`subagents_*` / 旧 `subagent_*`）与 teamwork 计划面
+// （`goal_plan` / `goal_work` / `goal_item` / `goal_join` / `goal_close`、`team_*`）。
+// 派活走作业契约（session_spawn / job_* / goal_milestone，见
+// TestSessionRoleExposesOnlyJobContractTools）。
+func TestRunSessionAssemblyOmitsInProcessExecutionFace(t *testing.T) {
 	pluginstest.SkipIfMissing(t)
 	t.Setenv("SEELEX_PLUGINS", filepath.Join("..", "..", "plugins"))
 	dataRoot := t.TempDir()
@@ -19,23 +25,31 @@ func TestRunSessionAssemblyRegistersTeamworkToolsInSplitHost(t *testing.T) {
 	defer assembly.Close()
 
 	registered := make(map[string]bool)
-	for _, tool := range assembly.Runtime.VisibleTools(context.Background()) {
+	for _, tool := range assembly.Runtime.AllTools() {
 		registered[tool.Name] = true
 	}
-	// M3 可见性门禁：其余 goal_* 计划面在 goal active 时才可见（此处未开 goal）。
-	// 子代理执行面与 subagents_* 不随 goal 门禁隐藏。
 	for _, name := range []string{
+		"subagents_dispatch", "subagents_list", "subagents_output", "subagents_send",
+		"subagents_settle", "subagents_kill", "subagents_close",
 		"subagent_dispatch", "subagent_message", "subagent_context", "subagent_items",
 		"subagent_accept", "subagent_fail", "subagent_recover",
-		"subagents_list",
+		"goal_plan", "goal_work", "goal_item", "goal_join", "goal_close",
+		"team_plan", "team_work", "team_item", "team_join", "team_close", "team_dispatch",
 	} {
-		if !registered[name] {
-			t.Errorf("split sessiond did not register %s", name)
+		if registered[name] {
+			t.Errorf("session 装配面仍注册旧执行面工具 %s（B9：改走作业契约）", name)
 		}
 	}
-	for _, name := range []string{"goal_plan", "goal_work", "goal_milestone", "goal_close"} {
-		if registered[name] {
-			t.Errorf("%s 在未开 Goal 时不应可见（M3 可见性门禁）", name)
+	for name := range registered {
+		if strings.HasPrefix(name, "subagent_") || strings.HasPrefix(name, "subagents_") ||
+			strings.HasPrefix(name, "team_") {
+			t.Errorf("session 装配面仍注册旧执行面工具 %s（前缀判据）", name)
+		}
+	}
+	// 基础工具面没有被停装误伤。
+	for _, name := range []string{"read_file", "write_file", "bash"} {
+		if !registered[name] {
+			t.Errorf("session 装配面缺少基础工具 %s（停装不该波及内建工具面）", name)
 		}
 	}
 }

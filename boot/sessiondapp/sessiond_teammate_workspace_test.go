@@ -17,9 +17,11 @@ import (
 	"time"
 
 	"github.com/RedHuang-0622/seelex/backend/workunit"
+	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/internal/pluginstest"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
 func TestTeammateSpecCarriesParentWorkspaceID(t *testing.T) {
@@ -96,9 +98,18 @@ func TestParentWorkspaceIDReachesSpecWiringAndRouter(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(storePath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	assembly, err := RunSessionAssembly(storePath, sessionID, projectWorkspaceID)
+	// B9：session 角色不再打开会话记录存储（AttachSubSessionStore=false），这条
+	// 回读坐标的判据归仍写旧记录的 subsession 角色；用它的装配表跑同一条装配链。
+	table, ok := shared.RoleAssemblyFor(shared.SessiondRoleSubsession)
+	if !ok {
+		t.Fatal("missing subsession role assembly")
+	}
+	assembly, err := runSessionAssemblyWithScope(
+		storePath, sessionID, projectWorkspaceID,
+		storesession.SessionScope(sessionID), table, nil, childSessionPorts{},
+	)
 	if err != nil {
-		t.Fatalf("RunSessionAssembly: %v", err)
+		t.Fatalf("runSessionAssemblyWithScope(subsession): %v", err)
 	}
 	defer assembly.Close()
 	if got := assembly.Store.Router.Workspace(); got != projectWorkspaceID {

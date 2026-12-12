@@ -24,6 +24,19 @@ Runtime、连接或任何运行状态。
 
 函数只做值转换或格式化；调用方在装配期读取结果，运行期不依赖全局可变状态。
 
+### 角色装配面（B9 后）
+
+| 字段 | session | subsession | dot-session |
+|---|---|---|---|
+| `RegisterBuiltinTools` / `RegisterProductTools` | true | true | false（纯管家白名单） |
+| `RegisterChildSessionTools`（`session_spawn` / `job_send` / `goal_milestone`） | true | false（嵌套闸门） | true（派工账本） |
+| `InstallDispatchPort` / `AssembleTeamwork` / `SubsessionProgressReporter` / `InstallSubsessionSpawner` | false（B9） | true | false |
+| `AttachSubSessionStore` | false（B9） | true | false |
+
+`session` 角色只暴露作业契约工具面（`session_spawn` / `job_*` / `goal_milestone`）；
+旧 `subagents_*`、`subagent_*` 与 `goal_plan` / `goal_work` / `goal_item` / `goal_join` /
+`goal_close` / `team_*` 不再注册。`subsession` 的旧执行面随 B10 整批删除。
+
 ## 依赖方向
 
 只允许标准库与 `contract/hub`。禁止依赖任何组合根、Application、Backend、Store 或前端。

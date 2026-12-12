@@ -118,15 +118,15 @@ type subsessionRecord struct {
 	lastErr           error
 }
 
-// attachSubsessionRecord 折出本进程那条记录的写者（非 subsession / 坐标不全 = nil）。
+// attachSubsessionRecord 折出本进程那条记录的写者（坐标不全 = nil）。
+//
+// B9 起生产路径不再调用它（`Serve` 已停挂旧记录写者，subsession 不再写 workunit
+// 记录）；函数与下方写者实现保留到 B10c 随执行面整批删除，现有用例仍直接驱动它。
 //
 // 坐标不全时**不写**并留一行原因：一条落在错目录里的记录比不写更坏（父按主会话索引
 // 永远找不到它，人却看到"记录有了"）。
 func (a *SessiondApp) attachSubsessionRecord(assembly *SessionAssembly) *subsessionRecord {
 	if a == nil || assembly == nil || assembly.Store == nil || assembly.Store.Stores == nil {
-		return nil
-	}
-	if !a.roleTable().WritesSubsessionRecord {
 		return nil
 	}
 	ledger := assembly.WorkUnits
