@@ -58,6 +58,24 @@ func handleSessionDelete(ctx context.Context, s *Server, _ *connState, frame con
 		return nil, protocolError(LocalCodeReadFailed, "读取会话索引失败: "+err.Error(),
 			"索引是派生数据；先修复索引读取，再重试删除")
 	}
+	// 删除父会话先按图收掉后代（B4/E3）：深度优先、先后代后上级；每个被收掉的后代
+	// 走与单条删除相同的三步（淘汰 → 删数据 → 移除索引行）。没有图索引时行为不变。
+	if s.opts.Graph != nil {
+		if result, closeErr := s.opts.Graph.Close(ctx, sessionID, apphub.CloseHooks{
+			Archive: func(ctx context.Context, id string) error {
+				if id == sessionID {
+					return nil // 根节点由本 handler 自己删（错误码与广播都在下面）
+				}
+				return s.deleteSessionRows(ctx, id)
+			},
+		}); closeErr != nil {
+			return nil, protocolError(contracthub.ErrCodeHostUnreachable,
+				"删除父会话时收掉下级失败: "+closeErr.Error(),
+				"下级可能仍有回合在跑；等它结束再删，或先 job_kill 再删父会话（已解除的边不会回滚）")
+		} else if len(result.Archived) > 1 {
+			s.logf("session.delete：级联关闭 %d 个下级（%v）", len(result.Archived)-1, result.Archived)
+		}
+	}
 	if _, _, bound := s.hostBindingOf(sessionID); bound {
 		// 运行中：宿主先清自己的进程内状态与存储目录，随后由本流程淘汰进程。
 		if _, refusal := s.invokeOwner(ctx, sessionID, contracthub.MethodSessionDelete, apphub.UnitMethodSessionDelete, params); refusal != nil {
@@ -144,4 +162,37 @@ func handleSessionMeta(ctx context.Context, s *Server, _ *connState, frame contr
 		return nil, refusal
 	}
 	return &params.Meta, nil
+}
+
+// deleteSessionRows 删除**一行的会话**（不带级联）：淘汰活宿主 → 删存储 → 移除索引行
+// → 账本墓碑。级联删除与单条删除共用这一段，判据不抄第二份。
+func (s *Server) deleteSessionRows(ctx context.Context, sessionID string) error {
+	if _, err := s.opts.Index.Get(ctx, sessionID); err != nil {
+		if errors.Is(err, apphub.ErrSessionNotFound) {
+			return nil // 已经不在索引里：幂等
+		}
+		return err
+	}
+	if _, _, bound := s.hostBindingOf(sessionID); bound {
+		if err := s.evict(ctx, sessionID, apphub.EvictionRequested); err != nil {
+			return fmt.Errorf("淘汰会话 %s: %w", sessionID, err)
+		}
+	} else if s.dataDeleter != nil {
+		if err := s.dataDeleter.DeleteSessionData(ctx, sessionID); err != nil &&
+			!errors.Is(err, apphub.ErrSessionDataNotFound) {
+			return fmt.Errorf("删除会话 %s 的存储: %w", sessionID, err)
+		}
+	}
+	if err := s.opts.Index.Remove(ctx, sessionID); err != nil {
+		return fmt.Errorf("移除会话 %s 的索引行: %w", sessionID, err)
+	}
+	if s.statusLedger != nil && s.statusLedger.Forget(sessionID) {
+		if err := s.statusLedger.Flush(); err != nil {
+			s.logf("级联删除后账本落墓碑失败（session=%s）：%v", sessionID, err)
+		}
+	}
+	s.publishBoardEvent(contracthub.MethodBoardEvent, sessionID, map[string]any{
+		"kind": "deleted", "session_id": sessionID,
+	})
+	return nil
 }

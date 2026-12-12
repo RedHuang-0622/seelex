@@ -11,6 +11,7 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -216,14 +217,15 @@ func handleSessionList(ctx context.Context, s *Server, _ *connState, frame contr
 	return &sessionListResult{Sessions: entries, Count: len(entries)}, nil
 }
 
-// rootSessionEntries keeps execution-only sessions in the routing index while
-// omitting them from the user's session catalog. Teamwork role/work-item
-// sessions still need index rows for leases and host routing; only the list
-// projection treats them as execution details.
+// rootSessionEntries 投影会话目录的**服务端**口径。
+//
+// v34/B4 起 hub 不再剔除下级会话（E11）：subagent 对 hub 是需要管理的会话，
+// 显示由客户端自己按 `is_subsession` 过滤。这里仍剔除派生 ID（chat/a2a 会话），
+// 它们不是用户会话目录的一行。
 func rootSessionEntries(entries []contracthub.SessionEntry) []contracthub.SessionEntry {
 	kept := make([]contracthub.SessionEntry, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsSubsession && !contracthub.IsDerivedSessionID(entry.SessionID) {
+		if !contracthub.IsDerivedSessionID(entry.SessionID) {
 			kept = append(kept, entry)
 		}
 	}
@@ -278,7 +280,7 @@ func (s *Server) pruneEmptyDrafts(ctx context.Context, now time.Time) {
 // 因此回执里带 created=true + 完整索引行，驱动能立刻在 UI 上看到它。
 // 形状见 `contract/hub/session.go`（SessionCreateParams / SessionCreateResult）。
 
-func handleSessionCreate(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+func handleSessionCreate(ctx context.Context, s *Server, conn *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	var params contracthub.SessionCreateParams
 	if err := json.Unmarshal(paramsOrEmpty(frame), &params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "session.create 参数无法解析: "+err.Error(),
@@ -301,9 +303,50 @@ func handleSessionCreate(ctx context.Context, s *Server, _ *connState, frame con
 		return nil, protocolError(LocalCodeBadFrame, fmt.Sprintf("state=%q 不在状态机词表内", params.State),
 			"合法取值见 contract/hub.SessionStates()（dormant/starting/active/idle/crashed/stopping）")
 	}
-	// 下级建档（params.Child 非空，v34）在这里还**没有**分支：形状先落，判据（调用方
-	// 身份、嵌套闸门、每父配额）随后续里程碑进入；在那之前带 `child` 的请求按普通
-	// 建档处理。v33 的自报 `parent_session_id` 及其配额已随契约删除。
+	// 下级建档（params.Child 非空，v34/B4）：上级**从连接身份取**，不从参数自报。
+	// 判据顺序：调用方必须是顶层宿主连接（嵌套闸门）→ 每父在册配额 → 图无环。
+	parentID := ""
+	if params.Child != nil {
+		requester, isSub, isHost := s.hostRequesterOf(conn)
+		if !isHost {
+			return nil, protocolError(contracthub.ErrCodeSessionNotFound,
+				"session.create 带 child 只能由会话宿主发起",
+				"下级会话由上级宿主经 session.create{child} 建档；驱动/前端不能直接建档")
+		}
+		if isSub {
+			return nil, protocolError(contracthub.ErrCodeSessionNotFound,
+				"下级会话不能再派发下级",
+				"嵌套闸门：subsession 不装配下级管理工具，也不接受 child 建档")
+		}
+		parentID = requester
+		if parentID == "" {
+			return nil, protocolError(LocalCodeBadFrame, "宿主连接没有归属会话，无法建档下级",
+				"先完成 host.register 再派发下级")
+		}
+		if s.opts.Graph == nil {
+			return nil, protocolError(LocalCodeMethodNotImplemented,
+				"hub 未装配会话指针图，不能建档下级",
+				"给 hub 传入 --store-path，或注入 hubsrv.Options.Graph")
+		}
+		if limit := s.childSpawnLimit(); limit >= 0 {
+			active := 0
+			for _, edge := range s.opts.Graph.ChildrenOf(parentID) {
+				if edge.Active && edge.ChildID != sessionID {
+					active++
+				}
+			}
+			if active >= limit {
+				return nil, protocolError(contracthub.ErrCodeSessionBusy,
+					fmt.Sprintf("上级会话 %q 的在册下级已达上限 %d", parentID, limit),
+					"先收掉已结束的下级（job_close），或把会话拆到另一个上级下")
+			}
+		}
+		if s.opts.Graph.WouldCycle(parentID, sessionID) {
+			return nil, protocolError(LocalCodeBadFrame,
+				fmt.Sprintf("把 %q 接成 %q 的下级会成环", sessionID, parentID),
+				"会话指针图必须无环；检查这次建档的 id 是否与某个上级相同")
+		}
+	}
 	if _, err := s.opts.Index.Get(ctx, sessionID); err == nil {
 		// 不做 upsert：静默覆盖会抹掉别人（或上一个里程碑）写的行。
 		return nil, protocolError(contracthub.ErrCodeSessionBusy,
@@ -331,9 +374,19 @@ func handleSessionCreate(ctx context.Context, s *Server, _ *connState, frame con
 		UpdatedAt:    now,
 		LastActiveAt: now,
 	}
+	if parentID != "" {
+		entry.IsSubsession = true
+	}
 	if err := s.opts.Index.Put(ctx, entry); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "写索引失败: "+err.Error(),
 			"索引实现拒绝了这一行；看错误里的校验项（state/busy 理由/subsession 计数）")
+	}
+	// 建档成功即把边记进内存图（两侧落盘由上级/下级进程各自完成，hub 不写会话目录）：
+	// 边先生效，turn.on 才会按图先把上级叫齐、并按图判归属。
+	if parentID != "" {
+		launch := &dto.SessionLaunch{Kind: params.Child.Kind, Profile: params.Child.Profile, ToolsPolicy: params.Child.ToolsPolicy, Workspace: params.Child.Workspace, Persistence: params.Child.Persistence}
+		s.opts.Graph.PutEdge(dto.SessionPointerEdge{ParentID: parentID, ChildID: sessionID, Active: true})
+		s.opts.Graph.PutProvenance(sessionID, dto.SessionProvenance{Parents: []string{parentID}, Launch: launch})
 	}
 	// 新建会话是**真实活动**（有人真的开了它）：LastActiveAt 从这里起算。
 	// 这是"活动时间只在真实活动时更新"的白名单里唯一一个非回合来源。

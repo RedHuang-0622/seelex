@@ -143,6 +143,9 @@ type Options struct {
 	// Graph 是会话指针图的内存索引（B2-2 建、B3 起消费）：Wake 先按图把上级叫齐，
 	// 下级会话以 --role=subsession 拉起。nil = 不按图启动（旧行为，逐字不变）。
 	Graph *apphub.SessionGraph
+	// ChildSpawnMaxPerParent 是每个上级会话允许派发的**在册**下级上限（session.create
+	// 带 child 时的闸门）。0 = DefaultChildSpawnMaxPerParent；负数 = 不设上限（仅测试）。
+	ChildSpawnMaxPerParent int
 
 	// HistoryWindow 是驱动读面的窗口口径（`limits.history_window`，出厂 200）。
 	// 零值 = contracthub.DefaultReadLimit。**只此一处**：limit 收敛一律走

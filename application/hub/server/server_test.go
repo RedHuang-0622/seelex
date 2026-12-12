@@ -617,7 +617,10 @@ func TestSessionListHidesTeamworkExecutionSessions(t *testing.T) {
 	}
 }
 
-func TestSessionListExcludesRegisteredSubsessionWithArbitraryID(t *testing.T) {
+func TestSessionListKeepsRegisteredSubsessionWithArbitraryID(t *testing.T) {
+	// v34/B4（E11/D21）反转了旧口径：hub 不再剔除下级会话——subagent 对 hub 是需要
+	// 管理的会话，显示由客户端按 `is_subsession` 自己过滤。这里钉住"两行都在、下级行
+	// 带着标记"，防止有人把过滤重新塞回服务端的列表投影。
 	h := newHarness(t)
 	parentClient := h.dialAndHello()
 	parentUPID := contracthub.UPID{SessionID: "s-cbd3d3b074108b2e", PID: 1001, StartedAt: fixedNow}
@@ -639,8 +642,18 @@ func TestSessionListExcludesRegisteredSubsessionWithArbitraryID(t *testing.T) {
 
 	client := h.dialAndHello()
 	result := decodeResult[sessionListResult](t, client.mustRequest(contracthub.MethodSessionList, map[string]any{}))
-	if result.Count != 1 || len(result.Sessions) != 1 || result.Sessions[0].SessionID != "s-cbd3d3b074108b2e" {
-		t.Fatalf("session.list exposed subagent subsession: %+v", result)
+	if result.Count != 2 || len(result.Sessions) != 2 {
+		t.Fatalf("session.list 应保留上级与下级两行：%+v", result)
+	}
+	flags := map[string]bool{}
+	for _, entry := range result.Sessions {
+		flags[entry.SessionID] = entry.IsSubsession
+	}
+	if flags["pyproject-read"] != true {
+		t.Fatalf("下级行必须带 is_subsession 标记：%+v", result.Sessions)
+	}
+	if flags["s-cbd3d3b074108b2e"] != false {
+		t.Fatalf("上级行不得被标成下级：%+v", result.Sessions)
 	}
 }
 

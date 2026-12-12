@@ -185,6 +185,15 @@ v9 / v10 / v11 的 goal、P1 只读与账户/工作区读面沿用 `host.invoke`
 `bound ⇔ MasterSessionRef` 是 Dot 注册表的权威不变式。`Wake` 在索引缺行时经
 `healBoundDotMasterIndex` 按绑定幂等补一条 dormant 行再唤醒（与 `dot.start` 的补行
 共用 `seedDormantSessionRow`）；非 Dot 会话或注册表未装配时零影响。
+宿主连接发起的 `turn.on` / `turn.off` 过归属判据（B4/E7，`lineage_sources.go`）：
+一条宿主连接只能驱动自己**直接下属**的会话，不是就回 `SESSION_NOT_FOUND`（调用方身份取
+连接身份，不从参数自报）；下级会话的连接不能驱动任何会话；驱动/前端连接行为不变。
+`session.create` 带 `child` 时由上级宿主发起，判据顺序是嵌套闸门 → 每父在册配额
+（`ChildSpawnMaxPerParent`，出厂 8）→ 图无环，成功后写索引行并把边记进内存图（hub
+不写会话目录）。`session.list` 不再剔除下级会话（E11）：subagent 对 hub 是需要管理的
+会话，显示由客户端按 `is_subsession` 过滤。名下有在跑下级的会话状态为 `pending` 且
+不进 LRU 候选；删除父会话先按图深度优先收掉后代。
+
 `Wake` 在图索引装配之后按会话指针图启动（B3）：先用 `Graph.Start` 把上级逐个叫醒
 （深度优先、菱形只处理一次），再拉目标自己；下级会话（索引行 `is_subsession`）以
 `--role=subsession`、父 UPID（取第一个在线的上级宿主）与 `--parents` 溯源拉起，

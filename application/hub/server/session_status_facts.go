@@ -98,7 +98,10 @@ func (s *Server) enrichStatusFacts(entries []contracthub.SessionEntry) []contrac
 		if s.statusLedger != nil {
 			observedRunning = s.statusLedger.Running(entry.SessionID)
 		}
-		entry.Status = visibleStatusOf(*entry, observedRunning)
+		// 名下有在跑的下级、自己没有在飞的回合 → pending（B4/D27）。事实从图索引推导，
+		// hub 重启后由账本里宿主的运行观察重算，仍然成立。
+		pending := len(s.runningChildrenOf(entry.SessionID)) > 0
+		entry.Status = visibleStatusOf(*entry, observedRunning, pending)
 		if s.statusLedger != nil {
 			if unread, failureKind, ok := s.statusLedger.Facts(entry.SessionID); ok {
 				entry.Unread = unread
@@ -116,7 +119,7 @@ func (s *Server) enrichStatusFacts(entries []contracthub.SessionEntry) []contrac
 //
 // 运行态有两个**同义**证据：账本的 `session.status` 观察（宿主 ChatState），
 // 与驻留的 `turn_active`（turn.* 事件）。任一为真即"在跑"；账本未装配时只剩后者。
-func visibleStatusOf(entry contracthub.SessionEntry, observedRunning bool) dto.SessionStatus {
+func visibleStatusOf(entry contracthub.SessionEntry, observedRunning bool, pending bool) dto.SessionStatus {
 	awaiting := entry.ApprovalCount > 0
 	running := observedRunning
 	for _, reason := range entry.BusyReasons {
@@ -132,6 +135,8 @@ func visibleStatusOf(entry contracthub.SessionEntry, observedRunning bool) dto.S
 		return dto.SessionStatusAwaitingApproval
 	case running:
 		return dto.SessionStatusRunning
+	case pending:
+		return dto.SessionStatusPending
 	default:
 		return dto.SessionStatusIdle
 	}

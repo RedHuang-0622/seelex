@@ -305,7 +305,7 @@ func (s *Server) hostMethodError(protocol *contracthub.ProtocolError) error {
 // mailbox 语义（v33 从属关系）：投递是 **fire-and-forget**（bash-bg 式）——Wake +
 // DeliverTurn 之后立刻回执，不阻塞、不等待回合完成，也没有等待/回执轮询。排队的
 // 是宿主侧的 pending 队列（不可撤回）；板子不替它记第二份。
-func handleTurnOn(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+func handleTurnOn(ctx context.Context, s *Server, conn *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	var params contracthub.TurnOnParams
 	if err := frame.DecodeParams(&params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "turn.on 参数无法解析: "+err.Error(),
@@ -328,8 +328,11 @@ func handleTurnOn(ctx context.Context, s *Server, _ *connState, frame contracthu
 			"一次回合至少要有 text 或 attachments；空回合是驱动侧的 bug")
 	}
 	key := sessionID + "\x00" + strings.TrimSpace(params.ClientMsgID)
-	// 调用方身份不从参数取：v33 的自报 `requester_session_id` 已随契约 v34 删除，
-	// 这里不再做祖先校验；按连接身份过图的判据随后续里程碑进入。
+	// 调用方身份不从参数取（v34 删除了自报字段），按**连接身份**过图判据（B4/E7）：
+	// 宿主连接只能驱动自己直接下属的会话；驱动与前端连接行为逐字不变。
+	if refusal := s.authorizeHostTurn(ctx, conn, sessionID); refusal != nil {
+		return nil, refusal
+	}
 	if result, ok := s.lookupTurn(key, params.ClientMsgID != ""); ok {
 		return &result, nil
 	}
@@ -430,7 +433,7 @@ func quoteExcerptOf(dot *contracthub.DotTurnContext) string {
 //
 // 同样只做受理语义。mode 只认词表内的三种，未知模式显式拒绝
 // （静默按 interrupt 处理会让驱动以为队列被清空了）。
-func handleTurnOff(_ context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+func handleTurnOff(ctx context.Context, s *Server, conn *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	var params contracthub.TurnOffParams
 	if err := frame.DecodeParams(&params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "turn.off 参数无法解析: "+err.Error(),
@@ -440,6 +443,10 @@ func handleTurnOff(_ context.Context, s *Server, _ *connState, frame contracthub
 	if sessionID == "" {
 		return nil, protocolError(contracthub.ErrCodeSessionNotFound, "turn.off 缺少 session_id",
 			"turn.off 必须指名会话")
+	}
+	// 与 turn.on 同一份归属判据（B4）：off 也必须只作用于自己直接下属的会话。
+	if refusal := s.authorizeHostTurn(ctx, conn, sessionID); refusal != nil {
+		return nil, refusal
 	}
 	mode := strings.TrimSpace(params.Mode)
 	switch mode {

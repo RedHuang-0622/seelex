@@ -602,6 +602,8 @@ flowchart TD
   6. `spawnDispatchWorker` 与 `handleSessionCreate` 的建档并入同一个原语。
   7. 状态事实加 `pending`：上级自己没有在飞回合、图索引里它名下有在跑的下级时给出 `pending`；优先级在 `running` 与 `awaiting_approval` 之后。`subsession_alive` 这条忙闲理由改从图索引取，`Residency.Reasons` 不再读进程内计数。
 - **先红后绿**（`application/hub/server/lineage_rpc_test.go`）：`TestHostConnectionMayTurnOnOwnChild`、`TestHostConnectionCannotTurnOnStranger`、`TestChildConnectionCannotDriveAnySession`、`TestFrontendConnectionTurnOnUnchanged`、`TestDotMasterConnectionMayTurnOnLedgerWorker`、`TestTurnOffUsesSameLineageJudgment`、`TestChildCreateRefusedForChildConnection`、`TestChildSpawnQuotaIsWired`、`TestSessionListKeepsChildRows`、`TestParentDeleteCascadesDepthFirst`、`TestParentWithRunningChildrenIsPendingAndNotEvictable`、`TestSubsessionAliveSurvivesReindex`；`e2e/lineage_role_sources_test.go` 的 `TestLineageSourcesCoverAssemblyRoles`。
+- **落地记录（2026-12-12）**：判据在 `lineage_sources.go`（两个拓扑源：会话图 + Dot 派工账本）；`ChildSpawnMaxPerParent` 已进 `hubsrv.Options`，出厂值 8，配置键随 B11 补。删除级联走 `Graph.Close`，每个后代复用 `deleteSessionRows`（淘汰 → 删数据 → 移除索引行）。**本批未做、留给后续批次的两条**：`hub_reclaim.go` 的归属判定仍按团队计划成员（teamwork 仍在，B10 改接图索引）；`spawnDispatchWorker` 与 `handleSessionCreate` 的建档尚未并成一个原语。
+- **旧测试翻新**：`application/hub/server/server_test.go` 的 `TestSessionListExcludesRegisteredSubsessionWithArbitraryID` 改写为 `...Keeps...`（旧口径被 E11 反转）。
 
 ### 4.7 B5：下级会话常驻
 

@@ -158,8 +158,28 @@ func capacitySessionIDs(ids []string) []string {
 }
 
 // candidates 把"活宿主 + 索引行 + 记账"折成判定输入。
+//
+// 名下有在跑下级的会话（pending）不进淘汰候选：它们的活是下级的，淘汰它们等于
+// 用一个空闲判定杀掉正在被使用的会话（B4/D27）。这条事实来自图索引，不靠进程计数。
 func (s *Server) candidates(ctx context.Context) []apphub.LRUCandidate {
-	return s.residency.LRUCandidates(ctx, capacitySessionIDs(s.liveSessionIDs()), s.attachedSessionIDs(ctx))
+	candidates := s.residency.LRUCandidates(ctx, capacitySessionIDs(s.liveSessionIDs()), s.attachedSessionIDs(ctx))
+	for index := range candidates {
+		if len(s.runningChildrenOf(candidates[index].SessionID)) == 0 {
+			continue
+		}
+		busy := candidates[index].Busy
+		already := false
+		for _, reason := range busy {
+			if reason == contracthub.BusyReasonSubsessionAlive {
+				already = true
+				break
+			}
+		}
+		if !already {
+			candidates[index].Busy = append(busy, contracthub.BusyReasonSubsessionAlive)
+		}
+	}
+	return candidates
 }
 
 // attachedSessionIDs 返回被前端显式 attach 的会话。空 filter 表示“观察全部”
