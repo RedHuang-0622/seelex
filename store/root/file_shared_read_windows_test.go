@@ -3,7 +3,9 @@
 package root
 
 import (
+	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -119,5 +121,26 @@ func TestOpenSharedReadDoesNotBlockEvictionDelete(t *testing.T) {
 		t.Fatal("Go 默认读句柄竟然没挡住删除：封装前提（缺 FILE_SHARE_DELETE）已失效")
 	} else if !errors.Is(err, errorSharingViolation) {
 		t.Logf("默认读句柄下的删除失败于 %v（期望 ERROR_SHARING_VIOLATION，Windows 版本差异可接受）", err)
+	}
+}
+
+func TestReadSharedFileSizesAndErrors(t *testing.T) {
+	dir := t.TempDir()
+	for _, size := range []int{0, 17, 511, 512, 513, 8192, 65537} {
+		path := filepath.Join(dir, "file.bin")
+		want := bytes.Repeat([]byte("a"), size)
+		if err := os.WriteFile(path, want, 0o600); err != nil {
+			t.Fatalf("write size=%d: %v", size, err)
+		}
+		got, err := ReadSharedFile(path)
+		if err != nil {
+			t.Fatalf("ReadSharedFile(size=%d): %v", size, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("ReadSharedFile(size=%d): len=%d want %d", size, len(got), len(want))
+		}
+	}
+	if _, err := ReadSharedFile(filepath.Join(dir, "missing.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing file err = %v, want fs.ErrNotExist", err)
 	}
 }

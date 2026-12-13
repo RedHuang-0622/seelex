@@ -212,9 +212,8 @@ const (
 	DirectionBoardToHost   MethodDirection = "board_to_host"
 )
 
-// DriverToBoardMethods 返回驱动 → 板的全部方法（§3 表二）。
-func DriverToBoardMethods() []string {
-	return []string{
+var (
+	driverToBoardMethods = []string{
 		MethodHello,
 		MethodTurnOn,
 		MethodTurnOff,
@@ -299,11 +298,8 @@ func DriverToBoardMethods() []string {
 		MethodTelemetryConfigure,
 		MethodTelemetryStatus,
 	}
-}
 
-// BoardToDriverMethods 返回板 → 驱动的全部推送方法（§3 表二右列）。
-func BoardToDriverMethods() []string {
-	return []string{
+	boardToDriverMethods = []string{
 		MethodEvent,
 		MethodSessionState,
 		MethodBoardEvent,
@@ -313,11 +309,8 @@ func BoardToDriverMethods() []string {
 		MethodError,
 		MethodPolicyChanged,
 	}
-}
 
-// HostToBoardMethods 返回宿主 → 板的全部方法（§3 表三）。
-func HostToBoardMethods() []string {
-	return []string{
+	hostToBoardMethods = []string{
 		MethodHostRegister,
 		MethodHostHeartbeat,
 		MethodHostAppend,
@@ -328,11 +321,8 @@ func HostToBoardMethods() []string {
 		MethodHostDrained,
 		MethodHostDeregister,
 	}
-}
 
-// BoardToHostMethods 返回板 → 宿主的全部方法（§3 表四）。
-func BoardToHostMethods() []string {
-	return []string{
+	boardToHostMethods = []string{
 		MethodHostDeliver,
 		MethodHostInterrupt,
 		MethodHostResolve,
@@ -341,6 +331,46 @@ func BoardToHostMethods() []string {
 		MethodHostLeaseRevoked,
 		MethodHostInvoke,
 	}
+
+	methodDirectionIndex = buildMethodDirectionIndex()
+)
+
+func buildMethodDirectionIndex() map[string]MethodDirection {
+	total := len(driverToBoardMethods) + len(boardToDriverMethods) + len(hostToBoardMethods) + len(boardToHostMethods)
+	index := make(map[string]MethodDirection, total)
+	for _, m := range driverToBoardMethods {
+		index[m] = DirectionDriverToBoard
+	}
+	for _, m := range boardToDriverMethods {
+		index[m] = DirectionBoardToDriver
+	}
+	for _, m := range hostToBoardMethods {
+		index[m] = DirectionHostToBoard
+	}
+	for _, m := range boardToHostMethods {
+		index[m] = DirectionBoardToHost
+	}
+	return index
+}
+
+// DriverToBoardMethods 返回驱动 → 板的全部方法（§3 表二）。
+func DriverToBoardMethods() []string {
+	return append([]string(nil), driverToBoardMethods...)
+}
+
+// BoardToDriverMethods 返回板 → 驱动的全部推送方法（§3 表二右列）。
+func BoardToDriverMethods() []string {
+	return append([]string(nil), boardToDriverMethods...)
+}
+
+// HostToBoardMethods 返回宿主 → 板的全部方法（§3 表三）。
+func HostToBoardMethods() []string {
+	return append([]string(nil), hostToBoardMethods...)
+}
+
+// BoardToHostMethods 返回板 → 宿主的全部方法（§3 表四）。
+func BoardToHostMethods() []string {
+	return append([]string(nil), boardToHostMethods...)
 }
 
 // MethodsByDirection 返回某个方向的全部方法；未知方向返回 nil。
@@ -361,23 +391,12 @@ func MethodsByDirection(direction MethodDirection) []string {
 
 // MethodDirectionOf 查方法所属方向；未知方法返回 false（调用方必须显式拒绝）。
 func MethodDirectionOf(method string) (MethodDirection, bool) {
-	for _, direction := range []MethodDirection{
-		DirectionDriverToBoard,
-		DirectionBoardToDriver,
-		DirectionHostToBoard,
-		DirectionBoardToHost,
-	} {
-		for _, known := range MethodsByDirection(direction) {
-			if known == method {
-				return direction, true
-			}
-		}
-	}
-	return "", false
+	direction, ok := methodDirectionIndex[method]
+	return direction, ok
 }
 
 // IsKnownMethod 判断方法名是否在契约方法表内。
 func IsKnownMethod(method string) bool {
-	_, ok := MethodDirectionOf(method)
+	_, ok := methodDirectionIndex[method]
 	return ok
 }

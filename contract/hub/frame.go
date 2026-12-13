@@ -95,19 +95,26 @@ func (e *UnknownMethodError) ProtocolError() *ProtocolError {
 // IsUnknownMethod 判断错误链上是否是"未知方法"。
 func IsUnknownMethod(err error) bool { return errors.Is(err, ErrUnknownMethod) }
 
-// EncodeFrame 把一帧编成一行 JSON（**不带**换行；换行由 FrameWriter 补）。
-func EncodeFrame(frame Frame) ([]byte, error) {
+func validateFrameForEncode(frame *Frame) error {
 	if frame.V == 0 {
 		frame.V = ProtoVersion
 	}
 	if frame.V != ProtoVersion {
-		return nil, fmt.Errorf("hub: encode: frame v=%d: %w", frame.V, ErrVersionMismatch)
+		return fmt.Errorf("hub: encode: frame v=%d: %w", frame.V, ErrVersionMismatch)
 	}
 	if frame.Method == "" && frame.Error == nil && len(frame.Result) == 0 {
-		return nil, ErrMissingMethod
+		return ErrMissingMethod
 	}
 	if frame.Method != "" && !IsKnownMethod(frame.Method) {
-		return nil, &UnknownMethodError{Method: frame.Method}
+		return &UnknownMethodError{Method: frame.Method}
+	}
+	return nil
+}
+
+// EncodeFrame 把一帧编成一行 JSON（**不带**换行；换行由 FrameWriter 补）。
+func EncodeFrame(frame Frame) ([]byte, error) {
+	if err := validateFrameForEncode(&frame); err != nil {
+		return nil, err
 	}
 	encoded, err := json.Marshal(frame)
 	if err != nil {
@@ -184,31 +191,52 @@ func NewErrorFrame(id string, protocol *ProtocolError) Frame {
 	return Frame{V: ProtoVersion, ID: id, Error: protocol}
 }
 
+const maxRetainedFrameWriterBufCap = 256 * 1024
+
 // FrameWriter 是 JSONL 写出端：一次一帧、每帧一行、并发安全。
 type FrameWriter struct {
-	mu      sync.Mutex
-	writer  *bufio.Writer
-	scratch []byte
+	mu     sync.Mutex
+	writer *bufio.Writer
+	buf    bytes.Buffer
+	enc    *json.Encoder
 }
 
 // NewFrameWriter 包一层缓冲写（关闭/结束时必须 Flush）。
 func NewFrameWriter(w io.Writer) *FrameWriter {
-	return &FrameWriter{writer: bufio.NewWriter(w)}
+	fw := &FrameWriter{writer: bufio.NewWriter(w)}
+	fw.enc = json.NewEncoder(&fw.buf)
+	return fw
 }
 
 // WriteFrame 编码并写出一帧（含换行），随后立即 Flush——
 // 半行留在缓冲区里等于对端永远收不到。
 func (w *FrameWriter) WriteFrame(frame Frame) error {
-	encoded, err := EncodeFrame(frame)
-	if err != nil {
+	if err := validateFrameForEncode(&frame); err != nil {
 		return err
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.scratch = append(w.scratch[:0], encoded...)
-	w.scratch = append(w.scratch, '\n')
-	if _, err := w.writer.Write(w.scratch); err != nil {
-		return fmt.Errorf("hub: write frame: %w", err)
+	if w.enc == nil {
+		w.enc = json.NewEncoder(&w.buf)
+	}
+	w.buf.Reset()
+	if err := w.enc.Encode(frame); err != nil {
+		return fmt.Errorf("hub: encode frame: %w", err)
+	}
+	// json.Encoder.Encode appends '\n'; check payload size excluding trailing newline
+	// so the limit matches EncodeFrame exactly.
+	if jsonLen := w.buf.Len() - 1; jsonLen > MaxFrameBytes {
+		if w.buf.Cap() > maxRetainedFrameWriterBufCap {
+			w.buf = bytes.Buffer{}
+		}
+		return fmt.Errorf("hub: encode: %d bytes: %w", jsonLen, ErrFrameTooLarge)
+	}
+	_, writeErr := w.writer.Write(w.buf.Bytes())
+	if w.buf.Cap() > maxRetainedFrameWriterBufCap {
+		w.buf = bytes.Buffer{}
+	}
+	if writeErr != nil {
+		return fmt.Errorf("hub: write frame: %w", writeErr)
 	}
 	if err := w.writer.Flush(); err != nil {
 		return fmt.Errorf("hub: flush frame: %w", err)

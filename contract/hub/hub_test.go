@@ -819,3 +819,63 @@ func TestSessionEntryCloneCopiesSubsessionUpdatedAt(t *testing.T) {
 		t.Fatalf("空投影 Clone 出 %#v，期望 nil（老数据形状不许被改）", got)
 	}
 }
+
+func TestWriteFrameMatchesEncodeFrameAndEnforcesMaxSize(t *testing.T) {
+	frame, err := hub.NewRequestFrame("c1", hub.MethodTurnOn, map[string]any{
+		"text": "<tag>&你好🚀",
+	})
+	if err != nil {
+		t.Fatalf("NewRequestFrame: %v", err)
+	}
+	want, err := hub.EncodeFrame(frame)
+	if err != nil {
+		t.Fatalf("EncodeFrame: %v", err)
+	}
+	want = append(want, '\n')
+
+	var out bytes.Buffer
+	w := hub.NewFrameWriter(&out)
+	if err := w.WriteFrame(frame); err != nil {
+		t.Fatalf("WriteFrame: %v", err)
+	}
+	if !bytes.Equal(out.Bytes(), want) {
+		t.Fatalf("WriteFrame bytes = %q, want %q", out.Bytes(), want)
+	}
+
+	oversized := hub.Frame{
+		V:      hub.ProtoVersion,
+		ID:     "big",
+		Method: hub.MethodTurnOn,
+		Params: json.RawMessage(`"` + strings.Repeat("x", hub.MaxFrameBytes+16) + `"`),
+	}
+	out.Reset()
+	if err := w.WriteFrame(oversized); !errors.Is(err, hub.ErrFrameTooLarge) {
+		t.Fatalf("WriteFrame(oversized) = %v, want ErrFrameTooLarge", err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("oversized frame wrote %d bytes to underlying writer", out.Len())
+	}
+}
+
+func TestMethodDirectionLookupZeroAllocAndMutationSafe(t *testing.T) {
+	methods := hub.DriverToBoardMethods()
+	orig := methods[0]
+	methods[0] = "mutated.method"
+	if hub.DriverToBoardMethods()[0] != orig {
+		t.Fatalf("mutating DriverToBoardMethods() corrupted package slice")
+	}
+	if hub.IsKnownMethod("mutated.method") {
+		t.Fatalf("mutated method leaked into IsKnownMethod")
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		if !hub.IsKnownMethod(hub.MethodTurnOn) {
+			t.Fatal("MethodTurnOn not known")
+		}
+		if dir, ok := hub.MethodDirectionOf(hub.MethodHostInvoke); !ok || dir != hub.DirectionBoardToHost {
+			t.Fatalf("MethodDirectionOf = %v,%v", dir, ok)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("IsKnownMethod/MethodDirectionOf allocs = %v, want 0", allocs)
+	}
+}

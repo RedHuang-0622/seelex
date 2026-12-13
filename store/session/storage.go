@@ -10,10 +10,43 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
+
+const (
+	maxShardReadPrealloc = 64 << 20
+	maxPooledReadBufCap  = 4 << 20
+)
+
+var shardReadBufPool = sync.Pool{
+	New: func() any {
+		return new(bytes.Buffer)
+	},
+}
+
+func borrowShardReadBuf(sizeHint int64) *bytes.Buffer {
+	buf := shardReadBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	grow := sizeHint + bytes.MinRead
+	if grow < bytes.MinRead {
+		grow = bytes.MinRead
+	}
+	if grow > maxShardReadPrealloc {
+		grow = maxShardReadPrealloc
+	}
+	buf.Grow(int(grow))
+	return buf
+}
+
+func releaseShardReadBuf(buf *bytes.Buffer) {
+	if buf.Cap() <= maxPooledReadBufCap {
+		buf.Reset()
+		shardReadBufPool.Put(buf)
+	}
+}
 
 // DecodeMessageRows parses JSONL transcript rows, skipping empty rows and an
 // unfinished crash tail.
@@ -56,11 +89,12 @@ func ReadMessageRowsFile(file *os.File, onDecode func()) ([]protocol.TranscriptE
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(file)
-	if err != nil {
+	buf := borrowShardReadBuf(stat.Size())
+	defer releaseShardReadBuf(buf)
+	if _, err := buf.ReadFrom(file); err != nil {
 		return nil, err
 	}
-	return DecodeMessageRows(data, onDecode), nil
+	return DecodeMessageRows(buf.Bytes(), onDecode), nil
 }
 
 // ReadMessageRowsAt reads a shard from an optional committed-byte boundary.
@@ -84,11 +118,12 @@ func ReadMessageRowsAt(path string, offset int64, onDecode func()) ([]protocol.T
 		if _, err := file.Seek(offset, io.SeekStart); err != nil {
 			return nil, err
 		}
-		data, err := io.ReadAll(file)
-		if err != nil {
+		buf := borrowShardReadBuf(stat.Size() - offset)
+		defer releaseShardReadBuf(buf)
+		if _, err := buf.ReadFrom(file); err != nil {
 			return nil, err
 		}
-		return DecodeMessageRows(data, onDecode), nil
+		return DecodeMessageRows(buf.Bytes(), onDecode), nil
 	}
 	return ReadMessageRowsFile(file, onDecode)
 }
@@ -177,11 +212,12 @@ func ReadStructuralEventsFile(file *os.File) ([]StructuralEvent, error) {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(file)
-	if err != nil {
+	buf := borrowShardReadBuf(stat.Size())
+	defer releaseShardReadBuf(buf)
+	if _, err := buf.ReadFrom(file); err != nil {
 		return nil, err
 	}
-	return DecodeStructuralEvents(data), nil
+	return DecodeStructuralEvents(buf.Bytes()), nil
 }
 
 // ReadStructuralEventsAt reads an EVENT shard, treating absence as empty.

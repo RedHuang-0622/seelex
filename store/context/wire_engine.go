@@ -249,12 +249,14 @@ func roleForAttempt(role string) string {
 // WireDigest returns the stable digest of one assembled wire.
 func WireDigest(messages []WireMessage) string {
 	sum := sha256.New()
+	enc := json.NewEncoder(sum)
 	for _, message := range messages {
-		data, _ := json.Marshal(message)
-		sum.Write(data)
-		sum.Write([]byte{'\n'})
+		if err := enc.Encode(message); err != nil {
+			sum.Write([]byte{'\n'})
+		}
 	}
-	return hex.EncodeToString(sum.Sum(nil))
+	var digest [sha256.Size]byte
+	return hex.EncodeToString(sum.Sum(digest[:0]))
 }
 
 // WirePrefixEqual compares persistent wire messages while ignoring retry attempts.

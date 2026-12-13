@@ -35,6 +35,53 @@ func TestSummarizeInputText(t *testing.T) {
 	}
 }
 
+func TestSummarizeInputTextParityAndBoundaries(t *testing.T) {
+	reference := func(text string, limit int) (string, int) {
+		if limit <= 0 {
+			limit = InputIndexSummaryLimit
+		}
+		flat := strings.Join(strings.Fields(text), " ")
+		chars := len([]rune(flat))
+		if chars <= limit {
+			return flat, chars
+		}
+		runes := []rune(flat)
+		return string(runes[:limit]) + "…", chars
+	}
+
+	cases := []struct {
+		name  string
+		text  string
+		limit int
+	}{
+		{name: "empty", text: "", limit: 120},
+		{name: "only spaces", text: " \t\n\r\u3000\u00a0 ", limit: 120},
+		{name: "ascii 119", text: strings.Repeat("a", 119), limit: 120},
+		{name: "ascii 120", text: strings.Repeat("a", 120), limit: 120},
+		{name: "ascii 121", text: strings.Repeat("a", 121), limit: 120},
+		{name: "cjk 119", text: strings.Repeat("中", 119), limit: 120},
+		{name: "cjk 120", text: strings.Repeat("中", 120), limit: 120},
+		{name: "cjk 121", text: strings.Repeat("中", 121), limit: 120},
+		{name: "emoji 4-byte", text: strings.Repeat("🚀", 125), limit: 120},
+		{name: "mixed whitespace collapsed", text: "\t  hello\u3000\n\r  世界 \u00a0  foo   bar  \n", limit: 120},
+		{name: "space at exact boundary", text: strings.Repeat("x", 119) + "   " + "y", limit: 120},
+		{name: "space just past boundary", text: strings.Repeat("x", 120) + "   " + "y", limit: 120},
+		{name: "trailing space at exact boundary", text: strings.Repeat("x", 120) + "   \n\t", limit: 120},
+		{name: "multi-KB reply", text: strings.Repeat("这是一段很长的中文回复，包含\t多种  空白\n换行。", 200), limit: 120},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wantSum, wantChars := reference(tc.text, tc.limit)
+			gotSum, gotChars := SummarizeInputText(tc.text, tc.limit)
+			if gotSum != wantSum || gotChars != wantChars {
+				t.Fatalf("SummarizeInputText(%q, %d) = (%q, %d), want (%q, %d)",
+					tc.text, tc.limit, gotSum, gotChars, wantSum, wantChars)
+			}
+		})
+	}
+}
+
 // TestAlignLoadedInputTexts 对齐算法：尾部窗口整段命中；最新一条输入尚未进入索引时退一步用更短前缀；
 // 完全对不上时不标（宁可不标也不错位）。
 func TestAlignLoadedInputTexts(t *testing.T) {

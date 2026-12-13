@@ -57,9 +57,43 @@ func ReadSharedFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer file.Close()
-	data, err := io.ReadAll(file)
+	data, err := readAllPreSized(file)
 	if err != nil {
 		return nil, &fs.PathError{Op: "read", Path: path, Err: err}
 	}
 	return data, nil
+}
+
+const maxSharedReadPrealloc = 64 << 20
+
+func readAllPreSized(file *os.File) ([]byte, error) {
+	var size int
+	if info, err := file.Stat(); err == nil {
+		size64 := info.Size()
+		if size64 > 0 {
+			if size64 > maxSharedReadPrealloc {
+				size64 = maxSharedReadPrealloc
+			}
+			size = int(size64)
+		}
+	}
+	size++ // extra byte for final EOF read
+	if size < 512 {
+		size = 512
+	}
+	data := make([]byte, 0, size)
+	for {
+		n, err := file.Read(data[len(data):cap(data)])
+		data = data[:len(data)+n]
+		if err != nil {
+			if err == io.EOF {
+				return data, nil
+			}
+			return data, err
+		}
+		if len(data) >= cap(data) {
+			d := append(data[:cap(data)], 0)
+			data = d[:len(data)]
+		}
+	}
 }

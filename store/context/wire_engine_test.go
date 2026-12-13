@@ -1,6 +1,9 @@
 package context
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"testing"
 )
 
@@ -115,6 +118,50 @@ func TestWireDigestAndPrefixIgnoreAttempts(t *testing.T) {
 	}
 	if !WirePrefixEqual(persistent, withAttempt) {
 		t.Fatal("attempt rows must not affect persistent prefix comparison")
+	}
+}
+
+func TestWireDigestMatchesJSONMarshalGolden(t *testing.T) {
+	legacyDigest := func(messages []WireMessage) string {
+		sum := sha256.New()
+		for _, message := range messages {
+			data, _ := json.Marshal(message)
+			sum.Write(data)
+			sum.Write([]byte{'\n'})
+		}
+		return hex.EncodeToString(sum.Sum(nil))
+	}
+
+	cases := []struct {
+		name     string
+		messages []WireMessage
+	}{
+		{name: "empty", messages: nil},
+		{
+			name: "html_unicode_tools_flags",
+			messages: []WireMessage{
+				{Role: WireRoleUser, Content: "<script>alert('&')</script> 你好 🚀", Seq: 1},
+				{
+					Role:             WireRoleAssistant,
+					Content:          "calling",
+					ReasoningContent: "thinking <a & b>",
+					ToolCalls:        []WireToolCall{{ID: "c1", Name: "read_file", Arguments: `{"path":"a<b>c.go"}`}},
+					Seq:              2,
+				},
+				{Role: WireRoleTool, Content: "result", ToolCallID: "c1", Name: "read_file", ResultRef: "ref:1", Seq: 3},
+				{Role: WireRoleSystem, Content: "internal", Seq: 4, Internal: true, Attempt: true, Repair: true},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want := legacyDigest(tc.messages)
+			got := WireDigest(tc.messages)
+			if got != want {
+				t.Fatalf("WireDigest = %q, want %q", got, want)
+			}
+		})
 	}
 }
 

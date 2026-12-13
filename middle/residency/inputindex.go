@@ -12,6 +12,7 @@ package residency
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/RedHuang-0622/seelex/middle/protocol/model"
 )
@@ -30,13 +31,46 @@ func SummarizeInputText(text string, limit int) (string, int) {
 	if limit <= 0 {
 		limit = InputIndexSummaryLimit
 	}
-	flat := strings.Join(strings.Fields(text), " ")
-	chars := len([]rune(flat))
-	if chars <= limit {
-		return flat, chars
+	var b strings.Builder
+	chars := 0
+	needSpace := false
+	seenNonSpace := false
+	for _, r := range text {
+		if unicode.IsSpace(r) {
+			if seenNonSpace {
+				needSpace = true
+			}
+			continue
+		}
+		if !seenNonSpace {
+			growHint := len(text)
+			if maxHint := limit*3 + len("…"); growHint > maxHint {
+				growHint = maxHint
+			}
+			if growHint > 0 {
+				b.Grow(growHint)
+			}
+			seenNonSpace = true
+		}
+		if needSpace {
+			if chars < limit {
+				b.WriteByte(' ')
+			}
+			chars++
+			needSpace = false
+		}
+		if chars < limit {
+			b.WriteRune(r)
+		}
+		chars++
 	}
-	runes := []rune(flat)
-	return string(runes[:limit]) + "…", chars
+	if chars == 0 {
+		return "", 0
+	}
+	if chars > limit {
+		b.WriteString("…")
+	}
+	return b.String(), chars
 }
 
 // AlignLoadedInputTexts 把「窗口内已加载的用户输入」对齐到全量输入序列：先求最长前缀的**连续整段命中**

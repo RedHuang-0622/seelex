@@ -1,6 +1,9 @@
 package prefixprobe
 
-import "testing"
+import (
+	"sort"
+	"testing"
+)
 
 func TestDigest(t *testing.T) {
 	if got := Digest(""); got != "" {
@@ -84,5 +87,32 @@ func TestBuildKey_QueryIndependent(t *testing.T) {
 	second := BuildKey(KeyInput{SystemPrompt: "s", ProjectVersion: "v", MemoryEpoch: 1, CompactSeq: 1, ToolsEpoch: 1})
 	if first != second {
 		t.Fatalf("同一世界状态的键必须相同：%+v vs %+v", first, second)
+	}
+}
+
+func TestBuildKey_ToolsDigestParityWithLegacyJoin(t *testing.T) {
+	legacyToolsDigest := func(sigs []string) string {
+		sorted := append([]string(nil), sigs...)
+		sort.Strings(sorted)
+		joined := ""
+		for _, s := range sorted {
+			joined += s + "\x00"
+		}
+		return Digest(joined)
+	}
+
+	cases := [][]string{
+		nil,
+		{},
+		{""},
+		{ToolSignature("read_file", "读文件")},
+		{ToolSignature("write_file", "写文件"), ToolSignature("bash", "跑命令"), ToolSignature("grep", "搜索 🚀")},
+	}
+	for _, sigs := range cases {
+		got := BuildKey(KeyInput{ToolSignatures: sigs}).ToolsDigest
+		want := legacyToolsDigest(sigs)
+		if got != want {
+			t.Fatalf("ToolsDigest(%v) = %q, want %q", sigs, got, want)
+		}
 	}
 }

@@ -3,7 +3,7 @@ package prefixprobe
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
+	"io"
 	"sort"
 )
 
@@ -29,11 +29,19 @@ type KeyInput struct {
 // 这也顺手把"工具定义顺序抖动"从键的语义里去掉（顺序抖动应进 tools_digest 的
 // 稳定性修复，而不是让键跟着抖）。
 func BuildKey(in KeyInput) Key {
-	signatures := append([]string(nil), in.ToolSignatures...)
-	sort.Strings(signatures)
-	toolsJoined := ""
-	for _, signature := range signatures {
-		toolsJoined += signature + "\x00"
+	var toolsDigest string
+	if len(in.ToolSignatures) > 0 {
+		signatures := append([]string(nil), in.ToolSignatures...)
+		sort.Strings(signatures)
+		sum := sha256.New()
+		var sep = [1]byte{0}
+		for _, signature := range signatures {
+			_, _ = io.WriteString(sum, signature)
+			_, _ = sum.Write(sep[:])
+		}
+		var digest [sha256.Size]byte
+		sum.Sum(digest[:0])
+		toolsDigest = hex.EncodeToString(digest[:8])
 	}
 	return Key{
 		SystemDigest:   Digest(in.SystemPrompt),
@@ -41,7 +49,7 @@ func BuildKey(in KeyInput) Key {
 		MemoryEpoch:    in.MemoryEpoch,
 		CompactSeq:     in.CompactSeq,
 		ToolsEpoch:     in.ToolsEpoch,
-		ToolsDigest:    Digest(toolsJoined),
+		ToolsDigest:    toolsDigest,
 		RetainedFrom:   in.RetainedFrom,
 	}
 }
@@ -63,5 +71,5 @@ func Digest(content string) string {
 // 已足够覆盖"这个工具对模型意味着什么"。若将来需要包含 schema，请同时钉住其
 // 序列化顺序，否则会把抖动引回键里。
 func ToolSignature(name, description string) string {
-	return fmt.Sprintf("%s|%s", name, description)
+	return name + "|" + description
 }

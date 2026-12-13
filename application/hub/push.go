@@ -77,12 +77,12 @@ func PushKinds() []string {
 
 // IsPushKind 判断是否是可推送的种类。
 func IsPushKind(kind string) bool {
-	for _, known := range PushKinds() {
-		if kind == known {
-			return true
-		}
+	switch kind {
+	case PushKindEvent, PushKindSessionState, PushKindBoardEvent, contracthub.MethodPolicyChanged:
+		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // Event 是宿主 append 出来的一条事件（扇出单位）。
@@ -125,15 +125,15 @@ type EventParams struct {
 	Payload   json.RawMessage `json:"payload,omitempty"`
 }
 
-// Params 把事件转成线上形状（payload 复制一份：同一个事件要发给 N 个观察者，
-// 不能让他们共享一块可变字节）。
+// Params 把事件转成线上形状（payload 只读共享：事件一旦发布即不可变，
+// 仅由 JSON 编码读取，避免每次扇出复制一份字节切片）。
 func (e Event) Params() EventParams {
 	params := EventParams{SessionID: e.SessionID, Seq: e.Seq, SourceSeq: e.SourceSeq, Kind: e.Kind}
 	if !e.At.IsZero() {
 		params.At = e.At.UTC().Format(time.RFC3339Nano)
 	}
 	if len(e.Payload) > 0 {
-		params.Payload = append(json.RawMessage(nil), e.Payload...)
+		params.Payload = e.Payload
 	}
 	return params
 }
@@ -535,6 +535,8 @@ func (f *Fanout) Publish(ctx context.Context, event Event) (Event, error) {
 	}
 	log.push(f.replayCap, event)
 
+	var eventParams EventParams
+	var paramsReady bool
 	for _, stream := range f.observers {
 		stream.mu.Lock()
 		if stream.closed || stream.closing {
@@ -550,7 +552,11 @@ func (f *Fanout) Publish(ctx context.Context, event Event) (Event, error) {
 			stream.mu.Unlock()
 			continue
 		}
-		frame := PushFrame{Method: event.Kind, Params: event.Params()}
+		if !paramsReady {
+			eventParams = event.Params()
+			paramsReady = true
+		}
+		frame := PushFrame{Method: event.Kind, Params: eventParams}
 		stream.enqueueLocked(event.SessionID, event.Seq, frame)
 		stream.mu.Unlock()
 	}

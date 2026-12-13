@@ -28,7 +28,7 @@ func CompleteEventUnits(events []TranscriptEvent) [][]TranscriptEvent {
 			}
 			index = next
 		case event.Role == "assistant" && len(event.ToolCalls) == 0:
-			units = append(units, append([]TranscriptEvent(nil), event))
+			units = append(units, events[index:index+1:index+1])
 			index++
 		case event.Role == "assistant" && len(event.ToolCalls) > 0:
 			unit, next, _ := toolEventUnit(events, index)
@@ -99,26 +99,60 @@ func IsParagraphBoundary(events []TranscriptEvent, seq uint64) bool {
 }
 
 func userEventUnit(events []TranscriptEvent, start int) ([]TranscriptEvent, int) {
-	unit := []TranscriptEvent{events[start]}
 	index := start + 1
+	end := index
+	contiguous := true
+	var unit []TranscriptEvent
 	for index < len(events) && events[index].Role != "user" {
 		event := events[index]
 		if event.Role != "assistant" {
+			if contiguous {
+				return events[start:end:end], index
+			}
 			return unit, index
 		}
 		if len(event.ToolCalls) == 0 {
+			if contiguous {
+				return events[start : index+1 : index+1], index + 1
+			}
 			unit = append(unit, event)
 			return unit, index + 1
 		}
 		toolUnit, next, _ := toolEventUnit(events, index)
-		unit = append(unit, toolUnit...)
+		if len(toolUnit) == 0 {
+			if contiguous {
+				unit = make([]TranscriptEvent, end-start)
+				copy(unit, events[start:end])
+				contiguous = false
+			}
+		} else if contiguous {
+			end = next
+		} else {
+			unit = append(unit, toolUnit...)
+		}
 		index = next
+	}
+	if contiguous {
+		return events[start:end:end], index
 	}
 	return unit, index
 }
 
 func toolEventUnit(events []TranscriptEvent, start int) ([]TranscriptEvent, int, bool) {
 	assistant := events[start]
+	if len(assistant.ToolCalls) == 1 {
+		callID := assistant.ToolCalls[0].ID
+		if callID == "" {
+			return nil, start + 1, false
+		}
+		index := start + 1
+		matched := false
+		if index < len(events) && events[index].Role == "tool" && events[index].ToolCallID == callID {
+			index++
+			matched = true
+		}
+		return events[start:index:index], index, matched
+	}
 	wanted := make(map[string]struct{}, len(assistant.ToolCalls))
 	for _, call := range assistant.ToolCalls {
 		if call.ID == "" {
@@ -129,7 +163,6 @@ func toolEventUnit(events []TranscriptEvent, start int) ([]TranscriptEvent, int,
 		}
 		wanted[call.ID] = struct{}{}
 	}
-	unit := []TranscriptEvent{assistant}
 	seen := make(map[string]struct{}, len(wanted))
 	index := start + 1
 	for index < len(events) && len(seen) < len(wanted) {
@@ -144,8 +177,7 @@ func toolEventUnit(events []TranscriptEvent, start int) ([]TranscriptEvent, int,
 			break
 		}
 		seen[event.ToolCallID] = struct{}{}
-		unit = append(unit, event)
 		index++
 	}
-	return unit, index, len(seen) == len(wanted)
+	return events[start:index:index], index, len(seen) == len(wanted)
 }

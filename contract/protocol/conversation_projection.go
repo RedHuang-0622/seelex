@@ -1,7 +1,7 @@
 package model
 
 import (
-	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -35,13 +35,16 @@ func ProjectConversationEvents(events []TranscriptEvent, policy ConversationProj
 	// 在历史上是"状态未知"，投成 success 是在撒谎——轨迹页/对话页会把它当
 	// 已完成（2026-11-12 事故：被中断回合的调用在历史里谎报成功）。这里按
 	// tool_call_id 配一次（与前端 pendingByID 同一键），只认显式结果行。
-	answered := make(map[string]bool)
+	var answered map[string]bool
 	for _, event := range events {
 		if event.ToolCallID == "" {
 			continue
 		}
 		if event.Role == "tool" || event.Role == "tool_result" ||
 			event.Kind == TranscriptEventKindToolOutput {
+			if answered == nil {
+				answered = make(map[string]bool)
+			}
 			answered[event.ToolCallID] = true
 		}
 	}
@@ -56,8 +59,9 @@ func ProjectConversationEvents(events []TranscriptEvent, policy ConversationProj
 		if event.RoleName == RoleNameTL && !policy.IncludeRoleTL {
 			continue
 		}
+		msgID := formatMessageID(event.Seq)
 		message := Message{
-			ID: fmt.Sprintf("message-%d", event.Seq), Role: event.Role,
+			ID: msgID, Role: event.Role,
 			Content: event.Content, ReasoningContent: event.ReasoningContent,
 			EventSeq: event.Seq, Kind: messageKindForEvent(event), CreatedAt: event.CreatedAt,
 			RoleName: event.RoleName, RoleSessionID: event.RoleSessionID,
@@ -80,7 +84,7 @@ func ProjectConversationEvents(events []TranscriptEvent, policy ConversationProj
 			if len(event.ToolCalls) > 0 {
 				if strings.TrimSpace(event.Content) != "" || strings.TrimSpace(event.ReasoningContent) != "" {
 					messages = append(messages, Message{
-						ID: fmt.Sprintf("message-%d", event.Seq), Role: "assistant",
+						ID: msgID, Role: "assistant",
 						Content: event.Content, ReasoningContent: event.ReasoningContent,
 						EventSeq: event.Seq, Kind: TranscriptEventKindLLM, CreatedAt: event.CreatedAt,
 						RoleName: event.RoleName, RoleSessionID: event.RoleSessionID,
@@ -90,7 +94,7 @@ func ProjectConversationEvents(events []TranscriptEvent, policy ConversationProj
 				}
 				for callIndex, call := range event.ToolCalls {
 					messages = append(messages, Message{
-						ID: fmt.Sprintf("message-%d-%d", event.Seq, callIndex), Role: "tool",
+						ID: formatToolCallMessageID(event.Seq, callIndex), Role: "tool",
 						EventSeq: event.Seq, Kind: TranscriptEventKindToolCall, CreatedAt: event.CreatedAt,
 						Tool: &ToolCall{
 							ID: call.ID, Name: call.Name, Arguments: call.Arguments,
@@ -147,4 +151,20 @@ func messageKindForEvent(event TranscriptEvent) string {
 	default:
 		return TranscriptEventKindNotice
 	}
+}
+
+func formatMessageID(seq uint64) string {
+	var buf [32]byte
+	b := append(buf[:0], "message-"...)
+	b = strconv.AppendUint(b, seq, 10)
+	return string(b)
+}
+
+func formatToolCallMessageID(seq uint64, callIndex int) string {
+	var buf [48]byte
+	b := append(buf[:0], "message-"...)
+	b = strconv.AppendUint(b, seq, 10)
+	b = append(b, '-')
+	b = strconv.AppendInt(b, int64(callIndex), 10)
+	return string(b)
 }
