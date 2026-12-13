@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -175,111 +174,6 @@ func (p HostSubsessionParams) Validate() error {
 	return nil
 }
 
-// HostSubsessionSpawnParams 是 `host.subsession.spawn`（**板 → 宿主**）的参数（§4.1 jsonc）。
-//
-// 板子判 SUBSESSION_LIMIT 再下这条命令：只有它手里有会话级计数事实
-// （索引行 `SessionEntry.SubsessionCount`）。父宿主只做三件事：
-// exec 起进程、上报 spawned、Wait 后读结果并上报 exited。
-type HostSubsessionSpawnParams struct {
-	SessionID    string          `json:"session_id"`             // 被派生的是这个会话的子进程
-	WorkItemID   string          `json:"work_item_id,omitempty"` // 这件活是谁（编制身份，不是计划节点）
-	Kind         string          `json:"kind,omitempty"`         // SubsessionKinds 词表
-	RoleName     string          `json:"role_name,omitempty"`    // 角色名（子 sessiond --role-name）
-	SubSessionID string          `json:"sub_session_id"`         // 子会话 ID（去重与索引都按它）
-	Spec         json.RawMessage `json:"spec,omitempty"`         // 内联 spec JSON，≤MaxSubsessionSpecBytes
-	DeadlineMS   int64           `json:"deadline_ms,omitempty"`  // 0 = 不限；>0 由父侧计时，超时走 §2.4
-}
-
-// Validate 校验 spawn 参数：会话/子会话 ID 必填，spec 必填且有上限，
-// deadline 不得为负（负数会被读成"已经超时"，与"不限"正好相反）。
-func (p HostSubsessionSpawnParams) Validate() error {
-	if strings.TrimSpace(p.SessionID) == "" {
-		return fmt.Errorf("hub: host.subsession.spawn session_id=%q: %w", p.SessionID, ErrMissingSessionID)
-	}
-	if strings.TrimSpace(p.SubSessionID) == "" {
-		return fmt.Errorf("hub: host.subsession.spawn sub_session_id=%q: %w", p.SubSessionID, ErrMissingSubSessionID)
-	}
-	if len(p.Spec) == 0 {
-		return fmt.Errorf("hub: host.subsession.spawn sub=%q: %w（起不了没有 spec 的子进程）",
-			p.SubSessionID, ErrMissingSpawnSpec)
-	}
-	if len(p.Spec) > MaxSubsessionSpecBytes {
-		return fmt.Errorf("hub: host.subsession.spawn spec=%d bytes（上限 %d）: %w",
-			len(p.Spec), MaxSubsessionSpecBytes, ErrSubsessionSpecTooLarge)
-	}
-	if p.Kind != "" && !IsKnownSubsessionKind(p.Kind) {
-		return fmt.Errorf("hub: host.subsession.spawn kind=%q: %w（词表：%v）",
-			p.Kind, ErrUnknownSubsessionKind, SubsessionKinds())
-	}
-	if p.WorkItemID != "" && strings.TrimSpace(p.WorkItemID) == "" {
-		return fmt.Errorf("hub: host.subsession.spawn work_item_id=%q: %w", p.WorkItemID, ErrBlankSubsessionField)
-	}
-	if p.DeadlineMS < 0 {
-		return fmt.Errorf("hub: host.subsession.spawn deadline_ms=%d: %w", p.DeadlineMS, ErrInvalidSpawnDeadlineMS)
-	}
-	return nil
-}
-
-// HostSubsessionSpawnResult 是 `host.subsession.spawn` 的回执。
-//
-// 回执只回"我认下的是哪个子会话、起了哪个进程"：`SubSessionID` 必须原样答回，
-// 父靠它把随后的 `spawned` 上报对齐到同一次派生（错一个字就多出一行索引）。
-type HostSubsessionSpawnResult struct {
-	SessionID    string `json:"session_id,omitempty"`
-	SubSessionID string `json:"sub_session_id,omitempty"`
-	PID          int    `json:"pid,omitempty"` // >0 = 已起进程；0 = 尚未起（异步 spawn）
-}
-
-// Validate 校验 spawn 回执：两个 ID 必填（缺了就无法与请求对齐），pid 不得为负。
-func (r HostSubsessionSpawnResult) Validate() error {
-	if strings.TrimSpace(r.SessionID) == "" {
-		return fmt.Errorf("hub: host.subsession.spawn result session_id=%q: %w", r.SessionID, ErrMissingSessionID)
-	}
-	if strings.TrimSpace(r.SubSessionID) == "" {
-		return fmt.Errorf("hub: host.subsession.spawn result sub_session_id=%q: %w",
-			r.SubSessionID, ErrMissingSubSessionID)
-	}
-	if r.PID < 0 {
-		return fmt.Errorf("hub: host.subsession.spawn result pid=%d: %w", r.PID, ErrSubsessionPIDNegative)
-	}
-	return nil
-}
-
-// SubsessionProgress 是 `host.subsession.progress`（宿主 → 板，push，无回执）的载荷（§4.1）。
-//
-// **幂等口径是 (SubID, Seq)**：重投只是重复事实，去重必须靠这两个字段，
-// 两个都必填。这也是它唯一的"身份"——不建 pending 条目、不参与超时表（§6.2）。
-type SubsessionProgress struct {
-	SubID   string          `json:"sub_id"`
-	Seq     uint64          `json:"seq"`
-	State   string          `json:"state,omitempty"`   // SubsessionStates 词表
-	Step    string          `json:"step,omitempty"`    // 人读的一步（如工具名），hub 不解释
-	At      time.Time       `json:"at,omitempty"`      // 事实发生时刻（缺省 = 板子收到时刻）
-	Payload json.RawMessage `json:"payload,omitempty"` // 原样重放，hub 不解释（§6 第 5 条）
-}
-
-// Validate 校验 progress：sub_id 必填、seq 必须为正（0 与"未赋值"无法区分，
-// (sub_id,seq) 会退化成 (sub_id) 去重，把后到的进度当重复丢掉），state 在词表内。
-func (p SubsessionProgress) Validate() error {
-	if strings.TrimSpace(p.SubID) == "" {
-		return fmt.Errorf("hub: subsession progress sub_id=%q: %w", p.SubID, ErrMissingSubID)
-	}
-	if p.Seq == 0 {
-		return fmt.Errorf("hub: subsession progress sub=%q seq=%d: %w（去重键是 (sub_id, seq)）",
-			p.SubID, p.Seq, ErrInvalidProgressSeq)
-	}
-	if p.State != "" && !IsKnownSubsessionState(p.State) {
-		return fmt.Errorf("hub: subsession progress sub=%q state=%q: %w（词表：%v）",
-			p.SubID, p.State, ErrUnknownSubsessionState, SubsessionStates())
-	}
-	return nil
-}
-
-// Key 是去重键 (sub_id, seq) 的规范化字符串（日志与观察者去重共用一处口径）。
-func (p SubsessionProgress) Key() string {
-	return p.SubID + "|s" + fmt.Sprint(p.Seq)
-}
-
 // SubagentListParams 是 `execution.subagent_list`（驱动 → 板，纯读，幂等）的参数（§4.1）。
 //
 // 只按会话过滤，不接受"业务参数"：列表读的是板侧索引投影（有界、可重放），
@@ -306,8 +200,9 @@ func (p SubagentListParams) Validate() error {
 // 空列表合法（该会话没有子进程），但 `Subsessions` 必须是非 nil 切片——
 // nil 在 JSON 里是 null，驱动侧要为此多写一个分支，而"没有子进程"本来就是常态。
 type SubagentListResult struct {
-	SessionID   string              `json:"session_id"`
-	Subsessions []SubsessionSummary `json:"subsessions"`
+	SessionID   string                 `json:"session_id"`
+	Subsessions []SubsessionSummary    `json:"subsessions"`
+	Milestones  []dto.SessionMilestone `json:"milestones,omitempty"`
 }
 
 // Validate 校验列表回执：会话 ID 必填，每一条摘要自身必须合法。
@@ -320,37 +215,6 @@ func (r SubagentListResult) Validate() error {
 		if err := summary.Validate(); err != nil {
 			return fmt.Errorf("hub: execution.subagent_list result subsessions[%d]: %w", index, err)
 		}
-	}
-	return nil
-}
-
-// SubagentDetailParams 是 `execution.subagent_detail`（v25，驱动 → 板，纯读，幂等）的参数。
-//
-// 两段身份分工不同：`session_id` 只做**隧道路由**（板按它查归属宿主，host.invoke
-// 转发——与 session.snapshot 同一条 W4 隧道），宿主侧判据不读它；`node_id` 是
-// 宿主侧的行身份（`async:<句柄>` 后台作业行 / 子代理节点 id），板不解释、原样透传。
-//
-// 回执**不另定义 DTO**：就是 `contract/protocol.SubagentDetail` 的 JSON 原样
-// （conversation/tool_events/context/worktree/.../async 六块，见 state.go:666）。
-// 板侧 handler 对回执只透传不拆（`session.snapshot` 的 View 字段同一 opaque 先例），
-// 驱动侧解码进同一类型——"宿主回什么"与"驱动解什么"没有第二份声明可以漂开。
-// 纯读、幂等：宿主不在线时板先 Wake（与 snapshot 同一前置），读不到行回的是
-// 宿主侧的"不在册"详情（Found=false），不是错误——语义由宿主判据定，协议只搬运。
-type SubagentDetailParams struct {
-	SessionID string `json:"session_id"`
-	NodeID    string `json:"node_id"`
-}
-
-// Validate 校验详情参数：会话 ID 与节点 ID 都必填（空会让板替驱动猜归属，
-// 这条读面没有那个语义；空 node_id 在宿主侧必然查不到行，不如本地显式拒）。
-func (p SubagentDetailParams) Validate() error {
-	if strings.TrimSpace(p.SessionID) == "" {
-		return fmt.Errorf("hub: execution.subagent_detail session_id=%q: %w",
-			p.SessionID, ErrMissingSubsessionListID)
-	}
-	if strings.TrimSpace(p.NodeID) == "" {
-		return fmt.Errorf("hub: execution.subagent_detail node_id=%q: %w",
-			p.NodeID, ErrMissingSubsessionListID)
 	}
 	return nil
 }

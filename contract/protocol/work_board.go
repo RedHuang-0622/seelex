@@ -2,8 +2,6 @@ package model
 
 import (
 	"encoding/json"
-
-	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // BoardKind identifies one domain-owned work board projection.
@@ -13,12 +11,11 @@ const (
 	BoardTodo     BoardKind = "todo"
 	BoardTask     BoardKind = "task"
 	BoardSubagent BoardKind = "subagent"
-	BoardTeamwork BoardKind = "teamwork"
 )
 
 // BoardKinds returns every board kind in stable display order.
 func BoardKinds() []BoardKind {
-	return []BoardKind{BoardTodo, BoardTask, BoardSubagent, BoardTeamwork}
+	return []BoardKind{BoardTodo, BoardTask, BoardSubagent}
 }
 
 // IsKnown reports whether the board kind belongs to the closed vocabulary.
@@ -96,11 +93,10 @@ type BoardSnapshot struct {
 // WorkTableView is the frontend-owned composition of domain board snapshots.
 // It is not a backend aggregate and must never become a write source.
 type WorkTableView struct {
-	Revision     uint64                 `json:"revision"`
-	Items        []WorkItem             `json:"items"`
-	Batches      []WorkTableBatch       `json:"batches,omitempty"`
-	SubAgentTree []dto.SubAgentTreeNode `json:"subagent_tree,omitempty"`
-	Boards       []BoardSnapshot        `json:"boards,omitempty"`
+	Revision uint64           `json:"revision"`
+	Items    []WorkItem       `json:"items"`
+	Batches  []WorkTableBatch `json:"batches,omitempty"`
+	Boards   []BoardSnapshot  `json:"boards,omitempty"`
 }
 
 // CloneBoardChanged returns a deep copy safe for publication to concurrent

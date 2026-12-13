@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 )
 
@@ -37,19 +36,12 @@ func TestGoalSkillOwnsOrchestrationTools(t *testing.T) {
 	}
 	text := string(raw)
 	required := []string{
-		"goal_plan", "goal_work", "goal_item", "goal_milestone", "goal_join", "goal_close",
+		"goal_begin", "goal_milestone",
 		"session_spawn", "job_send", "job_output", "job_close",
 	}
 	for _, name := range required {
 		if !strings.Contains(text, name) {
 			t.Errorf("plugins/default/goal/SKILL.md missing orchestration tool %q", name)
 		}
-	}
-}
-
-func TestGoalPlanBindsGoalID(t *testing.T) {
-	plan := dto.TeamworkPlan{TeamID: "t-1", GoalID: "goal-42"}
-	if plan.GoalID != "goal-42" {
-		t.Fatalf("expected TeamworkPlan.GoalID=goal-42, got %q", plan.GoalID)
 	}
 }

@@ -37,14 +37,12 @@ var (
 	_ ProjectBoardSink = (*ProjectBoardSyncer)(nil)
 )
 
-// TeamworkPlanSource 是**窄可选端口**：Runtime 实现了它才算"这个宿主有 teamwork 计划可读"。
+// MilestoneSource 是**窄可选端口**：Runtime 实现了它才算"这个宿主有拓扑表里程碑可读"。
 //
-// 为什么不塞进 contract.RuntimePort：计划只在 v8 JSON 布局上有意义，且有读它的只有
-// 看板一条路；让 RuntimePort 长出一个"没装配就恒返回 false"的成员，会让每个 fake /
-// harness 都要为一条没有消费者的能力改接口（与 contract.TeamworkBoardProjection
-// 同一口径：**有就有、没有就是没有**）。
-type TeamworkPlanSource interface {
-	TeamworkPlanFor(sessionID string) (dto.TeamworkPlan, bool)
+// 让 RuntimePort 长出一个"没装配就恒返回 false"的成员，会让每个 fake / harness 都要为一条
+// 没有消费者的能力改接口（**有就有、没有就是没有**）。
+type MilestoneSource interface {
+	SessionMilestonesFor(sessionID string) ([]dto.SessionMilestone, bool)
 }
 
 // projectBoardDefaultFlushIdle 是 flush 静默窗缺省值（毫秒级抖动的合并窗口：同批
@@ -58,8 +56,7 @@ const projectBoardDefaultFlushIdle = 2 * time.Second
 type ProjectBoardDeps struct {
 	Store         ProjectBoardStore
 	WorkTableRows func(sessionID string) []model.WorkItem
-	TeamPlanFor   func(sessionID string) *dto.TeamworkPlan
-	TeamStateFor  func(sessionID string) *dto.TeamworkState
+	MilestonesFor func(sessionID string) []dto.SessionMilestone
 	// ProjectRootFor 是「会话 → 项目根」的解析（"" = 没有落点：未绑定工作区的会话
 	// 不落盘）。落点就是 `<项目根>/.seelex/board/`；不再要工作区 ID——它是
 	// `ws-<nano>`（机器本地 ID），写进产物会让看板不可提交（契约 §3 三条硬纪律）。
@@ -232,13 +229,9 @@ func (s *ProjectBoardSyncer) flushSession(sessionID string) {
 	if s.deps.WorkTableRows != nil {
 		items = s.deps.WorkTableRows(sessionID)
 	}
-	var plan *dto.TeamworkPlan
-	if s.deps.TeamPlanFor != nil {
-		plan = s.deps.TeamPlanFor(sessionID)
-	}
-	var state *dto.TeamworkState
-	if s.deps.TeamStateFor != nil {
-		state = s.deps.TeamStateFor(sessionID)
+	var milestones []dto.SessionMilestone
+	if s.deps.MilestonesFor != nil {
+		milestones = s.deps.MilestonesFor(sessionID)
 	}
 	// scope 只写会话：落点本身已经回答了"哪个项目"（行内再写 `ws-<nano>` 会让产物
 	// 不可提交，契约 §3 硬纪律）。行内这个 session 与落点目录名同源（存储面还会核对
@@ -249,8 +242,8 @@ func (s *ProjectBoardSyncer) flushSession(sessionID string) {
 	if s.deps.EvidenceChars != nil {
 		evidenceChars = s.deps.EvidenceChars()
 	}
-	s.flushFile(sessionID, projectRoot, scope, dto.ProjectBoardWorkFile, at, items, plan, state, evidenceChars)
-	s.flushFile(sessionID, projectRoot, scope, dto.ProjectBoardTeamworkFile, at, items, plan, state, evidenceChars)
+	s.flushFile(sessionID, projectRoot, scope, dto.ProjectBoardWorkFile, at, items, milestones, evidenceChars)
+	s.flushFile(sessionID, projectRoot, scope, dto.ProjectBoardTeamworkFile, at, items, milestones, evidenceChars)
 }
 
 // flushFile 落一个文件：取水位 → 指纹去重 → 差集补 tombstone → 追加。
@@ -266,8 +259,7 @@ func (s *ProjectBoardSyncer) flushFile(
 	file string,
 	at int64,
 	items []model.WorkItem,
-	plan *dto.TeamworkPlan,
-	state *dto.TeamworkState,
+	milestones []dto.SessionMilestone,
 	evidenceChars int,
 ) {
 	watermark, err := s.deps.Store.ProjectBoardWatermark(projectRoot, sessionID, file)
@@ -275,7 +267,7 @@ func (s *ProjectBoardSyncer) flushFile(
 		log.Printf("[project-board] 读水位失败（%s/%s），本次不落盘：%v", sessionID, file, err)
 		return
 	}
-	rows := projectBoardRowsForFile(scope, watermark+1, at, items, plan, state, file, evidenceChars)
+	rows := projectBoardRowsForFile(scope, watermark+1, at, items, milestones, file, evidenceChars)
 	fingerprint := projectBoardRowsFingerprint(rows)
 	kinds := make(map[string]string, len(rows))
 	for _, row := range rows {

@@ -109,19 +109,24 @@ test("纯粹 subagent 树构建：根节点 Seelex Main Agent + 嵌套子 subage
 test("Goal 里程碑治理图：里程碑外框包含归属 subagent，且支持里程碑框间依赖连线与分层", () => {
   const dsl = buildSubagentGraphDSL({
     goalTitle: "重构存储与前端体验",
-    teamworkBoard: {
-      milestones: [
-        { id: "M0", title: "契约冻结", status: "done", depends_on: [] },
-        { id: "M1", title: "核心迁移", status: "active", depends_on: ["M0"] },
-        { id: "M2", title: "验收收口", status: "pending", depends_on: ["M1"] },
-      ],
-      work_items: [
-        { id: "wi-1", milestone: "M0", name: "补特征测试", role: "test-case-building", status: "done" },
-        { id: "wi-2", milestone: "M1", name: "后端拆分", role: "backend-coding", status: "running" },
-        { id: "wi-3", milestone: "M1", name: "前端适配", role: "frontend-taste-review-coding", status: "review", depends_on: ["wi-2"] },
-        { id: "wi-4", milestone: "M2", name: "终审门禁", role: "code-review", status: "pending" },
-      ],
-    },
+    agentTree: buildAgentTreeSource({
+      session: { id: "main-1", name: "主会话" },
+      sessions: [{ id: "main-1", name: "主会话" }],
+      subagentLists: [{
+        session_id: "main-1",
+        milestones: [
+          { id: "M0", title: "契约冻结", status: "done", depends_on: [] },
+          { id: "M1", title: "核心迁移", status: "running", depends_on: ["M0"] },
+          { id: "M2", title: "验收收口", status: "pending", depends_on: ["M1"] },
+        ],
+        subsessions: [
+          { sub_id: "wi-1", session_id: "wi-1", milestone_id: "M0", title: "补特征测试", role: "test-case-building", status: "done" },
+          { sub_id: "wi-2", session_id: "wi-2", milestone_id: "M1", title: "后端拆分", role: "backend-coding", status: "running" },
+          { sub_id: "wi-3", session_id: "wi-3", milestone_id: "M1", title: "前端适配", role: "frontend-taste-review-coding", status: "review" },
+          { sub_id: "wi-4", session_id: "wi-4", milestone_id: "M2", title: "终审门禁", role: "code-review", status: "pending" },
+        ],
+      }],
+    }),
   });
 
   assert.equal(dsl.mode, "goal");
@@ -133,6 +138,7 @@ test("Goal 里程碑治理图：里程碑外框包含归属 subagent，且支持
   const m0 = dsl.groups.find(g => g.rawID === "M0");
   const m1 = dsl.groups.find(g => g.rawID === "M1");
   const m2 = dsl.groups.find(g => g.rawID === "M2");
+  assert.equal(m0.title, "契约冻结");
   assert.equal(m0.status, "done");
   assert.equal(m0.doneCount, 1);
   assert.equal(m0.totalCount, 1);
@@ -143,8 +149,6 @@ test("Goal 里程碑治理图：里程碑外框包含归属 subagent，且支持
   assert.ok(dsl.groupEdges.some(e => e.from === MAIN_AGENT_ROOT_ID && e.to === "ms:M0" && e.kind === "root-milestone"));
   assert.ok(dsl.groupEdges.some(e => e.from === "ms:M0" && e.to === "ms:M1" && e.kind === "milestone-dep"));
   assert.ok(dsl.groupEdges.some(e => e.from === "ms:M1" && e.to === "ms:M2" && e.kind === "milestone-dep"));
-  // 里程碑内部工作项依赖
-  assert.ok(dsl.edges.some(e => e.from === "wi:wi-2" && e.to === "wi:wi-3" && e.kind === "subagent-dep"));
 
   // 布局：M0 在 M1 之上，M1 在 M2 之上，且归属节点落在各自里程碑容器框内部
   const layout = layoutSubagentGraph(dsl);
@@ -154,7 +158,7 @@ test("Goal 里程碑治理图：里程碑外框包含归属 subagent，且支持
   assert.ok(g0.y + g0.h <= g1.y, "前置里程碑 M0 位于 M1 上方");
   assert.ok(g1.y + g1.h <= g2.y, "前置里程碑 M1 位于 M2 上方");
 
-  const wi2Box = layout.nodeByID.get("wi:wi-2");
+  const wi2Box = layout.nodeByID.get("subagent:wi-2");
   assert.ok(wi2Box.x >= g1.x && wi2Box.x + wi2Box.w <= g1.x + g1.w, "wi-2 水平位于 M1 框内");
   assert.ok(wi2Box.y >= g1.y && wi2Box.y + wi2Box.h <= g1.y + g1.h, "wi-2 垂直位于 M1 框内");
 });
@@ -174,107 +178,110 @@ test("术语与宿主接线门禁：不使用 swarm 术语，且已接入子代�
   assert.match(page, /mountGraph\(/);
 });
 
-test("生命周期动效 diff：覆盖 subagent 添加、workitem 派发、开始工作、等待审查与结束（完成/失败）", () => {
+test("生命周期动效 diff：覆盖 subagent 添加、里程碑派发、开始工作、等待审查与结束（完成/失败）", () => {
   assert.ok(SUBAGENT_GRAPH_MOTION.spawnMs > 0 && SUBAGENT_GRAPH_MOTION.spawnMs <= 400);
   assert.ok(SUBAGENT_GRAPH_MOTION.workitemAssignMs > 0);
   assert.ok(SUBAGENT_GRAPH_MOTION.awaitReviewMs > 0);
   assert.ok(SUBAGENT_GRAPH_MOTION.finishDoneMs > 0);
 
+  const makeTree = (milestones, subsessions) => buildAgentTreeSource({
+    session: { id: "main-1", name: "主会话" },
+    sessions: [{ id: "main-1", name: "主会话" }],
+    subagentLists: [{ session_id: "main-1", milestones, subsessions }],
+  });
+
   // 帧 0：初始基线（首次挂载不播入场闪烁）
   const layout0 = layoutSubagentGraph(buildSubagentGraphDSL({
-    teamworkBoard: {
-      milestones: [{ id: "M1", title: "核心实现", status: "pending" }],
-      work_items: [],
-    },
-    agentTree: null,
+    agentTree: makeTree([{ id: "M1", title: "核心实现", status: "pending" }], []),
   }));
   const d0 = diffSubagentGraphTransitions(new Map(), layout0, 100);
   assert.equal(d0.transitions.length, 0, "首帧基线不触发迁移");
 
-  // 帧 1：添加纯粹 subagent + 添加 workitem 到里程碑
+  // 帧 1：添加独立 subagent + 添加归属里程碑 subagent
   const layout1 = layoutSubagentGraph(buildSubagentGraphDSL({
-    teamworkBoard: {
-      milestones: [{ id: "M1", title: "核心实现", status: "pending" }],
-      work_items: [{ id: "wi-1", name: "补齐探针", milestone: "M1", role: "engineer", status: "pending" }],
-    },
-    agentTree: agentTreeOf([{ sub_id: "sub-1", session_id: "sub-1", title: "代码审计", status: "pending" }]),
+    agentTree: makeTree(
+      [{ id: "M1", title: "核心实现", status: "pending" }],
+      [
+        { sub_id: "wi-1", session_id: "wi-1", milestone_id: "M1", title: "补齐探针", role: "engineer", status: "pending" },
+        { sub_id: "sub-1", session_id: "sub-1", title: "代码审计", status: "pending" },
+      ]
+    ),
   }));
   const d1 = diffSubagentGraphTransitions(d0.nextSnapshot, layout1, 200);
   assert.ok(d1.transitions.some(t => t.nodeID === "subagent:sub-1" && t.kind === "spawn"), "subagent 新增触发 spawn");
-  assert.ok(d1.transitions.some(t => t.nodeID === "wi:wi-1" && t.kind === "spawn"), "workitem 新增触发 spawn");
-  assert.ok(d1.transitions.some(t => t.nodeID === "wi:wi-1" && t.kind === "workitem-assign"), "workitem 归属里程碑触发 workitem-assign 派发光球");
+  assert.ok(d1.transitions.some(t => t.nodeID === "subagent:wi-1" && t.kind === "spawn"), "里程碑节点新增触发 spawn");
+  assert.ok(d1.transitions.some(t => t.nodeID === "subagent:wi-1" && t.kind === "workitem-assign"), "归属里程碑节点触发 workitem-assign 派发光球");
 
   // 帧 2：开始工作（pending -> running）
   const layout2 = layoutSubagentGraph(buildSubagentGraphDSL({
-    teamworkBoard: {
-      milestones: [{ id: "M1", title: "核心实现", status: "running" }],
-      work_items: [{ id: "wi-1", name: "补齐探针", milestone: "M1", role: "engineer", status: "running" }],
-    },
-    agentTree: agentTreeOf([{ sub_id: "sub-1", session_id: "sub-1", title: "代码审计", status: "running" }]),
+    agentTree: makeTree(
+      [{ id: "M1", title: "核心实现", status: "running" }],
+      [
+        { sub_id: "wi-1", session_id: "wi-1", milestone_id: "M1", title: "补齐探针", role: "engineer", status: "running" },
+        { sub_id: "sub-1", session_id: "sub-1", title: "代码审计", status: "running" },
+      ]
+    ),
   }));
   const d2 = diffSubagentGraphTransitions(d1.nextSnapshot, layout2, 600);
-  assert.ok(d2.transitions.some(t => t.nodeID === "wi:wi-1" && t.kind === "start-work"), "wi-1 开始工作触发 start-work");
+  assert.ok(d2.transitions.some(t => t.nodeID === "subagent:wi-1" && t.kind === "start-work"), "wi-1 开始工作触发 start-work");
   assert.ok(d2.transitions.some(t => t.nodeID === "subagent:sub-1" && t.kind === "start-work"), "sub-1 开始工作触发 start-work");
 
   // 帧 3：做好工作等待审查（running -> review）
   const layout3 = layoutSubagentGraph(buildSubagentGraphDSL({
-    teamworkBoard: {
-      milestones: [{ id: "M1", title: "核心实现", status: "review" }],
-      work_items: [{ id: "wi-1", name: "补齐探针", milestone: "M1", role: "engineer", status: "review" }],
-    },
-    agentTree: agentTreeOf([{ sub_id: "sub-1", session_id: "sub-1", title: "代码审计", status: "review" }]),
+    agentTree: makeTree(
+      [{ id: "M1", title: "核心实现", status: "review" }],
+      [
+        { sub_id: "wi-1", session_id: "wi-1", milestone_id: "M1", title: "补齐探针", role: "engineer", status: "review" },
+        { sub_id: "sub-1", session_id: "sub-1", title: "代码审计", status: "review" },
+      ]
+    ),
   }));
   const d3 = diffSubagentGraphTransitions(d2.nextSnapshot, layout3, 1200);
-  assert.ok(d3.transitions.some(t => t.nodeID === "wi:wi-1" && t.kind === "await-review"), "wi-1 进入等待审查触发 await-review");
+  assert.ok(d3.transitions.some(t => t.nodeID === "subagent:wi-1" && t.kind === "await-review"), "wi-1 进入等待审查触发 await-review");
 
   // 帧 4：结束子代理工作（wi-1 完成 done，sub-1 失败 failed）
   const layout4 = layoutSubagentGraph(buildSubagentGraphDSL({
-    teamworkBoard: {
-      milestones: [{ id: "M1", title: "核心实现", status: "done" }],
-      work_items: [{ id: "wi-1", name: "补齐探针", milestone: "M1", role: "engineer", status: "done" }],
-    },
-    agentTree: agentTreeOf([{ sub_id: "sub-1", session_id: "sub-1", title: "代码审计", status: "failed" }]),
+    agentTree: makeTree(
+      [{ id: "M1", title: "核心实现", status: "done" }],
+      [
+        { sub_id: "wi-1", session_id: "wi-1", milestone_id: "M1", title: "补齐探针", role: "engineer", status: "done" },
+        { sub_id: "sub-1", session_id: "sub-1", title: "代码审计", status: "failed" },
+      ]
+    ),
   }));
   const d4 = diffSubagentGraphTransitions(d3.nextSnapshot, layout4, 1800);
-  assert.ok(d4.transitions.some(t => t.nodeID === "wi:wi-1" && t.kind === "finish-done"), "wi-1 完成触发 finish-done");
+  assert.ok(d4.transitions.some(t => t.nodeID === "subagent:wi-1" && t.kind === "finish-done"), "wi-1 完成触发 finish-done");
   assert.ok(d4.transitions.some(t => t.nodeID === "subagent:sub-1" && t.kind === "finish-failed"), "sub-1 失败触发 finish-failed");
 });
 
-test("二维时间线×并发坐标系：并发 subagent 与 M1 同高并排，里程碑内 workitem 依赖垂直分层，且无表情包与单边粗条", async () => {
+test("二维时间线×并发坐标系：并发 subagent 与 M1 同高并排，里程碑依赖垂直分层，且无表情包与单边粗条", async () => {
   const dsl = buildSubagentGraphDSL({
-    teamworkBoard: {
-      milestones: [
-        { id: "M1", title: "阶段一", status: "running" },
-        { id: "M2", title: "阶段二", status: "pending", depends_on: ["M1"] },
-      ],
-      work_items: [
-        { id: "wi-0", name: "前置基线", milestone: "M1", role: "architect", status: "done" },
-        { id: "wi-1", name: "并发分支 A", milestone: "M1", role: "backend", status: "running", depends_on: ["wi-0"] },
-        { id: "wi-2", name: "并发分支 B", milestone: "M1", role: "frontend", status: "running", depends_on: ["wi-0"] },
-        { id: "wi-3", name: "集成验收", milestone: "M2", role: "qa", status: "pending" },
-      ],
-    },
-    agentTree: agentTreeOf([
-      { sub_id: "sub-audit", session_id: "sub-audit", title: "并发独立审计", status: "running" },
-    ]),
+    agentTree: buildAgentTreeSource({
+      session: { id: "main-1", name: "主会话" },
+      sessions: [{ id: "main-1", name: "主会话" }],
+      subagentLists: [{
+        session_id: "main-1",
+        milestones: [
+          { id: "M1", title: "阶段一", status: "running" },
+          { id: "M2", title: "阶段二", status: "pending", depends_on: ["M1"] },
+        ],
+        subsessions: [
+          { sub_id: "wi-0", session_id: "wi-0", title: "基线实现", milestone_id: "M1", role: "architect", status: "done" },
+          { sub_id: "wi-3", session_id: "wi-3", title: "集成验收", milestone_id: "M2", role: "qa", status: "pending" },
+          { sub_id: "sub-audit", session_id: "sub-audit", title: "并发独立审计", status: "running" },
+        ],
+      }],
+    }),
   });
   const layout = layoutSubagentGraph(dsl);
   const g1 = layout.groupByID.get("ms:M1");
   const g2 = layout.groupByID.get("ms:M2");
   const sub = layout.nodeByID.get("subagent:sub-audit");
-  const wi0 = layout.nodeByID.get("wi:wi-0");
-  const wi1 = layout.nodeByID.get("wi:wi-1");
-  const wi2 = layout.nodeByID.get("wi:wi-2");
 
   // 1. 并发独立 subagent 与 M1 在同一时间线层（位于 M1 右侧、且在 M2 上方）
   assert.ok(sub.x >= g1.x + g1.w, "并发 subagent 排在 M1 右侧水平并排");
   assert.ok(sub.y >= g1.y && sub.y < g2.y, "并发 subagent 与 M1 处于同一时间线高度，不落在 M2 下方");
-
-  // 2. 里程碑内 workitem 遵守时间线：wi-1/wi-2 依赖 wi-0，必须排在 wi-0 下方且二者水平并发并排
-  assert.ok(wi1.y >= wi0.y + wi0.h, "依赖项 wi-1 位于被依赖项 wi-0 下方");
-  assert.ok(wi2.y >= wi0.y + wi0.h, "依赖项 wi-2 位于被依赖项 wi-0 下方");
-  assert.equal(wi1.y, wi2.y, "同层并发 workitem wi-1 与 wi-2 处于同一高度水平并排");
-  assert.ok(wi2.x > wi1.x, "并发 workitem wi-2 在 wi-1 右侧");
+  assert.ok(g1.y + g1.h <= g2.y, "里程碑 M1 在 M2 上方垂直分层");
 
   // 3. 禁止 🔒 表情包，改用 icon-registry.js 的五态与锁图标
   const src = await readFile(new URL("./subagent-graph.js", import.meta.url), "utf8");

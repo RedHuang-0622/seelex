@@ -338,7 +338,7 @@ func TestRegistrationScannerSeesEveryFamily(t *testing.T) {
 		"read_file", "bash", "write_file", // backend/tool/registry/router.go
 		"todo_init", "task_add", // backend/tool/task/tools.go
 		"computer_click", "computer_screenshot", // backend/tool/computer/tools.go（别名形态）
-		"goal_plan",                 // backend/engine/assemble/runtime_goal_tools.go
+		"goal_milestone",            // backend/tool/registry/milestones.go
 		"session_spawn", "job_send", // backend/tool/registry/child_sessions.go（新作业契约）
 		"read_tool_result",            // boot/tools.go（M5-S2 之前是 main.go）
 		"compact_context",             // boot/tools.go（M5-S2 之前是 main.go）

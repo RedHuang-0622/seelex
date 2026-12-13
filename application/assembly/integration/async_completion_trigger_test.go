@@ -28,8 +28,7 @@ func TestAsyncCompletionFacadeIsRetiredFromService(t *testing.T) {
 		t.Fatal(err)
 	}
 	forbidden := map[string]bool{
-		"triggerAsyncCompletions":       true,
-		"triggerTeamworkJobCompletions": true,
+		"triggerAsyncCompletions": true,
 	}
 	for _, declaration := range parsed.Decls {
 		function, ok := declaration.(*ast.FuncDecl)

@@ -144,9 +144,9 @@ func TestSubagentListEntriesCarryBoardFields(t *testing.T) {
 	}
 }
 
-func TestProtoVersionIs34(t *testing.T) {
-	if hub.ProtoVersion != 34 {
-		t.Fatalf("ProtoVersion = %d，期望 34（v34：删 v33 四个从属字段，换 `child` 建档段）", hub.ProtoVersion)
+func TestProtoVersionIs35(t *testing.T) {
+	if hub.ProtoVersion != 35 {
+		t.Fatalf("ProtoVersion = %d，期望 35（v35：退役 5 个旧子会话协议方法）", hub.ProtoVersion)
 	}
 }
 

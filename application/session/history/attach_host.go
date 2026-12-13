@@ -4,7 +4,6 @@ import (
 	appsession "github.com/RedHuang-0622/seelex/application/session"
 	sessionstate "github.com/RedHuang-0622/seelex/application/session/state"
 	switchworkspace "github.com/RedHuang-0622/seelex/application/workspace/switch"
-	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
@@ -79,16 +78,6 @@ func (host attachHost) SetRuntimeWorkspace(sessionID, workspaceID string) {
 
 func (host attachHost) SwitchTasks(sessionID string) {
 	host.runtime.Deps.Runtime.SwitchSessionTasks(sessionID, host.runtime.Deps.Runtime.TaskSnapshotFor(sessionID))
-}
-
-func (host attachHost) RestoreSubagentAnchors(sessionID string) {
-	// 视图挂载面：worktree/git 认领排后台，记录/结论/树仍同步（见
-	// contract.SubagentAnchorScheduler）。实现不支持时回退同步语义。
-	if scheduler, ok := host.runtime.Deps.Runtime.(contract.SubagentAnchorScheduler); ok {
-		_ = scheduler.ScheduleSubagentAnchors(sessionID)
-		return
-	}
-	_ = host.runtime.Deps.Runtime.RestoreSubagentAnchors(sessionID)
 }
 
 func (host attachHost) WorkspaceProjection() (switchworkspace.Projection, bool) {

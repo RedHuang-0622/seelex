@@ -21,7 +21,6 @@ import (
 	applicationedit "github.com/RedHuang-0622/seelex/application/conversation/edit"
 	conversationsearch "github.com/RedHuang-0622/seelex/application/conversation/search"
 	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
-	subagentview "github.com/RedHuang-0622/seelex/application/execution/subagentview"
 	applicationtable "github.com/RedHuang-0622/seelex/application/execution/table"
 	task_context "github.com/RedHuang-0622/seelex/application/execution/taskcontext"
 	applicationtoolhooks "github.com/RedHuang-0622/seelex/application/execution/toolhooks"
@@ -115,8 +114,6 @@ type ExecutionComponents struct {
 	ProjectBoard     *applicationexecution.ProjectBoardApplication
 	ProjectBoardSink *ProjectBoardSinkPort
 	WorkTable        *applicationtable.Runtime
-	Subagent         *applicationexecution.SubagentApplication
-	SubagentView     *subagentview.Coordinator
 	Tasks            *task_context.Coordinator
 	TerminalHandler  *task_context.TerminalHandlerApplication
 	ToolRecords      *applicationtoolrecord.Application

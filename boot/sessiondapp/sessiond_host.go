@@ -216,11 +216,6 @@ type SessiondHost struct {
 	settingsVersion uint64
 	settings        json.RawMessage
 
-	// subsessions 是**子进程面**（nil = 本进程不委派）：由 Serve 按装配开关接上
-	// （见 attachSubsessions）。它是"谁还没收尸"的唯一登记簿——Shutdown 路径靠它
-	// 先 Kill 再等（绝不留孤儿）。
-	subsessions *SubsessionSpawner
-
 	hbStop chan struct{}
 	hbDone chan struct{}
 
@@ -567,16 +562,6 @@ func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
 		// 这里走 Kill 而不是 Shutdown，否则等于把"最后手段"做成一次优雅退出。
 		_ = h.Kill(reason)
 		return ErrHostStopped
-	case contracthub.MethodHostSubsessionSpawnCmd:
-		// 板 → 宿主：起一个 subsession 进程（§4.1）。与 `host.subsession.spawned`
-		// 只差一个字母、方向相反——那个是本宿主上报的事实，这个是要本宿主干的事。
-		var params contracthub.HostSubsessionSpawnParams
-		if err := frame.DecodeParams(&params); err != nil {
-			_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.subsession.spawn 参数无法解析: %v\n", err)
-			return nil
-		}
-		h.spawnSubsession(params)
-		return nil
 	case contracthub.MethodHostInvoke:
 		// 板 → 宿主：一条单元调用（v8 的传输隧道，见 contract/hub/invoke.go）。
 		// 认不认这个方法由**宿主侧注册表**决定：没注册就明确回 METHOD_NOT_IMPLEMENTED，
@@ -833,134 +818,6 @@ func (h *SessiondHost) ReportApprovalClosed(decisionID, optionID string) error {
 		}, nil)
 }
 
-// ReportSubsessionSpawned 上报"我名下起了一个子会话"（host.subsession.spawned），
-// 载荷带**子进程身份**（pid / role / kind / parent_upid / work_item_id）。
-//
-// 为什么载荷用契约里的 `HostSubsessionParams` 而不是自由 map：这个形状在宿主与板子
-// 两端各写一遍，就是字段最典型的漂移源（docs/2026-11-09-subsession-dataflow §3.1）。
-// 现在 encode 只有这一处，decode 只有 hub 那一处，同一个 Go 类型。
-func (h *SessiondHost) ReportSubsessionSpawned(identity contracthub.SubsessionIdentity) error {
-	return h.reportSubsession(contracthub.MethodHostSubsessionSpawn, identity)
-}
-
-// ReportSubsessionExited 上报子会话退出（host.subsession.exited）。
-//
-// 也带身份（§3.4："exited 不带身份也合法，但新宿主该带"）：hub 按 sub_id 对账移除
-// 索引里那条投影，pid/role/kind 让运维读面在同一行就能认出是谁退了，不必回头翻
-// 那次 spawned。身份缺失（老宿主）仍然合法——那一侧的口径不变。
-func (h *SessiondHost) ReportSubsessionExited(identity contracthub.SubsessionIdentity) error {
-	return h.reportSubsession(contracthub.MethodHostSubsessionExit, identity)
-}
-
-// ReportSubsessionProgress 上报一帧子进程进度（`host.subsession.progress`，单向 push）。
-//
-// 与 `spawned` / `exited` 同族（本方法就紧挨着它们），但**三处不同**：
-//  1. 不进 `host.append`：进度是高频小事件，落点是板子索引行里的可选摘要（§6.3），
-//     走时间线会把事件库撑爆；
-//  2. 载荷就是契约里的 `SubsessionProgress` 本身（hub 侧 decode 同一个类型、同一个
-//     `Validate`），不再有第二份形状；
-//  3. **没有业务回执**：帧级 result 只为"收到了/真改了/是重投"三件事，发送方不需要它。
-//
-// 错误原样交回给调用方（`SubsessionProgressReporter`）：它把失败记成一行可 grep 的日志
-// 并继续跑。本方法**不改写也不吞**错误——"吞掉"就等于让失败不可观测，"就地 panic/退出"
-// 就等于让一次推送失败拖垮整个子进程回合。
-func (h *SessiondHost) ReportSubsessionProgress(progress contracthub.SubsessionProgress) error {
-	if h == nil || h.client == nil {
-		return ErrHostStopped
-	}
-	if err := progress.Validate(); err != nil {
-		return err
-	}
-	return h.client.Call(contracthub.MethodHostSubsessionProgress, progress, nil)
-}
-
-// reportSubsession 是两个上报点的**唯一 encode 处**（方法名不同，载荷同一份）。
-//
-// 身份段形状非法时**不让整条事实消失**：降级成"未上报身份"照旧发（hub 侧对同一情形
-// 也是这个取向，§3.2），但必须留一行——身份是我们自己拼的，拼错了得看得见。
-// 反过来（就地报错不发）会把会话级计数一起丢掉，比丢几格身份更坏。
-func (h *SessiondHost) reportSubsession(method string, identity contracthub.SubsessionIdentity) error {
-	params := contracthub.HostSubsessionParams{UPID: h.upid, Sub: identity}
-	if err := params.Validate(); err != nil {
-		_, _ = fmt.Fprintf(h.opts.ErrOut,
-			"[sessiond] %s 身份段形状非法，按未上报身份发送（计数照旧，身份段丢弃）：%v\n",
-			method, err)
-		params.Sub = contracthub.SubsessionIdentity{}
-	}
-	return h.client.Call(method, params, nil)
-}
-
-// attachSubsessions 把**子进程面**接到宿主（nil = 不接 = 本进程不委派）。
-//
-// 接的是两件事，一起接是因为它们同源：
-//   - 父身份：子进程 argv 的 `--parent-upid` 要用本宿主**注册之后**的完整 UPID
-//     （epoch 是 register 才拿到的），所以只能在 RunHost 返回之后接；
-//   - 上报口：`host.subsession.spawned|exited`（本宿主的两个方法，同一个点）。
-func (h *SessiondHost) attachSubsessions(spawner *SubsessionSpawner) {
-	if h == nil || spawner == nil {
-		return
-	}
-	h.mu.Lock()
-	h.subsessions = spawner
-	h.mu.Unlock()
-	spawner.attach(h.Upid(), h)
-}
-
-// subsessionSpawner 取当前接上的子进程面（nil = 不委派）。
-func (h *SessiondHost) subsessionSpawner() *SubsessionSpawner {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.subsessions
-}
-
-// spawnSubsession 处理一条 `host.subsession.spawn` 命令。
-//
-// 判据三条：
-//  1. 本进程没接子进程面（M2 起跨进程强制开启，spawner==nil 只出现在未装配 Runtime 时）：**显式记一行**，不假装受理；
-//  2. `session_id` 必须是本进程承载的那个会话（一会话一进程：别人的活不许在这个进程里起）；
-//  3. 起进程失败 = 如实记原文（板子的 SUBSESSION_LIMIT 只是预算，"起不来"是另一回事）。
-//
-// 进程起来之后就交给句柄自己收尸：SpawnCommand 在后台 Wait，`exited` 由 Wait 里的
-// 同一个上报点发出（§2.3 的唯一触发点）。
-func (h *SessiondHost) spawnSubsession(params contracthub.HostSubsessionSpawnParams) {
-	subID := params.SubSessionID
-	spawner := h.subsessionSpawner()
-	if spawner == nil {
-		_, _ = fmt.Fprintf(h.opts.ErrOut,
-			"[sessiond] host.subsession.spawn(sub=%s) 未受理：本进程没有接子进程面（%s 缺省为开，此处为未装配或已显式关闭）\n",
-			subID, subsessionProcessEnv)
-		return
-	}
-	if sessionID := params.SessionID; sessionID != "" && sessionID != h.opts.SessionID {
-		_, _ = fmt.Fprintf(h.opts.ErrOut,
-			"[sessiond] host.subsession.spawn(sub=%s) 指向会话 %s，本进程承载的是 %s：拒绝（一会话一进程）\n",
-			subID, sessionID, h.opts.SessionID)
-		return
-	}
-	result, err := spawner.SpawnCommand(context.Background(), params)
-	if err != nil {
-		_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.subsession.spawn(sub=%s) 失败: %v\n", subID, err)
-		return
-	}
-	_, _ = fmt.Fprintf(h.opts.Out, "[sessiond] host.subsession.spawn：sub=%s pid=%d\n", result.SubSessionID, result.PID)
-}
-
-// reapSubsessions 是父 Shutdown 路径上的**收尸**：先 Kill 全部子进程，再等它们回来。
-//
-// 为什么先 Kill：一个正在跑的回合可能就卡在子进程的 `Wait()` 上（委派分支），
-// 不先 Kill 就得等一个永远不会结束的东西——那正是"父退出留孤儿"的前半段。
-// 等不到也只是如实返回一行失败，不假装收干净了。
-func (h *SessiondHost) reapSubsessions(reason string, deadline time.Duration) error {
-	spawner := h.subsessionSpawner()
-	if spawner == nil {
-		return nil
-	}
-	if err := spawner.Shutdown(reason, deadline); err != nil {
-		return fmt.Errorf("boot: 子进程收尸未完成: %w", err)
-	}
-	return nil
-}
-
 // ReportJobStarted 上报一个后台作业起跑（`job.started`，sessiond 本地落盘后实时发布）。
 //
 // 为什么走事件而不走心跳的 busy_reasons：心跳是 10 秒一次的快照，短于一个心跳周期的
@@ -1138,9 +995,6 @@ func (h *SessiondHost) drainLocked(deadline time.Duration, reason string) error 
 	close(h.hbStop)
 	<-h.hbDone
 	var failures []error
-	// **先收子进程，再等在途回合**：一个回合可能正卡在子进程的 Wait 上（委派分支），
-	// 不先 Kill 就得等一个永远不会结束的东西。收尸是有限的（deadline 内没回来就如实记一行）。
-	failures = append(failures, h.reapSubsessions(reason, deadline))
 	h.mu.Lock()
 	h.draining = true
 	running, cancel := h.running, h.cancel
@@ -1211,13 +1065,7 @@ func (h *SessiondHost) Kill(reason string) error {
 		h.mu.Lock()
 		h.stopped = true
 		cancel := h.cancel
-		subsessions := h.subsessions
 		h.mu.Unlock()
-		// 先杀子进程：父立刻死，子进程没有别的收尸人（留孤儿是这条路径上最坏的后果）。
-		// 不收尸等待（Wait 在后台继续），但也绝不把进程继续留着。
-		if subsessions != nil {
-			subsessions.KillAll(reason)
-		}
 		if cancel != nil {
 			cancel()
 		}
@@ -1365,7 +1213,6 @@ var invokeReadMethods = map[string]struct{}{
 	apphub.UnitMethodSessionHistory:       {},
 	apphub.UnitMethodSessionInputIndex:    {},
 	apphub.UnitMethodSessionEvents:        {},
-	apphub.UnitMethodSubagentDetail:       {},
 	apphub.UnitMethodToolRecordBoard:      {},
 	apphub.UnitMethodReferenceResult:      {},
 	apphub.UnitMethodRoleSessionRead:      {},

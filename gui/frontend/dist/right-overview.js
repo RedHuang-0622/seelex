@@ -176,20 +176,9 @@ function collectSubagents(snapshot, workRows) {
 }
 
 function collectBackgroundJobs(snapshot, workRows) {
-  const boardJobs = Array.isArray(snapshot?.runtime?.teamwork_board?.jobs)
-    ? snapshot.runtime.teamwork_board.jobs
-    : [];
   const seen = new Set();
   let active = 0;
   let total = 0;
-  for (const job of boardJobs) {
-    if (!job || typeof job !== "object") continue;
-    const key = String(job.handle || job.node || total);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    total += 1;
-    if (ACTIVE_STATUSES.has(String(job.state || "").toLowerCase())) active += 1;
-  }
   for (const row of workRows) {
     if (row.kind !== "task") continue;
     const key = String(row.source_id || row.id || total);

@@ -126,8 +126,7 @@ func (p *Policy) goalActive() bool {
 // isGoalTool 判断 goal 工具族（goal_begin/goal_done 常显，其余在 goal active 时对主代理可见；子代理整族不可见）。
 func isGoalTool(name string) bool {
 	switch name {
-	case "goal_begin", "goal_update", "goal_status", "goal_done",
-		"goal_plan", "goal_work", "goal_item", "goal_milestone", "goal_join", "goal_close":
+	case "goal_begin", "goal_update", "goal_status", "goal_done":
 		return true
 	default:
 		return false

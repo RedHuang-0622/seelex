@@ -47,7 +47,7 @@ func TestBuildWorkTableMapsPlanNodes(t *testing.T) {
 		{ID: "plan:n2a", Key: "plan:n2a", Phase: "plan", Task: "子任务", Status: dto.TaskPending, Kind: "plan", SourceID: "n2a", Dependencies: []string{"plan:n2"}},
 	}
 
-	rows := worktable.BuildWorkTable(plan, tasks, nil, nil, workTableBounds())
+	rows := worktable.BuildWorkTable(plan, tasks, nil, workTableBounds())
 	if len(rows) != 3 {
 		t.Fatalf("rows = %d, want 3", len(rows))
 	}
@@ -84,7 +84,7 @@ func TestBuildWorkTableTasklistModeMarksCheckNode(t *testing.T) {
 		}},
 	}
 	tasks := []dto.TaskRecord{{ID: "plan:n1", Phase: "plan", Task: "步骤", Status: dto.TaskCompleted, Kind: "plan", SourceID: "n1"}}
-	rows := worktable.BuildWorkTable(plan, tasks, nil, nil, workTableBounds())
+	rows := worktable.BuildWorkTable(plan, tasks, nil, workTableBounds())
 	ops := make([]string, 0, len(rows[0].Trace))
 	for _, point := range rows[0].Trace {
 		ops = append(ops, point.Operation)
@@ -101,7 +101,7 @@ func TestBuildWorkTableMapsTodoItems(t *testing.T) {
 		{ID: "todo:2", Phase: "tasklist", Task: "c", Status: dto.TaskCompleted, Kind: "todo"},
 		{ID: "todo:3", Phase: "tasklist", Task: "d", Status: dto.TaskCompleted, Kind: "todo"},
 	}
-	rows := worktable.BuildWorkTable(nil, tasks, nil, nil, workTableBounds())
+	rows := worktable.BuildWorkTable(nil, tasks, nil, workTableBounds())
 	if len(rows) != 4 {
 		t.Fatalf("rows = %d", len(rows))
 	}
@@ -182,7 +182,7 @@ func TestBuildWorkTableMapsSubagentTasks(t *testing.T) {
 			},
 		},
 	}
-	rows := worktable.BuildWorkTable(nil, tasks, nil, nil, workTableBounds())
+	rows := worktable.BuildWorkTable(nil, tasks, nil, workTableBounds())
 	if len(rows) != 2 {
 		t.Fatalf("rows = %d, want 2", len(rows))
 	}
@@ -209,7 +209,7 @@ func TestBuildWorkTableBoundsRowsAndTruncatesEvidence(t *testing.T) {
 			Task: "t", Status: dto.TaskPending, Kind: "todo",
 		})
 	}
-	rows := worktable.BuildWorkTable(nil, tasks, nil, nil, workTableBounds())
+	rows := worktable.BuildWorkTable(nil, tasks, nil, workTableBounds())
 	if len(rows) != Limits().WorkTableRows {
 		t.Fatalf("rows = %d, want %d", len(rows), Limits().WorkTableRows)
 	}
@@ -218,7 +218,7 @@ func TestBuildWorkTableBoundsRowsAndTruncatesEvidence(t *testing.T) {
 	row := worktable.BuildWorkTable(nil, []dto.TaskRecord{{
 		ID: "task:1", Phase: "task", Task: long, Description: long, Kind: "task",
 		Trace: []dto.TaskTracePoint{{Status: dto.TaskPending, Operation: "task.add", Evidence: long}},
-	}}, nil, nil, workTableBounds())[0]
+	}}, nil, workTableBounds())[0]
 	if !strings.HasSuffix(row.Description, "…") || len([]rune(row.Description)) != Limits().EvidenceChars+1 {
 		t.Fatalf("description truncation = %d runes", len([]rune(row.Description)))
 	}
@@ -296,37 +296,6 @@ func TestUpdateWorkItemStatusRejectsInvalid(t *testing.T) {
 // 树节点必须带**归属主会话**（MainSessionID）：工作表格行按它收窄到本会话，
 // 没有标记的节点不投影（见 syncTasksFromSourcesFor——缺标记时"行属于谁"只能
 // 按谁触发同步猜，那正是跨会话污染）。
-func TestRefreshWorkTableSnapshotPublishesSubagentRows(t *testing.T) {
-	engine := &fakeEngine{}
-	service := newTestService(t, engine)
-	viewSessionID := viewSnapshot(t, ComponentsFor(service).Session.Snapshot).Session.ID
-	if viewSessionID == "" {
-		t.Fatal("view session has no ID")
-	}
-	engine.mu.Lock()
-	engine.subAgentTree = []dto.SubAgentTreeNode{{
-		ID: "main",
-		Children: []dto.SubAgentTreeNode{{
-			ID: "s1", Goal: "分析作者", Status: dto.SubAgentRunning, SessionID: "node-s1",
-			MainSessionID: viewSessionID, StartedAt: time.Now(),
-		}},
-	}}
-	engine.mu.Unlock()
-	subscription := ComponentsFor(service).Session.View.Subscribe(8)
-	defer subscription.Close()
-
-	ComponentsFor(service).Execution.WorkTable.RefreshSubagents()
-	event := waitForBoardChanged(t, subscription, model.BoardSubagent)
-	if len(event.Rows) != 1 || event.Rows[0].ID != "subagent:s1" || event.Rows[0].Status != "running" {
-		t.Fatalf("subagent board.changed = %+v", event.Rows)
-	}
-	snapshot := viewSnapshot(t, ComponentsFor(service).Session.Snapshot)
-	rows := model.ComposeWorkItems(snapshot.Runtime.Boards)
-	if len(rows) != 1 || rows[0].Phase != "subagent" || rows[0].Assignee != "subagent:node-s1" {
-		t.Fatalf("snapshot boards = %+v", snapshot.Runtime.Boards)
-	}
-}
-
 func waitForBoardChanged(
 	t testing.TB,
 	subscription protocol_event.Subscription,
@@ -358,72 +327,3 @@ func waitForBoardChanged(
 // 树内容变化时随 subagent board.changed 一起下发（前端据此在"同一批次还有子代理
 // 在跑"时也能解析详情节点——树此前只由整份快照/runtime.changed 携带），
 // 内容未变的后续增量不重复携带树（表格增量保持轻量），清空时显式带空数组。
-func TestSubagentBoardCarriesTreeOnChange(t *testing.T) {
-	engine := &fakeEngine{}
-	engine.mu.Lock()
-	engine.subAgentTree = []dto.SubAgentTreeNode{{
-		ID: "main",
-		Children: []dto.SubAgentTreeNode{{
-			ID: "s1", Goal: "分析作者", Status: dto.SubAgentRunning, SessionID: "node-s1", StartedAt: time.Now(),
-		}},
-	}}
-	engine.mu.Unlock()
-	service := newTestService(t, engine)
-	subscription := ComponentsFor(service).Session.View.Subscribe(16)
-	defer subscription.Close()
-
-	ComponentsFor(service).Execution.WorkTable.RefreshSubagents()
-	first := waitForBoardChanged(t, subscription, model.BoardSubagent)
-	var firstTree []dto.SubAgentTreeNode
-	if err := json.Unmarshal(first.Payload, &firstTree); err != nil {
-		t.Fatal(err)
-	}
-	if len(firstTree) != 1 || len(firstTree[0].Children) != 1 ||
-		firstTree[0].Children[0].ID != "s1" || firstTree[0].Children[0].Status != dto.SubAgentRunning {
-		t.Fatalf("首次树必须随 subagent board.changed 下发: %+v", firstTree)
-	}
-
-	// 树内容未变：幂等键相同，不重复发布同一条 board.changed。
-	ComponentsFor(service).Execution.WorkTable.RefreshSubagents()
-	select {
-	case event := <-subscription.Events:
-		if event.Kind == appevent.EventBoardChanged {
-			t.Fatalf("未变化的树不得重复发布 board.changed: %s", event.Payload)
-		}
-	case <-time.After(250 * time.Millisecond):
-	}
-
-	// 树状态变化（子代理完成）：变化后的树重新下发。
-	engine.mu.Lock()
-	engine.subAgentTree = []dto.SubAgentTreeNode{{
-		ID: "main",
-		Children: []dto.SubAgentTreeNode{{
-			ID: "s1", Goal: "分析作者", Status: dto.SubAgentDone, Summary: "已完成",
-			SessionID: "node-s1", StartedAt: time.Now(), EndedAt: time.Now(),
-		}},
-	}}
-	engine.mu.Unlock()
-	ComponentsFor(service).Execution.WorkTable.RefreshSubagents()
-	completed := waitForBoardChanged(t, subscription, model.BoardSubagent)
-	var completedTree []dto.SubAgentTreeNode
-	if err := json.Unmarshal(completed.Payload, &completedTree); err != nil {
-		t.Fatal(err)
-	}
-	if len(completedTree) != 1 || completedTree[0].Children[0].Status != dto.SubAgentDone {
-		t.Fatalf("变化后的树必须重新下发: %+v", completedTree)
-	}
-
-	// 树清空：显式携带空数组（非 nil），前端据此清掉既有树。
-	engine.mu.Lock()
-	engine.subAgentTree = nil
-	engine.mu.Unlock()
-	ComponentsFor(service).Execution.WorkTable.RefreshSubagents()
-	cleared := waitForBoardChanged(t, subscription, model.BoardSubagent)
-	var clearedTree []dto.SubAgentTreeNode
-	if err := json.Unmarshal(cleared.Payload, &clearedTree); err != nil {
-		t.Fatal(err)
-	}
-	if clearedTree == nil || len(clearedTree) != 0 {
-		t.Fatalf("树清空必须显式下发空数组: %#v", clearedTree)
-	}
-}

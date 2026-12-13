@@ -297,4 +297,10 @@ package hub
 //     升版理由与 v6 同一把尺：旧板子读不懂 `child`，会把「建一条下级会话」当成建一条
 //     普通会话；旧驱动自报的父会话则被新板静默丢掉——半懂状态比显式拒绝更难查。
 //     方法表、帧头、身份与 13 个错误码零改动。
-const ProtoVersion = 34
+//
+//   - v35：**退役旧子会话派发与详情协议方法**（docs/2026-12-12-child-session-management/plan.md §4.11 B10c）。
+//     **删** 5 个旧协议方法：`host.subsession.spawn`、`host.subsession.spawned`、
+//     `host.subsession.progress`、`host.subsession.reclaim`、`execution.subagent_detail`。
+//     子会话改由 hub 统一建档、拉起与投递，旧进程内派生/上报/详情隧道整体退场。
+//     删方法是破坏性变更，必须升版让旧客户端/宿主显式被拒。帧头、身份与 13 个错误码零改动。
+const ProtoVersion = 35

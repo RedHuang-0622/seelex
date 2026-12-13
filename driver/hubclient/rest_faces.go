@@ -192,13 +192,9 @@ func RestFaces() []RestFace {
 			PortMethods: 2,
 			State:       RestFaceEdge,
 			Grade:       "portNeverBound",
-			Live:        []string{"execution.subagent_detail"},
-			LiveIface:   (*port.SubagentDetailReader)(nil),
 			Planned:     []string{"execution.subagent_clear"},
-			Debt: "v25 起详情读已过界（窄面 SubagentDetailReader，Live 子集口径；数据 owner = " +
-				"sessiond 应用层 subagentview.Coordinator，判据零复制）。本格剩下的 ClearTree 是" +
-				"写面、有副作用且无回执——清了多少条在界面上不可见，这是本格唯一的已知欠账；" +
-				"板上没有 execution.subagent_clear，split 形态下显式不接线",
+			Debt: "ClearTree 是写面、有副作用且无回执；板上没有 execution.subagent_clear，" +
+				"split 形态下显式不接线",
 		},
 		{
 			Iface:       (*port.GoalActions)(nil),

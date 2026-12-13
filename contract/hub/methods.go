@@ -56,15 +56,6 @@ const (
 	// （docs/2026-11-09-subsession-dataflow §4.3 第 3 条）。纯读、幂等。
 	MethodExecutionSubagentList = "execution.subagent_list"
 
-	// 驱动 → 板：子代理/后台作业**详情**读面（v25 新增，见 subsession.go）。
-	//
-	// 与 subagent_list 同一单元（subagentunit）的另一格：列表读板侧索引投影，
-	// 详情走 host.invoke 隧道落到归属 sessiond 的应用层（subagentview
-	// Coordinator）——会话记录/上下文/打点与 async 作业输出尾只在宿主进程里。
-	// 纯读、幂等；node_id 是宿主侧的行身份（`async:<句柄>` / 子代理节点 id），
-	// 板不解释。
-	MethodExecutionSubagentDetail = "execution.subagent_detail"
-
 	// 驱动 → 板：目标面板 pull 通道的暂停/继续写位（v9 新增）。
 	// 只写续跑位，不打断当前回合、不立即发行；真实状态由下一个快照刷新。
 	MethodGoalPause    = "goal.pause"
@@ -179,25 +170,13 @@ const (
 	MethodError        = "error"
 
 	// 宿主 → 板
-	MethodHostRegister        = "host.register"
-	MethodHostHeartbeat       = "host.heartbeat"
-	MethodHostAppend          = "host.append"
-	MethodHostEventPublish    = "host.event.publish"
-	MethodHostApprovalOpen    = "host.approval.open"
-	MethodHostApprovalClosed  = "host.approval.closed"
-	MethodHostSubsessionSpawn = "host.subsession.spawned"
-	MethodHostSubsessionExit  = "host.subsession.exited"
-
-	// 宿主 → 板：子会话自报进度（阶段 1 新增，见 subsession.go）。
-	//
-	// push 单向事实，无回执、不建 pending 条目、不参与超时表（§4.1 / §6.2）；
-	// 幂等口径是载荷里的 (sub_id, seq)。定名不用 host.subagent.progress：
-	// 与上面两个生命周期方法同族才是同一批事实（§4.3 第 2 条）。
-	MethodHostSubsessionProgress = "host.subsession.progress"
-	// MethodHostSubsessionReclaim lets a team owner ask the hub to remove a
-	// sibling session after jobs are stopped. The hub validates the target
-	// against the persisted team plan/bindings before deleting anything.
-	MethodHostSubsessionReclaim = "host.subsession.reclaim"
+	MethodHostRegister       = "host.register"
+	MethodHostHeartbeat      = "host.heartbeat"
+	MethodHostAppend         = "host.append"
+	MethodHostEventPublish   = "host.event.publish"
+	MethodHostApprovalOpen   = "host.approval.open"
+	MethodHostApprovalClosed = "host.approval.closed"
+	MethodHostSubsessionExit = "host.subsession.exited"
 
 	MethodHostDrained    = "host.drained"
 	MethodHostDeregister = "host.deregister"
@@ -220,15 +199,6 @@ const (
 	// 纪律：板只转自己方法表里有的方法；宿主只答自己注册过的方法；未注册一律
 	// METHOD_NOT_IMPLEMENTED——隧道不等于"任意透传"。
 	MethodHostInvoke = "host.invoke"
-	// 板 → 宿主：派生子会话（阶段 1 新增，见 subsession.go）。
-	//
-	// ⚠ 这个字符串与上面「宿主 → 板」段的 MethodHostSubsessionSpawn
-	// （"host.subsession.spawned"）**只差一个字母，方向相反**：
-	// 本条是板子下的命令（真的起一个进程，非幂等），那条是宿主回报的事实。
-	// 名字不能合并：命令与事实各有自己的幂等与错误语义，合成就变成
-	// "同一个名字既下发又上报"。docs/2026-11-09-subsession-dataflow §4.3.4
-	// 把这一格点名为"最容易写错的地方"，判据见 hub_test.go。
-	MethodHostSubsessionSpawnCmd = "host.subsession.spawn"
 )
 
 // MethodDirection 标识方法属于哪条方向。方向错了不是"兼容"，是错投。
@@ -268,7 +238,6 @@ func DriverToBoardMethods() []string {
 		MethodOrphanList,
 		MethodOrphanDispose,
 		MethodExecutionSubagentList,
-		MethodExecutionSubagentDetail,
 		MethodGoalPause,
 		MethodGoalContinue,
 		MethodToolRecordBoard,
@@ -355,12 +324,9 @@ func HostToBoardMethods() []string {
 		MethodHostEventPublish,
 		MethodHostApprovalOpen,
 		MethodHostApprovalClosed,
-		MethodHostSubsessionSpawn,
 		MethodHostSubsessionExit,
 		MethodHostDrained,
 		MethodHostDeregister,
-		MethodHostSubsessionProgress,
-		MethodHostSubsessionReclaim,
 	}
 }
 
@@ -373,7 +339,6 @@ func BoardToHostMethods() []string {
 		MethodHostDrain,
 		MethodHostKill,
 		MethodHostLeaseRevoked,
-		MethodHostSubsessionSpawnCmd,
 		MethodHostInvoke,
 	}
 }

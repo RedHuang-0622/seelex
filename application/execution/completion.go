@@ -11,11 +11,10 @@ import (
 	worktable "github.com/RedHuang-0622/seelex/kernel/worktable"
 )
 
-// CompletionDeps supplies the two authoritative job tables and the only
+// CompletionDeps supplies the authoritative job table and the only
 // allowed side effect: submitting an idle session's completion turn.
 type CompletionDeps struct {
 	AsyncRuns          func() []dto.AsyncRunRecord
-	TeamworkRuns       func() []dto.TeamworkJobCompletionRecord
 	SessionIdle        func(string) bool
 	SubmitConversation func(context.Context, string, string) error
 	EvidenceChars      func() int
@@ -75,56 +74,6 @@ func (application *CompletionApplication) TriggerAsyncCompletions(triggered map[
 	return pending
 }
 
-// TriggerTeamworkJobCompletions scans teammate jobs once and returns the number
-// skipped because their session was busy.
-func (application *CompletionApplication) TriggerTeamworkJobCompletions(triggered map[string]struct{}) int {
-	pending := 0
-	records := application.deps.TeamworkRuns()
-	if len(records) == 0 {
-		return 0
-	}
-	present := make(map[string]struct{}, len(records))
-	for _, record := range records {
-		handle := strings.TrimSpace(record.Handle)
-		if handle == "" {
-			continue
-		}
-		key := switching.TeamworkTriggeredPrefix + handle
-		present[key] = struct{}{}
-		if !switching.AsyncCompletionTriggers(record.State) {
-			continue
-		}
-		sessionID := strings.TrimSpace(record.SessionID)
-		if sessionID == "" {
-			continue
-		}
-		if _, done := triggered[key]; done {
-			continue
-		}
-		if !application.deps.SessionIdle(sessionID) {
-			pending++
-			continue
-		}
-		triggered[key] = struct{}{}
-		if err := application.deps.SubmitConversation(
-			context.Background(),
-			sessionID,
-			application.teamworkCompletionPrompt(record),
-		); err != nil {
-			log.Printf("[teamwork] teammate 作业 %s 终态触发对话失败（session=%s）：%v", handle, sessionID, err)
-		}
-	}
-	for key := range triggered {
-		if !strings.HasPrefix(key, switching.TeamworkTriggeredPrefix) {
-			continue
-		}
-		if _, ok := present[key]; !ok {
-			delete(triggered, key)
-		}
-	}
-	return pending
-}
-
 func (application *CompletionApplication) asyncCompletionPrompt(record dto.AsyncRunRecord) string {
 	var body strings.Builder
 	body.WriteString("后台作业已完成，请取回结果并继续：\n")
@@ -138,31 +87,6 @@ func (application *CompletionApplication) asyncCompletionPrompt(record dto.Async
 	}
 	fmt.Fprintf(&body, "取回全文用 job_output(handle=%q)（缺省非消费，consume:true 才推进游标）；确认不需要了用 job_close(handle=%q) 归档（归档不删正文）。",
 		record.Handle, record.Handle)
-	return body.String()
-}
-
-func (application *CompletionApplication) teamworkCompletionPrompt(record dto.TeamworkJobCompletionRecord) string {
-	var body strings.Builder
-	body.WriteString("teammate 作业已完成，请收口：\n")
-	role := strings.TrimSpace(record.Role)
-	item := strings.TrimSpace(record.WorkItem)
-	switch {
-	case role != "" && item != "":
-		fmt.Fprintf(&body, "- teammate: %s（工作项 %s）\n", role, item)
-	case role != "":
-		fmt.Fprintf(&body, "- teammate: %s\n", role)
-	default:
-		body.WriteString("- teammate: —\n")
-	}
-	fmt.Fprintf(&body, "- handle: %s（kind=%s）\n", record.Handle, asyncPromptKind(record.Kind))
-	fmt.Fprintf(&body, "- 状态: %s · exit=%d\n", record.State, record.ExitCode)
-	if description := strings.TrimSpace(record.Description); description != "" {
-		fmt.Fprintf(&body, "- 作业: %s\n", worktable.TruncateWorkEvidence(description, 200))
-	}
-	if summary := strings.TrimSpace(record.Summary); summary != "" {
-		fmt.Fprintf(&body, "- 摘要: %s\n", worktable.TruncateWorkEvidence(summary, application.evidenceChars()))
-	}
-	body.WriteString("读结论用 goal_join（非消费读）。")
 	return body.String()
 }
 

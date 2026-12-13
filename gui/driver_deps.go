@@ -110,9 +110,6 @@ type DriverPortSet struct {
 	Observations port.Observations
 	// Residency 是 `board.shutdown`：托盘退出的唯一真退出。
 	Residency port.Residency
-	// SubagentDetail 是 `execution.subagent_detail`（v25）：子代理/后台作业详情
-	// 的线上窄面（sessionID 是隧道路由键）。nil = 老板子，弹窗回退 unwired 并如实报错。
-	SubagentDetail port.SubagentDetailReader
 	// Subagents 是 `execution.subagent_list`：每会话的子代理摘要集合，只有读面
 	// （快照据此填 `runtime.subagent_lists`，前端代理树唯一数据源）。它与
 	// `gui.Dependencies.Subagents`（`port.SubagentInspector` 的 Detail/ClearTree）
@@ -455,7 +452,6 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		DotPointers:      dotPointers,
 		WorkItems:        workItems,
 		Subagents:        newUnwiredSubagentInspector(),
-		SubagentDetail:   ports.SubagentDetail,
 		RoleSessions:     roleSessions,
 		ToolRecords:      toolRecords,
 		Draft:            draft,
@@ -632,6 +628,10 @@ func (completion *driverCompletion) Suggestions(_ context.Context, value string)
 	return dto.FilterSuggestions(value, completion.view.InputSuggestions()), nil
 }
 
+type emptyViewDraftStarter interface {
+	BeginIfEmpty(ctx context.Context) error
+}
+
 // ensureViewSession 在 GUI 启动还没有本地选择时进入一个**新草稿会话**（与
 // 新建会话按钮同一条 driverDraft.Begin 序列），而不是唤醒最近活跃的历史会话。
 // 旧兜底按 LastActiveAt 挑最新行并 resume，结果是"重启后总是回到上一次退出
@@ -642,7 +642,13 @@ func (a *driverViewSnapshot) ensureViewSession(ctx context.Context) {
 	if a.view.SessionID() != "" || a.draft == nil {
 		return
 	}
-	if err := a.draft.Begin(ctx); err != nil {
+	var err error
+	if emptyDraft, ok := a.draft.(emptyViewDraftStarter); ok {
+		err = emptyDraft.BeginIfEmpty(ctx)
+	} else {
+		err = a.draft.Begin(ctx)
+	}
+	if err != nil {
 		if a.view.report != nil {
 			a.view.report("启动进入新会话失败（保持空视图，下一次快照重试）：" + err.Error())
 		}
@@ -1817,13 +1823,24 @@ type driverDraft struct {
 var _ DraftStarter = (*driverDraft)(nil)
 
 func (d *driverDraft) Begin(ctx context.Context) error {
-	return d.BeginInWorkspace(ctx, "")
+	return d.begin(ctx, "", false)
+}
+
+// BeginIfEmpty 仅在视图仍为空时进入新草稿，与 Begin/BeginInWorkspace 共用同一
+// 单飞门（在 d.mu 内复核 view.SessionID()，消除 ensureViewSession 检查与
+// Begin 入锁之间的 TOCTOU 竞态）。
+func (d *driverDraft) BeginIfEmpty(ctx context.Context) error {
+	return d.begin(ctx, "", true)
 }
 
 // BeginInWorkspace 一步成型新建草稿（I3 + M3 lazy spawn）：
 // 仅调用 session.create（携带 workspaceID 当场写绑定表）+ view.Select，
 // 不再调用 ResumeSession（首条消息才拉起 sessiond）。
 func (d *driverDraft) BeginInWorkspace(ctx context.Context, workspaceID string) error {
+	return d.begin(ctx, workspaceID, false)
+}
+
+func (d *driverDraft) begin(ctx context.Context, workspaceID string, onlyIfEmpty bool) error {
 	d.mu.Lock()
 	if flight := d.inFlight; flight != nil {
 		d.mu.Unlock()
@@ -1833,6 +1850,10 @@ func (d *driverDraft) BeginInWorkspace(ctx context.Context, workspaceID string) 
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+	}
+	if onlyIfEmpty && d.view != nil && d.view.SessionID() != "" {
+		d.mu.Unlock()
+		return nil
 	}
 	flight := &draftBeginFlight{done: make(chan struct{})}
 	d.inFlight = flight

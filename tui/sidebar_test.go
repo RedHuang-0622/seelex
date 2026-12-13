@@ -242,21 +242,16 @@ func TestSidebarKeyBoundaries(t *testing.T) {
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyF2})
 	model = updated.(Model)
 
-	// Alt+1/2/3 跳页；Tab 轮换（suggMode 时让位给建议）。
+	// Alt+1/2 跳页；Tab 轮换（suggMode 时让位给建议）。
 	updated, _ = model.Update(altRuneKey('2'))
 	model = updated.(Model)
 	if model.sidebarPage != sidebarPageSubagents {
 		t.Fatalf("Alt+2 应跳到子代理页, got %q", model.sidebarPage)
 	}
-	updated, _ = model.Update(altRuneKey('3'))
-	model = updated.(Model)
-	if model.sidebarPage != sidebarPageTeamwork {
-		t.Fatalf("Alt+3 应跳到队友页, got %q", model.sidebarPage)
-	}
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyTab})
 	model = updated.(Model)
 	if model.sidebarPage != sidebarPageTasks {
-		t.Fatalf("Tab 应从队友页轮换回任务页, got %q", model.sidebarPage)
+		t.Fatalf("Tab 应从子代理页轮换回任务页, got %q", model.sidebarPage)
 	}
 	model.suggMode = true
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyTab})
@@ -336,41 +331,8 @@ func TestSidebarSubagentPageReusesPanelReceipt(t *testing.T) {
 	}
 }
 
-// TestSidebarTeamPageAttentionTiers —— 队友页：成员与名下工作项的注意力聚合，
-// 中断/卡点提请注意；无计划与无在编成员给明确空态。
-func TestSidebarTeamPageAttentionTiers(t *testing.T) {
-	app := newFakeApp()
-	app.snapshot.Runtime.TeamworkBoard = &dto.TeamworkBoardView{
-		TeamID: "team-1", Version: 3,
-		Milestones: []dto.TeamworkMilestoneView{{ID: "m1"}},
-		WorkItems: []dto.TeamworkWorkItemView{
-			{ID: "wi-1", Milestone: "m1", Role: "impl", Name: "实现", Status: dto.TeamworkItemRunning, Interrupted: true},
-			{ID: "wi-2", Milestone: "m1", Role: "impl", Name: "收尾", Status: dto.TeamworkItemDone, Gate: "review:等你裁决"},
-		},
-		Members: []dto.TeamworkMemberView{
-			{Role: "impl", Status: "running", Queue: []string{"收尾"}},
-			{Role: "idle-role", Status: "", Queue: nil},
-		},
-	}
-	model := NewModel(app.deps())
-	model.showLogo = false
-	updated, _ := model.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-	model = updated.(Model)
-	updated, _ = model.Update(altRuneKey('3'))
-	model = updated.(Model)
-
-	view := model.View()
-	if !strings.Contains(view, "🔔 impl") {
-		t.Fatalf("impl 名下有中断项，应提请注意: %q", view)
-	}
-	if !strings.Contains(view, "队列 收尾") {
-		t.Fatalf("队列应可见: %q", view)
-	}
-	if strings.Contains(view, "idle-role") {
-		t.Fatal("无队列且无状态的成员不应逐行列出")
-	}
-
-	// 分层函数本身（与 Alt+T/GUI 词表同源的一处判据）。
+// TestAttentionTierOfVocabulary —— 注意力分层词表判据（🔔/⟳/✔/·）。
+func TestAttentionTierOfVocabulary(t *testing.T) {
 	if got := attentionTierOf("failed"); got != attentionNeedsAttention {
 		t.Fatalf("failed → %v, want 提请注意", got)
 	}
@@ -385,22 +347,6 @@ func TestSidebarTeamPageAttentionTiers(t *testing.T) {
 	}
 	if got := attentionTierOf("随便什么"); got != attentionIdle {
 		t.Fatalf("词表外状态 → %v, want 空闲（渲染层不猜）", got)
-	}
-	if got := attentionGatePrefix("review:等你裁决"); !got {
-		t.Fatal("review 卡点应提请注意")
-	}
-	if got := attentionGatePrefix("job:running"); got {
-		t.Fatal("job:running 是等待，不提请注意")
-	}
-	if got := teammateAttentionTier(dto.TeamworkMemberView{Role: "impl", Status: "free"},
-		[]dto.TeamworkWorkItemView{{ID: "wi-2", Role: "impl", Status: dto.TeamworkItemDone}}); got != attentionDone {
-		t.Fatalf("名下工作项 done → %v, want 已完成", got)
-	}
-
-	// 空计划：明确自述，不说成"没有队友"。
-	model.snapshot.Runtime.TeamworkBoard = nil
-	if !strings.Contains(model.View(), "没有团队计划") {
-		t.Fatalf("空计划空态文案缺失: %q", model.View())
 	}
 }
 
@@ -442,12 +388,12 @@ func TestSidebarViewOnlyLayout(t *testing.T) {
 	model = updated.(Model)
 
 	if !model.sidebarStacked() {
-		t.Fatal("宽度 130 应进入三节堆叠档")
+		t.Fatal("宽度 130 应进入两节堆叠档")
 	}
 	view := model.View()
-	for _, marker := range []string{"· 任务", "· 子代理", "· 队友"} {
+	for _, marker := range []string{"· 任务", "· 子代理"} {
 		if !strings.Contains(view, marker) {
-			t.Fatalf("堆叠档应同屏呈现三节（%s 缺失）", marker)
+			t.Fatalf("堆叠档应同屏呈现两节（%s 缺失）", marker)
 		}
 	}
 	// 主区收窄：整屏最宽行 > 主区宽（侧栏列在右侧）。

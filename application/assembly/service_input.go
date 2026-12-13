@@ -12,19 +12,6 @@ import (
 func (service *Service) discardPendingSubagentContexts() {
 	// 会话 ID 在 Core.ViewMu 读锁下取值：本方法是锁外入口（测试/活跃会话兼容
 	// 包装），裸读会与热切换写 Snapshot.Session 竞争。
-	service.ViewMu.RLock()
-	sessionID := service.Core.Snapshot.Session.ID
-	service.ViewMu.RUnlock()
-	service.discardPendingSubagentContextsFor(sessionID)
-}
-
-// discardPendingSubagentContextsFor 排空 Runtime 持有的有界邮箱（单一来源 =
-// Runtime mailbox）并**丢弃全部内容**：子代理结论经工具结果（tool_result /
-// summary / NodeSemanticResult）回传父代理，mailbox 不再作为“注入引擎历史
-// + 写入可见会话/transcript”的通道。保留排空是为了让 Runtime 的 mailbox
-// 保持有界；任何残余载荷都不进入前端、上下文或持久化存储。
-func (service *Service) discardPendingSubagentContextsFor(_ string) {
-	_ = service.Deps.Runtime.DrainSubagentContexts()
 }
 
 // chatStream 向指定会话引擎提交流式对话（会话路由引擎用 ChatStreamFor，

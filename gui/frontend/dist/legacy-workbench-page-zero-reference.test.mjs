@@ -67,7 +67,7 @@ test("接替页面仍在册：工作台页与子代理页由注册表挂载", as
   const workbench = await read("page-workbench.js");
   assert.match(workbench, /renderGoalPanel\(/, "目标分区仍由 goal 渲染件承载");
   assert.match(workbench, /renderWorkbenchSummary\(/, "任务分区仍由工作台摘要渲染件承载");
-  assert.match(workbench, /renderTeamBoard\(/, "团队观察仍由团队看板渲染件承载");
+  assert.equal(workbench.includes("renderTeamBoard("), false, "B10d 退场：工作台页不再渲染团队看板");
   assert.match(workbench, /renderToolRecordBoard\(/, "工具记录仍由工具记录渲染件承载");
 
   const subagent = await read("page-subagent.js");
@@ -93,11 +93,11 @@ test("保留面原样在册：终端页面源节点、文件详情抽屉、全�
   for (const retired of ['data-right-panel="code"', 'code-pane-tabs', 'code-pane-worktree']) {
     assert.equal(html.includes(retired), false, `旧 code 面板资产必须删除：${retired}`);
   }
-  // 详情保留面：节点详情与目标 / 团队 / 角色会话都已是右栏详情子页的源节点——
-  // 保留的是**内容与入口**，不是弹窗壳（节点详情在 R9 最后一步迁成页面）。
-  for (const source of ["node-detail-page", "goal-detail-page", "team-page", "role-session-page"]) {
+  // 详情保留面：节点详情与目标 / 角色会话是右栏详情子页的源节点（team-page 随 B10d 退场）。
+  for (const source of ["node-detail-page", "goal-detail-page", "role-session-page"]) {
     assert.ok(html.includes(`id="${source}"`), `详情子页源节点必须保留：${source}`);
   }
+  assert.equal(html.includes('id="team-page"'), false, "B10d 退场：team-page 已删除");
   assert.ok(css.includes(".code-split.is-preview-open"), "资源页详情位仍复用 .code-split 四态");
   // 拓扑 Canvas 的样式归 subagent-graph.js 的消费者（page-subagent），不许跟着旧宿主删掉。
   assert.ok(css.includes(".subagent-graph-canvas"), "拓扑画布样式必须保留");

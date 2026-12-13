@@ -182,9 +182,6 @@ func (service *Service) assembleSessionDraftComponents() {
 		SwitchTasks: func(sessionID string) {
 			service.Deps.Runtime.SwitchSessionTasks(sessionID, nil)
 		},
-		ClearSubagentTree: func() {
-			_ = service.Deps.Runtime.ClearSubagentTree()
-		},
 		RefreshWorkTable: func() {
 			if service.components.workTableRuntime != nil {
 				service.components.workTableRuntime.RefreshFromSources()

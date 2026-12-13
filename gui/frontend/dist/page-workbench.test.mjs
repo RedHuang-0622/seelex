@@ -174,18 +174,7 @@ function baseSnapshot() {
             evidence: "<b>已落</b>"
           }]
         }
-      ],
-      teamwork_board: {
-        team_id: "team-a",
-        version: 1,
-        max_members: 4,
-        max_jobs: 2,
-        members: [{ role: "worker", status: "running", queue: ["WI-1"] }],
-        milestones: [{ id: "M1", name: "契约", status: "done" }],
-        work_items: [{ id: "WI-1", milestone: "M1", role: "worker", name: "端口清单", status: "done" }],
-        jobs: [],
-        events: [{ at: 1765430400, kind: "dispatch", role: "main", detail: "派发 M2" }]
-      }
+      ]
     }
   };
 }
@@ -221,7 +210,7 @@ function spyPorts(snapshot, table = {}) {
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
-test("从 model.snapshot 渲染等价：目标 / 任务 / 工具记录 / 团队观察 / 打点表都在页面内", async () => {
+test("从 model.snapshot 渲染等价：目标 / 任务 / 工具记录 / 打点表都在页面内（团队观察随 B10d 退场）", async () => {
   const snapshot = baseSnapshot();
   const ports = spyPorts(snapshot);
   const host = fakeHost();
@@ -236,7 +225,7 @@ test("从 model.snapshot 渲染等价：目标 / 任务 / 工具记录 / 团队�
   assert.ok(section(host, "goal"), "页面内有目标分区");
   assert.ok(section(host, "tasks"), "页面内有任务 / 作业行分区");
   assert.ok(section(host, "tools"), "页面内有工具记录分区");
-  assert.ok(section(host, "team"), "页面内有团队观察分区");
+  assert.equal(section(host, "team"), null, "B10d 退场：工作台页不再挂 team 分区");
   assert.ok(section(host, "trace"), "页面内有打点表分区");
 
   const goal = section(host, "goal").innerHTML;
@@ -251,10 +240,6 @@ test("从 model.snapshot 渲染等价：目标 / 任务 / 工具记录 / 团队�
   const tools = section(host, "tools").innerHTML;
   assert.match(tools, /bash/, "工具记录来自 ToolRecordBoard 端口");
   assert.match(tools, /共 <strong>3<\/strong> 次/, "工具记录读数来自端口返回");
-
-  const team = section(host, "team").innerHTML;
-  assert.match(team, /team-a/, "团队观察渲染 runtime.teamwork_board");
-  assert.match(team, /端口清单/, "团队工作项行文本来自快照");
 
   assert.deepEqual(ports.calls.map(call => call[0]).filter(name => name === "ToolRecordBoard"), ["ToolRecordBoard"]);
   handle.destroy();

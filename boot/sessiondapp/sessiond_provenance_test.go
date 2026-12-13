@@ -4,7 +4,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
@@ -27,24 +26,5 @@ func TestProvenanceFromLaunch(t *testing.T) {
 	want := dto.SessionLaunch{Kind: "subagent", Profile: "reviewer", ToolsPolicy: "readonly", Workspace: "ws-1", Persistence: "ephemeral"}
 	if *provenance.Launch != want {
 		t.Fatalf("启动信息漂移：%+v", *provenance.Launch)
-	}
-}
-
-// TestShouldWatchParent —— B5/D24：hub 拉起（带 --parents）的下级不盯父进程；
-// 旧派工路径（无 --parents 的 subsession）与顶层会话的取舍逐字不变。
-func TestShouldWatchParent(t *testing.T) {
-	watcher := shared.RoleAssembly{WatchesParentProcess: true}
-	plain := shared.RoleAssembly{WatchesParentProcess: false}
-	if shouldWatchParent(watcher, nil) != true {
-		t.Fatal("旧派工路径的 subsession 仍要盯父进程（强杀兜底）")
-	}
-	if shouldWatchParent(watcher, []string{"parent-1"}) != false {
-		t.Fatal("hub 拉起的下级（带 --parents）不许盯父进程：父被淘汰时它必须继续跑")
-	}
-	if shouldWatchParent(watcher, []string{"  "}) != true {
-		t.Fatal("空白 --parents 视为没有上级")
-	}
-	if shouldWatchParent(plain, nil) != false {
-		t.Fatal("顶层会话不盯父进程")
 	}
 }

@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // 本文件是 `execution.subagent_list`（驱动 → 板，纯读、幂等）在板侧的落点。
@@ -92,6 +90,7 @@ func handleExecutionSubagentList(ctx context.Context, s *Server, _ *connState,
 	// 第二份子会话列表。
 	if s.opts.Graph != nil {
 		result.Subsessions = s.mergeGraphChildren(ctx, entry.SessionID, result.Subsessions)
+		result.Milestones = s.opts.Graph.MilestonesOf(ctx, entry.SessionID)
 	}
 	// 不在这里调 result.Validate()：索引行在 Put 时已经逐条校验过摘要（`SessionEntry.Validate`），
 	// 再校验一遍既拿不到新信息，还会把"索引里有一行坏数据"变成这条读面的失败。
@@ -134,19 +133,22 @@ func (s *Server) mergeGraphChildren(ctx context.Context, parentID string, rows [
 				SessionID:          childID,
 				MilestoneID:        edge.MilestoneID,
 			}
-			row.Title, row.Status = s.childSessionFacts(ctx, childID)
+			row.Title, row.Status, row.LastTurnStatus = s.childSessionFacts(ctx, childID)
 			added = append(added, row)
 			continue
 		}
 		row := rows[index]
 		row.SessionID = childID
 		row.MilestoneID = edge.MilestoneID
-		if title, status := s.childSessionFacts(ctx, childID); title != "" || status != (dto.SessionStatus(0)) {
+		if title, status, lastTurn := s.childSessionFacts(ctx, childID); title != "" || status != (dto.SessionStatus(0)) || lastTurn != dto.TurnUnknown {
 			if title != "" {
 				row.Title = title
 			}
 			if status != dto.SessionStatus(0) {
 				row.Status = status
+			}
+			if lastTurn != dto.TurnUnknown {
+				row.LastTurnStatus = lastTurn
 			}
 		}
 		rows[index] = row
@@ -154,60 +156,60 @@ func (s *Server) mergeGraphChildren(ctx context.Context, parentID string, rows [
 	return append(rows, added...)
 }
 
-// childSessionFacts 读一个子会话的标题与可见状态（upstream：索引行 + 状态账本）。
+// lastTurnStatusReader 是 subagent_rpc 侧消费最近回合状态的窄端口（由 sessionunit.Residency 结构满足）。
+type lastTurnStatusReader interface {
+	LastTurnStatus(sessionID string) dto.TurnStatus
+}
+
+// childSessionFacts 读一个子会话的标题、可见状态与最近回合状态（upstream：索引行 + 驻留事实 + 状态账本）。
 //
 // 状态只在索引里**确实有这一行**时才给：没有行 = 事实不在，留空比伪造"空闲"诚实。
-func (s *Server) childSessionFacts(ctx context.Context, sessionID string) (string, dto.SessionStatus) {
+func (s *Server) childSessionFacts(ctx context.Context, sessionID string) (string, dto.SessionStatus, dto.TurnStatus) {
 	if s.opts.Index == nil {
-		return "", 0
+		return "", 0, dto.TurnUnknown
 	}
 	entry, err := s.opts.Index.Get(ctx, sessionID)
 	if err != nil {
-		return "", 0
+		return "", 0, dto.TurnUnknown
 	}
+	// 经 enrich 补齐实时 busy 理由（turn_active / awaiting_approval / subsession_alive），
+	// 确保即使状态账本未装配或尚未上报，也能如实推导运行态。
+	entry = s.enrich([]contracthub.SessionEntry{entry})[0]
 	observedRunning := s.statusLedger != nil && s.statusLedger.Running(sessionID)
 	pending := len(s.runningChildrenOf(sessionID)) > 0
 	if s.residency != nil {
 		entry.ApprovalCount = s.residency.ApprovalCount(sessionID)
 	}
-	return entry.Title, visibleStatusOf(entry, observedRunning, pending)
+	status := visibleStatusOf(entry, observedRunning, pending)
+	lastTurn := s.deriveLastTurnStatus(sessionID, entry, status)
+	return entry.Title, status, lastTurn
 }
 
-// handleExecutionSubagentDetail 是 `execution.subagent_detail`（v25，驱动 → 板，
-// 纯读、幂等）在板侧的落点：**纯路由，不做任何详情判据**。
-//
-// 与 handleExecutionSubagentList 的分工：列表读板侧索引投影（宿主不在线也可读）；
-// 详情的数据只在归属宿主进程里（会话记录/上下文/打点/async 输出尾），所以这条
-// 读面走 `s.invokeOwner`——session.snapshot 的 W4 隧道同一把尺（宿主不在线先
-// Wake，未绑定/激活失败显式 HOST_UNREACHABLE，宿主回的错误原样上抛）。
-//
-// 板对回执只做**形状核**（解得开 protocol.SubagentDetail 就回，解不开显式
-// READ_FAILED），不做任何字段裁剪："不在册"（Found=false）是宿主判据给的答案，
-// 板不把它翻译成错误——详情弹窗要如实显示"不在册"，不是打开失败。
-func handleExecutionSubagentDetail(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
-	var params contracthub.SubagentDetailParams
-	if err := frame.DecodeParams(&params); err != nil {
-		return nil, protocolError(LocalCodeBadFrame,
-			"execution.subagent_detail 参数无法解析: "+err.Error(),
-			`参数形如 {"session_id":"s-...","node_id":"async:bt-2"}`)
+// deriveLastTurnStatus 从实时可见状态、驻留回合事件与状态账本推导最近回合状态。
+func (s *Server) deriveLastTurnStatus(sessionID string, entry contracthub.SessionEntry, status dto.SessionStatus) dto.TurnStatus {
+	switch status {
+	case dto.SessionStatusAwaitingApproval:
+		return dto.TurnNeedsUserDecision
+	case dto.SessionStatusRunning:
+		return dto.TurnProgressing
 	}
-	params.SessionID = strings.TrimSpace(params.SessionID)
-	params.NodeID = strings.TrimSpace(params.NodeID)
-	if err := params.Validate(); err != nil {
-		return nil, protocolError(LocalCodeBadFrame,
-			"execution.subagent_detail 参数非法: "+err.Error(),
-			`参数形如 {"session_id":"s-...","node_id":"async:bt-2"}；node_id 由宿主侧判据解释，板不裁剪`)
+	if reader, ok := s.residency.(lastTurnStatusReader); ok {
+		if ts := reader.LastTurnStatus(sessionID); ts != dto.TurnUnknown && ts != dto.TurnProgressing {
+			return ts
+		}
 	}
-	raw, refusal := s.invokeOwner(ctx, params.SessionID, contracthub.MethodExecutionSubagentDetail,
-		apphub.UnitMethodSubagentDetail, params)
-	if refusal != nil {
-		return nil, refusal
+	if s.statusLedger != nil {
+		if unread, failureKind, ok := s.statusLedger.Facts(sessionID); ok {
+			if strings.TrimSpace(failureKind) != "" {
+				return dto.TurnFailed
+			}
+			if unread {
+				return dto.TurnCompleted
+			}
+		}
 	}
-	var result protocol.SubagentDetail
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, protocolError(LocalCodeReadFailed,
-			"execution.subagent_detail 回执非法: "+err.Error(),
-			"宿主必须回 protocol.SubagentDetail 形状的 JSON")
+	if entry.LastSeq > 0 && status == dto.SessionStatusIdle {
+		return dto.TurnCompleted
 	}
-	return &result, nil
+	return dto.TurnUnknown
 }

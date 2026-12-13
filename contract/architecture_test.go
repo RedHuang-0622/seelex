@@ -24,7 +24,6 @@ var backendEdgeBudget = map[string]string{
 	"backend/engine/assemble -> backend/engine/account":                                     "装配根能力接线",
 	"backend/engine/assemble -> backend/engine/context/seelectx":                            "装配根能力接线",
 	"backend/engine/assemble -> backend/engine/context/seelectx/compactor":                  "装配根能力接线",
-	"backend/engine/assemble -> backend/engine/context/seelectx/provider":                   "装配根能力接线",
 	"backend/engine/assemble -> backend/engine/context/seelectx/search":                     "装配根能力接线",
 	"backend/engine/assemble -> backend/engine/context/seelectx/snapshot":                   "装配根能力接线",
 	"backend/engine/assemble -> backend/engine/context/seelectx/tokens":                     "工具 schema wire 估算（M2/P2：目录折叠处一次序列化计数，随冻结目录缓存）",
@@ -37,21 +36,12 @@ var backendEdgeBudget = map[string]string{
 	"backend/engine/assemble -> backend/limit/gate":                                         "装配根能力接线",
 	"backend/engine/assemble -> backend/limit/policy":                                       "装配根能力接线",
 	"backend/engine/assemble -> backend/limit/sandbox":                                      "装配根能力接线（2026-11-20 沙箱改造：Manager 构造 + 端口注入）",
-	"backend/engine/assemble -> backend/multiagent/agentsession":                            "装配根能力接线",
-	"backend/engine/assemble -> backend/multiagent/resume":                                  "装配根能力接线",
-	"backend/engine/assemble -> backend/multiagent/round":                                   "共享执行核（W6）：一轮回合只有一份实现",
-	"backend/engine/assemble -> backend/multiagent/subagent":                                "装配根能力接线",
-	"backend/engine/assemble -> backend/multiagent/team":                                    "装配根能力接线",
-	"backend/engine/assemble -> backend/multiagent/teamwork":                                "装配根能力接线",
 	"backend/engine/assemble -> backend/tool/io/fs":                                         "装配根能力接线",
 	"backend/engine/assemble -> backend/tool/io/media":                                      "装配根能力接线",
 	"backend/engine/assemble -> backend/tool/jobs":                                          "装配根能力接线",
-	"backend/engine/assemble -> backend/tool/node":                                          "装配根能力接线",
 	"backend/engine/assemble -> backend/tool/registry":                                      "装配根能力接线",
 	"backend/engine/assemble -> backend/tool/review":                                        "装配根能力接线",
 	"backend/engine/assemble -> backend/tool/task":                                          "装配根能力接线",
-	"backend/engine/assemble -> backend/tool/worktree":                                      "装配根能力接线",
-	"backend/engine/assemble -> backend/workunit":                                           "装配根能力接线",
 	"backend/engine/context/seelectx -> backend/engine/context/seelectx/compactor":          "上下文字包协作",
 	"backend/engine/context/seelectx -> backend/engine/context/seelectx/provider":           "上下文字包协作",
 	"backend/engine/context/seelectx -> backend/engine/context/seelectx/snapshot":           "上下文字包协作",
@@ -70,26 +60,9 @@ var backendEdgeBudget = map[string]string{
 	"backend/engine/schedule -> backend/limit/gate":                                         "定时命令安全门",
 	"backend/engine/schedule -> backend/limit/sandbox":                                      "定时任务白名单命令复用环境清洗判据（sandbox.ScrubEnvironment 唯一实现）",
 	"backend/limit/sandbox -> backend/limit/gate":                                           "ProcessTree 机制复用（Job Object/进程组是沙箱 provider 的终止域）",
-	"backend/multiagent/round -> backend/workunit":                                          "回合身份沿用执行单元那一份 Scene（不新造第二份）",
-	"backend/multiagent/subagent -> backend/engine/context/seelectx":                        "子代理上下文适配",
-	"backend/multiagent/subagent -> backend/engine/context/seelectx/merger":                 "父证据合并",
-	"backend/multiagent/subagent -> backend/engine/context/seelectx/provider":               "子代理追踪",
-	"backend/multiagent/subagent -> backend/engine/context/seelectx/snapshot":               "子代理快照",
-	"backend/multiagent/subagent -> backend/multiagent/agentsession":                        "独立会话工厂",
-	"backend/multiagent/subagent -> backend/multiagent/resume":                              "恢复模板",
-	"backend/multiagent/subagent -> backend/workunit":                                       "执行单元收口",
-	"backend/multiagent/team -> backend/engine/plugin/visibility":                           "角色插件可见性",
-	"backend/multiagent/teamwork -> backend/workunit":                                       "工作项生命周期",
 	"backend/tool/computer/mcp -> backend/tool/computer":                                    "电脑工具 MCP 适配",
 	"backend/tool/io/media -> backend/tool/io/imageattach":                                  "媒体附件",
 	"backend/tool/jobs -> backend/tool/registry":                                            "后台作业投影",
-	"backend/tool/node -> backend/multiagent/round":                                         "共享执行核（W6）：子代理回合走同一份实现",
-	"backend/tool/node -> backend/engine/context/seelectx":                                  "节点上下文装配",
-	"backend/tool/node -> backend/engine/context/seelectx/provider":                         "节点追踪",
-	"backend/tool/node -> backend/engine/context/seelectx/snapshot":                         "节点快照",
-	"backend/tool/node -> backend/engine/skill":                                             "节点技能匹配",
-	"backend/tool/node -> backend/tool/worktree":                                            "节点工作树",
-	"backend/tool/node -> backend/workunit":                                                 "节点执行单元",
 	"backend/tool/registry -> backend/limit/gate":                                           "工具安全门",
 	"backend/tool/registry -> backend/limit/sandbox":                                        "执行网关消费沙箱执行面（SandboxRunner 端口；默认 Manager 构造）",
 	"backend/tool/registry -> backend/limit/policy":                                         "工具权限策略",
@@ -100,9 +73,7 @@ var backendEdgeBudget = map[string]string{
 	"backend/tool/worktree -> backend/workunit":                                             "工作树执行单元",
 }
 
-var backendMiddleBudget = map[string]string{
-	"backend/engine/assemble -> middle/view/sessionaccess": "BM-005 装配迁出",
-}
+var backendMiddleBudget = map[string]string{}
 
 var middleBackendBudget = map[string]string{}
 
@@ -112,40 +83,18 @@ var backendApplicationBudget = map[string]string{}
 // repository's 500-line guideline. Existing files may shrink but never grow;
 // newly introduced files are held to the 500-line budget without exception.
 var oversizedFileBudget = map[string]int{
-	"contract/ports.go":                                  629,
-	"contract/protocol/state.go":                         1233,
-	"application/session/viewstate/coordinator.go":       738,
-	"backend/tool/worktree/worktree_manager.go":          1153,
-	"backend/tool/task/task.go":                          795,
-	"application/workspace/switch/workspace.go":          574,
-	"backend/tool/registry/job_tools.go":                 527,
-	"backend/tool/registry/async_exec.go":                1069,
-	"backend/tool/computer/uia_windows.go":               692,
-	"backend/tool/registry/router.go":                    878,
-	"backend/limit/policy/policy.go":                     545,
-	"backend/tool/registry/registry_state.go":            678,
-	"backend/tool/registry/permission_policy.go":         725,
-	"backend/tool/computer/mcp/main.go":                  894,
-	"backend/engine/task/task_service.go":                512,
-	"backend/engine/task/task_context_state.go":          1888,
-	"backend/engine/task/ledger.go":                      532,
-	"backend/engine/task/coordinator.go":                 790,
-	"kernel/limit/limits.go":                             779,
-	"backend/engine/schedule/schedule.go":                949,
-	"backend/engine/session/coordinator.go":              547,
-	"backend/engine/session/archive.go":                  664,
-	"backend/engine/session/fork.go":                     611,
-	"backend/engine/plugin/curated.go":                   692,
-	"backend/multiagent/teamwork/items.go":               1295,
-	"backend/multiagent/teamwork/coordinator.go":         660,
-	"backend/multiagent/subagent/subagent_sessions.go":   870,
-	"backend/multiagent/subagent/subagent_tree.go":       651,
-	"backend/engine/context/coordinator.go":              1745,
-	"backend/engine/context/seelectx/dag.go":             627,
-	"backend/engine/assemble/runtime.go":                 989,
-	"backend/engine/assemble/runtime_role_turn.go":       783,
-	"backend/engine/assemble/runtime_subagent_resume.go": 516,
-	"backend/engine/assemble/runtime_teamwork.go":        881,
+	"contract/ports.go":                         514,
+	"contract/protocol/state.go":                1150,
+	"backend/tool/worktree/worktree_manager.go": 1052,
+	"backend/tool/task/task.go":                 795,
+	"backend/tool/registry/async_exec.go":       952,
+	"backend/tool/computer/uia_windows.go":      692,
+	"backend/tool/registry/router.go":           866,
+	"backend/tool/computer/mcp/main.go":         894,
+	"backend/engine/schedule/schedule.go":       947,
+	"backend/engine/plugin/curated.go":          686,
+	"backend/engine/context/seelectx/dag.go":    626,
+	"backend/engine/assemble/runtime.go":        532,
 }
 
 func TestBM001DependencyBudgetIsFrozen(t *testing.T) {
@@ -171,9 +120,7 @@ func TestBM003AndBM004TargetEdgesAreZero(t *testing.T) {
 func TestBM002BackendOnlyKeepsRuntimeIntegrationToMiddle(t *testing.T) {
 	root := repositoryRoot(t)
 	edges := productionImportEdges(t, root)
-	want := map[string]string{
-		"backend/engine/assemble -> middle/view/sessionaccess": "BM-005 runtime/sessionaccess query wiring",
-	}
+	want := map[string]string{}
 	assertEdgeBudget(t, "backend -> middle after BM-002", edges.backendMiddle, want)
 }
 

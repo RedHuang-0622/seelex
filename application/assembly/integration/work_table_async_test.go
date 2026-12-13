@@ -44,7 +44,7 @@ func workItemByID(rows []model.WorkItem, id string) (model.WorkItem, bool) {
 // 列位分配：描述→行标题、指令→描述列、探针读数→打点行、日志路径→附件列。
 func TestAsyncRunProjectsEveryVisibleColumn(t *testing.T) {
 	record := runningAsyncRecord("a3")
-	rows := worktable.BuildWorkTable(nil, nil, nil, []dto.AsyncRunRecord{record}, workTableBounds())
+	rows := worktable.BuildWorkTable(nil, nil, []dto.AsyncRunRecord{record}, workTableBounds())
 	row, ok := workItemByID(rows, "async:a3")
 	if !ok {
 		t.Fatalf("后台行没进工作表格: %+v", rows)
@@ -105,7 +105,7 @@ func TestAsyncTerminalStatesMapToWorkStatus(t *testing.T) {
 	killed := base
 	killed.Handle, killed.State, killed.ExitCode = "a7", dto.AsyncStateKilled, 137
 
-	rows := worktable.BuildWorkTable(nil, nil, nil, []dto.AsyncRunRecord{base, failed, killed}, workTableBounds())
+	rows := worktable.BuildWorkTable(nil, nil, []dto.AsyncRunRecord{base, failed, killed}, workTableBounds())
 	for id, want := range map[string]string{
 		"async:a9": dto.TaskCompleted.String(),
 		"async:a8": dto.TaskFailed.String(),
@@ -267,7 +267,7 @@ func TestAsyncRowsAreCappedAndNeverEvictTasks(t *testing.T) {
 	records = append(records, runningAsyncRecord("a999"))
 	tasks := []dto.TaskRecord{{ID: "task:1", Phase: "task", Kind: "task", Task: "真任务", Status: dto.TaskRunning}}
 
-	rows := worktable.BuildWorkTable(nil, tasks, nil, records, workTableBounds())
+	rows := worktable.BuildWorkTable(nil, tasks, records, workTableBounds())
 	asyncCount := 0
 	for _, row := range rows {
 		if strings.HasPrefix(row.ID, worktable.AsyncWorkRowPrefix) {

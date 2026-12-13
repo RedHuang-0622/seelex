@@ -113,7 +113,7 @@ test("runtime.changed recomposes WorkTableView from domain boards", () => {
   assert.equal(result.snapshot.runtime.board_watermarks.todo.persisted_seq, 7);
 });
 
-test("teamwork board stays independent from WorkTableView", () => {
+test("retired teamwork board event is ignored without disturbing WorkTableView", () => {
   const before = applyEvent(snapshot(), boardEvent("task", [
     { id: "task:1", task: "task", status: "running" }
   ], 1));
@@ -121,5 +121,5 @@ test("teamwork board stays independent from WorkTableView", () => {
     payload: { team_id: "team-1", members: [] }
   }));
   assert.deepEqual(team.snapshot.runtime.work_table.map(row => row.id), ["task:1"]);
-  assert.equal(team.snapshot.runtime.teamwork_board.team_id, "team-1");
+  assert.equal(team.snapshot.runtime.teamwork_board, undefined);
 });

@@ -8,7 +8,6 @@ import (
 	conversationcontext "github.com/RedHuang-0622/seelex/application/conversation/context"
 	conversationsearch "github.com/RedHuang-0622/seelex/application/conversation/search"
 	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
-	subagentview "github.com/RedHuang-0622/seelex/application/execution/subagentview"
 	applicationtable "github.com/RedHuang-0622/seelex/application/execution/table"
 	"github.com/RedHuang-0622/seelex/application/execution/taskcontext"
 	applicationgoal "github.com/RedHuang-0622/seelex/application/goal"
@@ -50,7 +49,6 @@ type serviceComponents struct {
 	goal             *applicationgoal.Coordinator
 	view             *view_state.Coordinator
 	frontendSnapshot *view_state.SnapshotApplication
-	subagent         *subagentview.Coordinator
 	input            contract.InputDispatcher
 	submission       *applicationinput.SubmissionApplication
 
@@ -101,7 +99,6 @@ type serviceComponents struct {
 	perfStatsApplication         *applicationobservability.PerfApplication
 	asyncCompletionApplication   *applicationexecution.CompletionApplication
 	goalApplication              *applicationgoal.Application
-	subagentApplication          *applicationexecution.SubagentApplication
 	executionApplication         *applicationexecution.WorkItemApplication
 	roleActivity                 *applicationexecution.RoleActivityApplication
 

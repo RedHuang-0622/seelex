@@ -8,11 +8,10 @@ import (
 
 // RowInputs is the immutable input for one WorkTable row projection.
 type RowInputs struct {
-	Plan         *model.PlanState
-	Tasks        []dto.TaskRecord
-	SubAgentTree []dto.SubAgentTreeNode
-	AsyncRuns    []dto.AsyncRunRecord
-	Limits       worktable.Limits
+	Plan      *model.PlanState
+	Tasks     []dto.TaskRecord
+	AsyncRuns []dto.AsyncRunRecord
+	Limits    worktable.Limits
 }
 
 // BuildRows delegates to the unique row/batch projection implementation.
@@ -20,7 +19,6 @@ func BuildRows(input RowInputs) ([]model.WorkItem, []model.WorkTableBatch) {
 	rows := worktable.BuildWorkTable(
 		input.Plan,
 		input.Tasks,
-		input.SubAgentTree,
 		input.AsyncRuns,
 		input.Limits,
 	)

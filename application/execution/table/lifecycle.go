@@ -8,10 +8,8 @@ import (
 
 // LifecycleDeps supplies all WorkTable lifecycle signals and host actions.
 type LifecycleDeps struct {
-	SubagentEvents    <-chan struct{}
 	TaskChanges       <-chan dto.TaskRecord
 	Stop              <-chan struct{}
-	RefreshSubagents  func()
 	TaskContext       func() (revision uint64, requestID, sessionID string)
 	PublishTaskChange func(dto.TaskRecord, uint64, string, string)
 	SafeCall          func(func())
@@ -41,28 +39,13 @@ func (lifecycle *Lifecycle) Start() {
 		return
 	}
 	lifecycle.once.Do(func() {
-		if lifecycle.deps.SubagentEvents != nil {
-			go lifecycle.consumeSubagentLifecycle()
-		}
 		if lifecycle.deps.TaskChanges != nil {
 			go lifecycle.consumeTaskChanges()
 		}
-		if lifecycle.deps.Async.AsyncEvents != nil || lifecycle.deps.Async.TeamworkEvents != nil ||
-			lifecycle.deps.Async.TeamworkBoardEvents != nil || lifecycle.deps.Async.ContinuationEvents != nil {
+		if lifecycle.deps.Async.AsyncEvents != nil || lifecycle.deps.Async.ContinuationEvents != nil {
 			go NewAsyncConsumer(lifecycle.deps.Async).Run()
 		}
 	})
-}
-
-func (lifecycle *Lifecycle) consumeSubagentLifecycle() {
-	for {
-		select {
-		case <-lifecycle.deps.SubagentEvents:
-			lifecycle.safeCall(lifecycle.deps.RefreshSubagents)
-		case <-lifecycle.deps.Stop:
-			return
-		}
-	}
 }
 
 func (lifecycle *Lifecycle) consumeTaskChanges() {

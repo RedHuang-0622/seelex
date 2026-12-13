@@ -58,11 +58,10 @@ const (
 const (
 	sidebarPageTasks     = "tasks"
 	sidebarPageSubagents = "subagents"
-	sidebarPageTeamwork  = "teamwork"
 )
 
-// sidebarPages 是三页的固定顺序（Tab 轮换与 Alt+N 跳页共用这一份顺序）。
-var sidebarPages = [...]string{sidebarPageTasks, sidebarPageSubagents, sidebarPageTeamwork}
+// sidebarPages 是两页的固定顺序（Tab 轮换与 Alt+N 跳页共用这一份顺序）。
+var sidebarPages = [...]string{sidebarPageTasks, sidebarPageSubagents}
 
 var (
 	sidebarBox = lipgloss.NewStyle().
@@ -178,15 +177,10 @@ func (model Model) handleSidebarKey(message tea.KeyMsg) (bool, tea.Model, tea.Cm
 		model.sidebarPage = sidebarNextPage(model.sidebarPage)
 		updated, command := model.refreshSidebarActive()
 		return true, updated, command
-	case "alt+1", "alt+2", "alt+3":
-		var index int
-		switch key {
-		case "alt+1":
-			index = 0
-		case "alt+2":
+	case "alt+1", "alt+2":
+		index := 0
+		if key == "alt+2" {
 			index = 1
-		default:
-			index = 2
 		}
 		model.sidebarPage = sidebarPages[index]
 		updated, command := model.refreshSidebarActive()
@@ -322,7 +316,7 @@ func (model Model) sidebarRowBudget(sections int) int {
 // 字符画里的 [N] 是视觉标签，实际按键是 Alt+N（裸数字是输入框正文）——
 // 页脚 hint 行写实际键位，不写会误导的裸数字。
 func (model Model) sidebarTabStrip() string {
-	words := [...]string{"任务", "子代理", "队友"}
+	words := [...]string{"任务", "子代理"}
 	var parts []string
 	for index, page := range sidebarPages {
 		label := " " + words[index]
@@ -340,10 +334,8 @@ func (model Model) sidebarSection(page string, w, budget int) []string {
 	switch page {
 	case sidebarPageTasks:
 		return model.sidebarTaskSection(w, budget)
-	case sidebarPageSubagents:
-		return model.sidebarSubagentSection(w, budget)
 	default:
-		return model.sidebarTeamSection(w, budget)
+		return model.sidebarSubagentSection(w, budget)
 	}
 }
 
@@ -507,54 +499,6 @@ func sidebarSubagentLine(summary contracthub.SubsessionSummary, selected bool, w
 	}
 	text := fmt.Sprintf("%s%s %s · %s",
 		marker, tier.symbol(), name, subagentStateLabel(summary.State))
-	return tierStyle(tier).Render(truncateWidth(text, w))
-}
-
-// sidebarTeamSection 渲染「队友」一节（Snapshot.Runtime.TeamworkBoard 投影）。
-//
-// 在编成员逐行：注意力符号 + 角色 + 层短语 + 未完成的队列。空态与 Alt+T
-// 面板同一句话（没有团队计划时不说成"没有队友"）。
-func (model Model) sidebarTeamSection(w, budget int) []string {
-	board := model.snapshot.Runtime.TeamworkBoard
-	if board == nil || (len(board.Milestones) == 0 && len(board.WorkItems) == 0) {
-		return []string{StyleMuted.Render(truncateWidth("· 队友  当前会话没有团队计划（team_plan 还没排过活）", w))}
-	}
-	var members []dto.TeamworkMemberView
-	for _, member := range board.Members {
-		if rosterMember(member) {
-			members = append(members, member)
-		}
-	}
-	if len(members) == 0 {
-		return []string{StyleMuted.Render(truncateWidth(
-			fmt.Sprintf("· 队友  计划 v%d · 工作项 %d · 无在编成员", board.Version, len(board.WorkItems)), w))}
-	}
-	lines := []string{StyleTaskRunning.Render(truncateWidth(
-		fmt.Sprintf("◆ 队友  计划 v%d · %d 人", board.Version, len(members)), w))}
-	shown := 0
-	for _, member := range members {
-		if shown >= budget {
-			break
-		}
-		lines = append(lines, model.sidebarMemberLine(member, w))
-		shown++
-	}
-	if hidden := len(members) - shown; hidden > 0 {
-		lines = append(lines, StyleMuted.Render(truncateWidth(
-			fmt.Sprintf("· 另有 %d 位未列出（Alt+T 看全）", hidden), w)))
-	}
-	return lines
-}
-
-// sidebarMemberLine 渲染一行队友。
-func (model Model) sidebarMemberLine(member dto.TeamworkMemberView, w int) string {
-	tier := teammateAttentionTier(member, model.snapshot.Runtime.TeamworkBoard.WorkItems)
-	queue := "队列空"
-	if len(member.Queue) > 0 {
-		queue = "队列 " + strings.Join(member.Queue, "→")
-	}
-	text := fmt.Sprintf("%s %s · %s · %s",
-		tier.symbol(), fallback(member.Role, "—"), tier.label(), queue)
 	return tierStyle(tier).Render(truncateWidth(text, w))
 }
 

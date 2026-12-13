@@ -281,7 +281,6 @@ func startDraftRig(t *testing.T) *draftRig {
 			sessiondapp.SessionP5Invocations(assembly),
 			sessiondapp.SessionP6Invocations(assembly),
 			sessiondapp.SessionGoalInvocations(assembly),
-			sessiondapp.SessionSubagentDetailInvocations(assembly),
 			sessiondapp.SessionSettingsInvocations(assembly),
 		)
 		host, hostErr := boot.RunHost(boot.HostOptions{

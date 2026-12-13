@@ -31,7 +31,7 @@ var ErrRolePermissionsUnavailable = applicationpolicy.ErrRolePermissionsUnavaila
 
 func (service *Service) assembleExecutionApplication(reader applicationexecution.BoardReader) {
 	service.components.executionApplication = applicationexecution.NewWorkItem(applicationexecution.WorkItemDeps{
-		Runtime: service.Deps.Runtime, BoardView: reader.BoardViewFor,
+		Runtime:     service.Deps.Runtime,
 		SessionLive: reader.SessionLiveFor, SessionPage: reader.SessionLivePageFor,
 		RefreshTodo: func() {
 			if service.components.workTableRuntime != nil {
@@ -124,35 +124,34 @@ func (service *Service) assembleHistorySearchApplication() {
 
 func (service *Service) assembleProjectBoardQuery() {
 	service.components.projectBoardQuery = applicationexecution.NewProjectBoard(applicationexecution.ProjectBoardDeps{
-		WorkTableInputs: func(sessionID string) (*model.PlanState, []dto.TaskRecord, []dto.SubAgentTreeNode, []dto.AsyncRunRecord) {
+		WorkTableInputs: func(sessionID string) (*model.PlanState, []dto.TaskRecord, []dto.AsyncRunRecord) {
 			service.ViewMu.RLock()
 			viewSessionID := service.Core.Snapshot.Session.ID
 			plan := service.components.workTableRuntime.SessionActivePlanLocked(sessionID)
-			tree := worktable.CloneSubAgentTreeForSync(service.Core.Snapshot.Runtime.SubAgentTree)
 			service.ViewMu.RUnlock()
 			var records []dto.TaskRecord
 			if service.Deps.Runtime != nil {
 				records = service.Deps.Runtime.TaskSnapshotFor(view_state.TaskScope(sessionID, viewSessionID))
 			}
-			return plan, records, tree, service.components.workTableRuntime.AsyncRuns()
+			return plan, records, service.components.workTableRuntime.AsyncRuns()
 		},
 		WorkTableLimits: workTableBounds,
 		ProjectRoot: func(sessionID string) string {
 			return service.components.sessionQuery.ProjectRootFor(sessionID)
 		},
-		TeamPlan: func(sessionID string) *dto.TeamworkPlan {
+		Milestones: func(sessionID string) []dto.SessionMilestone {
 			if service.Deps.Runtime == nil || sessionID == "" {
 				return nil
 			}
-			source, ok := service.Deps.Runtime.(board.TeamworkPlanSource)
+			source, ok := service.Deps.Runtime.(board.MilestoneSource)
 			if !ok {
 				return nil
 			}
-			plan, ok := source.TeamworkPlanFor(sessionID)
+			milestones, ok := source.SessionMilestonesFor(sessionID)
 			if !ok {
 				return nil
 			}
-			return &plan
+			return milestones
 		},
 	})
 }
@@ -437,7 +436,7 @@ func (service *Service) assembleFaultGuardApplication() {
 	})
 }
 
-func (service *Service) assembleGoalApplication(hostSessionForToolCall func(context.Context) string) {
+func (service *Service) assembleGoalApplication() {
 	service.components.goalApplication = applicationgoal.New(applicationgoal.Deps{
 		Coordinator: func() applicationgoal.CoordinatorPort {
 			if service == nil {
@@ -447,12 +446,7 @@ func (service *Service) assembleGoalApplication(hostSessionForToolCall func(cont
 		},
 		Refresh:        service.refreshGoalRuntimeProjection,
 		WriteSessionID: task_context.SessionIDFromContext,
-		ReadSessionID: func(ctx context.Context) string {
-			if sessionID := task_context.SessionIDFromContext(ctx); sessionID != "" {
-				return sessionID
-			}
-			return hostSessionForToolCall(ctx)
-		},
+		ReadSessionID:  task_context.SessionIDFromContext,
 		// 续跑两层状态随治理视图一起发布（横条只读这一份，见 §2.8.1）。
 		Continuation: func(sessionID string) *dto.GoalContinuationView {
 			if runtime := service.components.workTableRuntime; runtime != nil {
@@ -552,12 +546,6 @@ func (service *Service) assemblePolicySwitchApplication(skillActivation applicat
 		},
 		ApplyEffort: func(level string) error {
 			return service.effortManager.Apply(level)
-		},
-		SubagentPolicy: func() dto.SubagentPolicy {
-			return service.effortManager.SubagentPolicy()
-		},
-		SetSubagentPolicy: func(policy dto.SubagentPolicy) {
-			service.Deps.Runtime.SetSubagentPolicy(policy)
 		},
 		SyncReasoningEffort: service.syncSessionReasoningEffort,
 		CurrentEffort: func() string {
@@ -674,14 +662,4 @@ func (service *Service) assembleFrontendSnapshotApplication() {
 			return service.components.tasks.StoreToolResultLocked(name, content).Ref
 		},
 	}))
-}
-
-func (service *Service) assembleSubagentApplication() {
-	service.components.subagentApplication = applicationexecution.NewSubagent(applicationexecution.SubagentDeps{
-		Runtime: service.Deps.Runtime,
-		Detail:  service.components.subagent.SubagentDetail,
-		Refresh: func() {
-			service.components.runtimeApplication.Refresh()
-		},
-	})
 }

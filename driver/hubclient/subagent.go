@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // 本文件是**子代理读面**的客户端实现：`execution.subagent_list`（列表）与
@@ -46,26 +45,4 @@ func (c *Client) SubagentList(ctx context.Context, sessionID string) (contracthu
 		return contracthub.SubagentListResult{}, fmt.Errorf("execution.subagent_list 回执不合法: %w", err)
 	}
 	return result, nil
-}
-
-// SubagentDetail 读一个子代理节点/后台作业行的详情（`execution.subagent_detail`，v25）。
-//
-// `sessionID` 是隧道路由键（板按它把请求转发到归属 sessiond），`nodeID` 是宿主侧
-// 行身份（`async:<句柄>` 或子代理节点 id），板不解释。作业已结束被驱逐时回执的
-// `Async.Found=false`——这是"不在册"的准确答案，不是错误。
-func (c *Client) SubagentDetail(ctx context.Context, sessionID, nodeID string) (*protocol.SubagentDetail, error) {
-	params := contracthub.SubagentDetailParams{SessionID: sessionID, NodeID: nodeID}
-	if err := params.Validate(); err != nil {
-		return nil, err
-	}
-	reply, err := c.call(ctx, contracthub.MethodExecutionSubagentDetail, params)
-	if err != nil {
-		// 不包一层：`*contracthub.ProtocolError` 必须能被 errors.As 取出来。
-		return nil, err
-	}
-	var result protocol.SubagentDetail
-	if err := reply.DecodeResult(&result); err != nil {
-		return nil, fmt.Errorf("execution.subagent_detail 回执无法解析: %w", err)
-	}
-	return &result, nil
 }

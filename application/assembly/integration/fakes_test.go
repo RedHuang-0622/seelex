@@ -41,8 +41,7 @@ type fakeEngine struct {
 	loadedSessions     map[string]bool
 	nodeContext        *snapshot.ContextSnapshot
 	nodeToolResultFn   func(string, string) (string, bool)
-	nodeWorktreeInfoFn func(string) (assemble.NodeWorktreeInfo, bool)
-	subAgentTree       []dto.SubAgentTreeNode
+	nodeWorktreeInfoFn func(string) (dto.NodeWorktreeInfo, bool)
 	subagentLiveFn     func(string) ([]dto.SubagentLiveEvent, <-chan dto.SubagentLiveEvent, func(), error)
 	subagentLivePageFn func(string, int, int) dto.SubagentLiveHistoryPage
 }
@@ -247,9 +246,9 @@ func (engine *fakeEngine) NodeToolResult(nodeID, ref string) (string, bool) {
 	return engine.nodeToolResultFn(nodeID, ref)
 }
 
-func (engine *fakeEngine) NodeWorktreeInfoFor(nodeID string) (assemble.NodeWorktreeInfo, bool) {
+func (engine *fakeEngine) NodeWorktreeInfoFor(nodeID string) (dto.NodeWorktreeInfo, bool) {
 	if engine.nodeWorktreeInfoFn == nil {
-		return assemble.NodeWorktreeInfo{}, false
+		return dto.NodeWorktreeInfo{}, false
 	}
 	return engine.nodeWorktreeInfoFn(nodeID)
 }
@@ -266,12 +265,6 @@ func (engine *fakeEngine) SubagentLiveHistoryPage(nodeID string, offset, limit i
 		return dto.SubagentLiveHistoryPage{ScopeID: nodeID, Offset: offset, Limit: limit}
 	}
 	return engine.subagentLivePageFn(nodeID, offset, limit)
-}
-
-func (engine *fakeEngine) SubAgentTree() []dto.SubAgentTreeNode {
-	engine.mu.Lock()
-	defer engine.mu.Unlock()
-	return append([]dto.SubAgentTreeNode(nil), engine.subAgentTree...)
 }
 
 // ── SessionChatEngine 会话路由面（多会话并行测试用）────────────────────
@@ -340,16 +333,12 @@ type fakeRuntime struct {
 	asyncOutputs map[string]dto.AsyncOutputTail
 	// asyncEvents 是 AsyncRunEvents 的回答口（nil = 该消费者不启动，同生产关闭能力时）。
 	asyncEvents chan struct{}
-	// teamworkRuns / teamworkEvents 是 **teammate 作业表**（jobs.Manager）的替身：
-	// 与 asyncRuns 一样是"两张表"里的另一张（contract.TeamworkJobCompletion）。
-	teamworkRuns   []dto.TeamworkJobCompletionRecord
-	teamworkEvents chan struct{}
 	// subagentPolicyBySession 是按会话子代理策略槽（镜像生产
 	// Runtime.SetSubagentPolicyFor 语义；fake 需锁保护并发 runChat 写入）。
 	subagentPolicyMu        sync.Mutex
 	subagentPolicyBySession map[string]dto.SubagentPolicy
 	visibility              assemble.RuntimeVisibilityProjection
-	evidence                assemble.ParentEvidenceProjection
+	evidence                dto.ParentEvidenceProjection
 	mailbox                 []string
 	mailboxMu               sync.Mutex
 	projectRoot             string
@@ -506,7 +495,7 @@ func (runtime *fakeRuntime) SetRuntimeVisibilityProjection(projection assemble.R
 	debugLog("fakeRuntime.SetRuntimeVisibilityProjection goalskill=%v", projection.GoalSkillActive)
 }
 
-func (runtime *fakeRuntime) SetParentEvidenceProjection(projection assemble.ParentEvidenceProjection) {
+func (runtime *fakeRuntime) SetParentEvidenceProjection(projection dto.ParentEvidenceProjection) {
 	runtime.mailboxMu.Lock()
 	runtime.evidence = projection
 	runtime.mailboxMu.Unlock()
@@ -591,14 +580,6 @@ func (runtime *fakeRuntime) AsyncOutputTail(handle string, _ int) dto.AsyncOutpu
 
 // AsyncRunEvents 返回测试自己持有的信号口（默认 nil = 消费者不启动）。
 func (runtime *fakeRuntime) AsyncRunEvents() <-chan struct{} { return runtime.asyncEvents }
-
-// TeamworkJobCompletions / TeamworkJobEvents 回答 teammate 作业表（jobs.Manager）的
-// 只读投影与信号口；两个字段都空 = 未装配（消费方的 select 忽略 nil 通道）。
-func (runtime *fakeRuntime) TeamworkJobCompletions() []dto.TeamworkJobCompletionRecord {
-	return runtime.teamworkRuns
-}
-
-func (runtime *fakeRuntime) TeamworkJobEvents() <-chan struct{} { return runtime.teamworkEvents }
 
 // TaskSnapshotFor 保持会话粒度（持久化落盘/请求尾部打点块用）。
 func (runtime *fakeRuntime) TaskSnapshotFor(sessionID string) []dto.TaskRecord {
@@ -818,8 +799,6 @@ func (runtime *fakeRuntime) TaskAttachParticipant(id, participant string) (dto.T
 
 func (*fakeRuntime) TaskChangedChannel() <-chan dto.TaskRecord { return nil }
 
-func (*fakeRuntime) SubagentTreeEvents() <-chan struct{} { return nil }
-
 func (*fakeRuntime) PlanNodeEventChannel() <-chan dto.PlanNodeEvent {
 	return nil
 }
@@ -945,7 +924,6 @@ func (runtime *fakeRuntime) UpdateScheduledTask(_ context.Context, id string, sp
 	return &updated, nil
 }
 
-func (runtime *fakeRuntime) ClearSubagentTree() error            { return nil }
 func (runtime *fakeRuntime) RestoreSubagentAnchors(string) error { return nil }
 
 func (runtime *fakeRuntime) ListSubagentRecovery(string) ([]dto.SubagentRecoveryView, error) {

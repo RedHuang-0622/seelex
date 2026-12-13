@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
@@ -124,18 +123,6 @@ func (model *Model) applyLiveEvent(envelope protocol.Event) bool {
 		}
 		model.snapshot.Runtime.Boards = boards
 		model.snapshot.Runtime.WorkTable = protocol.ComposeWorkItems(boards)
-		if changed.Board == protocol.BoardSubagent {
-			var tree []dto.SubAgentTreeNode
-			if json.Unmarshal(changed.Payload, &tree) == nil {
-				model.snapshot.Runtime.SubAgentTree = tree
-			}
-		}
-		if changed.Board == protocol.BoardTeamwork {
-			var team dto.TeamworkBoardView
-			if json.Unmarshal(changed.Payload, &team) == nil {
-				model.snapshot.Runtime.TeamworkBoard = &team
-			}
-		}
 		return true
 	case protocol.EventTaskChanged:
 		var update protocol.TaskChangedEvent

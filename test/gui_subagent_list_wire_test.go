@@ -180,17 +180,17 @@ func (h *subagentWireHost) register(sessionID string) contracthub.UPID {
 	return result.Lease.UPID
 }
 
-// spawned 上报一次 `host.subsession.spawned`（身份六格全给）。
-func (h *subagentWireHost) spawned(upid contracthub.UPID, sub contracthub.SubsessionIdentity) {
+// createChild 经父宿主连接调用 `session.create{child}` 建一条下级会话档案。
+func (h *subagentWireHost) createChild(childSessionID, profile, kind, milestoneID string) {
 	h.t.Helper()
-	h.call(contracthub.MethodHostSubsessionSpawn, map[string]any{"upid": upid, "sub": sub})
-}
-
-// progress 上报一帧 `host.subsession.progress`（幂等键是 (sub_id, seq)）。
-func (h *subagentWireHost) progress(subID string, seq uint64, state, step string) {
-	h.t.Helper()
-	h.call(contracthub.MethodHostSubsessionProgress, map[string]any{
-		"sub_id": subID, "seq": seq, "state": state, "step": step, "at": time.Now().UTC(),
+	h.call(contracthub.MethodSessionCreate, map[string]any{
+		"session_id": childSessionID,
+		"child": map[string]any{
+			"kind":         kind,
+			"profile":      profile,
+			"tools_policy": "readonly",
+			"milestone_id": milestoneID,
+		},
 	})
 }
 
@@ -257,24 +257,17 @@ func TestSubagentListDriverReceipt(t *testing.T) {
 		}
 	})
 
-	// 宿主侧事实：一条 teammate 子进程 + 一格进度（running / seq 2）。
+	// 宿主侧事实：经父宿主连接建档两条下级会话（subagent + teammate）。
 	host := dialSubagentWireHost(t, pipePath, stateDir)
-	upid := host.register("sess-parent")
-	host.spawned(upid, contracthub.SubsessionIdentity{
-		SubID: "impl-1", PID: 4242, Epoch: 1, Role: "impl",
-		Kind: contracthub.SubsessionKindSubagent, ParentUPID: upid.Key(), WorkItemID: "wi-m3-front",
-	})
-	host.spawned(upid, contracthub.SubsessionIdentity{
-		SubID: "arch-1", PID: 4243, Epoch: 1, Role: "arch",
-		Kind: contracthub.SubsessionKindTeammate, ParentUPID: upid.Key(), WorkItemID: "wi-m3-list",
-	})
-	host.progress("impl-1", 2, contracthub.SubsessionStateRunning, "bash")
+	host.register("sess-parent")
+	host.createChild("impl-1", "impl", contracthub.SubsessionKindSubagent, "ms-1")
+	host.createChild("arch-1", "arch", contracthub.SubsessionKindTeammate, "")
 
 	driver := dialSubagentWireDriver(t, stateDir, pipePath)
 
 	// ---- 判据 1：列表回执原文（每一格都是 SubsessionSummary）----
 	raw, first := subagentListReceipt(t, driver, "sess-parent")
-	t.Logf("execution.subagent_list 回执原文（sess-parent，进度 seq 2 之后）：\n%s", raw)
+	t.Logf("execution.subagent_list 回执原文（sess-parent）：\n%s", raw)
 	if first.SessionID != "sess-parent" {
 		t.Fatalf("回执会话 = %q, want sess-parent", first.SessionID)
 	}
@@ -285,39 +278,18 @@ func TestSubagentListDriverReceipt(t *testing.T) {
 	if !ok {
 		t.Fatalf("回执里没有 impl-1：%s", raw)
 	}
-	if impl.Role != "impl" || impl.Kind != contracthub.SubsessionKindSubagent || impl.PID != 4242 ||
-		impl.WorkItemID != "wi-m3-front" {
-		t.Fatalf("身份格与上报的不一致：%+v", impl.SubsessionIdentity)
+	if impl.SubID != "impl-1" || impl.SessionID != "impl-1" || impl.MilestoneID != "ms-1" || string(impl.Status) == "" {
+		t.Fatalf("身份格与建档的不一致：%+v", impl)
 	}
-	if impl.State != contracthub.SubsessionStateRunning || impl.Seq != 2 {
-		t.Fatalf("进度格 = %s/seq %d，期望 running/2", impl.State, impl.Seq)
-	}
-	if impl.UpdatedAt == nil || impl.UpdatedAt.IsZero() {
-		t.Fatalf("摘要必须带 updated_at（前端详情那一行靠它）：%s", raw)
-	}
-
-	// ---- 判据 2：进度前进（state/seq 变了）→ 重读就是新值（详情不另开通道）----
-	host.progress("impl-1", 7, contracthub.SubsessionStateDone, "task_complete")
-	rawDone, second := subagentListReceipt(t, driver, "sess-parent")
-	t.Logf("execution.subagent_list 回执原文（sess-parent，进度 seq 7 之后）：\n%s", rawDone)
-	done, ok := subagentBySubID(second.Subsessions, "impl-1")
+	arch, ok := subagentBySubID(first.Subsessions, "arch-1")
 	if !ok {
-		t.Fatalf("回执里没有 impl-1：%s", rawDone)
+		t.Fatalf("回执里没有 arch-1：%s", raw)
 	}
-	if done.State != contracthub.SubsessionStateDone || done.Seq != 7 {
-		t.Fatalf("重读的进度格 = %s/seq %d，期望 done/7（读面是拉，板上摘要已前进）", done.State, done.Seq)
-	}
-	if done.UpdatedAt == nil || done.UpdatedAt.Before(*impl.UpdatedAt) {
-		t.Fatalf("updated_at 回退了：旧 %v 新 %v", impl.UpdatedAt, done.UpdatedAt)
-	}
-	// 另一条没被推进度的那一行逐字不变（进度只改自己那一格）。
-	archBefore, _ := subagentBySubID(first.Subsessions, "arch-1")
-	archAfter, _ := subagentBySubID(second.Subsessions, "arch-1")
-	if archAfter.Seq != archBefore.Seq || archAfter.State != archBefore.State {
-		t.Fatalf("没推进度的那一行被改动了：before %+v after %+v", archBefore, archAfter)
+	if arch.SubID != "arch-1" || arch.SessionID != "arch-1" || arch.MilestoneID != "" || string(arch.Status) == "" {
+		t.Fatalf("arch-1 身份格不一致：%+v", arch)
 	}
 
-	// ---- 判据 3：空态——没有子代理的会话回 []（不是 null，不是错误）----
+	// ---- 判据 2：空态——没有子代理的会话回 []（不是 null，不是错误）----
 	rawEmpty, empty := subagentListReceipt(t, driver, "sess-empty")
 	t.Logf("execution.subagent_list 回执原文（sess-empty，空态）：\n%s", rawEmpty)
 	if len(empty.Subsessions) != 0 {

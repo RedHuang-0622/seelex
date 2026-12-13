@@ -18,7 +18,6 @@ import (
 type Deps struct {
 	ReferencePageSize    func() int
 	MaxReferencePageSize func() int
-	NodeResult           func(nodeID, ref string) (string, bool)
 	CallIDAlias          func(callID string) (string, bool)
 	ResolveResult        func(ref string) (model.StoredToolResult, bool, error)
 	ActivePlanID         func() string
@@ -88,13 +87,10 @@ func (application *Application) ToolResultContent(_ context.Context, resultRef s
 }
 
 func (application *Application) toolResultContent(resultRef string, offset, limit int, contains string) (model.ToolResultPage, error) {
-	if nodeID, ok := model.NodeResultRef(resultRef); ok {
-		raw, found := application.deps.NodeResult(nodeID, resultRef)
-		if !found {
-			return model.ToolResultPage{}, errors.New("read_tool_result: node result_ref is not available (node finished or ref unknown)")
-		}
-		result := model.StoredToolResult{ToolResultRef: model.ToolResultRef{Ref: resultRef}, Content: raw}
-		return model.BuildPage(result, offset, limit, contains), nil
+	if _, ok := model.NodeResultRef(resultRef); ok {
+		// 旧 fork 子代理的 node:<id>: 引用随 B10b 下线；新子会话的工具结果
+		// 走 job 契约读面，不再经进程内节点归档器。
+		return model.ToolResultPage{}, errors.New("read_tool_result: node result_ref is not available (legacy in-process subagent archive removed)")
 	}
 
 	// wire 引用（result:<callID>）先换成记录侧归档引用再查存储；换不到就原样下传，

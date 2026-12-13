@@ -17,7 +17,6 @@ import (
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
-	switching "github.com/RedHuang-0622/seelex/kernel/sessionpolicy"
 )
 
 func (service *Service) assembleRuntimeApplication() {
@@ -74,10 +73,7 @@ func (service *Service) assembleWorkspaceApplication() {
 
 func (service *Service) assembleAsyncCompletionApplication() {
 	service.components.asyncCompletionApplication = applicationexecution.NewCompletion(applicationexecution.CompletionDeps{
-		AsyncRuns: service.Deps.Runtime.AsyncRunsSnapshot,
-		TeamworkRuns: func() []dto.TeamworkJobCompletionRecord {
-			return switching.TeamworkJobCompletions(service.Deps.Runtime)
-		},
+		AsyncRuns:   service.Deps.Runtime.AsyncRunsSnapshot,
 		SessionIdle: service.sessionIdleForAsyncTrigger,
 		SubmitConversation: func(ctx context.Context, sessionID, input string) error {
 			return service.components.conversationTurn.submission.SubmitFor(ctx, sessionID, input)
@@ -173,11 +169,6 @@ func (service *Service) assembleReferenceApplication() {
 		},
 		MaxReferencePageSize: func() int {
 			return applicationpolicy.Get().MaxReferencePageSize
-		},
-		NodeResult: func(nodeID, ref string) (string, bool) {
-			service.ViewMu.RLock()
-			defer service.ViewMu.RUnlock()
-			return service.nodeToolResult(nodeID, ref)
 		},
 		CallIDAlias: func(callID string) (string, bool) {
 			service.ViewMu.RLock()

@@ -363,13 +363,6 @@ type RuntimeState struct {
 	// 下发，split 驱动据此在本地过滤，不新增一条跨进程 RPC；候选目录的 owner
 	// 仍是 sessiond 的 Application/input。
 	InputSuggestions []dto.Suggestion `json:"input_suggestions,omitempty"`
-	// SubAgentTree 是 fork 子代理树的权威投影（内存态，不落盘；GUI 树视图
-	// 数据源）。节点状态由 fork 子代理会话生命周期投影，随节点事件增量刷新。
-	//
-	// 2026-12-12 B8 起前端代理树**不再读它**（`runtime.subagent_tree` 已退役，
-	// 数据源换成下面的 `SubagentLists`）；字段留给仍在读内存树的旧消费方，
-	// 删除归 B10-d。
-	SubAgentTree []dto.SubAgentTreeNode `json:"subagent_tree,omitempty"`
 	// SubagentLists 是 `execution.subagent_list` 回执的集合（每会话一份
 	// `{session_id, subsessions}`）；split GUI 快照由驱动读取后填充，前端代理树
 	// （`gui/frontend/dist/agent-tree-source.js`）只按它 + 权威会话目录建树。
@@ -397,11 +390,6 @@ type RuntimeState struct {
 	// WorkTableBatches 是工作表格的批次分片头（按 CreatedAt 升序；空批次
 	// 归入「早期任务」置底）。前端按 batch_id 分组渲染。
 	WorkTableBatches []WorkTableBatch `json:"work_table_batches,omitempty"`
-	// TeamworkBoard 是本会话团队看板的只读投影（计划 + 作业行 + 审计流水）。
-	// 未装配 teamwork、或该会话尚无计划时为 nil——GUI 与 TUI 据此**整块退场**
-	// （不留空壳，口径同目标看板）。契约见
-	// docs/arch/team-board-gui-tui-contract.md。
-	TeamworkBoard *dto.TeamworkBoardView `json:"teamwork_board,omitempty"`
 }
 
 // ReplanMonitor exposes bounded recovery-planning usage without exposing
@@ -1088,13 +1076,11 @@ type SessionRuntime struct {
 	// full ⇔ full_access=true）。
 	PermissionProfile string `json:"permission_profile,omitempty"`
 	// AllowDesktop 是「允许操作电脑」开关的会话投影（默认 false）。
-	AllowDesktop bool           `json:"allow_desktop,omitempty"`
-	Tokens       string         `json:"tokens,omitempty"`
-	Replan       ReplanMonitor  `json:"replan"`
-	Plan         *PlanState     `json:"plan,omitempty"`
-	TodoItems    []dto.TodoItem `json:"todo_items,omitempty"`
-	// SubAgentTree 是 fork 子代理树的权威投影（本会话槽）。
-	SubAgentTree    []dto.SubAgentTreeNode  `json:"subagent_tree,omitempty"`
+	AllowDesktop    bool                    `json:"allow_desktop,omitempty"`
+	Tokens          string                  `json:"tokens,omitempty"`
+	Replan          ReplanMonitor           `json:"replan"`
+	Plan            *PlanState              `json:"plan,omitempty"`
+	TodoItems       []dto.TodoItem          `json:"todo_items,omitempty"`
 	GoalSkillActive bool                    `json:"goal_skill_active,omitempty"`
 	GoalGovernance  *dto.GoalGovernanceView `json:"goal_governance,omitempty"`
 	ActiveSkills    []string                `json:"active_skills,omitempty"`
@@ -1102,10 +1088,6 @@ type SessionRuntime struct {
 	WorkTable        []WorkItem       `json:"work_table,omitempty"`
 	WorkTableBatches []WorkTableBatch `json:"work_table_batches,omitempty"`
 	Boards           []BoardSnapshot  `json:"boards,omitempty"`
-	// TeamworkBoard 是本会话团队看板的只读投影（计划 + 作业行 + 审计流水；
-	// 未装配 teamwork 或该会话没有计划时为 nil，前端整块退场）。
-	// 契约：docs/arch/team-board-gui-tui-contract.md。
-	TeamworkBoard *dto.TeamworkBoardView `json:"teamwork_board,omitempty"`
 }
 
 // SessionSnapshot 是会话粒度、传输完备的快照制品（G3）：每会话一份，只承载

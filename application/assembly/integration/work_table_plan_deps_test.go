@@ -37,7 +37,7 @@ func TestWorkTablePlanRowsCarryDAGDependencies(t *testing.T) {
 		{ID: "plan:implement", Key: "plan:implement", Phase: "plan", Task: "implement", Kind: "plan", SourceID: "implement"},
 		{ID: "plan:verify", Key: "plan:verify", Phase: "plan", Task: "verify", Kind: "plan", SourceID: "verify"},
 	}
-	rows := worktable.BuildWorkTable(plan, tasks, nil, nil, workTableBounds())
+	rows := worktable.BuildWorkTable(plan, tasks, nil, workTableBounds())
 	byID := map[string]model.WorkItem{}
 	for _, row := range rows {
 		byID[row.ID] = row

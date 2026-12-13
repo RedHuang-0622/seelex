@@ -78,6 +78,13 @@ type ChildSessions interface {
 	Close(ctx context.Context, sessionID string) error
 }
 
+// ChildSessionReconciler 是可选的对账回写端口：拥有父拓扑表的实现（如 sessiond 的
+// hub 适配器）在发现 hub 侧下级名册后，将父拓扑表缺失的子会话指针行补写回父拓扑表
+// （plan §4.8 #5）。不拥有拓扑表的实现（如 dot 派工账本）无需实现该接口。
+type ChildSessionReconciler interface {
+	Reconcile(ctx context.Context, discovered []ChildSession) error
+}
+
 // Milestone 是上级拓扑表里的一个里程碑（只读视图）。
 type Milestone struct {
 	ID        string
@@ -333,10 +340,22 @@ func (r *Router) reconcileChildSessions(ctx context.Context) ([]ChildSession, er
 }
 
 // ReconcileChildSessions 是给装配面（B6-2）的显式入口：挂载与每回合开始时调一次，
-// 让作业表补齐缺的下级行。只读对账，不写拓扑表。
+// 让作业表补齐缺的下级行；若端口实现支持拓扑回写（ChildSessionReconciler），同时把
+// 父拓扑表缺失的子会话指针行补写回父拓扑表（plan §4.8 #5）。
 func (r *Router) ReconcileChildSessions(ctx context.Context) error {
-	_, err := r.reconcileChildSessions(ctx)
-	return err
+	list, err := r.reconcileChildSessions(ctx)
+	if err != nil {
+		return err
+	}
+	if r == nil || r.deps.ChildSessions == nil {
+		return nil
+	}
+	if reconciler, ok := r.deps.ChildSessions.(ChildSessionReconciler); ok {
+		if err := reconciler.Reconcile(ctx, list); err != nil {
+			return fmt.Errorf("job: 对账补写父拓扑表失败: %w", err)
+		}
+	}
+	return nil
 }
 
 func (r *Router) childSessionForHandle(ctx context.Context, handle string) (ChildSession, bool, error) {
@@ -387,80 +406,4 @@ func childSessionLines(children []ChildSession) []string {
 		lines = append(lines, childSessionLine(child))
 	}
 	return lines
-}
-
-// ── job_* 的下级分支：j输出/停止/归档 ─────────────────────────────────
-
-// childJobOutput 走 ChildSessions.Output：有界等待、不持有会话锁（plan §5.3）。
-func (r *Router) childJobOutput(ctx context.Context, child ChildSession, wait time.Duration) (string, error) {
-	if r.deps.ChildSessions == nil {
-		return "", fmt.Errorf("job: 下级会话端口未装配")
-	}
-	result, err := r.deps.ChildSessions.Output(ctx, child.SessionID, wait)
-	if err != nil {
-		return "", fmt.Errorf("job_output: %w", err)
-	}
-	handle := result.SessionID
-	if handle == "" {
-		handle = child.SessionID
-	}
-	state, known := dto.ParseAsyncState(result.State)
-	if !known {
-		state = dto.AsyncStateUnknown
-	}
-	return string(mustEncodePayload(asyncPayload{
-		Status: "finished", Handle: handle, Kind: "child_session",
-		State:   state,
-		Output:  result.Reply,
-		Summary: result.Title,
-		Hint:    "下级会话的最近一轮读数；需要继续对话用 job_send，停止用 job_kill，归档用 job_close。",
-	})), nil
-}
-
-func (r *Router) childJobKill(ctx context.Context, child ChildSession) (string, error) {
-	if r.deps.ChildSessions == nil {
-		return "", fmt.Errorf("job: 下级会话端口未装配")
-	}
-	if err := r.deps.ChildSessions.Stop(ctx, child.SessionID); err != nil {
-		return "", fmt.Errorf("job_kill: %w", err)
-	}
-	return string(mustEncodePayload(asyncPayload{
-		Status: "killed", Handle: child.SessionID, Kind: "child_session",
-		State: asyncStateKilled,
-		Hint:  "下级会话已停止；已产出内容保留，归档用 job_close。",
-	})), nil
-}
-
-func (r *Router) childJobClose(ctx context.Context, child ChildSession) (string, error) {
-	if r.deps.ChildSessions == nil {
-		return "", fmt.Errorf("job: 下级会话端口未装配")
-	}
-	if err := r.deps.ChildSessions.Close(ctx, child.SessionID); err != nil {
-		return "", fmt.Errorf("job_close: %w", err)
-	}
-	return string(mustEncodePayload(asyncPayload{
-		Status: "retired", Handle: child.SessionID, Kind: "child_session",
-		State: asyncStateDone,
-		Hint:  "下级会话已归档（归档不删正文）。",
-	})), nil
-}
-
-// clampChildWait 把 job_output{wait_ms} 收进 [0, 30s]。
-func clampChildWait(waitMS int) time.Duration {
-	if waitMS <= 0 {
-		return 0
-	}
-	wait := time.Duration(waitMS) * time.Millisecond
-	if wait > childOutputWaitCap {
-		return childOutputWaitCap
-	}
-	return wait
-}
-
-func mustEncodePayload(payload asyncPayload) []byte {
-	encoded, err := encodeAsync(payload)
-	if err != nil {
-		return []byte(`{"status":"error"}`)
-	}
-	return encoded
 }

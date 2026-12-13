@@ -400,3 +400,38 @@ func TestDreamConfigDefaultsAndLoad(t *testing.T) {
 		t.Fatalf("Dream.ToDTO() = %+v", cfg)
 	}
 }
+
+func TestChildSpawnMaxPerParentConfigAndDefaults(t *testing.T) {
+	if DefaultChildSpawnMaxPerParent != 8 {
+		t.Fatalf("DefaultChildSpawnMaxPerParent = %d, want 8", DefaultChildSpawnMaxPerParent)
+	}
+	if got := DefaultLimits().ChildSpawnMaxPerParent; got != DefaultChildSpawnMaxPerParent {
+		t.Fatalf("DefaultLimits().ChildSpawnMaxPerParent = %d, want %d", got, DefaultChildSpawnMaxPerParent)
+	}
+	if got := (Limits{}).ChildSpawnMaxPerParentOrDefault(); got != 8 {
+		t.Fatalf("zero Limits.ChildSpawnMaxPerParentOrDefault() = %d, want 8", got)
+	}
+	if got := (Limits{ChildSpawnMaxPerParent: 3}).ChildSpawnMaxPerParentOrDefault(); got != 3 {
+		t.Fatalf("explicit Limits.ChildSpawnMaxPerParentOrDefault() = %d, want 3", got)
+	}
+
+	path := filepath.Join(t.TempDir(), "seelex.yaml")
+	if err := os.WriteFile(path, []byte("limits:\n  child_spawn_max_per_parent: 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadLimits(path)
+	if err != nil {
+		t.Fatalf("LoadLimits: %v", err)
+	}
+	if loaded.ChildSpawnMaxPerParent != 2 || loaded.WithDefaults().ChildSpawnMaxPerParent != 2 {
+		t.Fatalf("loaded ChildSpawnMaxPerParent = %d, want 2", loaded.ChildSpawnMaxPerParent)
+	}
+
+	negPath := filepath.Join(t.TempDir(), "neg.yaml")
+	if err := os.WriteFile(negPath, []byte("limits:\n  child_spawn_max_per_parent: -1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLimits(negPath); err == nil {
+		t.Fatal("negative child_spawn_max_per_parent must be rejected")
+	}
+}

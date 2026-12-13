@@ -4,12 +4,10 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
-
-	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 func TestBoardKindsAndMutationsAreClosedVocabularies(t *testing.T) {
-	wantKinds := []BoardKind{BoardTodo, BoardTask, BoardSubagent, BoardTeamwork}
+	wantKinds := []BoardKind{BoardTodo, BoardTask, BoardSubagent}
 	if got := BoardKinds(); !reflect.DeepEqual(got, wantKinds) {
 		t.Fatalf("BoardKinds() = %v, want %v", got, wantKinds)
 	}
@@ -91,7 +89,6 @@ func TestWorkTableViewCarriesDomainBoards(t *testing.T) {
 			Board:     BoardSubagent,
 			Rows:      []WorkItem{{ID: "subagent:1"}},
 		}},
-		SubAgentTree: []dto.SubAgentTreeNode{{ID: "subagent:1"}},
 	}
 	data, err := json.Marshal(view)
 	if err != nil {

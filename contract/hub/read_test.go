@@ -27,10 +27,9 @@ func TestProtoVersionRejectsOldClientsWithVersionUnsupported(t *testing.T) {
 	// 它认得所有帧、只缺 `subsessions` 这一格投影，正是"半懂也放行"的典型：
 	// 放行的话，v5 板子会把"三个在跑的子代理"渲染成"没有子代理"，比直接报版本错
 	// 更难查。所以这里同时钉住"上一档被拒"与"当前档可用"两侧。
-	const previous = 33
+	const previous = 34
 	if hub.ProtoVersion != previous+1 {
-		t.Fatalf("ProtoVersion = %d，期望 %d（v34 = 下级会话建档段：session.create 的 child、"+
-			"SubsessionSummary 的 board 读数、会话可见状态 pending；v33 的四个自报从属字段已删；"+
+		t.Fatalf("ProtoVersion = %d，期望 %d（v35 = 退役 5 个旧子会话协议方法；"+
 			"升版要同时改 version.go 版本史与本测试的两侧断言）",
 			hub.ProtoVersion, previous+1)
 	}
@@ -55,14 +54,13 @@ func TestProtoVersionRejectsOldClientsWithVersionUnsupported(t *testing.T) {
 	// 本版本帧正常：沿用项（快照 / 孤儿处置）与**本版新上线的那一面**都要能过。
 	currentVersion := strconv.Itoa(hub.ProtoVersion)
 	for _, method := range []string{
-		hub.MethodSessionSnapshot,         // v2 起就有的读面
-		hub.MethodOrphanList,              // v5
-		hub.MethodExecutionSubagentList,   // v6：子代理读列表
-		hub.MethodExecutionSubagentDetail, // v25：子代理/后台作业详情读面
-		hub.MethodDotSessionList,          // v29：Dot 指针读面
-		hub.MethodMediaAttachDocument,     // v31：文档分片上传
-		hub.MethodMediaResolveDocument,    // v31：文档元数据批量读
-		hub.MethodMediaReadDocument,       // v31：文档字节读
+		hub.MethodSessionSnapshot,       // v2 起就有的读面
+		hub.MethodOrphanList,            // v5
+		hub.MethodExecutionSubagentList, // v6：子代理读列表
+		hub.MethodDotSessionList,        // v29：Dot 指针读面
+		hub.MethodMediaAttachDocument,   // v31：文档分片上传
+		hub.MethodMediaResolveDocument,  // v31：文档元数据批量读
+		hub.MethodMediaReadDocument,     // v31：文档字节读
 	} {
 		if _, err := hub.DecodeFrame([]byte(`{"v":` + currentVersion + `,"id":"c2","method":"` +
 			method + `","params":{"session_id":"s1"}}`)); err != nil {

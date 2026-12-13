@@ -20,13 +20,13 @@ import test from "node:test";
 const read = name => readFile(new URL(`./${name}`, import.meta.url), "utf8");
 const [html, app, css] = await Promise.all([read("index.html"), read("app.js"), read("styles.css")]);
 
-// 旧容器 id：改名前是弹窗根节点。零引用是"弹窗语义已删除"的唯一证明。
-const LEGACY_IDS = ["goal-detail-modal", "team-page-modal", "role-session-modal"];
+// 旧容器 id：改名前是弹窗根节点（team-page 在 B10d 一并退场）。零引用是已删除的唯一证明。
+const LEGACY_IDS = ["goal-detail-modal", "team-page-modal", "role-session-modal", "team-page"];
 
-// 新的详情页源节点 id：三份源节点常驻 index.html（hidden），打开时搬进页面宿主。
+// 新的详情页源节点 id：goal-detail-page / role-session-page 常驻 index.html（hidden），打开时搬进页面宿主。
 // R9 最后一步又把节点详情与设置页迁成同形的 `.right-detail-source` 源节点；它们
 // 各自的零引用门禁在 legacy-node-detail-and-settings-zero-reference.test.mjs。
-const PAGE_SOURCES = ["goal-detail-page", "team-page", "role-session-page"];
+const PAGE_SOURCES = ["goal-detail-page", "role-session-page"];
 const PAGE_SOURCE_COUNT = PAGE_SOURCES.length + 2;
 
 test("旧详情弹窗的容器 id 在 index.html / app.js / styles.css 中零引用", () => {
@@ -69,17 +69,13 @@ test("app.js：唯一 openDetailPage 助手，把源节点搬进 rightPages 页�
   assert.match(body, /closePage\(/, "同一时刻只保留一个详情页：新开先关旧的");
 });
 
-test("三个详情页都能从既有入口打开（openDetailPage 的三个调用点）", () => {
+test("保留详情页都能从既有入口打开（openDetailPage 的调用点）", () => {
   assert.match(app, /openDetailPage\("goal-detail", "goal-detail-page", "目标详情"\)/,
     "openGoalDetail 必须打开 goal-detail 页");
   assert.equal((app.match(/openDetailPage\("goal-detail", "goal-detail-page", "目标详情"\)/g) || []).length, 1,
     "目标详情的打开点只能有一处");
-  assert.match(app, /openDetailPage\(\s*teamPagePageId\(top\), "team-page", teamPageTitle\(\{/,
-    "openTeamPage 必须按 team:<kind>:<id> 打开团队详情页");
   assert.match(app, /openDetailPage\(\s*roleDetailPageId\(name\), "role-session-page"/,
     "openRoleSessionDetail 必须按 role:<role> 打开角色会话页");
-  // 页面 id 的口径复用既有 ref 判据（parseTeamPageRef 的 kind:id），不另写解析。
-  assert.match(app, /`team:\$\{top\.ref\}`/, "团队详情页 id = team:<kind>:<id>");
   assert.match(app, /`role:\$\{/, "角色会话页 id = role:<role>");
 });
 
@@ -87,16 +83,13 @@ test("开合与刷新走页面：不再 setModal，也不再看 .hidden", () => 
   for (const id of LEGACY_IDS) {
     assert.doesNotMatch(app, new RegExp(`setModal\\(\\s*"${id}"`), `不得再对 ${id} 调 setModal`);
   }
-  // 三个关闭函数都改成关页面。
+  // 关闭函数改成关页面。
   assert.match(app, /function closeGoalDetail\(\)\s*\{\s*rightPages\.closePage\("goal-detail"\);/,
     "closeGoalDetail 关闭 goal-detail 页面");
-  assert.match(app, /function closeTeamPage\(\)[\s\S]{0,400}?rightPages\.closePage\(/,
-    "closeTeamPage 关闭团队详情页面");
   assert.match(app, /function closeRoleSessionDetail\(\)[\s\S]{0,200}?rightPages\.closePage\(/,
     "closeRoleSessionDetail 关闭角色会话页面");
   // 可见性判据只有 rightPages.isOpen（刷新 / 重绘 / 数据推进共用一条）。
   assert.match(app, /rightPages\.isOpen\("goal-detail"\)/, "目标详情刷新按页面是否打开判断");
-  assert.match(app, /rightPages\.isOpen\(teamPagePageId\(top\)\)/, "团队详情刷新按页面是否打开判断");
   assert.match(app, /rightPages\.isOpen\(roleDetailPageId\(/, "角色会话刷新按页面是否打开判断");
 });
 

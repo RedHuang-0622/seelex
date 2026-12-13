@@ -51,8 +51,6 @@ func registerAgentProfileTools(r *assemble.Runtime, storePath string, table shar
 		return
 	}
 	if profiles, err := agentprofile.NewRegistry(agentprofile.ResolveBuiltinDir(), filepath.Join(storePath, "..", "agents"), ""); err == nil {
-		r.SetAgentProfileRegistry(profiles)
 		agentprofile.RegisterTools(r, profiles)
-		r.SetMainAgentOverlay(agentprofile.MainAgentOverlay(profiles))
 	}
 }

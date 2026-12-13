@@ -9,10 +9,11 @@ import (
 	"errors"
 
 	frameworkevent "github.com/RedHuang-0622/Seele/event"
+	"github.com/RedHuang-0622/Seele/seelectx"
+	"github.com/RedHuang-0622/Seele/types"
 
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/search"
 	"github.com/RedHuang-0622/seelex/backend/engine/obs"
-	"github.com/RedHuang-0622/seelex/backend/multiagent/agentsession"
 	toolmedia "github.com/RedHuang-0622/seelex/backend/tool/io/media"
 	"github.com/RedHuang-0622/seelex/store"
 	storeartifact "github.com/RedHuang-0622/seelex/store/artifact"
@@ -20,7 +21,30 @@ import (
 
 type durableHistoryRouter = store.Router
 
+// PreparedHistory 是主会话/角色会话装配时使用的历史端口。具体存储适配器由
+// 组合根注入（store.DurableHistory 结构满足）。
+type PreparedHistory interface {
+	seelectx.DurableHistory
+	SetWorkspaceResolver(func() string)
+	PrepareNextLoad([]types.Message)
+}
+
 type mediaStoreState struct{ store *storeartifact.SessionStore }
+
+// SetEventPersister 安装执行事实持久化钩子（事件库的事实轨）。
+// 钩子失败由下游钩子自行隔离，不破坏工作单元控制流。
+func (r *Runtime) SetEventPersister(fn func(context.Context, frameworkevent.Event) error) {
+	// 持久化前为主会话事件补 session_id 关联（判据与实现在观测域
+	// backend/engine/obs/event_correlation.go）。
+	fn = obs.CorrelateMainSessionID(r.MainSessionID, fn)
+	r.eventPersisterMu.Lock()
+	r.eventPersister = fn
+	r.eventPersisterMu.Unlock()
+	// 统一事件库：B 类摘要与 A 类事实同一 store 事件库（同库不双写）。
+	if r.summaryLog != nil {
+		r.summaryLog.SetPersister(fn)
+	}
+}
 
 // AttachHistoryRouter installs the provider-history plane independently from
 // SessionContextStore, whose state blob has a different owner.
@@ -61,7 +85,7 @@ func (r *Runtime) loadUnifiedEventRange(ctx context.Context, sessionID string, f
 	return eventStore.LoadRange(ctx, sessionID, fromSeq, toSeq)
 }
 
-func (r *Runtime) newPreparedHistory(sessionID string) agentsession.PreparedHistory {
+func (r *Runtime) newPreparedHistory(sessionID string) PreparedHistory {
 	router := r.HistoryRouter()
 	if router == nil {
 		return nil
@@ -69,25 +93,7 @@ func (r *Runtime) newPreparedHistory(sessionID string) agentsession.PreparedHist
 	return store.NewDurableHistory(router, sessionID)
 }
 
-// newRoleHistory 构造角色（teammate）会话的历史适配器：与主会话同一条
-// "显式 workspace 键"口径，**绝不回退 Router 活跃写作用域**。
-//
-// 角色会话号（<main>-<team>-<role>-wi-<item>）是独立会话，落盘键由
-// SetSessionWorkspace 在开会话时钉成主会话的项目；这里把 resolver 接上，
-// 才会真的读到那个键。不接 resolver 时 DurableHistory.workspace() 回退到
-// router.Workspace()——用户切到别的项目/草稿，teammate 的历史就写进默认项目
-// 格，左栏随即多出一行「未关联会话」，而且删不掉（它的数据确实在那儿）。
-func (r *Runtime) newRoleHistory(sessionID string) agentsession.PreparedHistory {
-	history := r.newPreparedHistory(sessionID)
-	durable, ok := history.(*store.DurableHistory)
-	if !ok {
-		return history
-	}
-	durable.SetWorkspaceResolver(r.sessionWorkspaceFor(sessionID))
-	return durable
-}
-
-func (r *Runtime) newConfiguredMainHistory(sessionID string) agentsession.PreparedHistory {
+func (r *Runtime) newConfiguredMainHistory(sessionID string) PreparedHistory {
 	router := r.HistoryRouter()
 	if router == nil {
 		return nil

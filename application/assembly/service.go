@@ -76,24 +76,23 @@ func (service *Service) projectBoardSink() board.ProjectBoardSink {
 }
 
 type ExternalPorts struct {
-	InitialSessionID       string
-	InitialDraft           bool
-	HistoryWindow          applicationhistory.WindowAssembler
-	Residency              applicationsession.ResidencyPort
-	ConversationStream     applicationconversation.StreamOutputPort
-	AccountWindow          applicationadmin.AccountWindowPolicy
-	SkillActivation        applicationpolicy.SkillActivationPort
-	SessionRecords         applicationconversation.SessionRecordsPort
-	ErrorPresentation      contract.ErrorPresentationPort
-	ApprovalFactory        func(event.Hub) contract.ApprovalBroker
-	CommandRegistry        func() contract.CommandRegistryPort
-	InputRouter            func(contract.InputRouteHandlers) contract.InputDispatcher
-	RoleSessions           func(contract.SessionPort) contract.RoleSessionsPort
-	TeamworkBoardReader    func(contract.RuntimePort) applicationexecution.BoardReader
-	HostSessionForToolCall func(context.Context) string
-	Goal                   *applicationgoal.Coordinator
-	ReviewProcessor        applicationreview.ProcessorFactory
-	TaskStates             applicationexecution.TaskStateStore
+	InitialSessionID   string
+	InitialDraft       bool
+	HistoryWindow      applicationhistory.WindowAssembler
+	Residency          applicationsession.ResidencyPort
+	ConversationStream applicationconversation.StreamOutputPort
+	AccountWindow      applicationadmin.AccountWindowPolicy
+	SkillActivation    applicationpolicy.SkillActivationPort
+	SessionRecords     applicationconversation.SessionRecordsPort
+	ErrorPresentation  contract.ErrorPresentationPort
+	ApprovalFactory    func(event.Hub) contract.ApprovalBroker
+	CommandRegistry    func() contract.CommandRegistryPort
+	InputRouter        func(contract.InputRouteHandlers) contract.InputDispatcher
+	RoleSessions       func(contract.SessionPort) contract.RoleSessionsPort
+	TeammateLiveReader func(contract.RuntimePort) applicationexecution.BoardReader
+	Goal               *applicationgoal.Coordinator
+	ReviewProcessor    applicationreview.ProcessorFactory
+	TaskStates         applicationexecution.TaskStateStore
 	// PermissionLegacyProfile 把旧档位值（manual/edit/auto/full）折成四模式
 	// （唯一实现见 backend/limit/policy.ProfileForLegacyTier；应用层不 import backend，
 	// 由组合根注入）。nil = 只接受四模式 id，旧值显式失败。

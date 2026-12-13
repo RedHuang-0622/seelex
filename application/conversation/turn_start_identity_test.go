@@ -48,7 +48,6 @@ func TestTurnStartPublishesUserRowWithTurnID(t *testing.T) {
 		TitleFor:       func(input string) model.SessionTitle { return model.SessionTitle{Value: input} },
 		SetSessionChat: func(string, model.ChatState) {}, PublishChatState: func(string) {},
 		SetCurrentTaskBatch: func(string, string) {}, PublishRuntimeProjections: func() {},
-		DiscardMailbox: func(string) {},
 		PublishEvent: func(kind middleevent.EventKind, _ uint64, requestID, _ string, payload any) {
 			publishedRows = append(publishedRows, published{kind: kind, requestID: requestID, payload: payload})
 		},

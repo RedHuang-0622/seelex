@@ -178,6 +178,31 @@ test("agentTreeSourceOf 只从 runtime.subagent_lists 与权威目录取数", ()
   assert.equal(flattenAgentTreeSource(agentTreeSourceOf(legacy)).some(node => node.id === "legacy"), false);
 });
 
+test("buildAgentTreeSource 从拓扑表 milestones 读取里程碑标题、依赖与缺失补全", () => {
+  const tree = buildAgentTreeSource({
+    session: SESSION,
+    sessions: [SESSION],
+    subagentLists: [{
+      session_id: "main-1",
+      milestones: [
+        { id: "M1", title: "需求澄清", depends_on: [] },
+        { id: "M2", title: "集成验收", depends_on: ["M1"], status: "pending" }
+      ],
+      subsessions: [
+        summary({ sub_id: "s1", session_id: "s1", title: "调研", milestone_id: "M1", status: "done" })
+      ]
+    }]
+  });
+  const m1 = tree.children.find(node => node.kind === "milestone" && node.id === "M1");
+  const m2 = tree.children.find(node => node.kind === "milestone" && node.id === "M2");
+  assert.ok(m1 && m2, "拓扑表声明的里程碑（含未派发子代理的后续里程碑）均应建组");
+  assert.equal(m1.label, "需求澄清");
+  assert.equal(m1.status, "done");
+  assert.equal(m2.label, "集成验收");
+  assert.deepEqual(m2.dependsOn, ["M1"]);
+  assert.equal(m2.status, "pending");
+});
+
 test("collectActiveAgentTreeSessions 只收活跃下级并按会话归属过滤", () => {
   const tree = buildAgentTreeSource({
     session: SESSION,

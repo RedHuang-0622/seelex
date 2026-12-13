@@ -16,6 +16,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
@@ -75,12 +76,16 @@ func lineageRefusal(target, reason string) *contracthub.ProtocolError {
 		reason)
 }
 
-// runningChildrenOf 返回图索引里 sessionID 名下**正在跑回合**的下级。
+// runningChildrenOf 返回图索引里 sessionID 名下**正在跑回合或仍有活跃工作**的下级。
 //
-// "在跑"只认宿主上报的观察（statusLedger.Running）：它是跨重启仍有事实的读面，
-// 与 pending 状态"重启后仍然成立"的要求一致。
+// 合并两类同义来源：
+//  1. 宿主上报的运行态观察（statusLedger.Running）；
+//  2. 驻留单元的实时/盘上重建事实（turn_active / awaiting_approval / background_jobs）。
+//
+// 这样即使未装配状态账本，或 hub 重启后经 Reindex + Residency.Restore 重建，
+// 名下有活跃下级的父节点仍能稳定推导出 pending 与 subsession_alive。
 func (s *Server) runningChildrenOf(sessionID string) []string {
-	if s == nil || s.opts.Graph == nil || s.statusLedger == nil {
+	if s == nil || s.opts.Graph == nil {
 		return nil
 	}
 	var running []string
@@ -88,11 +93,28 @@ func (s *Server) runningChildrenOf(sessionID string) []string {
 		if edge.ChildID == "" {
 			continue
 		}
-		if s.statusLedger.Running(edge.ChildID) {
+		if s.childHasActiveWork(edge.ChildID) {
 			running = append(running, edge.ChildID)
 		}
 	}
 	return running
+}
+
+func (s *Server) childHasActiveWork(childID string) bool {
+	if s.statusLedger != nil && s.statusLedger.Running(childID) {
+		return true
+	}
+	if s.residency != nil {
+		for _, reason := range s.residency.Reasons(childID, contracthub.SessionEntry{SessionID: childID}) {
+			switch reason {
+			case contracthub.BusyReasonTurnActive,
+				contracthub.BusyReasonAwaitingApproval,
+				contracthub.BusyReasonBackgroundJobs:
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // DefaultChildSpawnMaxPerParent 是每父在册下级上限的出厂值（配置键随 B11 文档同步）。
@@ -106,4 +128,44 @@ func (s *Server) childSpawnLimit() int {
 		return DefaultChildSpawnMaxPerParent
 	}
 	return s.opts.ChildSpawnMaxPerParent
+}
+
+// parentSpawnLockKey 按 (Server 实例, 父会话 ID) 串行化每父配额校验与建边（plan §5.3），
+// 防止同一父会话并发 session.create{child} 超卖配额，同时不同父会话互不阻塞。
+type parentSpawnLockKey struct {
+	server   *Server
+	parentID string
+}
+
+type parentSpawnLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+var (
+	parentSpawnLocksMu sync.Mutex
+	parentSpawnLocks   = map[parentSpawnLockKey]*parentSpawnLockEntry{}
+)
+
+func (s *Server) lockParentSpawn(parentID string) func() {
+	key := parentSpawnLockKey{server: s, parentID: strings.TrimSpace(parentID)}
+	parentSpawnLocksMu.Lock()
+	entry := parentSpawnLocks[key]
+	if entry == nil {
+		entry = &parentSpawnLockEntry{}
+		parentSpawnLocks[key] = entry
+	}
+	entry.refs++
+	parentSpawnLocksMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		parentSpawnLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(parentSpawnLocks, key)
+		}
+		parentSpawnLocksMu.Unlock()
+	}
 }

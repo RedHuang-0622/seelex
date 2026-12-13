@@ -29,7 +29,6 @@ export const SESSION_RUNTIME_KEYS = Object.freeze([
   "active_skills",
   "work_table",
   "work_table_batches",
-  "teamwork_board",
   // 以下四个键在 Go SessionRuntime（state.go）里早已存在，此前键表漏登
   // （漂移修复，2026-11-07）：它们一直按「未知键归会话侧」的保守口径落在
   // session 桶里，登记不改变行为，只是把归属写成契约。

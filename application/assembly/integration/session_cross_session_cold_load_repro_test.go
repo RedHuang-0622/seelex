@@ -100,14 +100,13 @@ func newGatedColdSessions() *gatedColdSessions {
 	}
 }
 
-// scopeSpyRuntime 记录进程级执行面的改写调用（SwitchSessionTasks /
-// ClearSubagentTree），即在位 fakeRuntime 的所有时序行为。
+// scopeSpyRuntime 记录进程级执行面的改写调用（SwitchSessionTasks），
+// 即在位 fakeRuntime 的所有时序行为。
 type scopeSpyRuntime struct {
 	*fakeRuntime
-	mu           sync.Mutex
-	currentTask  string
-	switchCalls  []string
-	clearTreeHit int
+	mu          sync.Mutex
+	currentTask string
+	switchCalls []string
 }
 
 func (runtime *scopeSpyRuntime) SwitchSessionTasks(sessionID string, records []dto.TaskRecord) {
@@ -118,17 +117,10 @@ func (runtime *scopeSpyRuntime) SwitchSessionTasks(sessionID string, records []d
 	runtime.fakeRuntime.SwitchSessionTasks(sessionID, records)
 }
 
-func (runtime *scopeSpyRuntime) ClearSubagentTree() error {
-	runtime.mu.Lock()
-	runtime.clearTreeHit++
-	runtime.mu.Unlock()
-	return runtime.fakeRuntime.ClearSubagentTree()
-}
-
-func (runtime *scopeSpyRuntime) snapshot() (string, []string, int) {
+func (runtime *scopeSpyRuntime) snapshot() (string, []string) {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
-	return runtime.currentTask, append([]string(nil), runtime.switchCalls...), runtime.clearTreeHit
+	return runtime.currentTask, append([]string(nil), runtime.switchCalls...)
 }
 
 // callerStacks 抓取全部 goroutine 栈（阻塞现场证据）。
@@ -308,15 +300,13 @@ func TestReproColdLoadStealsSharedRuntimeScopeFromRunningSession(t *testing.T) {
 	sessions.releaseNow()
 	waitRestoringCleared(t, service, "sess-cold")
 
-	current, switches, clearTreeHit := spy.snapshot()
-	if current != "sess-b" || clearTreeHit != 0 {
+	current, switches := spy.snapshot()
+	if current != "sess-b" {
 		drainColdLoadFixture(t, service, engine, sessions)
 		t.Fatalf("红灯：A 的后台冷加载（视图已切回运行中的 B，mayActivate=false）抢走了进程级执行面："+
-			"实时 task 注册表归属会话=%q（want \"sess-b\"）、ClearSubagentTree 调用=%d 次（want 0）；"+
-			"调用序列=%v。\nsession_history.go:404-405 的 SwitchSessionTasks/ClearSubagentTree 在锁内无条件执行，"+
-			"backend/engine/assemble/ports.go:277 会把 currentTaskSessionID 换成冷会话、并把 B 的实时注册表写进分区快照；"+
-			"ClearSubagentTree 清空的是**全进程**子代理树（GUI「清空」按钮的同一入口）。",
-			current, clearTreeHit, switches)
+			"实时 task 注册表归属会话=%q（want \"sess-b\"）；"+
+			"调用序列=%v。",
+			current, switches)
 	}
 	drainColdLoadFixture(t, service, engine, sessions)
 }

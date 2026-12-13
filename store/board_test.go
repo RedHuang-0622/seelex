@@ -193,7 +193,7 @@ func TestBoardModulesAreSeparateFiles(t *testing.T) {
 	// 两块看板的锁必须与彼此、与各自领域模块的锁都不同。
 	if store := layout; store.mu(key, moduleBoardGoal) == store.mu(key, moduleBoardTeam) ||
 		store.mu(key, moduleBoardGoal) == store.mu(key, moduleStackGoal) ||
-		store.mu(key, moduleBoardTeam) == store.mu(key, moduleTeamwork) {
+		store.mu(key, moduleBoardTeam) == store.mu(key, moduleStackGoal) {
 		t.Fatal("看板存档的模块锁与别的模块共用了一把")
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(layout.modulePath(key, moduleBoardGoal)), "board_goal.json")); err != nil {

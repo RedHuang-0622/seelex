@@ -132,7 +132,6 @@ func TestSessionDraftEntryPreservesRunningSessionAndPublishesDraft(t *testing.T)
 		},
 		PublishRuntimeProjections: func() { calls = append(calls, "runtime") },
 		SwitchTasks:               func(sessionID string) { calls = append(calls, "tasks:"+sessionID) },
-		ClearSubagentTree:         func() { calls = append(calls, "subagents") },
 		RefreshWorkTable:          func() { calls = append(calls, "worktable") },
 		PublishSnapshot: func(revision uint64, sessionID string) {
 			calls = append(calls, "snapshot-event:"+sessionID)
@@ -154,7 +153,6 @@ func TestSessionDraftEntryPreservesRunningSessionAndPublishesDraft(t *testing.T)
 		"shell:draft-a:auto",
 		"runtime",
 		"tasks:draft-a",
-		"subagents",
 		"worktable",
 		"snapshot-event:draft-a",
 	}

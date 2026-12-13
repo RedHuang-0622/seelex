@@ -26,10 +26,6 @@ const (
 	UnitMethodSessionInputIndex = "session.input_index"
 	// UnitMethodSessionEvents reads durable transcript rows after a source seq.
 	UnitMethodSessionEvents = "session.events"
-	// UnitMethodSubagentDetail 读子代理/后台作业详情（v25 线上方法
-	// execution.subagent_detail 的隧道名；宿主侧落点 = subagentview.Coordinator，
-	// 参数/回执形状 = contracthub.SubagentDetailParams → protocol.SubagentDetail）。
-	UnitMethodSubagentDetail = "execution.subagent_detail"
 )
 
 // SessionReadInvokeParams 是一次单元读方法的参数。

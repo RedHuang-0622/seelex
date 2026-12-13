@@ -706,7 +706,7 @@ func TestBeginNewSessionKeepsGlobalWorkTable(t *testing.T) {
 	}
 	service := newLegacyTestService(t, &fakeEngine{}, withTestRuntime(runtime))
 	service.ViewMu.Lock()
-	service.Core.Snapshot.Runtime.WorkTable = worktable.BuildWorkTable(nil, runtime.TaskSnapshot(), nil, nil, workTableBounds())
+	service.Core.Snapshot.Runtime.WorkTable = worktable.BuildWorkTable(nil, runtime.TaskSnapshot(), nil, workTableBounds())
 	service.ViewMu.Unlock()
 
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {

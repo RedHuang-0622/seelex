@@ -188,30 +188,32 @@ const (
 // `application/assembly/componentgraph`，它进了门面闭包却没被上面三条覆盖（改名前后各算
 // 一次会漏）。按本表"新模块可 +1（自身闭包不引入新边）"的既有规则登记并抬到 129，
 // 理由与跟进项写在那一条登记行里。
-const facadeClosureAllowListMax = 136
+// 2026-12-13 B10d：删除已退场的 `application/execution/board/teamworkboard`、
+// `backend/multiagent/teamwork` 与 `store/teamwork` 三条，上限同步收缩 136 → 133。
+// 2026-12-13 B10e：清理 `facadeClosureAllowList` 中已随架构解耦与 B10a–e 退场的
+// 陈旧条目及 2 条重复条目，收紧到当前实际闭包（88 条），上限 133 → 88。
+const facadeClosureAllowListMax = 88
 
 var facadeClosureAllowList = []string{
 	"github.com/RedHuang-0622/seelex/application",
 	"github.com/RedHuang-0622/seelex/application/admin",
 	"github.com/RedHuang-0622/seelex/application/admin/scheduler",
-	"github.com/RedHuang-0622/seelex/application/conversation/search",
+	"github.com/RedHuang-0622/seelex/application/assembly",
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph",
+	"github.com/RedHuang-0622/seelex/application/assembly/continuation",
 	"github.com/RedHuang-0622/seelex/application/conversation",
 	"github.com/RedHuang-0622/seelex/application/conversation/context",
 	"github.com/RedHuang-0622/seelex/application/conversation/edit",
-	// EP-021：Event 协议身份门面；投递与序号仍只有 Middle event 一份。
+	"github.com/RedHuang-0622/seelex/application/conversation/search",
+	"github.com/RedHuang-0622/seelex/application/errorpresentation",
 	"github.com/RedHuang-0622/seelex/application/event",
 	"github.com/RedHuang-0622/seelex/application/execution",
-	"github.com/RedHuang-0622/seelex/application/execution/table",
-	// v20 Board authority split: the table runtime now composes domain-owned
-	// actors. Each board package is a clean projection owner; none imports the
-	// facade, store, GUI/TUI, or another domain board implementation.
 	"github.com/RedHuang-0622/seelex/application/execution/board/boardset",
 	"github.com/RedHuang-0622/seelex/application/execution/board/foundation",
 	"github.com/RedHuang-0622/seelex/application/execution/board/subagentboard",
 	"github.com/RedHuang-0622/seelex/application/execution/board/taskboard",
-	"github.com/RedHuang-0622/seelex/application/execution/board/teamworkboard",
 	"github.com/RedHuang-0622/seelex/application/execution/board/todoboard",
-	// EP-031：Engine Task Context 身份门面。
+	"github.com/RedHuang-0622/seelex/application/execution/table",
 	"github.com/RedHuang-0622/seelex/application/execution/taskcontext",
 	"github.com/RedHuang-0622/seelex/application/execution/toolhooks",
 	"github.com/RedHuang-0622/seelex/application/execution/toolrecord",
@@ -219,223 +221,68 @@ var facadeClosureAllowList = []string{
 	"github.com/RedHuang-0622/seelex/application/history",
 	"github.com/RedHuang-0622/seelex/application/input",
 	"github.com/RedHuang-0622/seelex/application/input/command",
-	// Slash 输入的命令 / Skill / 显式工具三路分发归 Application；assembly 只注入
-	// Runtime 执行面与会话持久化回调，前端仍只经 application 门面消费。
 	"github.com/RedHuang-0622/seelex/application/input/dispatch",
-	// contract/hub 是驱动 / 宿主 / 板共用的纯契约形状；门面投影会消费其 UPID 与
-	// 会话 identity，不能为实现层依赖。
-	"github.com/RedHuang-0622/seelex/contract/hub",
 	"github.com/RedHuang-0622/seelex/application/lifecycle",
 	"github.com/RedHuang-0622/seelex/application/observability",
 	"github.com/RedHuang-0622/seelex/application/policy",
+	"github.com/RedHuang-0622/seelex/application/prompt",
 	"github.com/RedHuang-0622/seelex/application/reference",
 	"github.com/RedHuang-0622/seelex/application/review",
 	"github.com/RedHuang-0622/seelex/application/session",
 	"github.com/RedHuang-0622/seelex/application/session/cold",
-	// EP-071：durable Session fork 的 Application owner。
 	"github.com/RedHuang-0622/seelex/application/session/fork",
-	// EP-069：Session resume/cold restore/history 的 Application owner。
 	"github.com/RedHuang-0622/seelex/application/session/history",
-	"github.com/RedHuang-0622/seelex/application/session/state",
 	"github.com/RedHuang-0622/seelex/application/session/query",
-	// EP-033：Engine Session Runtime 身份门面。
-	"github.com/RedHuang-0622/seelex/application/session/runtime",
-	// EP-062：Session resident/content LRU 的唯一 Application owner。
 	"github.com/RedHuang-0622/seelex/application/session/residency",
-	// EP-027：Middle session-switch 纯策略身份门面。
-	"github.com/RedHuang-0622/seelex/kernel/sessionpolicy",
-	// EP-025：View State 身份门面；Snapshot/revision 编排仍只有 Middle state 一份。
+	"github.com/RedHuang-0622/seelex/application/session/runtime",
+	"github.com/RedHuang-0622/seelex/application/session/state",
 	"github.com/RedHuang-0622/seelex/application/session/viewstate",
-	// EP-020：Context Window Policy 身份门面；配置与校验仍只有 Engine 一份。
 	"github.com/RedHuang-0622/seelex/application/window",
 	"github.com/RedHuang-0622/seelex/application/workspace",
-	"github.com/RedHuang-0622/seelex/application/assembly",
-	// P6 登记（wi-p6-arch-gate-repair）：`application/assembly/continuation` 是
-	// da373609「goal 自动续跑生产接线」从 assembly 根文件里抽出的 Application owner
-	// （休止点信号 → 续跑派发的编排）。**理由**：它不是新能力层，而是把原本写在
-	// `application/assembly` 根文件里的编排整块搬进自己的包；直接依赖
-	// = application/{execution,execution/taskcontext,policy,session/state} + contract
-	// + kernel/limit，**全部已在本清单里**，闭包方向上不引入任何新边，只多它自己一格。
-	// 跟进项：它的 README 由 `wi-p6-pkg-readmes` 补（本条只登记闭包）。
-	"github.com/RedHuang-0622/seelex/application/assembly/continuation",
-	// 2026-11-02 登记（wi-p6-arch-gate-repair 收尾）：`application/assembly/componentgraph`
-	// 是 9b692e27「组件图声明面迁出母包」从 `application/assembly/components.go` 抽出的
-	// 声明面（`Components` 七域 + `ProjectBoardSinkPort`）。**理由**：搬的是落点不是语义，
-	// 母包从 220 行回到 95 行预算内；它自身闭包的 Seelex 成员全部已在本清单里（母包本来就
-	// 依赖它们），闭包方向上不引入新边、也不反向依赖母包，只多它自己一格。
-	// 跟进项：`docs/arch/application-middle-backend-boundaries.md` 的组件图一节尚未提到这个
-	// 落点，随下一个碰装配面的工作项补；若将来母包预算有余，评估把声明面并回母包。
-	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph",
-	"github.com/RedHuang-0622/seelex/backend/multiagent/agentsession",
-	"github.com/RedHuang-0622/seelex/kernel/react",
-	"github.com/RedHuang-0622/seelex/kernel/contextcontrol",
-	"github.com/RedHuang-0622/seelex/kernel/context",
-	// P6 登记（wi-p6-arch-gate-repair）：`kernel/context/{draft,prefixprobe}` 是
-	// 6a118560「完成前缀 L1 与纪元持久化」从 kernel/context 里抽出的两个**纯判据叶子**
-	// （draft：草稿帧的哈希/排序；prefixprobe：前缀探针的指纹与匹配）。
-	// **理由**：两者自身闭包 = 纯标准库（draft：bytes/context/crypto/sha256/encoding/hex/
-	// errors/fmt/sort/sync；prefixprobe：crypto/sha256/encoding/hex/fmt/sort/strings/
-	// unicode/utf8），比 `kernel/limit` 更干净，符合本表"新模块可 +1（自身闭包是干净叶子）"
-	// 的既有规则。跟进项：两者的 README 由 `wi-p6-pkg-readmes` 补。
-	"github.com/RedHuang-0622/seelex/kernel/context/draft",
-	"github.com/RedHuang-0622/seelex/kernel/context/prefixprobe",
-	"github.com/RedHuang-0622/seelex/kernel/goal",
-	"github.com/RedHuang-0622/seelex/kernel/state",
-	"github.com/RedHuang-0622/seelex/kernel/prompt",
-	"github.com/RedHuang-0622/seelex/backend/multiagent/resume",
-	"github.com/RedHuang-0622/seelex/kernel/session",
-	"github.com/RedHuang-0622/seelex/application/execution/subagentview",
-	"github.com/RedHuang-0622/seelex/middle/view/sessionaccess",
-	// M5-R5：项目看板的行投影与同步器（从 application/assembly/project_board.go 抽出）。
-	"github.com/RedHuang-0622/seelex/kernel/board",
-	// M5-R5d：错误呈现域（原 application/assembly/{error_codes,error_presentation}.go）归位
-	// 中间层视图子包（plan §2.4）。**新增登记的理由**：这是一次"换落点 + 落点新建"，
-	// 门面闭包里 `application/assembly` 仍在，它引用的呈现包由 core 根文件变成 middle/view/errors，
-	// 闭包因此多了这一个包；同一片没有引入任何新的第三方/反向依赖（只依赖 contract 与 Seele/errors）。
-	"github.com/RedHuang-0622/seelex/application/errorpresentation",
-	// M5-R-limitc：权限档位域归位 limit 板块（plan §2.8）。**新增登记的理由**：这是
-	// "把 application/assembly 三处散落实现抽成独立模块"的一次换落点 + 落点新建，门面闭包里
-	// `application/assembly` 仍在；新包只依赖 `contract`（词表）与标准库，没有引入第三方或反向依赖。
-	"github.com/RedHuang-0622/seelex/kernel/limit/tier",
-	// M5-R5c：视图读数面（从 application/assembly/{diagnostics,perf_stats,runtime_projection}.go 抽出）。
-	"github.com/RedHuang-0622/seelex/kernel/task",
-	"github.com/RedHuang-0622/seelex/application/session/viewstate",
-	"github.com/RedHuang-0622/seelex/kernel/worktable",
-	// EP-070：Event Hub 唯一实现归入中立 kernel；Middle 路径仅为兼容 facade。
-	"github.com/RedHuang-0622/seelex/kernel/event",
-	"github.com/RedHuang-0622/seelex/middle/protocol/event",
-	"github.com/RedHuang-0622/seelex/middle/protocol/model",
-	"github.com/RedHuang-0622/seelex/application/prompt",
-	// M2-C3：每账号上下文窗口的判据层（从 seelexctx/window.go 抽出）。
-	"github.com/RedHuang-0622/seelex/kernel/limit",
-	// M2-C：审批实现从 application/approval 搬到这里——同一份代码换落点，
-	// 清单规模不变（等量替换，见 D-M2-11）；契约层因此**少**了 application/approval。
-	// M2-B：ReAct 循环上限的判据层（从 application/prompt + wiring/adapters +
-	// 抽出）。自身闭包 = 标准库，属"干净叶子"新模块。
-	"github.com/RedHuang-0622/seelex/kernel/limit/loop",
-	// M2-E（plan §2.8）：effort 档位策略表从 application/prompt 拆出。**新增登记的
-	// 理由**：prompt 仍承担 EffortManager 的宿主动作，策略表移到 limit/effort 后
-	// 闭包多出这一个干净叶子（只依赖 loop + contract/dto），没有引入第三方或反向依赖。
-	"github.com/RedHuang-0622/seelex/kernel/limit/effort",
-	// M2-C4：权限判据（主体类 / 路由组表 / 规则表 / 档位覆盖 / 工具簇属声明 /
-	// 壳类别词表）从 seelebridge/tools 抽出（M2-C4）；执行门当时仍留在 tools，
-	// 2026-10-16 M4-T3 整包归位到 backend/tool/registry（包名 registry）。
-	"github.com/RedHuang-0622/seelex/backend/limit/policy",
-	"github.com/RedHuang-0622/seelex/contract",
-	"github.com/RedHuang-0622/seelex/contract/dto",
-	// BM-002：共享 wire 形状从 middle/protocol/model 下沉；旧路径以 alias 保留。
-	"github.com/RedHuang-0622/seelex/contract/protocol",
-	"github.com/RedHuang-0622/seelex/internal/frontmatter",
-	"github.com/RedHuang-0622/seelex/kernel/prompt/assets",
-	"github.com/RedHuang-0622/seelex/internal/winhide",
-	"github.com/RedHuang-0622/seelex/internal/jsonobj",
-	// M5-R9：mcpstack 归位到 engine 板块的 mcp 子域（plan §2.5）；原先的
-	// `backend/engine/mcp` 已由 MCP 生命周期管理者占用，因此退一档做子包。
-	// 同一份代码换落点，属等量替换，清单上限不变。
-	"github.com/RedHuang-0622/seelex/backend/engine/mcp/mcpstack",
-	"github.com/RedHuang-0622/seelex/backend/engine/assemble",
-	"github.com/RedHuang-0622/seelex/backend/engine/obs",
-	"github.com/RedHuang-0622/seelex/backend/engine/account",
-	"github.com/RedHuang-0622/seelex/backend/tool/io/fs",
-	"github.com/RedHuang-0622/seelex/backend/tool/io/imageattach",
-	// M4-J2b：会话媒体与随图的域下沉（见上限常量处的说明）。
-	"github.com/RedHuang-0622/seelex/backend/tool/io/media",
-	// M5-R-tool-review：`show_files` 的落点归位 tool 板块（plan §2.6）。**新增登记的理由**：
-	// "把 core 的落点抽成独立模块"的一次换落点 + 落点新建；新包只依赖 `contract`/`contract/dto`
-	// 与标准库，没有引入第三方或反向依赖。
-	"github.com/RedHuang-0622/seelex/backend/tool/review",
-	// M5-R-tool-reference：工具结果引用与分页判据归位 tool 板块（plan §2.6）。**新增登记的理由**：
-	// "把 core 的判据抽成独立叶子模块"的一次换落点 + 落点新建；新包只依赖 `middle/protocol/model`
-	// （已在清单内）与标准库，没有引入第三方或反向依赖。
-	// M5-R6-residency-preview：快照预算的截断判据归位中间层常驻/预算落点（plan §2.4 的
-	// `middle/residency`，本片建包）。**新增登记的理由**："计算入中间层、取数留宿主"的
-	// 换落点 + 落点新建；新包只依赖标准库，没有引入第三方或反向依赖。
-	// M5-R6-history-page：历史分页的窗口装配判据归位 `middle/switch/history`（plan §2.4，本片建包）。
-	// **新增登记的理由**："把 core 的窗口装配判据抽成中间层叶子模块"的换落点 + 落点新建；
-	// 新包只依赖 `middle/protocol/model` 与 `middle/view/state`（都已在清单内），没有引入第三方或反向依赖。
-	// M5-R6-session-meta：会话展示元数据的读写判据归位 `middle/switch` 根包（plan §2.4，本片建包）。
-	// **新增登记的理由**：换落点 + 落点新建；新包只依赖 `middle/protocol/model`（已在清单内），
-	// 存储端口由宿主断言后注入，没有引入第三方或反向依赖。
-	"github.com/RedHuang-0622/seelex/kernel/sessionpolicy",
 	"github.com/RedHuang-0622/seelex/application/workspace/switch",
-	"github.com/RedHuang-0622/seelex/internal/actor",
-	"github.com/RedHuang-0622/seelex/internal/config",
-	"github.com/RedHuang-0622/seelex/internal/docker",
-	"github.com/RedHuang-0622/seelex/internal/model",
-	"github.com/RedHuang-0622/seelex/internal/stream",
-	"github.com/RedHuang-0622/seelex/internal/telemetry",
-	// P22：共享稳定哈希原语（node 会话号 / 账号定序 / 权限主体名）。
-	// **等量替换的理由**：三处原各有一份 FNV-1a 实现，收敛为 `internal/stablehash`；
-	// 同时删掉了 `backend/tool/plan` 的清单条目。新包只依赖标准库，没有引入第三方
-	// 或反向依赖，闭包条数不变。
-	"github.com/RedHuang-0622/seelex/internal/stablehash",
-	// v20 settings deltas are scoped state patches. One stdlib-only merge
-	// implementation is shared by the hub owner and sessiond materialized view.
-	"github.com/RedHuang-0622/seelex/internal/jsonpatch",
-	"github.com/RedHuang-0622/seelex/backend/engine/mcp",
-	"github.com/RedHuang-0622/seelex/backend/tool/node",
-	// M5-R9：这里是 Runtime 的插件可见性投影缓存，原先就装在
-	// `backend/engine/plugin` 目录里；plugin 生命周期包从仓库顶层归位到同一个
-	// 目录后，缓存退到子包 `backend/engine/plugin/visibility`（包名 plugin →
-	// visibility）。同一份代码换落点，属等量替换，清单上限不变。
-	"github.com/RedHuang-0622/seelex/backend/engine/plugin/visibility",
-	// M5-R9：skill 从仓库顶层归位到 engine 板块（plan §2.5）。同一份代码换落点，
-	// 属"一条出一条进"的等量替换，清单上限不变。
-	"github.com/RedHuang-0622/seelex/backend/engine/skill",
-	"github.com/RedHuang-0622/seelex/backend/engine/schedule",
-	"github.com/RedHuang-0622/seelex/backend/limit/gate",
-	"github.com/RedHuang-0622/seelex/backend/multiagent/subagent",
-	"github.com/RedHuang-0622/seelex/backend/tool/task",
-	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork",
-	"github.com/RedHuang-0622/seelex/backend/tool/registry",
-	// P21-10：异步作业域（作业生命周期事件流 + 后台执行表投影），plan §2.6 的目标落点。
-	// **新增登记的理由**：该域的两面原在装配层（`backend/engine/assemble` 的 jobs_events /
-	// runtime_async），装配层已在闭包内 ⇒ 抽出来的域包跟着进闭包，属"一条进"的换落点；
-	// 域包自身是干净叶子（只依赖 Seele `event`/`jobs`、`backend/tool/registry`、`contract/dto`）。
-	"github.com/RedHuang-0622/seelex/backend/tool/jobs",
-	// M4-1/M7：backend/tool/computer 已随 media 媒体结构体下沉退出门面闭包（1 出），
-	// 等量替换为已进入门面闭包的 kernel/limit/profile（1 进），上限 facadeClosureAllowListMax 不变。
-	"github.com/RedHuang-0622/seelex/kernel/limit/profile",
-	"github.com/RedHuang-0622/seelex/backend/tool/worktree",
-	"github.com/RedHuang-0622/seelex/backend/workunit",
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx",
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/compactor",
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/lifecycle",
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/memory",
-	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/merger",
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/provider",
-	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/search",
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/snapshot",
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/tokens",
-	"github.com/RedHuang-0622/seelex/store",
-	// 不可变 tool result/blob/media 与派生搜索索引的领域 owner。
-	"github.com/RedHuang-0622/seelex/store/artifact",
-	"github.com/RedHuang-0622/seelex/store/session",
-	"github.com/RedHuang-0622/seelex/store/context",
-	// M3-S2：会话存储的基座机制（数据根锁 / 进程存活 / 共享读 / 原子发布 / 残尾 /
-	// Settings）从 store 抽出。同一份代码换落点，属"新模块可 +1"，且自身
-	// 闭包是纯标准库（`go list -deps ./store/root` 除自身外无带点的包）。
-	"github.com/RedHuang-0622/seelex/store/root",
-	"github.com/RedHuang-0622/seelex/store/schedule",
-	// M1：项目看板追加/折叠/压实/路径锁/Markdown 的领域 owner。自身只依赖
-	// contract/dto、store/root、textsanitize 与标准库。
+	"github.com/RedHuang-0622/seelex/backend/tool/task",
+	"github.com/RedHuang-0622/seelex/contract",
+	"github.com/RedHuang-0622/seelex/contract/dto",
+	"github.com/RedHuang-0622/seelex/contract/hub",
+	"github.com/RedHuang-0622/seelex/contract/protocol",
+	"github.com/RedHuang-0622/seelex/internal/actor",
+	"github.com/RedHuang-0622/seelex/internal/jsonobj",
+	"github.com/RedHuang-0622/seelex/internal/jsonpatch",
+	"github.com/RedHuang-0622/seelex/internal/stablehash",
+	"github.com/RedHuang-0622/seelex/kernel/board",
+	"github.com/RedHuang-0622/seelex/kernel/context",
+	"github.com/RedHuang-0622/seelex/kernel/context/draft",
+	"github.com/RedHuang-0622/seelex/kernel/context/prefixprobe",
+	"github.com/RedHuang-0622/seelex/kernel/contextcontrol",
+	"github.com/RedHuang-0622/seelex/kernel/event",
+	"github.com/RedHuang-0622/seelex/kernel/goal",
+	"github.com/RedHuang-0622/seelex/kernel/limit",
+	"github.com/RedHuang-0622/seelex/kernel/limit/effort",
+	"github.com/RedHuang-0622/seelex/kernel/limit/loop",
+	"github.com/RedHuang-0622/seelex/kernel/limit/profile",
+	"github.com/RedHuang-0622/seelex/kernel/prompt",
+	"github.com/RedHuang-0622/seelex/kernel/prompt/assets",
+	"github.com/RedHuang-0622/seelex/kernel/react",
+	"github.com/RedHuang-0622/seelex/kernel/session",
+	"github.com/RedHuang-0622/seelex/kernel/sessionpolicy",
+	"github.com/RedHuang-0622/seelex/kernel/state",
+	"github.com/RedHuang-0622/seelex/kernel/task",
+	"github.com/RedHuang-0622/seelex/kernel/worktable",
+	"github.com/RedHuang-0622/seelex/middle/protocol/model",
 	"github.com/RedHuang-0622/seelex/store/board",
-	"github.com/RedHuang-0622/seelex/store/project",
-	// M10 typed Stores：各领域 owner 由组合根装配，消费者持有窄端口。
-	"github.com/RedHuang-0622/seelex/store/record",
-	"github.com/RedHuang-0622/seelex/store/role",
-	"github.com/RedHuang-0622/seelex/store/teamwork",
-	"github.com/RedHuang-0622/seelex/store/workunit",
-	// 项目摘要与看板 Markdown 共用的清洗叶子，只有标准库依赖。
-	"github.com/RedHuang-0622/seelex/store/internal/textsanitize",
-	// 会话路径、guide、head 信封/checksum 与模块锁身份的唯一机制实现。
+	"github.com/RedHuang-0622/seelex/store/context",
 	"github.com/RedHuang-0622/seelex/store/internal/layout",
-	// M-SSH：远端执行面的连接基座（Dial / 认证 / 主机指纹 / 探针 / 远端作业）。
-	// **新增登记的理由**：它不是一个新能力层，而是"内置工具族的第二个执行面"——
-	// 门面闭包里的 `backend/tool/registry` 与 `backend/engine/assemble` 都要 import 它
-	// 才能把工具调用打到远端。自身只依赖标准库与 `golang.org/x/crypto/ssh`（vendor 内），
-	// 不 import 本仓库任何上层包，闭包方向上不构成反向依赖。
-	"github.com/RedHuang-0622/seelex/backend/tool/ssh",
+	"github.com/RedHuang-0622/seelex/store/internal/textsanitize",
+	"github.com/RedHuang-0622/seelex/store/project",
+	"github.com/RedHuang-0622/seelex/store/root",
+	"github.com/RedHuang-0622/seelex/store/session",
 }
 
 // contractClosureAllowList 是契约层传递闭包里的**全部非 stdlib** 包（2026-10-17 实测）。

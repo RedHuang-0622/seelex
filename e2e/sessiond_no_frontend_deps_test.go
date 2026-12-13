@@ -160,7 +160,7 @@ func sessiondRequiresViewFacingRegistration(relativePath string) (string, bool) 
 // sessiondViewFacingRegistryMax 是登记清单的条数上限（2026-12-05 实测 3 条；
 // 2026-12-06 纳入 application/execution/subagentview 后为 4 条）。
 // 只许收缩：删依赖 / 拆包时把条目与本常量一起下调。
-const sessiondViewFacingRegistryMax = 4
+const sessiondViewFacingRegistryMax = 3
 
 // sessiondViewFacingPackage 是一条登记：包路径（模块相对）+ 用途理由 + 删除里程碑。
 type sessiondViewFacingPackage struct {
@@ -189,13 +189,6 @@ var sessiondViewFacingRegistry = []sessiondViewFacingPackage{
 		purpose: "用户可见 Snapshot 的读写与事件发布（SnapshotView / Subscribe / AppendMessageLocked / " +
 			"BumpLocked …）：无窗口宿主也必须产快照给 hub → 板 → 前端，属必需项",
 		removal: "无删除计划（必需项）；仅当 hub 改为直接消费 store 事件、不再需要 Snapshot 时重评",
-	},
-	{
-		path: "application/execution/subagentview",
-		purpose: "subagent 详情 / 树投影读面：截断会话 + 上下文快照 + worktree 回读 + 有界工具事件增量写回 " +
-			"Plan 节点快照；无窗口宿主经它产出 subagent 可见状态",
-		removal: "P1（sessiond 角色拆分）把 subagent 读面并入按角色的窄端口后删除，并下调上限；" +
-			"或 subagent 投影改由 hub 侧产出时重评",
 	},
 }
 
@@ -458,7 +451,6 @@ func TestSessiondFrontendDependencyCriteriaCatchesViolations(t *testing.T) {
 	mustRegister := []string{
 		"middle/view/sessionaccess",
 		"application/session/viewstate",
-		"application/execution/subagentview",
 		"somewhere/teamworkview",
 	}
 	for _, relative := range mustRegister {

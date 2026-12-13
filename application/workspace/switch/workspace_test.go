@@ -280,8 +280,6 @@ type fakeRuntime struct {
 	workspaces     [][2]string
 	switchTasks    [][2]string
 	tasks          []dto.TaskRecord
-	clearedTrees   int
-	clearTreeErr   error
 }
 
 func (runtime *fakeRuntime) BindProjectRoot(rootPath string) error {
@@ -306,11 +304,6 @@ func (runtime *fakeRuntime) TaskSnapshotFor(sessionID string) []dto.TaskRecord {
 
 func (runtime *fakeRuntime) SwitchSessionTasks(sessionID string, records []dto.TaskRecord) {
 	runtime.switchTasks = append(runtime.switchTasks, [2]string{sessionID, "write"})
-}
-
-func (runtime *fakeRuntime) ClearSubagentTree() error {
-	runtime.clearedTrees++
-	return runtime.clearTreeErr
 }
 
 type fakeEngine struct {
@@ -607,8 +600,8 @@ func TestBindWorkspaceStartsFreshSessionAcrossProjects(t *testing.T) {
 	if len(h.runtime.switchTasks) != 2 || h.runtime.switchTasks[0] != [2]string{"ws_generated", "read"} || h.runtime.switchTasks[1] != [2]string{"ws_generated", "write"} {
 		t.Fatalf("task switches = %v", h.runtime.switchTasks)
 	}
-	if h.runtime.clearedTrees != 1 || h.refreshed != 1 {
-		t.Fatalf("tree clears=%d worktable refreshes=%d", h.runtime.clearedTrees, h.refreshed)
+	if h.refreshed != 1 {
+		t.Fatalf("worktable refreshes=%d", h.refreshed)
 	}
 	if len(h.view.published) != 1 || h.view.published[0] != 41 {
 		t.Fatalf("published revisions = %v", h.view.published)

@@ -44,9 +44,8 @@ type lruHostSpec struct {
 	HoldMS int `json:"hold_ms"`
 	// DeclareBusy 是宿主在心跳里声明"我不可淘汰"的理由（background_jobs 靠它）。
 	DeclareBusy []string `json:"declare_busy,omitempty"`
-	// ApprovalID / SubID 让宿主在注册后补报一个决策点 / 一个子会话。
+	// ApprovalID 让宿主在注册后补报一个决策点。
 	ApprovalID string `json:"approval_id,omitempty"`
-	SubID      string `json:"sub_id,omitempty"`
 }
 
 // lruScriptedTurn 是 helper 进程里的回合执行器：按 spec 产出确定条数的事件。
@@ -109,13 +108,6 @@ func TestHubLruHostProcess(t *testing.T) {
 					return fmt.Errorf("补报决策点失败: %w", err)
 				}
 			}
-			if spec.SubID != "" {
-				// 只带 sub_id 的**老形状**（wi-m2-identity 之后仍必须合法：§3.2 兼容表
-				// 第一行）。本用例判的是 busy 记账，不判身份投影。
-				if err := host.ReportSubsessionSpawned(contracthub.SubsessionIdentity{SubID: spec.SubID}); err != nil {
-					return fmt.Errorf("补报子会话失败: %w", err)
-				}
-			}
 			return nil
 		},
 		Out: os.Stdout, ErrOut: os.Stderr,
@@ -134,7 +126,6 @@ type lruHostExtras struct {
 	HoldMS      int
 	DeclareBusy []string
 	ApprovalID  string
-	SubID       string
 }
 
 // lruTestLauncher 是 apphub.HostLauncher 的测试实现：拉起**真进程**（测试二进制 helper 模式）。
@@ -172,7 +163,7 @@ func (l *lruTestLauncher) Launch(_ context.Context, request apphub.LaunchRequest
 	spec := lruHostSpec{
 		SessionID: request.SessionID, PipePath: l.pipePath, StateDir: l.stateDir,
 		DataRoot: l.dataRoot, Deltas: extras.Deltas, HoldMS: extras.HoldMS,
-		DeclareBusy: extras.DeclareBusy, ApprovalID: extras.ApprovalID, SubID: extras.SubID,
+		DeclareBusy: extras.DeclareBusy, ApprovalID: extras.ApprovalID,
 	}
 	raw, err := json.Marshal(spec)
 	if err != nil {
@@ -626,23 +617,6 @@ func TestLruBusyReasonsBlockEviction(t *testing.T) {
 					}
 					if time.Now().After(deadline) {
 						t.Fatalf("宿主开了决策点，但板上没有记成 awaiting_approval：%+v", entry)
-					}
-					time.Sleep(20 * time.Millisecond)
-				}
-			},
-		},
-		{
-			name: "subsession_alive", reason: contracthub.BusyReasonSubsessionAlive,
-			extras: lruHostExtras{Deltas: 1, SubID: "sub-1"},
-			prepare: func(rig *lruRig, sessionID string) {
-				deadline := time.Now().Add(5 * time.Second)
-				for {
-					entry := entryOf(t, rig.client.list(), sessionID)
-					if entry.Busy() {
-						return
-					}
-					if time.Now().After(deadline) {
-						t.Fatalf("宿主报了子会话，但板上没有记成 subsession_alive：%+v", entry)
 					}
 					time.Sleep(20 * time.Millisecond)
 				}

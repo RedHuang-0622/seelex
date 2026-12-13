@@ -80,7 +80,7 @@ func (service *Service) snapshotOfCold(sessionID string) (model.SessionSnapshot,
 	}
 	asyncRuns := service.components.workTableRuntime.AsyncRuns()
 	if len(records) > 0 || len(asyncRuns) > 0 {
-		rows := worktable.BuildWorkTable(snapshot.Runtime.Plan, records, nil, asyncRuns, workTableBounds())
+		rows := worktable.BuildWorkTable(snapshot.Runtime.Plan, records, asyncRuns, workTableBounds())
 		snapshot.Runtime.WorkTable = rows
 		snapshot.Runtime.WorkTableBatches = worktable.BuildWorkTableBatches(rows)
 	}

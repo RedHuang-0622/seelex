@@ -62,23 +62,6 @@ func TestReferenceApplicationIsExtractedFromCore(t *testing.T) {
 		}
 	}
 
-	assemblyFile := filepath.Join(applicationDir, "assembly", "reference_tools.go")
-	core, err := parser.ParseFile(token.NewFileSet(), assemblyFile, nil, 0)
-	if err != nil {
-		t.Fatalf("parse core/reference_tools.go: %v", err)
-	}
-	for _, declaration := range core.Decls {
-		general, ok := declaration.(*ast.GenDecl)
-		if !ok {
-			continue
-		}
-		for _, spec := range general.Specs {
-			typeSpec, ok := spec.(*ast.TypeSpec)
-			if ok && (typeSpec.Name.Name == "referenceApplication" || typeSpec.Name.Name == "referenceApplicationDeps") {
-				t.Errorf("core still owns %s; move the implementation to application/reference", typeSpec.Name.Name)
-			}
-		}
-	}
 }
 
 // TestCompressedTurnApplicationIsExtractedFromCore pins the second reference

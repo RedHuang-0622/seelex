@@ -1,8 +1,8 @@
 // subagent-graph.js — Subagent 与 Goal 里程碑治理的轻量 DSL + Canvas 2D 节点连线图。
 //
 // 生态位：工作台右侧栏的拓扑可视化面，统一覆盖两种场景：
-//   1. Goal 里程碑治理（teamwork_board 含 milestones / work_items）：
-//      每个里程碑渲染为分组容器框，框内承载归属该里程碑的 subagent/工作项节点，
+//   1. Goal 里程碑治理（拓扑表 milestones + `agent-tree-source.js` 分组节点）：
+//      每个里程碑渲染为分组容器框，框内承载归属该里程碑的 subagent 节点，
 //      里程碑框之间按 depends_on 绘制带箭头的依赖连线；
 //   2. 纯粹 subagent（`agent-tree-source.js` 的代理树：hub `execution.subagent_list`
 //      回执 + 权威会话目录）：以固定根节点 `Seelex Main Agent` 为起点，向下展开
@@ -162,27 +162,19 @@ function stringList(value) {
   return value.map(item => String(item ?? "").trim()).filter(Boolean);
 }
 
-// buildSubagentGraphDSL 将 runtime 投影（teamwork_board）与代理树数据源
-// （agent-tree-source.js 的 `agentTree`）归一化为统一的轻量拓扑 DSL：
+// buildSubagentGraphDSL 将代理树数据源（agent-tree-source.js 的 `agentTree`）
+// 归一化为统一的轻量拓扑 DSL：
 //   - schema: "seelex.subagent-graph/v1"
 //   - mode: "goal" | "subagent" | "mixed" | "empty"
 //   - root: 固定根节点 Seelex Main Agent
 //   - groups: 里程碑容器框数组（含 dependsOn、locked、进度）
 //   - groupEdges: 里程碑框之间的依赖连线
-//   - nodes: 全部节点（root + 里程碑内 subagent/工作项 + 独立 subagent）
-//   - edges: 节点间连线（root -> subagent、父 subagent -> 子 subagent、里程碑内工作项依赖）
+//   - nodes: 全部节点（root + 里程碑内 subagent + 独立 subagent）
+//   - edges: 节点间连线（root -> subagent、父 subagent -> 子 subagent）
 export function buildSubagentGraphDSL({
-  teamworkBoard = null,
   agentTree = null,
   goalTitle = "",
 } = {}) {
-  const rawMilestones = Array.isArray(teamworkBoard?.milestones)
-    ? teamworkBoard.milestones.filter(m => m && cleanText(m.id))
-    : [];
-  const rawWorkItems = Array.isArray(teamworkBoard?.work_items)
-    ? teamworkBoard.work_items.filter(w => w && cleanText(w.id))
-    : [];
-
   const groups = [];
   const groupByRawID = new Map();
   const groupEdges = [];
@@ -216,39 +208,8 @@ export function buildSubagentGraphDSL({
   nodes.push(rootNode);
   nodeByID.set(rootNode.id, rootNode);
 
-  // 2. 里程碑容器框 + 里程碑依赖连线
-  const milestoneDoneMap = new Map();
-  for (const ms of rawMilestones) {
-    const rawID = cleanText(ms.id);
-    const eff = normalizeGanttStatus(ms.status, false);
-    milestoneDoneMap.set(rawID, eff === "done");
-  }
-
-  for (const ms of rawMilestones) {
-    const rawID = cleanText(ms.id);
-    const groupID = `ms:${rawID}`;
-    const dependsOn = stringList(ms.depends_on);
-    const eff = normalizeGanttStatus(ms.status, false);
-    const blockedBy = dependsOn.filter(dep => milestoneDoneMap.has(dep) && !milestoneDoneMap.get(dep));
-    const group = {
-      id: groupID,
-      rawID,
-      title: cleanText(ms.title || ms.name, rawID),
-      status: eff,
-      dependsOn,
-      locked: blockedBy.length > 0 && eff === "pending",
-      blockedBy,
-      doneCount: 0,
-      totalCount: 0,
-      detailKind: "milestone",
-      detailID: rawID,
-    };
-    groups.push(group);
-    groupByRawID.set(rawID, group);
-  }
-
-  // 代理树里出现的里程碑同样落成容器框：分组判据只在 agent-tree-source.js，
-  // 这里只把已经分好组的节点映射成组框（同一 rawID 不重复建框）。
+  // 2. 代理树里程碑容器框 + 里程碑依赖连线（分组与标题判据只在 agent-tree-source.js，
+  //    这里只把已分好组的里程碑节点映射成组框，同一 rawID 不重复建框）。
   const agentTreeMilestones = [];
   const collectMilestones = node => {
     if (!node || typeof node !== "object") return;
@@ -256,17 +217,26 @@ export function buildSubagentGraphDSL({
     for (const child of Array.isArray(node.children) ? node.children : []) collectMilestones(child);
   };
   collectMilestones(agentTree);
+  const milestoneDoneMap = new Map();
+  for (const ms of agentTreeMilestones) {
+    const rawID = cleanText(ms.id);
+    if (!rawID || milestoneDoneMap.has(rawID)) continue;
+    milestoneDoneMap.set(rawID, normalizeGanttStatus(ms.status, false) === "done");
+  }
   for (const ms of agentTreeMilestones) {
     const rawID = cleanText(ms.id);
     if (!rawID || groupByRawID.has(rawID)) continue;
+    const dependsOn = stringList(ms.dependsOn);
+    const eff = normalizeGanttStatus(ms.status, false);
+    const blockedBy = dependsOn.filter(dep => milestoneDoneMap.has(dep) && !milestoneDoneMap.get(dep));
     const group = {
       id: `ms:${rawID}`,
       rawID,
       title: cleanText(ms.label, rawID),
-      status: normalizeGanttStatus(ms.status, false),
-      dependsOn: [],
-      locked: false,
-      blockedBy: [],
+      status: eff,
+      dependsOn,
+      locked: blockedBy.length > 0 && eff === "pending",
+      blockedBy,
       doneCount: 0,
       totalCount: 0,
       detailKind: "milestone",
@@ -290,52 +260,7 @@ export function buildSubagentGraphDSL({
     }
   }
 
-  // 3. 里程碑归属的工作项 / subagent 节点
-  const workItemNodeByRawID = new Map();
-  for (const item of rawWorkItems) {
-    const rawID = cleanText(item.id);
-    const msRawID = cleanText(item.milestone);
-    const group = msRawID ? groupByRawID.get(msRawID) : null;
-    const role = cleanText(item.role, "subagent");
-    const status = normalizeGanttStatus(item.status, item.interrupted === true);
-    const nodeID = `wi:${rawID}`;
-    const node = {
-      id: nodeID,
-      rawID,
-      kind: "subagent",
-      label: cleanText(item.name || item.goal, rawID),
-      subtitle: role,
-      role,
-      avatarKey: role,
-      status,
-      interrupted: item.interrupted === true,
-      groupID: group ? group.id : "",
-      dependsOn: stringList(item.depends_on),
-      elapsed: cleanText(item.elapsed),
-      detailKind: "workitem",
-      detailID: rawID,
-    };
-    nodes.push(node);
-    nodeByID.set(nodeID, node);
-    workItemNodeByRawID.set(rawID, node);
-    if (group) {
-      group.totalCount += 1;
-      if (status === "done") group.doneCount += 1;
-    } else {
-      addEdge(MAIN_AGENT_ROOT_ID, nodeID, "hierarchy");
-    }
-  }
-
-  // 里程碑内部工作项依赖连线
-  for (const node of workItemNodeByRawID.values()) {
-    for (const depRawID of node.dependsOn || []) {
-      const depNode = workItemNodeByRawID.get(depRawID);
-      if (!depNode) continue;
-      addEdge(depNode.id, node.id, "subagent-dep");
-    }
-  }
-
-  // 4. 代理树数据源（agent-tree-source.js）：会话节点 → subagent 节点，
+  // 3. 代理树数据源（agent-tree-source.js）：会话节点 → subagent 节点，
   //    里程碑节点 → 组框归属（分组已在数据源里判定，这里只搬运）。
   const seenSubagentIDs = new Set();
   const visitAgentNode = (raw, parentNodeID, inheritedGroupID) => {
@@ -354,7 +279,14 @@ export function buildSubagentGraphDSL({
     const role = cleanText(raw.role, "subagent");
     const avatarKey = subagentAvatarSeed({ role: raw.role, source_id: rawID, id: rawID }) || role;
     const status = normalizeGanttStatus(raw.status, raw.interrupted === true);
-    const groupID = cleanText(raw.milestoneID) ? `ms:${cleanText(raw.milestoneID)}` : inheritedGroupID || "";
+    const msRawID = cleanText(raw.milestoneID);
+    const groupID = msRawID ? `ms:${msRawID}` : inheritedGroupID || "";
+    const resolvedRawMS = groupID.startsWith("ms:") ? groupID.slice(3) : "";
+    const group = resolvedRawMS ? groupByRawID.get(resolvedRawMS) : null;
+    if (group) {
+      group.totalCount += 1;
+      if (status === "done") group.doneCount += 1;
+    }
     const node = {
       id: nodeID,
       rawID,
@@ -957,7 +889,7 @@ export function diffSubagentGraphTransitions(prevSnapshot, nextLayout, now = 0) 
         startedAt: now,
         durationMs: SUBAGENT_GRAPH_MOTION.spawnMs,
       });
-      if (node.detailKind === "workitem") {
+      if (node.groupID) {
         transitions.push({
           kind: "workitem-assign",
           nodeID: node.id,
@@ -978,8 +910,8 @@ export function diffSubagentGraphTransitions(prevSnapshot, nextLayout, now = 0) 
       continue;
     }
 
-    // 已有节点：workitem 切换归属里程碑或任务更新 → 派发光球
-    if (node.detailKind === "workitem" && prev.groupID !== (node.groupID || "")) {
+    // 已有节点：切换归属里程碑 → 派发光球
+    if (node.groupID && prev.groupID !== (node.groupID || "")) {
       transitions.push({
         kind: "workitem-assign",
         nodeID: node.id,

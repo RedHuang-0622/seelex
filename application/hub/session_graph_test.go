@@ -406,3 +406,44 @@ func TestBothSidesStayConsistent(t *testing.T) {
 	}
 	wantIDs(t, "以拓扑表为准的 ChildrenOf(parent)", childIDs(graph.ChildrenOf("parent")), "child", "orphan-child", "silent-child")
 }
+
+// TestCloseMergesDiskAndMemoryEdges（P1-6）：
+// 仅存在于内存图或子溯源的边（盘上父拓扑表尚无行）在 Close 时同样会被解除并级联归档。
+func TestCloseMergesDiskAndMemoryEdges(t *testing.T) {
+	fake := newFakeTopology()
+	// disk-child 在两侧落盘；prov-child 仅在子溯源；mem-child 仅在内存图（模拟刚建档尚未落盘）。
+	fake.edge("parent", "disk-child", "ptr-1")
+	fake.parents["prov-child"] = []string{"parent"}
+	graph, _ := reindexGraph(t, fake)
+	graph.PutEdge(dto.SessionPointerEdge{ParentID: "parent", ChildID: "mem-child", Active: true})
+	graph.PutProvenance("mem-child", dto.SessionProvenance{Parents: []string{"parent"}})
+
+	rec := &recorder{}
+	result, err := graph.Close(context.Background(), "parent", rec.closeHooks())
+	if err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	wantIDs(t, "归档顺序", rec.archived, "disk-child", "mem-child", "prov-child", "parent")
+	if len(result.EndedEdges) != 3 {
+		t.Fatalf("解除边数 = %d，want 3（%+v）", len(result.EndedEdges), result.EndedEdges)
+	}
+	wantIDs(t, "关闭后 ChildrenOf(parent)", childIDs(graph.ChildrenOf("parent")))
+	if len(fake.parents["prov-child"]) != 0 {
+		t.Fatalf("prov-child 盘上溯源应已去父，实得 %v", fake.parents["prov-child"])
+	}
+}
+
+// TestLiveEdgesIncludesProvenanceOnlyParents（P2-10）：
+// LiveEdges() 合并 topoEdges 与 byProvenance 父键集合，不漏计仅存于下级溯源的边。
+func TestLiveEdgesIncludesProvenanceOnlyParents(t *testing.T) {
+	fake := newFakeTopology()
+	fake.parents["only-prov-child"] = []string{"prov-parent"}
+	graph, report := reindexGraph(t, fake)
+	edges := graph.LiveEdges()
+	if len(edges) != 1 || edges[0].ParentID != "prov-parent" || edges[0].ChildID != "only-prov-child" {
+		t.Fatalf("LiveEdges() = %+v，want [prov-parent → only-prov-child]", edges)
+	}
+	if report.GraphEdges != 1 {
+		t.Fatalf("ReindexReport.GraphEdges = %d，want 1", report.GraphEdges)
+	}
+}

@@ -74,11 +74,10 @@ func TestApplyTasksTreatsNilSourcesAsAnEmptyReset(t *testing.T) {
 	}
 }
 
-func TestRegistryTeamworkAndSubagentStayIndependent(t *testing.T) {
+func TestRegistrySubagentBoardStaysIndependent(t *testing.T) {
 	registry := NewRegistry(func() worktable.Limits { return worktable.Limits{} })
 	defer registry.Close()
 	sub, err := registry.ApplySubagents(context.Background(), "s-1",
-		[]dto.SubAgentTreeNode{{ID: "n1", Goal: "scan"}},
 		[]dto.TaskRecord{{ID: "subagent:n1", Kind: "subagent", Phase: dto.TaskPhaseSubagent}},
 		2, 1, 2,
 	)
@@ -87,17 +86,6 @@ func TestRegistryTeamworkAndSubagentStayIndependent(t *testing.T) {
 	}
 	if len(sub) != 1 || sub[0].Board != model.BoardSubagent {
 		t.Fatalf("subagent changes = %+v", sub)
-	}
-	team, err := registry.ApplyTeamwork(context.Background(), "s-1",
-		&dto.TeamworkBoardView{TeamID: "team-1"}, 4, 3, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(team) != 1 || team[0].Board != model.BoardTeamwork {
-		t.Fatalf("teamwork changes = %+v", team)
-	}
-	if len(team[0].Rows) != 0 || len(team[0].Payload) == 0 {
-		t.Fatalf("teamwork payload = %+v", team[0])
 	}
 }
 

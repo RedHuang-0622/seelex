@@ -16,10 +16,6 @@ func TestExecutionApplicationsAreExtractedFromCore(t *testing.T) {
 			"executionApplication":     true,
 			"executionApplicationDeps": true,
 		},
-		"subagent.go": {
-			"subagentApplication":     true,
-			"subagentApplicationDeps": true,
-		},
 		"completion.go": {
 			"asyncCompletionApplication":     true,
 			"asyncCompletionApplicationDeps": true,

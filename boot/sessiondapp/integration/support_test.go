@@ -14,7 +14,6 @@ import (
 	"time"
 
 	hubapp "github.com/RedHuang-0622/seelex/boot"
-	. "github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/internal/hubwire"
 	"github.com/RedHuang-0622/seelex/internal/startup"
@@ -293,99 +292,4 @@ func main() {
 		return "", fmt.Errorf("go build 失败: %w\n%s", err, output)
 	}
 	return binary, nil
-}
-
-func newTestSpawner(t *testing.T, opts SubsessionSpawnerOptions) *SubsessionSpawner {
-	t.Helper()
-	if opts.Out == nil {
-		opts.Out = os.Stdout
-	}
-	if opts.ErrOut == nil {
-		opts.ErrOut = os.Stderr
-	}
-	spawner, err := NewSubsessionSpawner(opts)
-	if err != nil {
-		t.Fatalf("NewSubsessionSpawner: %v", err)
-	}
-	return spawner
-}
-
-type recordingSubsessionReports struct {
-	mu      sync.Mutex
-	spawned []contracthub.SubsessionIdentity
-	exited  []contracthub.SubsessionIdentity
-}
-
-func (r *recordingSubsessionReports) ReportSubsessionSpawned(identity contracthub.SubsessionIdentity) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.spawned = append(r.spawned, identity)
-	return nil
-}
-
-func (r *recordingSubsessionReports) ReportSubsessionExited(identity contracthub.SubsessionIdentity) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.exited = append(r.exited, identity)
-	return nil
-}
-
-func (r *recordingSubsessionReports) require(t *testing.T, subID string, spawned, exited int) {
-	t.Helper()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if countOf(r.spawned, subID) != spawned || countOf(r.exited, subID) != exited {
-		t.Fatalf("上报点调用次数不对")
-	}
-}
-
-func (r *recordingSubsessionReports) identityOf(t *testing.T, point, subID string) contracthub.SubsessionIdentity {
-	t.Helper()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	items := r.spawned
-	if point == "exited" {
-		items = r.exited
-	}
-	for _, identity := range items {
-		if identity.SubID == subID {
-			return identity
-		}
-	}
-	t.Fatalf("%s 上报里没有 sub=%s", point, subID)
-	return contracthub.SubsessionIdentity{}
-}
-
-func subIDsOf(items []contracthub.SubsessionIdentity) []string {
-	ids := make([]string, 0, len(items))
-	for _, identity := range items {
-		ids = append(ids, identity.SubID)
-	}
-	return ids
-}
-
-func countOf(items []contracthub.SubsessionIdentity, want string) int {
-	count := 0
-	for _, identity := range items {
-		if identity.SubID == want {
-			count++
-		}
-	}
-	return count
-}
-
-func readHelperFile(t *testing.T, dir, name string) []byte {
-	t.Helper()
-	path := filepath.Join(dir, name)
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		raw, err := os.ReadFile(path)
-		if err == nil {
-			return raw
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("等不到子进程写出的 %s：%v", path, err)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
 }

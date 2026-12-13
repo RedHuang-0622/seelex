@@ -38,7 +38,7 @@ type Limits struct {
 // 节点事件/工具活动打点（详情数据面仍直接读 plan 节点）；后台命令（asyncRuns）
 // 以**只读投影**并入，不进注册表（见 work_table_async.go 与不变量 I-21）。
 // 有界：行数 ≤ limits.work_table_rows，trace ≤ WorkTableTraceLimit。
-func BuildWorkTable(plan *model.PlanState, tasks []dto.TaskRecord, subagentTree []dto.SubAgentTreeNode, asyncRuns []dto.AsyncRunRecord, limits Limits) []model.WorkItem {
+func BuildWorkTable(plan *model.PlanState, tasks []dto.TaskRecord, asyncRuns []dto.AsyncRunRecord, limits Limits) []model.WorkItem {
 	nodeByID := make(map[string]model.PlanNode)
 	if plan != nil {
 		var walk func(nodes []model.PlanNode)
@@ -268,23 +268,6 @@ func TaskStatusForNode(status model.NodeStatus) dto.TaskStatus {
 	}
 }
 
-func TaskStatusForSubagent(status dto.SubAgentNodeStatus) dto.TaskStatus {
-	switch status {
-	case dto.SubAgentQueued:
-		return dto.TaskQueued
-	case dto.SubAgentRunning:
-		return dto.TaskRunning
-	case dto.SubAgentDone:
-		return dto.TaskCompleted
-	case dto.SubAgentFailed:
-		return dto.TaskFailed
-	case dto.SubAgentInterrupted:
-		return dto.TaskInterrupted
-	default:
-		return dto.TaskInterrupted
-	}
-}
-
 // PlanNodeIDFor 返回 plan 行对应的 plan 节点 ID：SourceID 优先，缺失时
 // 回退 ID 的 plan: 前缀（恢复会话/老数据可能没有 SourceID，而 plan:<nodeID>
 // 是工作表格行的权威键）。
@@ -392,15 +375,4 @@ func ClonePlanForSync(plan *model.PlanState) *model.PlanState {
 		return nil
 	}
 	return model.CloneRuntimeState(model.RuntimeState{Plan: plan}).Plan
-}
-
-func CloneSubAgentTreeForSync(nodes []dto.SubAgentTreeNode) []dto.SubAgentTreeNode {
-	if len(nodes) == 0 {
-		return nil
-	}
-	cloned := append([]dto.SubAgentTreeNode(nil), nodes...)
-	for index := range cloned {
-		cloned[index].Children = CloneSubAgentTreeForSync(nodes[index].Children)
-	}
-	return cloned
 }

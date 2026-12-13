@@ -62,14 +62,6 @@ const (
 	moduleCheckpoint storageModule = "checkpoint"
 	moduleMedia      storageModule = "media"
 	moduleToolRefs   storageModule = "toolrefs"
-	// moduleTeamwork 是 teamwork 的硬编排计划（leader + 异步 worker，
-	// docs/arch/teamwork-leader-worker-architecture.md §4.6）：head 即 plan.json
-	// （整份替换型内容，谁、什么顺序）；同模块的数据文件 teamwork/events.jsonl
-	// 是派发 / 里程碑 / retire 的**追加审计面**（只追加、不重写）。
-	//
-	// 模块身份由 owner 定义（store/teamwork.ModuleID）：根包只做同身份 alias，
-	// 不保留第二份字符串常量。
-	moduleTeamwork storageModule = storelayout.ModuleTeamwork
 	// moduleBoardGoal / moduleBoardTeam 是两块看板的**会话粒度元数据 + 快照**
 	// （docs/arch/session-board-metadata-lifecycle.md）：board_goal.json /
 	// board_team.json。它们**不是领域事实源**——不进任何判定，只服务"重启后快照
@@ -232,7 +224,7 @@ func validStorageModule(mod storageModule) bool {
 		moduleStackPlan, moduleStackTask, moduleStackGoal,
 		moduleLifecycle, moduleRetention, moduleSubagent,
 		moduleSystem, moduleCheckpoint, moduleMedia,
-		moduleToolRefs, moduleTeamwork, moduleBoardGoal, moduleBoardTeam, moduleCompaction:
+		moduleToolRefs, moduleBoardGoal, moduleBoardTeam, moduleCompaction:
 		return true
 	default:
 		return false

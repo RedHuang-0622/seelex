@@ -8,7 +8,6 @@ import (
 	context_runtime "github.com/RedHuang-0622/seelex/application/conversation/context"
 	"github.com/RedHuang-0622/seelex/application/event"
 	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
-	subagentview "github.com/RedHuang-0622/seelex/application/execution/subagentview"
 	applicationtable "github.com/RedHuang-0622/seelex/application/execution/table"
 	"github.com/RedHuang-0622/seelex/application/execution/taskcontext"
 	applicationtoolrecord "github.com/RedHuang-0622/seelex/application/execution/toolrecord"
@@ -29,7 +28,6 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/kernel/state"
-	worktable "github.com/RedHuang-0622/seelex/kernel/worktable"
 	"strings"
 	"time"
 )
@@ -93,11 +91,8 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 	if assembler.ports.RoleSessions == nil {
 		return nil, fmt.Errorf("application: role sessions factory is required")
 	}
-	if assembler.ports.TeamworkBoardReader == nil {
-		return nil, fmt.Errorf("application: teamwork board reader factory is required")
-	}
-	if assembler.ports.HostSessionForToolCall == nil {
-		return nil, fmt.Errorf("application: host session reader is required")
+	if assembler.ports.TeammateLiveReader == nil {
+		return nil, fmt.Errorf("application: teammate live reader factory is required")
 	}
 	if assembler.ports.ReviewProcessor == nil {
 		return nil, fmt.Errorf("application: review processor factory is required")
@@ -129,7 +124,7 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 			return service.components.conversationTurn.submission.SubmitFor(ctx, sessionID, text)
 		},
 	})
-	service.assembleExecutionApplication(assembler.ports.TeamworkBoardReader(service.Deps.Runtime))
+	service.assembleExecutionApplication(assembler.ports.TeammateLiveReader(service.Deps.Runtime))
 	service.assembleAdminApplication(assembler.ports.AccountWindow)
 	service.assembleRoleApplication()
 	service.assembleSchedulerApplications()
@@ -244,7 +239,7 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 	if service.components.goal == nil {
 		service.components.goal = applicationgoal.NewCoordinator(applicationgoal.CoordinatorDeps{})
 	}
-	service.assembleGoalApplication(assembler.ports.HostSessionForToolCall)
+	service.assembleGoalApplication()
 	service.components.prompts = prompt.NewCoordinator(prompt.CoordinatorDeps{
 		Core:          kernel,
 		PromptStack:   promptStack,
@@ -304,13 +299,9 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 			return service.components.sessions.CatalogSessionTitle(sessionID).Value
 		},
 		Goals: goalGovernanceViewPort{service: service},
-		// 团队看板读面（计划 + 作业行 + 审计流水）：与 Goals 同构——Deps 收窄成
-		// 「会话 → 只读投影」，转发与缓存的责任留给桥（未装配 teamwork 时
-		// TeamworkBoardViewFor 走类型断言失败分支返回 nil）。
-		Teamwork: teamworkBoardViewPort{service: service},
 		// 上下文分段占用读面（四区 + 工具 schema + board 粗估）：owner 是
 		// context 域协调器；本服务构造顺序 view 先于 context，端口取值延迟到
-		// 投影收集时（与 Goals/Teamwork 同一懒取姿势）。
+		// 投影收集时（与 Goals 同一懒取姿势）。
 		ContextUsage: contextUsageViewPort{service: service},
 		// 被动压缩兑换时延读面（进程级样本环；与 ContextUsage 同一懒取姿势）。
 		CompactionLatency: contextUsageViewPort{service: service},
@@ -530,34 +521,6 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 		PublishSessionEvent: service.publishSessionEvent,
 	})
 	service.assembleConversationTurnComponents()
-	service.components.subagent = subagentview.NewCoordinator(subagentview.Deps{
-		Core:   kernel,
-		View:   service.components.view,
-		Limits: func() dto.ViewLimits { return applicationpolicy.Get().ViewLimits() },
-		// 工具记录走 toolrecord 唯一判据并先进入执行单元暂存；core 只注入单元键折算与主侧合并。
-		RecordToolOutcome: func(ownerSessionID string, event dto.SubagentToolEvent) {
-			service.toolRecords.StageSubagentEvent(ownerSessionID, event)
-		},
-		// 节点收口（终态）：把暂存一次性提交给主会话累计（同步、返回即入账）。
-		CommitToolRecord: func(ownerSessionID, nodeID string) {
-			service.toolRecords.CloseSubagentUnit(ownerSessionID, nodeID)
-		},
-		// 后台作业行（工作表格 `async:<句柄>`）的详情数据面：投影来自执行域只读
-		// 快照，输出正文来自执行域的有界尾部读口（两者都不经详情层算）。
-		AsyncRuns: func() []dto.AsyncRunRecord {
-			if service.Deps.Runtime == nil {
-				return nil
-			}
-			return service.Deps.Runtime.AsyncRunsSnapshot()
-		},
-		AsyncOutputTail: func(handle string, maxBytes int) dto.AsyncOutputTail {
-			if service.Deps.Runtime == nil {
-				return dto.AsyncOutputTail{}
-			}
-			return service.Deps.Runtime.AsyncOutputTail(handle, maxBytes)
-		},
-	})
-	service.assembleSubagentApplication()
 	service.components.input = assembler.ports.InputRouter(contract.InputRouteHandlers{
 		Command: service.submitCommand,
 		Plugin:  service.submitPluginSwitch,
@@ -576,15 +539,6 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 		Tasks:  service.components.tasks,
 		View:   service.components.view,
 		Limits: workTableBounds,
-		CloseTerminalSubagentToolRecords: func(nodes []dto.SubAgentTreeNode) {
-			service.toolRecords.CloseTerminalSubagents(nodes)
-		},
-		SubAgentTree: func() []dto.SubAgentTreeNode {
-			service.ViewMu.RLock()
-			tree := worktable.CloneSubAgentTreeForSync(service.Core.Snapshot.Runtime.SubAgentTree)
-			service.ViewMu.RUnlock()
-			return tree
-		},
 		PublishBoardChanged: func(revision uint64, change model.BoardChanged) {
 			service.publishSessionEvent(EventBoardChanged, revision, change.BatchID, change.SessionID, change)
 		},
@@ -598,9 +552,6 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 		TriggerAsync: func(triggered map[string]struct{}) int {
 			return service.components.asyncCompletionApplication.TriggerAsyncCompletions(triggered)
 		},
-		TriggerTeamwork: func(triggered map[string]struct{}) int {
-			return service.components.asyncCompletionApplication.TriggerTeamworkJobCompletions(triggered)
-		},
 		AsyncTriggerEnabled: func() bool {
 			return applicationpolicy.Get().AsyncExec.TriggerConversation
 		},
@@ -610,7 +561,6 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 		Continuation: service.continuationGate(),
 	})
 	service.components.workTableRuntime.StartLifecycleConsumers()
-	service.Deps.Runtime.SetSubagentPolicy(service.effortManager.SubagentPolicy())
 	service.idle = closedSignal()
 	initialSessionID := strings.TrimSpace(assembler.ports.InitialSessionID)
 	explicitInitial := initialSessionID != ""

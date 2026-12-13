@@ -18,7 +18,6 @@ import (
 	storeboardrouter "github.com/RedHuang-0622/seelex/internal/host/boardrouter"
 	"github.com/RedHuang-0622/seelex/store"
 	storeboard "github.com/RedHuang-0622/seelex/store/board"
-	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -51,8 +50,7 @@ func projectBoardWiringStore(t *testing.T) (router *store.Router, dataRoot, proj
 // 同形——装配段注入的就是 `app.ProjectRootFor`（会话 → 它所属工作区的项目根）。
 func projectBoardWiringDeps(projectRoot string) (
 	func(string) []model.WorkItem,
-	func(string) *storeteamwork.Plan,
-	func(string) *storeteamwork.State,
+	func(string) []dto.SessionMilestone,
 	func(string) string,
 ) {
 	rows := func(sessionID string) []model.WorkItem {
@@ -61,16 +59,10 @@ func projectBoardWiringDeps(projectRoot string) (
 			Task: "调研", Status: "doing",
 		}}
 	}
-	plan := func(string) *storeteamwork.Plan {
-		return &storeteamwork.Plan{
-			TeamID: "team-1", Version: 1,
-			Milestones: []storeteamwork.Milestone{{ID: "m1", Name: "第一步"}},
-		}
+	milestones := func(string) []dto.SessionMilestone {
+		return []dto.SessionMilestone{{ID: "m1", Title: "第一步", Status: "done"}}
 	}
-	state := func(string) *storeteamwork.State {
-		return &storeteamwork.State{State: storeteamwork.StateClosed, Milestones: map[string]string{"m1": "done"}}
-	}
-	return rows, plan, state, func(string) string { return projectRoot }
+	return rows, milestones, func(string) string { return projectRoot }
 }
 
 // projectBoardMarkdown 读回人读件（`BOARD.md`，落在**看板根**、不分会话）：它是
@@ -126,11 +118,11 @@ func waitForProjectBoardArtifacts(t *testing.T, root, file string) []string {
 // TestProjectBoardDisabledInjectsNothing：enabled=false ⇒ 零订阅口、零文件（两个根都没有）。
 func TestProjectBoardDisabledInjectsNothing(t *testing.T) {
 	_, dataRoot, projectRoot := projectBoardWiringStore(t)
-	rows, plan, state, projectRootFor := projectBoardWiringDeps(projectRoot)
+	rows, milestones, projectRootFor := projectBoardWiringDeps(projectRoot)
 
 	sink, closeSink, err := boot.ProjectBoardSinkFor(
 		limit.ProjectBoardLimits{Enabled: false, Hook: "", FlushIdleMS: 20},
-		storeboardrouter.New(), rows, plan, state, projectRootFor, func() int { return limit.Get().EvidenceChars },
+		storeboardrouter.New(), rows, milestones, projectRootFor, func() int { return limit.Get().EvidenceChars },
 	)
 	if err != nil {
 		t.Fatalf("boot.ProjectBoardSinkFor: %v", err)
@@ -150,11 +142,11 @@ func TestProjectBoardDisabledInjectsNothing(t *testing.T) {
 // TestProjectBoardRejectsUnknownHook：拼错的档名显式失败（装配根因此启动失败）。
 func TestProjectBoardRejectsUnknownHook(t *testing.T) {
 	_, _, projectRoot := projectBoardWiringStore(t)
-	rows, plan, state, projectRootFor := projectBoardWiringDeps(projectRoot)
+	rows, milestones, projectRootFor := projectBoardWiringDeps(projectRoot)
 
 	sink, closeSink, err := boot.ProjectBoardSinkFor(
 		limit.ProjectBoardLimits{Enabled: true, Hook: "todo-list", FlushIdleMS: 20},
-		storeboardrouter.New(), rows, plan, state, projectRootFor, func() int { return limit.Get().EvidenceChars },
+		storeboardrouter.New(), rows, milestones, projectRootFor, func() int { return limit.Get().EvidenceChars },
 	)
 	if err == nil {
 		closeSink()
@@ -171,7 +163,7 @@ func TestProjectBoardRejectsUnknownHook(t *testing.T) {
 	for _, hook := range []string{"", " todo_list ", "TOOL_COMPLETE"} {
 		if _, closeIdle, err := boot.ProjectBoardSinkFor(
 			limit.ProjectBoardLimits{Enabled: true, Hook: hook, FlushIdleMS: 20},
-			storeboardrouter.New(), rows, plan, state, projectRootFor, func() int { return limit.Get().EvidenceChars },
+			storeboardrouter.New(), rows, milestones, projectRootFor, func() int { return limit.Get().EvidenceChars },
 		); err != nil {
 			t.Fatalf("hook=%q 被拒绝：%v", hook, err)
 		} else {
@@ -184,11 +176,11 @@ func TestProjectBoardRejectsUnknownHook(t *testing.T) {
 // `.seelex/board/`（数据根零文件）；Close 可重入。
 func TestProjectBoardEnabledWritesArtifacts(t *testing.T) {
 	_, dataRoot, projectRoot := projectBoardWiringStore(t)
-	rows, plan, state, projectRootFor := projectBoardWiringDeps(projectRoot)
+	rows, milestones, projectRootFor := projectBoardWiringDeps(projectRoot)
 
 	sink, closeSink, err := boot.ProjectBoardSinkFor(
 		limit.ProjectBoardLimits{Enabled: true, Hook: board.ProjectBoardHookModeTodoList, FlushIdleMS: 20},
-		storeboardrouter.New(), rows, plan, state, projectRootFor, func() int { return limit.Get().EvidenceChars },
+		storeboardrouter.New(), rows, milestones, projectRootFor, func() int { return limit.Get().EvidenceChars },
 	)
 	if err != nil {
 		t.Fatalf("boot.ProjectBoardSinkFor: %v", err)

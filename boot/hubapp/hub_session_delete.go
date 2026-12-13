@@ -26,8 +26,12 @@ const frameworkEventLogName = "framework-events.json"
 // 改设计）：删除休眠会话**不唤醒 sessiond**——为一个删除拉起整个宿主进程
 // 是凭空的性能热点。hub 直接按 project 作用域删掉会话目录，与子会话回收
 // （hubReclaimSessionStore → Router.DeleteWorkspace）同一套机器。
+type hubSessionDeleteRouter interface {
+	DeleteWorkspace(workspaceID, sessionID string) error
+}
+
 type hubSessionDataDeleter struct {
-	router     hubReclaimSessionStore
+	router     hubSessionDeleteRouter
 	workspaces *storeworkspace.Repo
 	storePath  string
 }
@@ -36,7 +40,7 @@ var _ interface {
 	DeleteSessionData(ctx context.Context, sessionID string) error
 } = (*hubSessionDataDeleter)(nil)
 
-func newHubSessionDataDeleter(router hubReclaimSessionStore, storePath string) (*hubSessionDataDeleter, error) {
+func newHubSessionDataDeleter(router hubSessionDeleteRouter, storePath string) (*hubSessionDataDeleter, error) {
 	if router == nil {
 		return nil, nil
 	}

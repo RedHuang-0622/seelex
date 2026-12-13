@@ -140,16 +140,91 @@ func handleSessionDelete(ctx context.Context, s *Server, _ *connState, frame con
 	return map[string]any{"deleted": true}, nil
 }
 
-func handleSessionArchive(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+func handleSessionArchive(ctx context.Context, s *Server, conn *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	var params contracthub.SessionArchiveParams
 	if err := frame.DecodeParams(&params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "session.archive 参数无法解析: "+err.Error(), "检查 session_id")
 	}
-	_, refusal := s.invokeOwner(ctx, params.SessionID, contracthub.MethodSessionArchive, apphub.UnitMethodSessionArchive, params)
-	if refusal != nil {
+	sessionID := strings.TrimSpace(params.SessionID)
+	if sessionID == "" {
+		return nil, protocolError(contracthub.ErrCodeSessionNotFound, "session.archive 缺少 session_id",
+			"归档必须指名会话：板不会替你猜一个")
+	}
+	// 宿主连接必须过与 turn.on / turn.off 同一套归属判据（E7）：非直接下级一律 SESSION_NOT_FOUND。
+	if refusal := s.authorizeHostTurn(ctx, conn, sessionID); refusal != nil {
 		return nil, refusal
 	}
+	if s.opts.Index != nil {
+		if _, err := s.opts.Index.Get(ctx, sessionID); err != nil {
+			if errors.Is(err, apphub.ErrSessionNotFound) {
+				return nil, protocolError(contracthub.ErrCodeSessionNotFound,
+					fmt.Sprintf("会话 %q 不存在", sessionID),
+					"先刷新会话列表；索引是归档管理的准入事实")
+			}
+			return nil, protocolError(LocalCodeReadFailed, "读取会话索引失败: "+err.Error(),
+				"索引是派生数据；先修复索引读取，再重试归档")
+		}
+	}
+	if s.opts.Graph != nil {
+		requester, _, isHost := s.hostRequesterOf(conn)
+		if isHost && requester != "" {
+			remaining, detachErr := s.opts.Graph.DetachParent(ctx, requester, sessionID)
+			if detachErr != nil {
+				return nil, protocolError(contracthub.ErrCodeHostUnreachable,
+					"解除父子边失败: "+detachErr.Error(),
+					"稍后重试归档（已解除的边不会回滚）")
+			}
+			if remaining > 0 {
+				// 多父场景：仍有其它上级引用，只解除本上级边、不归档下级本身。
+				return map[string]any{"archived": false, "detached": true}, nil
+			}
+		} else {
+			for _, parentID := range s.opts.Graph.ParentsOf(sessionID) {
+				if _, detachErr := s.opts.Graph.DetachParent(ctx, parentID, sessionID); detachErr != nil {
+					return nil, protocolError(contracthub.ErrCodeHostUnreachable,
+						"解除父子边失败: "+detachErr.Error(),
+						"稍后重试归档（已解除的边不会回滚）")
+				}
+			}
+		}
+		if _, closeErr := s.opts.Graph.Close(ctx, sessionID, apphub.CloseHooks{
+			Archive: func(ctx context.Context, id string) error {
+				return s.archiveOneSession(ctx, id)
+			},
+		}); closeErr != nil {
+			var protoErr *contracthub.ProtocolError
+			if errors.As(closeErr, &protoErr) {
+				return nil, protoErr
+			}
+			return nil, protocolError(contracthub.ErrCodeHostUnreachable,
+				"归档会话失败: "+closeErr.Error(),
+				"请确认下级会话已停止或稍后重试")
+		}
+		return map[string]any{"archived": true}, nil
+	}
+	if err := s.archiveOneSession(ctx, sessionID); err != nil {
+		var protoErr *contracthub.ProtocolError
+		if errors.As(err, &protoErr) {
+			return nil, protoErr
+		}
+		return nil, protocolError(contracthub.ErrCodeHostUnreachable, "归档会话失败: "+err.Error(), "")
+	}
 	return map[string]any{"archived": true}, nil
+}
+
+// archiveOneSession 归档单个会话：仅在宿主当前在线时经宿主隧道执行归档，
+// 绝不为归档无谓 Wake 休眠会话。
+func (s *Server) archiveOneSession(ctx context.Context, sessionID string) error {
+	if _, _, bound := s.hostConn(sessionID); bound {
+		_, refusal := s.invokeOwner(ctx, sessionID, contracthub.MethodSessionArchive,
+			apphub.UnitMethodSessionArchive, contracthub.SessionArchiveParams{SessionID: sessionID})
+		if refusal != nil {
+			return refusal
+		}
+		return nil
+	}
+	s.markDormant(ctx, sessionID)
+	return nil
 }
 
 func handleSessionMeta(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {

@@ -19,11 +19,6 @@ func (h *SessiondHost) HostConnection() *HostConn {
 	return h.client
 }
 
-// AttachSubsessions installs the process spawner without exposing internal state.
-func (h *SessiondHost) AttachSubsessions(spawner *SubsessionSpawner) {
-	h.attachSubsessions(spawner)
-}
-
 // RunTurnForIntegration executes one raw delivered turn for integration coverage.
 func (h *SessiondHost) RunTurnForIntegration(ctx context.Context, params contracthub.HostDeliverParams) error {
 	return h.runTurn(ctx, params)

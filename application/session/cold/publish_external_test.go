@@ -20,10 +20,8 @@ func TestSessionColdPublishActivatesRuntimeAndLRU(t *testing.T) {
 			calls = append(calls, "context")
 			return nil
 		},
-		SwitchTasks:       func(sessionID string, tasks []dto.TaskRecord) { calls = append(calls, "tasks") },
-		ClearSubagentTree: func() { calls = append(calls, "clear-tree") },
-		RestoreAnchors:    func(sessionID string) { calls = append(calls, "anchors") },
-		RefreshRuntime:    func(sessionID string) { calls = append(calls, "runtime") },
+		SwitchTasks:    func(sessionID string, tasks []dto.TaskRecord) { calls = append(calls, "tasks") },
+		RefreshRuntime: func(sessionID string) { calls = append(calls, "runtime") },
 		PublishSnapshot: func(revision uint64, sessionID string) {
 			calls = append(calls, "snapshot")
 			if revision != 11 {
@@ -41,7 +39,7 @@ func TestSessionColdPublishActivatesRuntimeAndLRU(t *testing.T) {
 	}
 
 	want := []string{
-		"prompt:prompt", "context", "tasks", "clear-tree", "anchors",
+		"prompt:prompt", "context", "tasks",
 		"runtime", "snapshot", "publish-runtime", "catalog", "resident", "content",
 	}
 	if strings.Join(calls, ",") != strings.Join(want, ",") {
@@ -57,15 +55,13 @@ func TestSessionColdPublishNonActiveStillAttachesAndTouches(t *testing.T) {
 			calls = append(calls, "context")
 			return nil
 		},
-		SwitchTasks:       func(string, []dto.TaskRecord) { t.Fatal("非 active 不得切 task registry") },
-		ClearSubagentTree: func() { t.Fatal("非 active 不得清子代理树") },
-		RestoreAnchors:    func(string) { t.Fatal("非 active 不得恢复 anchors") },
-		RefreshRuntime:    func(string) { t.Fatal("非 active 不得刷新共享 runtime projection") },
-		PublishSnapshot:   func(uint64, string) { t.Fatal("非 active 不得发布 snapshot") },
-		PublishRuntime:    func() { t.Fatal("非 active 不得发布 runtime") },
-		RefreshCatalog:    func() { calls = append(calls, "catalog") },
-		TouchResident:     func(string) { calls = append(calls, "resident") },
-		TouchContent:      func(string) { calls = append(calls, "content") },
+		SwitchTasks:     func(string, []dto.TaskRecord) { t.Fatal("非 active 不得切 task registry") },
+		RefreshRuntime:  func(string) { t.Fatal("非 active 不得刷新共享 runtime projection") },
+		PublishSnapshot: func(uint64, string) { t.Fatal("非 active 不得发布 snapshot") },
+		PublishRuntime:  func() { t.Fatal("非 active 不得发布 runtime") },
+		RefreshCatalog:  func() { calls = append(calls, "catalog") },
+		TouchResident:   func(string) { calls = append(calls, "resident") },
+		TouchContent:    func(string) { calls = append(calls, "content") },
 	})
 
 	if err := component.Publish("session-a", session_runtime.Location{}, model.SessionRecord{}, false, 0, "prompt"); err != nil {
@@ -79,17 +75,15 @@ func TestSessionColdPublishNonActiveStillAttachesAndTouches(t *testing.T) {
 func TestSessionColdPublishStopsOnContextError(t *testing.T) {
 	attachErr := errors.New("attach failed")
 	component := cold.NewPublish(cold.PublishDeps{
-		SetGlobalPrompt:   func(string) {},
-		AttachContext:     func(session_runtime.Location, string) error { return attachErr },
-		SwitchTasks:       func(string, []dto.TaskRecord) { t.Fatal("context 失败后不得切 task") },
-		ClearSubagentTree: func() { t.Fatal("context 失败后不得清树") },
-		RestoreAnchors:    func(string) { t.Fatal("context 失败后不得恢复 anchors") },
-		RefreshRuntime:    func(string) { t.Fatal("context 失败后不得刷新 runtime") },
-		PublishSnapshot:   func(uint64, string) { t.Fatal("context 失败后不得发布 snapshot") },
-		PublishRuntime:    func() { t.Fatal("context 失败后不得发布 runtime") },
-		RefreshCatalog:    func() { t.Fatal("context 失败后不得刷新 catalog") },
-		TouchResident:     func(string) { t.Fatal("context 失败后不得 touch resident") },
-		TouchContent:      func(string) { t.Fatal("context 失败后不得 touch content") },
+		SetGlobalPrompt: func(string) {},
+		AttachContext:   func(session_runtime.Location, string) error { return attachErr },
+		SwitchTasks:     func(string, []dto.TaskRecord) { t.Fatal("context 失败后不得切 task") },
+		RefreshRuntime:  func(string) { t.Fatal("context 失败后不得刷新 runtime") },
+		PublishSnapshot: func(uint64, string) { t.Fatal("context 失败后不得发布 snapshot") },
+		PublishRuntime:  func() { t.Fatal("context 失败后不得发布 runtime") },
+		RefreshCatalog:  func() { t.Fatal("context 失败后不得刷新 catalog") },
+		TouchResident:   func(string) { t.Fatal("context 失败后不得 touch resident") },
+		TouchContent:    func(string) { t.Fatal("context 失败后不得 touch content") },
 	})
 
 	err := component.Publish("session-a", session_runtime.Location{}, model.SessionRecord{}, true, 1, "prompt")
@@ -111,16 +105,14 @@ func TestSessionColdPublishPrefersDurableTaskAggregate(t *testing.T) {
 			}
 			return durable, true, nil
 		},
-		AttachContext:     func(session_runtime.Location, string) error { return nil },
-		SwitchTasks:       func(_ string, tasks []dto.TaskRecord) { got = append([]dto.TaskRecord(nil), tasks...) },
-		ClearSubagentTree: func() {},
-		RestoreAnchors:    func(string) {},
-		RefreshRuntime:    func(string) {},
-		PublishSnapshot:   func(uint64, string) {},
-		PublishRuntime:    func() {},
-		RefreshCatalog:    func() {},
-		TouchResident:     func(string) {},
-		TouchContent:      func(string) {},
+		AttachContext:   func(session_runtime.Location, string) error { return nil },
+		SwitchTasks:     func(_ string, tasks []dto.TaskRecord) { got = append([]dto.TaskRecord(nil), tasks...) },
+		RefreshRuntime:  func(string) {},
+		PublishSnapshot: func(uint64, string) {},
+		PublishRuntime:  func() {},
+		RefreshCatalog:  func() {},
+		TouchResident:   func(string) {},
+		TouchContent:    func(string) {},
 	})
 	if err := component.Publish("session-a", session_runtime.Location{}, record, true, 1, "prompt"); err != nil {
 		t.Fatalf("Publish: %v", err)
@@ -141,15 +133,13 @@ func TestSessionColdPublishStopsBeforeContextOnTaskLoadError(t *testing.T) {
 			t.Fatal("task-state load failure must stop before context attachment")
 			return nil
 		},
-		SwitchTasks:       func(string, []dto.TaskRecord) {},
-		ClearSubagentTree: func() {},
-		RestoreAnchors:    func(string) {},
-		RefreshRuntime:    func(string) {},
-		PublishSnapshot:   func(uint64, string) {},
-		PublishRuntime:    func() {},
-		RefreshCatalog:    func() {},
-		TouchResident:     func(string) {},
-		TouchContent:      func(string) {},
+		SwitchTasks:     func(string, []dto.TaskRecord) {},
+		RefreshRuntime:  func(string) {},
+		PublishSnapshot: func(uint64, string) {},
+		PublishRuntime:  func() {},
+		RefreshCatalog:  func() {},
+		TouchResident:   func(string) {},
+		TouchContent:    func(string) {},
 	})
 	if err := component.Publish("session-a", session_runtime.Location{}, model.SessionRecord{}, true, 1, "prompt"); !errors.Is(err, loadErr) {
 		t.Fatalf("Publish error = %v, want task load error", err)

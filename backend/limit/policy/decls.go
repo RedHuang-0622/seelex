@@ -215,25 +215,10 @@ var toolDeclRows = []ToolDeclRow{
 		},
 	},
 
-	// ── backend/engine/assemble：子代理派发与团队编排 ──
 	{
-		// 委派点 ask first（2026-11-22 用户裁决）：人类确认的是"要不要派"这一步，
-		// 任何模式（含完全访问）都不例外——"全权"是对执行面的授权，不是对"再派一个
-		// agent"的授权。权限 v2 S2 起由 AlwaysAsk 表达（旧规则表已在 S3b 删除）；
-		// 名单仍是 policy.DelegationAskTools。
-		Package: "backend/engine/assemble",
-		Tools:   []string{"goal_plan"},
-		Decl: defaultpolicy.Decl{
-			Effect:    defaultpolicy.FSWrite | defaultpolicy.Proc,
-			Risk:      defaultpolicy.Dangerous,
-			AlwaysAsk: true,
-		},
-	},
-	{
-		Package: "backend/engine/assemble",
-		Tools: []string{
-			"goal_join", "goal_milestone", "goal_close", "goal_work", "goal_item",
-		},
+		// 里程碑拓扑（B6）：session 自己的里程碑声明/更新（新子会话路径，不依赖 teamwork）。
+		Package: "backend/tool/registry",
+		Tools:   []string{"goal_milestone"},
 		Decl: defaultpolicy.Decl{
 			Effect: defaultpolicy.FSWrite,
 			Risk:   defaultpolicy.Routine,

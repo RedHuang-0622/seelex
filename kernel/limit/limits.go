@@ -224,6 +224,8 @@ type Limits struct {
 	// 「单数据根 = 单进程写者」（store/data_root_lock.go）一致；
 	// 打开需在配置里显式写 runtime.allow_multi_process: true。
 	Runtime RuntimeLimits `yaml:"runtime"`
+	// ChildSpawnMaxPerParent 是每个上级会话允许派发的在册下级上限（0 = 未配置 → 默认 8）。
+	ChildSpawnMaxPerParent int `yaml:"child_spawn_max_per_parent"`
 	// Dream 是离线记忆巩固（Dream）的配置块（默认关闭：enabled=false）。
 	Dream DreamLimits `yaml:"dream"`
 }
@@ -494,6 +496,9 @@ type PluginLimits struct {
 // dto.MaxPluginsPerRole 同值，两处都在"没有配置"的那一侧兜底）。
 const DefaultPluginsPerTeammate = 3
 
+// DefaultChildSpawnMaxPerParent 是每父在册下级上限的出厂默认值（8）。
+const DefaultChildSpawnMaxPerParent = 8
+
 // DefaultLimits 返回全部默认值（与重构前的硬编码常量一一对应，行为不变）。
 func DefaultLimits() Limits {
 	return Limits{
@@ -569,7 +574,17 @@ func DefaultLimits() Limits {
 		// 显式 `enabled: false` 仍然关（LoadLimits 里显式值优先），直接构造
 		// Limits{} 的宿主/测试也仍然是关（字段零值不变）。
 		ContextCompactionSummary: CompactionSummaryLimits{Enabled: true},
+		ChildSpawnMaxPerParent:   DefaultChildSpawnMaxPerParent,
 	}
+}
+
+// ChildSpawnMaxPerParentOrDefault 返回生效的每父在册下级上限：
+// 未配置或非正（<=0）时回退 DefaultChildSpawnMaxPerParent（8）。
+func (l Limits) ChildSpawnMaxPerParentOrDefault() int {
+	if l.ChildSpawnMaxPerParent > 0 {
+		return l.ChildSpawnMaxPerParent
+	}
+	return DefaultChildSpawnMaxPerParent
 }
 
 // ReleaseWindow 返回生效的**会话释放窗口**（受保护集之外最多保留几个已加载
@@ -772,6 +787,9 @@ func (l Limits) WithDefaults() Limits {
 	if l.Runtime.MaxIdleMinutes == 0 {
 		l.Runtime.MaxIdleMinutes = def.Runtime.MaxIdleMinutes
 	}
+	if l.ChildSpawnMaxPerParent == 0 {
+		l.ChildSpawnMaxPerParent = def.ChildSpawnMaxPerParent
+	}
 	return l
 }
 
@@ -866,7 +884,8 @@ func LoadLimits(path string) (Limits, error) {
 		check.Runtime.MaxLiveHosts < 0 || check.Runtime.MaxIdleMinutes < 0 ||
 		check.ProjectBoard.FlushIdleMS < 0 ||
 		check.Team.MaxTeammates < 0 || check.Team.MaxRoles < 0 ||
-		check.Team.MaxJobs < 0 || check.Team.WorkItemToolFailure.Threshold < 0 {
+		check.Team.MaxJobs < 0 || check.Team.WorkItemToolFailure.Threshold < 0 ||
+		check.ChildSpawnMaxPerParent < 0 {
 		return Limits{}, fmt.Errorf("limits: values must not be negative")
 	}
 	// 比例类旋钮的超界不再静默回退默认值（那会把「用户写错了」吞成「看起来生效」）：

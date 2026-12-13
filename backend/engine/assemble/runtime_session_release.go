@@ -56,12 +56,7 @@ func (r *Runtime) takeSessionBundle(sessionID string) bool {
 
 // dropSessionResidue 清掉同会话的 per-会话残格（调用方已把会话移出 bundles）。
 // 这些格子都是"按会话只增不删"的登记表/缓存：不放掉就等于每开过一个会话
-// 永久留一格（teamwork 协调器另含看板快照，是其中较重的一个）。
-//
-// 不在这里动的是 node 维度的残格（实时流分发器的回放窗口/订阅表按 nodeID 键控，
-// 见 `backend/multiagent/subagent.LiveDispatcher`：
-// 节点与主会话的映射不在本注册表里，映射错了会误删别的会话的回放窗口），
-// 以及角色回合面（roleTurns 自己有成套的 ReleaseRoleSessions 收口）。
+// 永久留一格。
 func (r *Runtime) dropSessionResidue(sessionID string) {
 	r.contextEpochMu.Lock()
 	delete(r.memoryEpochBySID, sessionID)
@@ -74,19 +69,4 @@ func (r *Runtime) dropSessionResidue(sessionID string) {
 	if r.servedRoute != nil {
 		r.servedRoute.Forget(sessionID)
 	}
-
-	// teamwork 编排面：按 (项目, 会话) 键控的协调器与看板缓存。下次采集按需重建
-	// （缓存本来就是加速层，不是事实源）。
-	r.teamworkMu.Lock()
-	for key := range r.teamworkCoords {
-		if key.SessionID == sessionID {
-			delete(r.teamworkCoords, key)
-		}
-	}
-	for key := range r.teamworkBoardCache {
-		if key.SessionID == sessionID {
-			delete(r.teamworkBoardCache, key)
-		}
-	}
-	r.teamworkMu.Unlock()
 }

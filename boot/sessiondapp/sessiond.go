@@ -337,17 +337,6 @@ func (a *SessiondApp) Serve() error {
 	// 记录实现与用例保留到 B10c 随执行面整批删除；这里只停止构造写者，
 	// 不再有 `record.begin()/wrapTurn/finish` 三处注入。
 
-	// 子进程委派（wi-m1-spawn）：M2 起跨进程派生是**强制产品路径**，没有同进程回退；
-	// 旧的 `SEELEX_SUBSESSION_PROCESS=0` 产品开关已退役（`subsessionProcessEnabled` 已随之删除）。
-	// 这个开关只管**装配**（装不装 spawner）；真正的委派发生在 backend/engine/assemble，
-	// 它只看"端口有没有装上"——所以这里返回 nil 就等于全局回退进程内原路。
-	// 装不装**不按 role 分叉**：spawn 侧已经把开关从子进程环境里剔除（见 childEnv），
-	// 所以 subsession 进程拿不到这一项。role 在这里的用途只有一件——告诉 spawner
-	// "本进程自己算不算一层"（SelfIsSubsession）：它决定子进程拿到的祖先层数
-	// （顶层 → 0、subsession → 1），并在 subsession 里让派生**早拒**
-	// （wi-m1d-depth：早拒与环境闸并存，不是替代）。
-	spawner := a.attachSubsessionSpawner(subsessionPortOf(assembly), subsessionLedgerOf(assembly))
-
 	// subsession 的装配面在这里**真的生效**（wi-p2-sub）：插件必须在本进程
 	// 定义过（未知名字显式拒绝，不静默当空集），技能目录接进会话提示词，
 	// 每回合的权限轴与能力轴由 TeammateTurnRunner 按构造放进 ctx。
@@ -408,13 +397,6 @@ func (a *SessiondApp) Serve() error {
 		if a.roleTable().StewardToolWhitelist {
 			ApplyDotStewardToolWhitelist(assembly, a.opts.Out)
 		}
-	}
-	// 身份轴（wi-m2-progress-producer）：subsession 的每个回合都要能被板上看到
-	// "这一步在干什么"。标记打在**执行器最外层**，覆盖 teammate 与裸装配两种
-	// 子会话（判据 2 要的是子进程自己的工具步，与装没装员工装配面无关）。
-	// 非 subsession 的宿主不装：本进程不承载子会话，工具步不属于任何子进程。
-	if a.roleTable().SubsessionScene {
-		turn = &subsessionSceneTurnRunner{Inner: turn}
 	}
 	// 记录装饰层已随旧记录写者停用（B9）：回合产出不再投影进 workunit 记录。
 
@@ -483,7 +465,6 @@ func (a *SessiondApp) Serve() error {
 		Invocations: applyRoleInvokeTable(mergeInvokeHandlers(
 			sessionReadInvocationsOf(assembly, a.opts.StorePath),
 			SessionGoalInvocations(assembly),
-			SessionSubagentDetailInvocations(assembly),
 			SessionP1Invocations(assembly),
 			SessionP1BInvocations(assembly),
 			SessionP2InvocationsWithStream(assembly, a.wiring.Dot.ID, dotTurnPlugins, publishPromptDelta),
@@ -532,7 +513,6 @@ func (a *SessiondApp) Serve() error {
 			// 子进程进度上报点（wi-m2-progress-emit）：装配面已经注入了工具活动回调
 			// （RunSessionAssembly），这里把帧的去处（宿主上报口）接上——没有这一行，
 			// 回调产出的帧只会被丢掉并记一行"未接上报口"。
-			a.wireSubsessionProgress(host, assembly)
 			// 审批事实的上报口：与作业同一时机接线（注册后 = 管道已就绪），
 			// 但它走的是 broker 的**叠加**观察面，不占 GUI 记账的槽位。
 			if err := a.wireApprovalReporter(host, assembly); err != nil {
@@ -542,9 +522,6 @@ func (a *SessiondApp) Serve() error {
 			// asynchronous EventHub subscriber would duplicate every frame.
 			if assembly.LiveEvents != nil {
 				assembly.LiveEvents.Bind(host)
-			}
-			if assembly.TeamworkResetter != nil {
-				assembly.TeamworkResetter.Bind(host)
 			}
 			version, values := host.Settings()
 			if assembly.Application != nil {
@@ -558,18 +535,6 @@ func (a *SessiondApp) Serve() error {
 		return err
 	}
 	a.host = host
-	if spawner != nil {
-		// 父身份（argv 的 --parent-upid）要等 register 拿到 epoch 之后才有，所以接在这里；
-		// 两个上报点（host.subsession.spawned / exited）也在同一次 attach 里接上。
-		host.attachSubsessions(spawner)
-	}
-	// 强杀路径的子侧兜底（wi-m1c-reap）：subsession 自己盯父进程，父没了就 drain 退出。
-	// 放在这里（而不是更早）：监控输出里那句"父 pid=…"与宿主回显同序；父若在这之前
-	// 就没了，子进程本来也连不上板、走的是另一条失败路。
-	if shouldWatchParent(a.roleTable(), a.opts.Parents) {
-		stopParentWatch, _ := a.watchParentProcess()
-		defer stopParentWatch()
-	}
 	if rss, rssErr := readRSSBytes(); rssErr == nil {
 		_, _ = fmt.Fprintf(a.opts.Out, "常驻 RSS：%.1fMB（装完一个 Service + 空会话）\n", float64(rss)/(1<<20))
 	} else {
@@ -585,81 +550,6 @@ func (a *SessiondApp) Serve() error {
 		return nil
 	}
 	return serveErr
-}
-
-// subsessionPortInstallable 是"把子进程面装进执行面"的那一格（`*assemble.Runtime` 满足它）。
-//
-// 用窄接口而不是 `*assemble.Runtime`：装配开关只需要"能装上"这一个动作，
-// 为了它去构造一个完整 Runtime 才能测，等于让开关本身无法单测。
-type subsessionPortInstallable interface {
-	SetSubsessionSpawner(spawner workunit.SubsessionSpawner)
-}
-
-// subsessionPortOf 把装配产物折成那一格（Runtime 缺席 = nil = 开关会如实报"开启失败"）。
-func subsessionPortOf(assembly *SessionAssembly) subsessionPortInstallable {
-	if assembly == nil || assembly.Runtime == nil {
-		return nil
-	}
-	return assembly.Runtime
-}
-
-// subsessionLedgerOf 取父侧读结果要的那一格（`assembly.Store.WorkUnits`，会话作用域）。
-//
-// 装配产物缺席 = nil = **回读未接线**：`Wait()` 之后会如实报这一句（不静默当成功）。
-// 注意别把 typed nil 交出去（`(*storeworkunit.SessionStore)(nil)` 装进接口不等于 nil），
-// 所以先取到具体指针、判空之后再返回。
-func subsessionLedgerOf(assembly *SessionAssembly) SubsessionRecordLedger {
-	if assembly == nil || assembly.Store == nil || assembly.Store.Stores == nil {
-		return nil
-	}
-	ledger := assembly.WorkUnits
-	if ledger == nil {
-		return nil
-	}
-	return ledger
-}
-
-// attachSubsessionSpawner 按环境开关装配"真进程"委派面（nil = 不委派 = 走进程内原路）。
-//
-// 开关只读一次环境，装配回显一行——"这次到底开没开"必须是一条人能看见的事实，
-// 而不是要人去翻代码或猜默认值。
-//
-// `ledger` 是父侧读结果的坐标面（阶段 4 父侧）：给了就在 `Wait()` 之后读子进程那条记录，
-// 没给就如实报"回读未接线"。两条都不许静默。
-func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable, ledger SubsessionRecordLedger) *SubsessionSpawner {
-	if !a.roleTable().InstallSubsessionSpawner {
-		if a.opts.Out != nil {
-			_, _ = fmt.Fprintf(a.opts.Out, "子进程委派：本宿主角色不装配本地派生（InstallSubsessionSpawner=false）\n")
-		}
-		return nil
-	}
-	// M2：跨进程派生是强制产品路径，不再接受 SEELEX_SUBSESSION_PROCESS=0 关回同进程。
-	if install == nil {
-		_, _ = fmt.Fprintf(a.opts.ErrOut, "子进程委派：开启失败（本进程没有装配 Runtime）\n")
-		return nil
-	}
-	spawner, err := NewSubsessionSpawner(SubsessionSpawnerOptions{
-		StorePath: a.opts.StorePath, StateDir: a.opts.StateDir, PipePath: a.opts.PipePath,
-		// 本进程自己是不是一层：来自 argv 的 --role（装配时就知道），不从环境推测。
-		// 它决定"子进程的祖先层数"要不要 +1（见 childEnv）与派生早拒（见 start）。
-		SelfIsSubsession: a.roleTable().SelfIsSubsession,
-		// 父侧读结果（阶段 4 父侧）：子进程写的是同一棵树，父在 `Wait()` 之后读它。
-		WorkUnits: ledger,
-		// 派发成功后把这条边记进**自己的**拓扑表（B5 步骤 4；单写者：上级进程写
-		// 上级侧）。hub 另从 host.subsession.spawned 的投影看到这个子会话。
-		OnChildSpawned: a.recordChildPointer,
-		Out:            a.opts.Out, ErrOut: a.opts.ErrOut,
-	})
-	if err != nil {
-		_, _ = fmt.Fprintf(a.opts.ErrOut,
-			"子进程委派：开启失败（%v）\n", err)
-		return nil
-	}
-	install.SetSubsessionSpawner(spawner)
-	_, _ = fmt.Fprintf(a.opts.Out,
-		"子进程委派：强制开启——subagent 派活起真进程；结果回读在 Wait() 之后（%s）\n",
-		subsessionReadbackFace(ledger != nil))
-	return spawner
 }
 
 // serveHost 是宿主主循环的**最后一段**：有活就把那一轮跑完（跑完即退），没活就收件。
@@ -771,30 +661,6 @@ func (a *SessiondApp) wireJobReporter(host *SessiondHost, assembly *SessionAssem
 		report(event)
 	}
 	return nil
-}
-
-// wireSubsessionProgress 把子进程进度上报器接到宿主上报口（wi-m2-progress-emit）。
-//
-// 两件事都在这儿定：
-//  1. 日志口换成宿主的 ErrOut（装配那一刻 RunSessionAssembly 没有输出口）；
-//  2. 只给 **subsession** 接上报口。帧的 `sub_id` 必须是板子索引里那条子进程摘要的键，
-//     而顶层会话（role=session）的 session_id 不是子进程摘要——发出去每一帧都会被 hub
-//     按"找不到对应摘要"丢弃并写一行日志，那是拿别人的日志刷自己的白屏。于是显式
-//     `Disable` 并留下原因，而不是让它默默发垃圾帧。
-//
-// 不返回 error：接线本身不做 I/O，真正会上报失败的是之后的每一帧（那里逐帧记一行）。
-func (a *SessiondApp) wireSubsessionProgress(host subsessionProgressSender, assembly *SessionAssembly) {
-	if assembly == nil || assembly.Progress == nil {
-		return
-	}
-	assembly.Progress.SetOutput(a.opts.ErrOut)
-	if !a.roleTable().ReportsSubsessionProgress {
-		assembly.Progress.Disable(fmt.Sprintf(
-			"本进程 role=%s（进度只由子进程上报：sub_id 必须与父宿主 spawned 报的那个键逐字相同）",
-			a.opts.Role))
-		return
-	}
-	assembly.Progress.Attach(host)
 }
 
 // Shutdown 释放装配期资源（幂等）：宿主先收尾（drained/deregister），再关装配。

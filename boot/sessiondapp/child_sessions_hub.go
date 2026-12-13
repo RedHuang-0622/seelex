@@ -35,8 +35,9 @@ import (
 // 两个端口各自声明了 `List(ctx)`，返回类型不同——同一个 Go 类型无法同时满足两者，
 // 所以适配器拆成两个结构，共享同一份绑定（sessiondapp 负责把两者一起注入 Deps）。
 var (
-	_ toolreg.ChildSessions = (*childSessionHub)(nil)
-	_ toolreg.Milestones    = (*childMilestonesHub)(nil)
+	_ toolreg.ChildSessions          = (*childSessionHub)(nil)
+	_ toolreg.ChildSessionReconciler = (*childSessionHub)(nil)
+	_ toolreg.Milestones             = (*childMilestonesHub)(nil)
 )
 
 // childOutputPollInterval 是 job_output 有界等待的轮询间隔（plan §5.3）。
@@ -124,6 +125,13 @@ func (c *childSessionHub) topologySession() (*sessiontopology.Store, string, str
 	return store, projectID, sessionID, nil
 }
 
+func (c *childSessionHub) workspaceID() string {
+	c.mu.RLock()
+	projectID := c.projectID
+	c.mu.RUnlock()
+	return strings.TrimSpace(projectID)
+}
+
 func (c *childSessionHub) warning(message string) {
 	c.mu.RLock()
 	warn := c.warn
@@ -147,7 +155,8 @@ func (c *childSessionHub) Spawn(ctx context.Context, req toolreg.SpawnRequest) (
 		return toolreg.ChildSession{}, errors.New("session_spawn: title 不能为空")
 	}
 	params := contracthub.SessionCreateParams{
-		Title: title,
+		Title:       title,
+		WorkspaceID: c.workspaceID(),
 		Child: &contracthub.ChildLaunchParams{
 			Kind:        contracthub.SubsessionKindSubagent,
 			Title:       title,
@@ -268,7 +277,7 @@ func (c *childSessionHub) Output(ctx context.Context, sessionID string, wait tim
 				State:       childOutputState(row),
 				MilestoneID: row.MilestoneID,
 			}
-			return out, terminalTurnStatus(row.LastTurnStatus), nil
+			return out, childOutputTerminal(row), nil
 		}
 		return toolreg.ChildSessionOutput{}, false, nil
 	}
@@ -276,36 +285,67 @@ func (c *childSessionHub) Output(ctx context.Context, sessionID string, wait tim
 	if err != nil {
 		return toolreg.ChildSessionOutput{}, err
 	}
-	if done || wait <= 0 {
-		return current, nil
-	}
-	interval := c.pollEvery
-	if interval <= 0 {
-		interval = childOutputPollInterval
-	}
-	deadline := time.NewTimer(wait)
-	defer deadline.Stop()
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return current, ctx.Err()
-		case <-deadline.C:
-			return current, nil
-		case <-ticker.C:
-			next, finished, pollErr := poll()
-			if pollErr != nil {
-				return current, pollErr
-			}
-			if next.SessionID != "" {
-				current = next
-			}
-			if finished {
-				return current, nil
+	if !done && wait > 0 {
+		interval := c.pollEvery
+		if interval <= 0 {
+			interval = childOutputPollInterval
+		}
+		deadline := time.NewTimer(wait)
+		defer deadline.Stop()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+	waitLoop:
+		for {
+			select {
+			case <-ctx.Done():
+				return current, ctx.Err()
+			case <-deadline.C:
+				break waitLoop
+			case <-ticker.C:
+				next, finished, pollErr := poll()
+				if pollErr != nil {
+					return current, pollErr
+				}
+				if next.SessionID != "" {
+					current = next
+				}
+				if finished {
+					break waitLoop
+				}
 			}
 		}
 	}
+	// 终态或非空时读取 session.snapshot 提取最近一条非空 assistant 正文；
+	// 宿主不在线或读面失败时留空，由调用方按状态判断下一步。
+	if current.SessionID != "" {
+		if reply, replyErr := c.childReply(caller, current.SessionID); replyErr == nil {
+			current.Reply = reply
+		}
+	}
+	return current, nil
+}
+
+// childReply 从 session.snapshot 的窗口里提取最近一条非空 assistant 正文。
+func (c *childSessionHub) childReply(caller hubCaller, sessionID string) (string, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return "", nil
+	}
+	var snapshot contracthub.SessionSnapshotResult
+	if err := caller.Call(contracthub.MethodSessionSnapshot, contracthub.SessionSnapshotParams{
+		SessionID: sessionID,
+	}, &snapshot); err != nil {
+		return "", err
+	}
+	for i := len(snapshot.Rows) - 1; i >= 0; i-- {
+		row := snapshot.Rows[i]
+		if row.Role != "assistant" {
+			continue
+		}
+		if strings.TrimSpace(row.Content) != "" {
+			return row.Content, nil
+		}
+	}
+	return "", nil
 }
 
 // childOutputState 是 job_output 看到的"最近一轮终态，否则会话状态"：
@@ -315,6 +355,20 @@ func childOutputState(row contracthub.SubsessionSummary) string {
 		return row.LastTurnStatus.String()
 	}
 	return row.Status.String()
+}
+
+// childOutputTerminal 判定下级会话当前是否已进入可返回终态：
+//   - LastTurnStatus 为明确终态（completed / failed / interrupted / blocked / needs_user_decision）；
+//   - 或回合未处于 progressing 且会话状态已落到 idle / archived（非 running 态，避免恒等满 30s）。
+func childOutputTerminal(row contracthub.SubsessionSummary) bool {
+	if terminalTurnStatus(row.LastTurnStatus) {
+		return true
+	}
+	if row.LastTurnStatus != dto.TurnProgressing &&
+		(row.Status == dto.SessionStatusIdle || row.Status == dto.SessionStatusArchived) {
+		return true
+	}
+	return false
 }
 
 // terminalTurnStatus 判定回合终态：Progressing / Idle / Unknown 都不是终态
@@ -365,6 +419,67 @@ func (c *childSessionHub) appendPointer(childID, milestoneID string) {
 	if err := store.AppendPointerIn(projectID, c.sessionID, childID, milestoneID); err != nil {
 		c.warning("[sessiond] 拓扑表追加指针失败（parent=" + c.sessionID + " child=" + childID + "）：" + err.Error() + "\n")
 	}
+}
+
+// Reconcile 在向 hub 发现下级名册后对账父拓扑表：若父拓扑表缺少某子会话指针行，
+// 补写回父拓扑表（plan §4.8 #5）。已有指针行或已归档子会话不重复/不补写；
+// 若缺失指针携带的里程碑尚未登记，先补建该里程碑以免触发悬空引用校验。
+func (c *childSessionHub) Reconcile(ctx context.Context, discovered []toolreg.ChildSession) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if len(discovered) == 0 {
+		return nil
+	}
+	store, projectID, sessionID, err := c.topologySession()
+	if err != nil {
+		return err
+	}
+	topology, err := store.ReadIn(projectID, sessionID)
+	if err != nil {
+		return fmt.Errorf("读取拓扑表失败: %w", err)
+	}
+	knownMilestones := make(map[string]struct{}, len(topology.Milestones))
+	for _, milestone := range topology.Milestones {
+		knownMilestones[milestone.ID] = struct{}{}
+	}
+	existingRows := make(map[string]struct{}, len(topology.Rows))
+	for _, row := range topology.Rows {
+		existingRows[strings.TrimSpace(row.SessionID)] = struct{}{}
+	}
+	for _, child := range discovered {
+		childID := strings.TrimSpace(child.SessionID)
+		if childID == "" {
+			continue
+		}
+		if _, exists := existingRows[childID]; exists {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(child.Status), dto.SessionStatusArchived.String()) {
+			continue
+		}
+		milestoneID := strings.TrimSpace(child.MilestoneID)
+		if milestoneID != "" {
+			if _, ok := knownMilestones[milestoneID]; !ok {
+				saved, upsertErr := store.UpsertMilestoneIn(projectID, sessionID, dto.SessionMilestone{
+					ID:    milestoneID,
+					Title: milestoneID,
+				})
+				if upsertErr != nil {
+					return fmt.Errorf("对账补建里程碑 %q 失败: %w", milestoneID, upsertErr)
+				}
+				milestoneID = saved.ID
+				knownMilestones[milestoneID] = struct{}{}
+			}
+		}
+		if err := store.AppendPointerIn(projectID, sessionID, childID, milestoneID); err != nil {
+			return fmt.Errorf("对账补写子会话指针 %q 失败: %w", childID, err)
+		}
+		existingRows[childID] = struct{}{}
+	}
+	return nil
 }
 
 // ── Milestones：读写本会话自己的拓扑表 ──────────────────────────────
@@ -437,8 +552,8 @@ func (c *childMilestonesHub) Upsert(ctx context.Context, milestone toolreg.Miles
 // Ready 回答"这个里程碑能不能派发"。
 //
 //   - 按 ID 或标题找到：未完成的依赖填进返回的 DependsOn；里程碑本身已结束也算未就绪；
-//   - 找不到：按"新建"处理（ok=true），由派发方按标题挂上去；登记走 goal_milestone
-//     （Upsert），闸门本身不建档。
+//   - 找不到：调用 UpsertMilestoneIn 按标题自动新建里程碑并返回真实 MilestoneID
+//     （plan §1.4 与 §6.4 #2），避免返回裸标题导致后续指针行悬空引用。
 func (c *childMilestonesHub) Ready(ctx context.Context, idOrTitle string) (toolreg.Milestone, bool, error) {
 	store, projectID, sessionID, err := c.shared.topologySession()
 	if err != nil {
@@ -472,7 +587,23 @@ func (c *childMilestonesHub) Ready(ctx context.Context, idOrTitle string) (toolr
 			Status:    milestone.Status,
 		}, ready, nil
 	}
-	return toolreg.Milestone{Title: query}, true, nil
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return toolreg.Milestone{}, false, err
+		}
+	}
+	saved, err := store.UpsertMilestoneIn(projectID, sessionID, dto.SessionMilestone{
+		Title: query,
+	})
+	if err != nil {
+		return toolreg.Milestone{}, false, fmt.Errorf("自动新建拓扑表里程碑失败: %w", err)
+	}
+	return toolreg.Milestone{
+		ID:        saved.ID,
+		Title:     saved.Title,
+		DependsOn: append([]string(nil), saved.DependsOn...),
+		Status:    saved.Status,
+	}, true, nil
 }
 
 // milestoneStatusComplete 判定里程碑结束。状态词表尚未在契约里定稿，这里只认两个

@@ -277,48 +277,8 @@ func handleHostApprovalClosed(ctx context.Context, s *Server, _ *connState, fram
 	return map[string]any{"pinned": false, "durable": durable}, nil
 }
 
-// hostSubsessionParams 是 host.subsession.spawned / exited 的参数：**直接用契约里的那一份**。
-//
-// 这个别名是 m0 文档 §3.1「消除两端各写一遍的形状」的落点：改动前这里是匿名 struct
-// （`Sub{SubID,PID,Epoch}`），宿主侧另有一份自由 map，同一个载荷形状写在两处就是
-// 这类字段最典型的漂移源。现在形状只在 `contract/hub/subsession.go` 有一份定义：
-// `git grep "sub_id,omitempty"` 只命中契约里的那一处（`SubsessionIdentity.SubID`）。
+// hostSubsessionParams 是 host.subsession.exited 的参数：**直接用契约里的那一份**。
 type hostSubsessionParams = contracthub.HostSubsessionParams
-
-// handleHostSubsessionSpawned 让父会话进入 subsession_alive（淘汰会连坐子会话），
-// 并把这条子进程的身份写进索引投影（m0 §6.3）。
-//
-// 三条口径（m0 §3.4 逐字，实现时不许"顺手"改坏）：
-//  1. `sub` 整段缺席 = 老宿主：只记账不登记，**不报参数错**，与改动前逐字等价；
-//  2. `SubsessionCount` 仍由 ±delta 维护，**身份字段不参与计数**；
-//  3. 同一 `(session_id, sub_id)` 重复上报只更新身份、不再 +1（否则重投会放大计数）。
-func handleHostSubsessionSpawned(_ context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
-	upid, identity, refused := decodeSubsessionParams(frame, "host.subsession.spawned")
-	if refused != nil {
-		return nil, refused
-	}
-	ctx := context.Background()
-	if err := identity.Validate(); err != nil {
-		// 形状非法的身份段**不报错**，只降级成"未上报身份"：整条事实（连同计数）
-		// 因为一个 pid=-1 被拒，比丢几个身份字段更坏，也与 §3.2 的兼容取向相反。
-		s.logf("subsession.spawned: session=%s 身份段形状非法，按未上报处理（只计数）: %v",
-			upid.SessionID, err)
-		identity = contracthub.SubsessionIdentity{}
-	}
-	if strings.TrimSpace(identity.SubID) == "" {
-		// 老宿主口径（§3.2 兼容表第一行）：照旧 noteSubsession + 计数 +1。
-		s.residency.NoteSubsession(upid.SessionID, true)
-		s.bumpSubsessionCount(ctx, upid.SessionID, 1)
-		s.logf("subsession.spawned: session=%s sub=(未上报)", upid.SessionID)
-		return map[string]any{"accepted": true}, nil
-	}
-	added := s.upsertSubsession(ctx, upid.SessionID, identity)
-	// 进程内的 busy 记账同样按 sub_id 去重：索引写失败时 busy 判定也不能被重投放大。
-	s.residency.NoteSubsessionIdentified(upid.SessionID, identity.SubID, true)
-	s.logf("subsession.spawned: session=%s sub=%s pid=%d epoch=%d role=%s kind=%s new=%v",
-		upid.SessionID, identity.SubID, identity.PID, identity.Epoch, identity.Role, identity.Kind, added)
-	return map[string]any{"accepted": true}, nil
-}
 
 // handleHostSubsessionExited 子会话退出（计数减一，降到 0 才不再 busy）。
 //

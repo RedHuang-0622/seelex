@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	goaldomain "github.com/RedHuang-0622/seelex/kernel/goal"
@@ -53,44 +52,19 @@ type Deps struct {
 	ContinueContinuation func(sessionID string) error
 	// CurrentSessionID 返回"用户此刻看着的会话"（桥面 ⏸/⟳ 的路由目标；空 = 没有会话）。
 	CurrentSessionID func() string
-	// InFlightDispatches 返回该会话当前在飞（未终态）的 subagent 派发数（M3 D14）。
-	// 非零时 goal_done 默认拒绝，需传 force=true 才允许强制收口。
-	InFlightDispatches func(sessionID string) int
+	// 这里曾有 InFlightDispatches（goal_done 的"在飞 subagent 派发"门禁）。
+	// B10b 删除：进程内子代理执行面下线后不再有"在飞派发"这个事实源，
+	// 且此前也从未有生产者接线（门禁恒放行）。goal_done 现在没有在飞门禁。
 }
 
 // Application owns goal use-case routing without owning the goal state machine.
 type Application struct {
-	deps       Deps
-	inFlightMu sync.RWMutex
-	inFlightFn func(sessionID string) int
+	deps Deps
 }
 
 // New constructs the Goal application.
 func New(deps Deps) *Application {
-	return &Application{deps: deps, inFlightFn: deps.InFlightDispatches}
-}
-
-// SetInFlightDispatches wires the live in-flight subagent counter into goal_done.
-func (application *Application) SetInFlightDispatches(fn func(sessionID string) int) {
-	if application == nil {
-		return
-	}
-	application.inFlightMu.Lock()
-	application.inFlightFn = fn
-	application.inFlightMu.Unlock()
-}
-
-func (application *Application) inFlightCount(sessionID string) int {
-	if application == nil {
-		return 0
-	}
-	application.inFlightMu.RLock()
-	fn := application.inFlightFn
-	application.inFlightMu.RUnlock()
-	if fn == nil {
-		return 0
-	}
-	return fn(sessionID)
+	return &Application{deps: deps}
 }
 
 func (application *Application) coordinatorFor(sessionID string) (CoordinatorPort, error) {
@@ -229,7 +203,6 @@ func (application *Application) DoneHandler(ctx context.Context, argsJSON string
 		Action string `json:"action"`
 		Reason string `json:"reason"`
 		Result string `json:"result"`
-		Force  bool   `json:"force,omitempty"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &raw); err != nil {
 		return "", fmt.Errorf("goal_done: invalid arguments: %w", err)
@@ -243,11 +216,6 @@ func (application *Application) DoneHandler(ctx context.Context, argsJSON string
 		return "", fmt.Errorf("goal_done: action 只能是 finish 或 abort（得到 %q）", raw.Action)
 	}
 	sessionID := application.writeSessionID(ctx)
-	if !raw.Force {
-		if n := application.inFlightCount(sessionID); n > 0 {
-			return "", fmt.Errorf("goal_done: 仍有 %d 个在飞 subagent 派发未终态（请先等待收敛或传 force=true 强制收口）", n)
-		}
-	}
 	record, err := application.DoneFor(ctx, sessionID, goaldomain.FinishRequest{
 		Reason: raw.Reason,
 		Result: raw.Result,

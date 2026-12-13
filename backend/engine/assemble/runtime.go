@@ -12,11 +12,9 @@ import (
 	"github.com/RedHuang-0622/Seele/accountpool"
 	"github.com/RedHuang-0622/Seele/agent"
 	frameworkevent "github.com/RedHuang-0622/Seele/event"
-	"github.com/RedHuang-0622/Seele/jobs"
 	"github.com/RedHuang-0622/Seele/session"
 	"github.com/RedHuang-0622/Seele/telemetry"
 	"github.com/RedHuang-0622/Seele/types"
-	frameworknode "github.com/RedHuang-0622/Seele/workplan/core/node"
 
 	"github.com/RedHuang-0622/seelex/backend/engine/account"
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx"
@@ -25,17 +23,11 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/engine/obs"
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin/visibility"
 	"github.com/RedHuang-0622/seelex/backend/engine/schedule"
-	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	"github.com/RedHuang-0622/seelex/backend/limit/gate"
-	subagentsession "github.com/RedHuang-0622/seelex/backend/multiagent/subagent"
-	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	"github.com/RedHuang-0622/seelex/backend/tool/io/fs"
 	toolmedia "github.com/RedHuang-0622/seelex/backend/tool/io/media"
-	seenode "github.com/RedHuang-0622/seelex/backend/tool/node"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/backend/tool/task"
-	"github.com/RedHuang-0622/seelex/backend/tool/worktree"
-	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/docker"
 	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
@@ -43,7 +35,6 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 	"github.com/RedHuang-0622/seelex/kernel/task"
 	storeproject "github.com/RedHuang-0622/seelex/store/project"
-	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 type RuntimeConfig struct {
@@ -156,36 +147,15 @@ type Runtime struct {
 	// AttachMCP 时自动启动熔断事件监听，无需手动装配。
 	MCPStack *mcpstack.MCPStack
 
-	mcpManager           *mcp.Manager               // MCP 服务器生命周期（mcp/ 域）
-	agentFactory         frameworknode.AgentFactory // 子代理会话工厂（fork / workunit 共用）
-	subagentPolicyMu     sync.RWMutex
-	subagentPolicy       dto.SubagentPolicy            // 子代理执行策略默认槽（effort 档位写入）
-	subagentPolicyBySID  map[string]dto.SubagentPolicy // 会话级策略槽（后台会话不继承视图会话）
-	accounts             *account.Manager              // 账号路由状态（account/ 域）：选中账号/provider/限额
-	visibilityPolicy     *toolreg.Policy               // 可见性策略（tools/ 域）：节点作用域 + 插件过滤
+	mcpManager           *mcp.Manager // MCP 服务器生命周期（mcp/ 域）
+	accounts             *account.Manager
+	visibilityPolicy     *toolreg.Policy // 可见性策略（tools/ 域）：节点作用域 + 插件过滤
 	visibilityProjection atomic.Pointer[RuntimeVisibilityProjection]
-	// subagentContext 是子代理上下文 actor（装配件拆分第一步）：父证据
-	// 的读-合并-写回与 merge-back 队列收进单一 goroutine（channel 命令 +
-	// 串行处理），替代原来的 parentEvidenceMu / subagentOverflowMu 两把锁。
-	subagentContext *subagentsession.SubagentContextActor
-	// skills 是子代理 skill 目录的 actor 资源：skill.Registry 内部自锁
-	// （读写即消息进出：All/Get 读、Register/Reload 写），见 skill/skill.go。
-	// 装配一次性写入、运行期只读消费，与 filesystem actor 同构。
-	//
-	// 用 atomic.Pointer 而不是裸字段：它有两个读面——子代理的 skill 块（经
-	// SetSkillRegistry → node.SetSkills）与**员工回合的技能目录**（按会话装配的
-	// 集合，每轮现算）。两者都在并发回合里读，装配点又在启动期，裸字段是数据竞争。
-	skills atomic.Pointer[skill.Registry]
 	// rolePrompt 是"已装配员工提示词"的读面（装配根在首次会话启动前注入）：
-	// ADVISOR 回合用它取用户在 Agent Team 面板里登记的提示词；未注入或未登记
-	// 时回退内置提示词。读面只读角色注册表，不建环、不改任何事实。
+	// 未注入或未登记时回退内置提示词。读面只读角色注册表，不建环、不改任何事实。
 	rolePromptMu sync.RWMutex
 	rolePrompt   func(roleName string) string
-	// rolePlugins 是"角色自带的插件装配"读面（RoleSpec.Plugins，召唤路径）：与
-	// rolePrompt 同构的一次注入只读面，见 runtime_role_plugins.go。
-	rolePluginsMu sync.RWMutex
-	rolePlugins   func(roleName string) []string
-	projectScope  *security.ProjectScope
+	projectScope *security.ProjectScope
 	// unboundSandboxRoot 是未绑定会话的 bash 回退沙箱根（数据根旁）；空 =
 	// fail-closed（2026-11-14 用户裁决：权限允许即可执行，未绑定项目回退沙箱）。
 	unboundSandboxRoot string
@@ -194,44 +164,13 @@ type Runtime struct {
 	// 端口，2026-11-20 沙箱改造）：进程类工具（bash/bash_bg）的执行必经它——
 	// 旧 CommandSandbox 端口（装配后无人调用）已退役。
 	sandboxRunner toolreg.SandboxRunner
-	dockerProbe   docker.Prober             // docker 守护进程探测/启动（零值 → 真实实现；测试注入）
-	node          *seenode.Coordinator      // 节点协调器（node/ 域）：会话注册/fork 树/task 打点/plan 阶段/Blocks
-	worktreeMgr   *worktree.WorktreeManager // 子代理 worktree 生命周期组件（worktree/ 域）
-	// subagentWorktree 是 config/seele.yaml 的 subagents.worktree 段（启动期注入、运行期只读）：
-	// enabled=false 时派发入参出现 worktree 一律显式拒绝（E_WORKTREE_NOT_PERMITTED），
-	// enabled=true 时按该段真建 worktree 并把子进程 cwd 绑进去。
-	subagentWorktree SubagentWorktreeSetting
-	agentProfilesMu  sync.RWMutex
-	agentProfiles    ProfileResolver    // Agent Profile 窄解析端口（*agentprofile.Registry 结构满足）
-	mainAgentOverlay string             // agents/main-agent/agent.md 主代理 overlay 提示词
-	tasks            *task.TaskRegistry // task 注册表 actor（task/；todolist 融合为 kind=todo 的 task）
-	scheduler        *schedule.State    // 定时周期任务 actor（scheduler/ 域）
-	toolEvents       *subagentsession.ToolEventState
-	// live 是**子代理第一视角实时流分发器**（P21-2「域方法随类型走」下沉到
-	// `backend/multiagent/subagent` 的 `LiveDispatcher`）：状态、广播循环、事件源接线与
-	// 分页读法都在域包，本层只持有句柄并做一行薄转发。
-	live *subagentsession.LiveDispatcher
-	// subagentLiveWindow 是实时回放窗口上限的**配置值**（RuntimeConfig.SubagentLiveWindow）：
-	// 读法与写入点都经 subagentLiveWindowSize() 归一化（0 → 默认 512），因此零值 Runtime
-	// （测试直接构造）也拿到默认窗口，不会把窗口剪成 0。
-	subagentLiveWindow int
-
-	// 子代理会话注册表组件（actor：channel 命令 + 单 goroutine，subagent_sessions.go）。
-	// 运行中读子会话 History（子代理 actor 独立锁，安全）；结束后保留快照；
-	// node:<nodeID>: 前缀工具结果归档器由组件托管，运行中/结束后均可读回。
-	subagentSessions *subagentsession.SubagentSessions
-	// subagentSessionFactory 是**子代理独立会话的工厂**（P21-5 下沉到
-	// `backend/multiagent/subagent.SessionFactory`）：组件模板由本层装配后经函数值端口注入，
-	// 域包只管本次会话专属的四格；本层只持有句柄并做一行薄转发。
-	subagentSessionFactory *subagentsession.SessionFactory
+	dockerProbe   docker.Prober      // docker 守护进程探测/启动（零值 → 真实实现；测试注入）
+	tasks         *task.TaskRegistry // task 注册表 actor（task/；todolist 融合为 kind=todo 的 task）
+	scheduler     *schedule.State    // 定时周期任务 actor（scheduler/ 域）
 	// requestLog 是 LLM 请求记录中间件（SEELEX_REQUEST_LOG 门控；nil =
 	// 关闭）。包装 Completer/StreamCompleter，把每次真实请求的顺序与内容
 	// 指纹落 JSONL，供 headless 冒烟做「请求顺序 ↔ 存储内容」匹配。
-	requestLog *obs.RequestLogger
-	// subagentTree 是 fork 子代理树注册表（内存态，不落盘）：fork 创建子代理
-	// 时记录 parent/child 链与节点状态/goal/会话摘要，GUI 树视图经
-	// Runtime.SubAgentTree() 读取（subagent_tree.go）。
-	subagentTree    *subagentsession.SubagentTree
+	requestLog      *obs.RequestLogger
 	toolCallTimeout time.Duration
 	bashObserverMu  sync.RWMutex
 	bashObserver    toolreg.BashDiagnosticObserver
@@ -270,84 +209,11 @@ type Runtime struct {
 
 	permission *toolreg.PermissionGate
 
-	// 角色回合执行面（runtime_role_turn.go）：角色会话 → 引擎槽。与主会话 bundles
-	// 分离——角色回合是派生的、可丢弃的执行面，不该进活跃会话/持久化路由。
-	roleTurnsMu sync.Mutex
-	roleTurns   *roleTurnState
-	// roleToolObserver 是**员工回合**里工具活动的观察者（`SubagentToolCallback` 的
-	// 对称面）：子代理的工具调用经 `session.ToolEventState` 中间件投影成实时事件，
-	// 员工回合此前没有任何出口——本字段补上那一格。装配期经 SetRoleToolCallback
-	// 写入一次，回合内只读；nil = 没人订阅（零成本 no-op）。
-	roleToolMu       sync.Mutex
-	roleToolObserver func(dto.RoleToolActivity)
-	// roleTurnEndObserver 是员工回合**收口**的观察者（阶梯提交的收口点）：一轮跑完
-	// 时通知一次，application 侧据此把该角色会话的工具记录暂存一次性提交给主会话
-	// 累计。nil = 没人订阅（零成本 no-op）。
-	roleTurnEndMu       sync.Mutex
-	roleTurnEndObserver func(mainSessionID, roleSessionID string)
-	// subagentOwners 是"子代理节点 → 归属主会话"的本进程登记表（注册时写、注销时删）：
-	// 工具读数的归属键在一次 map 读里拿到，工具热路径因此不必每个事件都排 actor 往返
-	// （权威登记仍在 subagentSessions：注册时随执行 ctx 绑定）。
-	subagentOwnerMu sync.RWMutex
-	subagentOwners  map[string]string
-
-	// teamwork 编排面（runtime_teamwork.go）：leader 的硬编排工具（team_*）与
-	// jobs 作业面。backend 由组合根注入（PlanStore + KeyFor）；未注入 = **不注册**
-	// 这族工具（有就有、没有就是没装配，而不是注册一堆永远报错的空壳）。
-	teamworkMu      sync.Mutex
-	teamworkBackend *TeamworkBackend
-	teamworkJobs    jobs.Manager
-	teamworkCoords  map[dto.SessionKey]*teamwork.Coordinator
-	// teamworkJobSignals / teamworkJobEvents 是 teammate 作业信号口的一次扇出与
-	// application 侧那条订阅（见 teamwork_job_signals.go）：上游 jobs.Manager.Events()
-	// 是单接收者通道，而"事件投影"与"终态触发回合"两个读侧动作都要跟着它走。
-	teamworkJobSignals *teamworkJobSignals
-	teamworkJobEvents  <-chan struct{}
-	// teamworkBoardCache 是「计划 + 审计」的按会话缓存（见 runtime_teamwork_board.go）：
-	// 会话快照是高频采集路径，不允许每次都做 O(events) 的文件读；team_* 工具成功
-	// 返回后失效（作业行不进缓存——jobs.Manager.Snapshot 是内存读，随取随新）。
-	teamworkBoardCache map[dto.SessionKey]teamworkBoardSnapshotCache
-	// teamworkBoardEvents 是「团队看板事实变了」的**唤醒信号口**（缓冲 1，合并投递）。
-	//
-	// 它补的是"缓存失效 ≠ 前端看得见"这一格：失效点（invalidateTeamworkBoard）只
-	// 丢掉进程内的文件读缓存，而**运行时投影的重算**是 application 侧显式动作
-	// （viewstate.CollectRuntimeProjection 才把 board 填进 Runtime.TeamworkBoard）。
-	// 少了这条信号，team_* 与 teammate 尾插（settle → review）之后看板要等下一次
-	// 回合边界才重算，界面就停在"里程碑在、工作项空/还 running"的旧帧上。
-	// 未装配 teamwork 时无人读它，缓冲 1 满即丢（写路径永不阻塞）。
-	teamworkBoardEvents chan struct{}
-
-	// subsessionSpawner 是**起子进程端口**（`workunit.SubsessionSpawner`，见
-	// runtime_subsession_spawner.go）：nil = 未装配 = 派活仍在父进程内跑（既有行为
-	// 一字不改）。
-	//
-	// 实现属于装配层（boot：可执行文件路径 / `--spec` 临时文件 / 递归深度环境变量 /
-	// `host.subsession.spawned|exited` 上报）。本层只持句柄、只决定"要不要委派"——
-	// 本层若 import boot，依赖方向就反了（引擎 → 组合根）。
-	subsessionSpawnerMu sync.RWMutex
-	subsessionSpawner   workunit.SubsessionSpawner
-
 	// 上下文控制接线（seelebridge/context_components.go）：
 	// 窗口策略（RuntimeConfig.WindowConfig 构造）、会话上下文存储与
 	// ProjectKnowledge 提供者为可选注入（会话恢复流程就绪后 Attach）。
-	windowMu sync.RWMutex
-	window   seelexctx.WindowPolicy
-	// 节点会话记录持久化（用户约定：<mainSessionID>-<subSessionID>.json，
-	// 见 storeworkunit.Record）；Router 就绪后 AttachSubSessionStore 注入。
-	// 写走 `unitRecordWriter`（责任链：子代理那一环写身份 → 末端落盘），teammate 那一层
-	// 在同一条链上再加一环；读与删除仍走 `nodeSessionStore`。
-	nodeSessionStore *storeworkunit.SessionStore
-	// unitRecordWriter 是本进程会话记录的**写入链**（子代理那一环已装好）；未装配 = nil。
-	unitRecordWriter *storeworkunit.Writer
-	// subagentResume 保存中断子代理恢复期的状态：节点 → system 恢复说明
-	// （仅该节点的下一次装配读取）与父侧历史补齐钩子。见
-	// runtime_subagent_resume.go。
-	subagentResume subagentResumeState
-	// teamResume 保存 teammate 单元中断恢复期的 system 恢复说明（角色会话 →
-	// 说明；只进它自己的下一次装配，读完即消）。**容器只有一份**（workunit.ResumeNotes，
-	// 见 resume_notes.go）；正文也只有一份（见 workunit_team_records.go 的
-	// `workunit.RecoveryNote` 接线）。
-	teamResume       workunit.ResumeNotes
+	windowMu         sync.RWMutex
+	window           seelexctx.WindowPolicy
 	eventPersisterMu sync.Mutex
 	eventPersister   func(context.Context, frameworkevent.Event) error
 	mediaStore       atomic.Pointer[mediaStoreState]
@@ -425,7 +291,12 @@ func (r *Runtime) NewMainSessionWithID(sessionID string, hooks *session.LoopHook
 // 只暴露绑定本身（不读 Router 的活跃写作用域、不用主会话兜底），归属判定仍由
 // 媒体域自己那份实现负责。
 func (r *Runtime) SessionProjectID(sessionID string) string {
-	return r.sessionProjectIDFor(sessionID)
+	if r == nil || strings.TrimSpace(sessionID) == "" {
+		return ""
+	}
+	r.sessionWorkspacesMu.RLock()
+	defer r.sessionWorkspacesMu.RUnlock()
+	return r.sessionWorkspaces[sessionID]
 }
 
 // wrapImageAttachments 把待随图包装挂到最靠近 provider 的一层。
@@ -513,9 +384,6 @@ func (r *Runtime) Shutdown() {
 		return
 	}
 	r.shutdownOnce.Do(func() {
-		r.stopLiveDispatcher()
-		// 角色回合执行面是派生状态（引擎 + 内存历史）：重建即正确，收尾时释放。
-		r.ReleaseRoleSessions()
 		// 逆装配序统一关停（NewRuntime 登记）；幂等由本守卫保证。
 		for index := len(r.lifecycle) - 1; index >= 0; index-- {
 			if r.lifecycle[index] != nil {

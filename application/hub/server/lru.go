@@ -157,6 +157,33 @@ func capacitySessionIDs(ids []string) []string {
 	return kept
 }
 
+// appendSubsessionAliveReason 按图索引合并 subsession_alive 理由（保持 D14 词表顺序并去重）。
+// candidates()、evictLocked()、enrich()、evictableCount() 四处共用这唯一一份判据。
+func (s *Server) appendSubsessionAliveReason(sessionID string, reasons []contracthub.BusyReason) []contracthub.BusyReason {
+	if len(s.runningChildrenOf(sessionID)) == 0 {
+		return reasons
+	}
+	for _, reason := range reasons {
+		if reason == contracthub.BusyReasonSubsessionAlive {
+			return reasons
+		}
+	}
+	merged := make([]contracthub.BusyReason, 0, len(reasons)+1)
+	for _, known := range contracthub.BusyReasons() {
+		if known == contracthub.BusyReasonSubsessionAlive {
+			merged = append(merged, known)
+			continue
+		}
+		for _, reason := range reasons {
+			if reason == known {
+				merged = append(merged, reason)
+				break
+			}
+		}
+	}
+	return merged
+}
+
 // candidates 把"活宿主 + 索引行 + 记账"折成判定输入。
 //
 // 名下有在跑下级的会话（pending）不进淘汰候选：它们的活是下级的，淘汰它们等于
@@ -164,20 +191,7 @@ func capacitySessionIDs(ids []string) []string {
 func (s *Server) candidates(ctx context.Context) []apphub.LRUCandidate {
 	candidates := s.residency.LRUCandidates(ctx, capacitySessionIDs(s.liveSessionIDs()), s.attachedSessionIDs(ctx))
 	for index := range candidates {
-		if len(s.runningChildrenOf(candidates[index].SessionID)) == 0 {
-			continue
-		}
-		busy := candidates[index].Busy
-		already := false
-		for _, reason := range busy {
-			if reason == contracthub.BusyReasonSubsessionAlive {
-				already = true
-				break
-			}
-		}
-		if !already {
-			candidates[index].Busy = append(busy, contracthub.BusyReasonSubsessionAlive)
-		}
+		candidates[index].Busy = s.appendSubsessionAliveReason(candidates[index].SessionID, candidates[index].Busy)
 	}
 	return candidates
 }
@@ -251,6 +265,7 @@ func (s *Server) evictLocked(ctx context.Context, sessionID string, cause apphub
 	if err != nil {
 		return apphub.ErrSessionNotFound
 	}
+	reasons = s.appendSubsessionAliveReason(sessionID, reasons)
 	if len(reasons) > 0 {
 		return &SessionBusyError{SessionID: sessionID, Reasons: reasons}
 	}
@@ -505,7 +520,7 @@ func (s *Server) enrich(entries []contracthub.SessionEntry) []contracthub.Sessio
 	out := make([]contracthub.SessionEntry, len(entries))
 	for index, entry := range entries {
 		entry = entry.Clone()
-		entry.BusyReasons = s.residency.Reasons(entry.SessionID, entry)
+		entry.BusyReasons = s.appendSubsessionAliveReason(entry.SessionID, s.residency.Reasons(entry.SessionID, entry))
 		out[index] = entry
 	}
 	return out
@@ -525,7 +540,7 @@ func (s *Server) evictableCount(entries []contracthub.SessionEntry) int {
 		}
 		candidate := apphub.LRUCandidate{
 			SessionID: entry.SessionID, LastActiveAt: entry.LastActiveAt,
-			Busy:     s.residency.Reasons(entry.SessionID, entry),
+			Busy:     s.appendSubsessionAliveReason(entry.SessionID, s.residency.Reasons(entry.SessionID, entry)),
 			Attached: attached[entry.SessionID],
 		}
 		if ok, _ := apphub.Evictable(candidate, now, limits); ok {

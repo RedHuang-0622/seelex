@@ -80,10 +80,9 @@ export function roleColorVar(role) {
 
 // memberKindOf 是「这位是人还是 Agent」的**唯一判据**。
 //
-// 数据侧没有 kind 字段（contract/dto/teamwork_board.go 的 TeamworkMemberView 只有 role），
-// 但契约里有两个内建角色常量：TeamworkRoleMain = "main"、TeamworkRoleUser = "user"
-// （contract/dto/teamwork_plan.go）。`team_plan` 拒绝把内建角色编进 members[]，所以
-// 在编 teammate 一定是 Agent；只有 role 恰好是 "user" 时才是人类成员。
+// 数据侧没有 kind 字段（视图成员项只有 role），
+// 契约里内置两个角色常量："main" 与 "user"。
+// 编入的成员一定是 Agent；只有 role 恰好是 "user" 时才是人类成员。
 // 不认识的 role 一律按 Agent 处理（队友都是 Agent），不猜第三种类型。
 const TEAMWORK_ROLE_USER = "user";
 
@@ -691,8 +690,7 @@ function stateIcon(eff) {
 
 // itemProgress 是任务条填充的**唯一判据**。
 //
-// 事实边界（重要）：`TeamworkWorkItemView` **没有 progress 字段**（见
-// contract/dto/teamwork_board.go）。真实可得的分数只有两个**端点**：
+// 事实边界（重要）：工作项视图没有 progress 字段。真实可得的分数只有两个端点：
 //   · done    → 已完成 = 100%（终态事实）
 //   · pending → 未开始 = 0%（未开工事实）
 // running / review / failed 的"做到几成"在数据里不存在——任务书要求"进度数据必须来自真实
@@ -1516,7 +1514,7 @@ export function renderTeamHead(plan, summary, maxMembers = 0, maxJobs = 0, stale
 //                  + 黄牌（title = yellow_reason）；黄牌**只报不拒**，不遮其它读数；
 //   inherit-host → 显式写「继承宿主」（空集 = 不覆盖：工具面继承宿主 + 技能目录不注入）；
 //   **assembly 为 nil → 不显示装配格**（2026-10-05 审查 P0 修正，回到契约原文）：
-//                  `dto/teamwork_board.go` 的 Assembly 注释写的是"nil 表示**桥这一侧给不出
+//                  `PluginAssemblyView` 的注释写的是"nil 表示**桥这一侧给不出
 //                  读数**（未装配插件域 / 成员行不在读数里）：前端据此不显示装配格，而不是
 //                  把缺失读成'0 个工具、0 份技能'"。所以这里既不许写「按不覆盖处理」（读数
 //                  缺失 ≠ 空集），也不许写「继承宿主」——前者把缺失当读数，后者替后端断言了

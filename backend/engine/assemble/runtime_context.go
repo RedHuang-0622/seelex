@@ -13,7 +13,6 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx"
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/compactor"
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/snapshot"
-	seenode "github.com/RedHuang-0622/seelex/backend/tool/node"
 	model "github.com/RedHuang-0622/seelex/contract/protocol"
 	contextruntime "github.com/RedHuang-0622/seelex/kernel/context"
 	taskcontext "github.com/RedHuang-0622/seelex/kernel/task"
@@ -91,7 +90,8 @@ func (r *Runtime) compactorInstance() *compactor.Compactor {
 // compressionSnapshot 跨会话快照压缩输入：当前节点/会话的父证据快照
 // （compactor 路径；无 → 走 QuickChat 路径）。
 func (r *Runtime) compressionSnapshot(_ string) *snapshot.ContextSnapshot {
-	return r.node.ParentEvidence()
+	// 旧 fork 子代理的父证据快照已随 B10b 下线；主会话压缩没有父证据输入。
+	return nil
 }
 
 // coverHistoryGap 把滑动窗口与压缩内容之间的真空区轮次压缩为合并帧
@@ -128,39 +128,6 @@ func (r *Runtime) mainContextComponents() session.ContextComponents {
 		Compressor:          r.seelexCompressor(),
 		Controller:          r.seelexController(),
 	}
-}
-
-// nodeContextComponents 构造节点子代理会话的 ContextComponents
-// （bridge.WithSessionComponents 输入）。节点级 PromptBlocks 由
-// SeelexAgentNode.Run 注入 ctx（ScopeAssembler 合并），本组件与
-// 主会话共享同一套适配器依赖（预算按节点账号限额推导）。
-func (r *Runtime) nodeContextComponents() session.ContextComponents {
-	return session.ContextComponents{
-		Assembler: r.node.Assembler(),
-		ToolResultProcessor: seelexctx.NewToolResultProcessor(r.limits.MaxToolResultChars, seenode.ToolResultArchiver{
-			ArchiverFor: r.node.ToolResultArchiverFor,
-			Shared:      seelexctx.NewInMemoryToolResultArchiver(),
-		}),
-		Compressor: r.seelexCompressor(),
-		Controller: r.nodeController(),
-	}
-}
-
-// nodeController 构造节点子代理会话的上下文控制器：压缩栈与主会话隔离
-// （子代理压缩帧不再写入主会话 SessionContextStore），归档上限与
-// processor / 装配层同源于 limits.MaxToolResultChars。
-//
-// 2026-09-30 起回合内不再压缩对话（见 seelexctx.Handle）：压缩是上下文压缩流程里
-// 产出元数据的一步，折完必须由模型按章节写出读后感，只有装配层做得到——它手里握着
-// 上一次真实请求的字节前序（system/History/Tools 与 wire 同源），前缀重放才换得来
-// 前缀缓存。节点链路拿到的 ev.History 是**装配前**的引擎工作历史，注入摘要器会付
-// 全价却拿不到缓存（设计 §9 风险 1），所以节点链路也不折帧：子代理的窗口越线同样
-// 交给装配层那条路径。
-func (r *Runtime) nodeController() seelectx.ContextController {
-	return seelexctx.NewContextController(seelexctx.ControllerOptions{
-		Stacks:             seelexctx.NewMemoryCompactStack(),
-		MaxToolResultChars: r.limits.MaxToolResultChars,
-	})
 }
 
 // PrefixWorld 实现 context_runtime.PrefixWorldPort：报告进入 prefix_key 的

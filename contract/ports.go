@@ -56,30 +56,6 @@ type ChatEngine interface {
 	// （ContextController 的 ReplaceHistory 决策），应用侧注入一律放到
 	// ChatStream 之前/之后的锁外安全点。
 	AppendHistory(msg EngineMessage)
-	// NodeSessionConversation 返回节点子代理的会话记录（运行中实时 /
-	// 结束后快照；只读子代理 actor，安全）。
-	NodeSessionConversation(nodeID string) ([]EngineMessage, bool)
-	// NodeContextSnapshot 返回节点子代理的结构化上下文快照（Goal/
-	// Findings/Decisions/TokenEstimate 等；运行中实时导出、结束后快照；
-	// 只读子代理 actor，安全）。
-	NodeContextSnapshot(nodeID string) (*dto.ContextSnapshot, bool)
-	// NodeToolResult 读回节点子代理的工具结果原始内容（ref 带
-	// node:<nodeID>: 前缀；内存态，运行中/结束后可读；只读子代理归档器）。
-	NodeToolResult(nodeID, ref string) (string, bool)
-	// NodeWorktreeInfoFor 返回节点 worktree 现场信息（失败/被拒路径现场
-	// 保留，Path 即人工恢复入口；成功路径已清理 → false）。
-	NodeWorktreeInfoFor(nodeID string) (dto.NodeWorktreeInfo, bool)
-	// SubscribeSubagentLive 订阅 node 第一视角实时流（阶段+工具事件即时
-	// 投递）；返回历史回放（subagent start 以来的有界事件缓冲）+ 只读
-	// 实时通道 + 取消函数。
-	SubscribeSubagentLive(nodeID string) ([]dto.SubagentLiveEvent, <-chan dto.SubagentLiveEvent, func(), error)
-	// SubagentLiveHistoryPage 读回同一份实时回放窗口的**一页**（有界窗口 + 分页；
-	// offset 从窗口内最旧一条算起，0 = 最旧）。它与 SubscribeSubagentLive 是同一份
-	// 窗口的两种读法，不是第二个事实源。
-	SubagentLiveHistoryPage(nodeID string, offset, limit int) dto.SubagentLiveHistoryPage
-	// SubAgentTree 返回 fork 子代理树的只读投影（内存态，不落盘；
-	// GUI 树视图数据源，经权威 Snapshot 增量携带）。
-	SubAgentTree() []dto.SubAgentTreeNode
 }
 
 // SessionChatEngine 是 ChatEngine 的会话路由扩展：多会话并行执行时，
@@ -137,12 +113,6 @@ type RuntimePort interface {
 	// 它不是第五个模式：关掉时宿主在 Judge 之外拒绝 Desktop 效果的调用。
 	SetAllowDesktopFor(sessionID string, allow bool)
 	SetRuntimeVisibilityProjection(dto.RuntimeVisibilityProjection)
-	SetParentEvidenceProjection(dto.ParentEvidenceProjection)
-	DrainSubagentContexts() []string
-	// SetSubagentPolicy 写入子代理执行策略（effort 档位决定 fork 数量/并发上限）。
-	SetSubagentPolicy(dto.SubagentPolicy)
-	// SetSubagentPolicyFor 按会话写入子代理执行策略槽（后台会话读取自己的槽）。
-	SetSubagentPolicyFor(sessionID string, policy dto.SubagentPolicy)
 	BindProjectRoot(rootPath string) error
 	UnbindProjectRoot()
 	// BindProjectRootFor 绑定指定会话自己的工具路径根：多项目并行时，工具按
@@ -206,9 +176,6 @@ type RuntimePort interface {
 	// TaskChangedChannel 返回 task.changed 输出 channel（CSP：变更即投递，
 	// application 消费者直发增量，不拉脏）。
 	TaskChangedChannel() <-chan dto.TaskRecord
-	// SubagentTreeEvents 返回子代理树生命周期信号 channel（CSP 消费者刷新
-	// 工作表格；取代同步回调 observer）。
-	SubagentTreeEvents() <-chan struct{}
 	// TakeServedRoute 取出（并清掉）该会话最近一次模型请求的实际承接路由
 	//（config role / 账号 / provider / model；请求解析中间件在租约路径上得出）。
 	// 消费点：回合收尾把路由回填进 assistant 消息真相源（读即清，防残留）。
@@ -233,71 +200,9 @@ type RuntimePort interface {
 	UpdateScheduledTask(context.Context, string, dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error)
 	// CancelScheduledTask 取消并移除定时/周期任务。
 	CancelScheduledTask(string) error
-	// ClearSubagentTree 清空子代理树（GUI「清空」入口；失败节点显式清走，
-	// 详情数据面不受影响）。
-	ClearSubagentTree() error
-	// RestoreSubagentAnchors 从持久化重建目标会话的子代理恢复锚点
-	// （重启/切页后：fork 树 + worktable 认领 subagent:<节点会话ID>）。
-	RestoreSubagentAnchors(sessionID string) error
-	// ListSubagentRecovery 列出目标会话下残留子代理单元的恢复态（只读：
-	// active/是否有结论/是否可续跑；不改状态、不重跑）。
-	ListSubagentRecovery(sessionID string) ([]dto.SubagentRecoveryView, error)
-	// ResumeInterruptedSubagents 冷恢复续跑目标会话下未完成的子代理
-	// （七步模板：补占位 → 重建现场 → system 注入 → 同键重跑 → 收敛）。
-	ResumeInterruptedSubagents(ctx context.Context, sessionID string) (dto.SubagentResumeReport, error)
-	// ResumeSubagent 定点续跑单个子代理（幂等键 = 节点 ID；失败可重试）。
-	ResumeSubagent(ctx context.Context, sessionID, nodeID string) (dto.SubagentResumeResult, error)
-	// ForkSubagents 直接派发一批子代理（自动化/冒烟入口；与模型调用
-	// subagents_dispatch 同一条执行链，不新增旁路）。
-	ForkSubagents(ctx context.Context, sessionID string, specs []dto.SubagentForkSpec) (string, error)
-	// SetSubagentParentRepairer 注入父侧历史补齐钩子（缺失的子代理结果 →
-	// provider-only tool 占位）；组合根接线，未接线时该步退化为 no-op。
-	SetSubagentParentRepairer(fn func(sessionID string) error)
 	// SearchHistory 在会话压缩栈（语义索引）上检索历史聊天记录
 	// （GUI 历史检索面板数据源；无压缩栈时尾部扫描兜底）。
 	SearchHistory(context.Context, string, int) (dto.SearchResult, error)
-}
-
-// SubagentAnchorScheduler 是 RuntimePort 的**可选**视图挂载面：记录/结论/树同步
-// 恢复，团队现场的 git 认领与回收排后台（worktree 不属于上下文，不该让会话切换
-// 等 git）。未实现时调用方回退到同步的 RestoreSubagentAnchors。
-type SubagentAnchorScheduler interface {
-	ScheduleSubagentAnchors(sessionID string) error
-}
-
-// TeamworkBoardProjection 是**窄可选**能力面：Runtime 提供某会话的团队看板只读投影
-// （计划 + 作业行 + 审计流水）。
-//
-// 为什么是"可选窄接口 + 类型断言"而不是 RuntimePort 的成员：RuntimePort 是"每个后端
-// 都必须给出"的能力面，往里加一个成员会逼所有 fake / harness 长出空方法；而团队看板只在
-// 装配了 teamwork 的宿主上有意义。口径与 context_runtime.CompactionIndexPort 一致：
-// **有就有、没有就是没装配**——未装配时投影留空，前端整块退场（不留空壳）。
-//
-// 契约：docs/arch/team-board-gui-tui-contract.md §3。
-type TeamworkBoardProjection interface {
-	// TeamworkBoardSnapshot 返回该会话的团队看板只读投影。未装配 teamwork、
-	// 解析不出会话作用域、或该会话尚无计划时返回 nil。
-	TeamworkBoardSnapshot(sessionID string) *dto.TeamworkBoardView
-}
-
-// TeamworkJobCompletion 是**窄可选**能力面：teammate 作业（Seele jobs.Manager 里的
-// worker 作业）的终态读数 + 变化信号口。
-//
-// 为什么需要它（2026-10-04 现场：teammate 干完了，leader 上下文里没有任何回声）：
-// 后台作业的"做完自动返回"只在**一张表**上接好了——tools 的登记表（bash_bg / read_batch
-// / subagent，`AsyncRunsSnapshot` + `AsyncRunEvents`，见 async_completion.go）。teammate
-// 作业活在 jobs.Manager（另一张表），既不在那个投影里、也不在它的信号口上，于是同一件事
-// （跑完了）在两条链上只有一条会被唤醒。
-//
-// 两个成员的分工与 tools 那对完全同形：Completions 是**只读全量**（终态判据在消费方），
-// Events 是"有事发生"的信号（不进上下文、不推进任何游标）——消费方被唤醒后重读全量。
-type TeamworkJobCompletion interface {
-	// TeamworkJobCompletions 返回在册 teammate 作业的只读投影（按在册顺序）。
-	// 未装配 teamwork 的宿主返回 nil。
-	TeamworkJobCompletions() []dto.TeamworkJobCompletionRecord
-	// TeamworkJobEvents 返回 teammate 作业表的变化信号口（派发 / 终态 / 新字节）。
-	// 未装配时返回 nil（消费方的 select 会忽略 nil 通道）。
-	TeamworkJobEvents() <-chan struct{}
 }
 
 // TeammateSessionProjection 是**窄可选**能力面：**当前 teammate 会话**的实时只读投影
@@ -353,8 +258,7 @@ type TeammateInspectionPort interface {
 // 反向引用成环），所以这份契约只能落在两边都引的 contract。
 //
 // 为什么是"可选窄接口 + 类型断言"而不是 RuntimePort 的成员：口径与
-// TeamworkBoardProjection / context_runtime.CompactionIndexPort 一致——
-// **有就有、没有就是没装配**。未装配时账号保持配置初值（写死强度，或空值=不下发、
+// context_runtime.CompactionIndexPort 一致——**有就有、没有就是没装配**。未装配时账号保持配置初值（写死强度，或空值=不下发、
 // provider 用自己的默认），档位变化照样在 loop/预算上生效，不因缺这个能力而失败。
 type ReasoningEffortPort interface {
 	// SetSessionReasoningEffort 把 effort 下发给所有**跟随会话**的账号，返回实际被

@@ -18,7 +18,6 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/board"
 	"github.com/RedHuang-0622/seelex/kernel/board/boardtest"
 	storeboard "github.com/RedHuang-0622/seelex/store/board"
-	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 	"reflect"
 	"sort"
 	"strings"
@@ -29,7 +28,7 @@ import (
 
 func TestProjectBoardReadFacadeUsesPorts(t *testing.T) {
 	serviceType := reflect.TypeOf((*legacyTestService)(nil))
-	for _, name := range []string{"ProjectBoardTeamPlanFor", "ProjectBoardTeamStateFor"} {
+	for _, name := range []string{"ProjectBoardTeamPlanFor", "ProjectBoardTeamStateFor", "ProjectBoardMilestonesFor"} {
 		if _, ok := serviceType.MethodByName(name); ok {
 			t.Fatalf("Service.%s must use Components instead", name)
 		}
@@ -72,8 +71,8 @@ func TestBuildProjectBoardRowsMatchesLiveProjection(t *testing.T) {
 	}
 
 	scope := dto.ProjectBoardScope{Project: boardtest.Project, Session: session}
-	rows := board.BuildProjectBoardRows(scope, 1, boardtest.At, live, nil, nil, 800)
-	again := board.BuildProjectBoardRows(scope, 1, boardtest.At, live, nil, nil, 800)
+	rows := board.BuildProjectBoardRows(scope, 1, boardtest.At, live, nil, 800)
+	again := board.BuildProjectBoardRows(scope, 1, boardtest.At, live, nil, 800)
 	if boardtest.MarshalRows(t, rows) != boardtest.MarshalRows(t, again) {
 		t.Fatalf("同一输入跑两遍结果不同：%s vs %s", boardtest.MarshalRows(t, rows), boardtest.MarshalRows(t, again))
 	}
@@ -158,7 +157,7 @@ func TestProjectBoardIsNotAnInput(t *testing.T) {
 	}
 	// 投影输入（活体取数）也不受文件影响：再映射一次仍是 doing。
 	rows := board.BuildProjectBoardRows(dto.ProjectBoardScope{Project: boardtest.Project, Session: session},
-		1, boardtest.At, service.components.projectBoardQuery.WorkTableRowsFor(session), nil, nil, 800)
+		1, boardtest.At, service.components.projectBoardQuery.WorkTableRowsFor(session), nil, 800)
 	if len(rows) != 1 || boardtest.PayloadText(rows[0], "status") != "doing" {
 		t.Fatalf("活体输入映射出的行 = %+v，希望 status=doing", rows)
 	}
@@ -178,19 +177,18 @@ func marshalWorkItems(t *testing.T, items []model.WorkItem) string {
 // ---------------------------------------------------------------------------
 
 func TestProjectBoardReadersForAssembly(t *testing.T) {
-	// 已装配 teamwork 计划端口（Runtime 额外实现了 board.TeamworkPlanSource）：装配期注入，不做事后改 Deps。
-	planSource := &boardPlanRuntime{
+	// 已装配里程碑端口（Runtime 额外实现了 board.MilestoneSource）：装配期注入，不做事后改 Deps。
+	milestoneSource := &boardMilestoneRuntime{
 		fakeRuntime: &fakeRuntime{},
-		plan: storeteamwork.Plan{
-			TeamID: "team-1",
-			State:  storeteamwork.State{State: storeteamwork.StateClosed},
-		},
+		milestones: []dto.SessionMilestone{{
+			ID: "m-1", Title: "阶段一", Status: "running",
+		}},
 	}
 	service := newLegacyTestService(t, &fakeEngine{},
-		withTestRuntime(planSource),
+		withTestRuntime(milestoneSource),
 		func(deps *contract.Dependencies) { deps.Workspace = newFakeWorkspace() })
 	session := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
-	planSource.fakeRuntime.currentTaskSession = session
+	milestoneSource.fakeRuntime.currentTaskSession = session
 
 	if _, err := service.Deps.Workspace.Create("proj", `C:\proj`, ""); err != nil {
 		t.Fatalf("建工作区: %v", err)
@@ -205,45 +203,36 @@ func TestProjectBoardReadersForAssembly(t *testing.T) {
 		t.Fatalf("绑定后 ProjectRootFor = %q，希望工作区的 RootPath（C:\\proj）", got)
 	}
 
-	// 运行态取的就是计划载荷里那一格（TeamworkPlan.State 就是 TeamworkState）。
-	plan := assembly.ComponentsFor(service.Service).Execution.ProjectBoard.ProjectBoardTeamPlanFor(session)
-	if plan == nil || plan.TeamID != "team-1" {
-		t.Fatalf("装配后计划 = %+v，希望 team-1", plan)
-	}
-	state := assembly.ComponentsFor(service.Service).Execution.ProjectBoard.ProjectBoardTeamStateFor(session)
-	if state == nil || state.State != storeteamwork.StateClosed {
-		t.Fatalf("装配后运行态 = %+v，希望 closed", state)
+	milestones := assembly.ComponentsFor(service.Service).Execution.ProjectBoard.ProjectBoardMilestonesFor(session)
+	if len(milestones) != 1 || milestones[0].ID != "m-1" || milestones[0].Title != "阶段一" {
+		t.Fatalf("装配后里程碑 = %+v，希望 m-1", milestones)
 	}
 	if got := len(service.components.projectBoardQuery.WorkTableRowsFor(session)); got != 0 {
 		t.Fatalf("空注册表的工作表格行数 = %d，希望 0", got)
 	}
 
-	// 未装配端口（Runtime 不实现 board.TeamworkPlanSource）⇒ 计划与运行态都是 nil：
+	// 未装配端口（Runtime 不实现 board.MilestoneSource）⇒ 里程碑为 nil：
 	// "没有就是没有"，而不是让 RuntimePort 长出恒返回零值的成员。
 	plain := newLegacyTestService(t, &fakeEngine{})
-	if plan := assembly.ComponentsFor(plain.Service).Execution.ProjectBoard.ProjectBoardTeamPlanFor(viewSnapshot(t, plain.components.frontendSnapshot).Session.ID); plan != nil {
-		t.Fatalf("未装配时计划 = %+v，希望 nil", plan)
+	if milestones := assembly.ComponentsFor(plain.Service).Execution.ProjectBoard.ProjectBoardMilestonesFor(viewSnapshot(t, plain.components.frontendSnapshot).Session.ID); milestones != nil {
+		t.Fatalf("未装配时里程碑 = %+v，希望 nil", milestones)
 	}
-	if state := assembly.ComponentsFor(plain.Service).Execution.ProjectBoard.ProjectBoardTeamStateFor(viewSnapshot(t, plain.components.frontendSnapshot).Session.ID); state != nil {
-		t.Fatalf("未装配时运行态 = %+v，希望 nil", state)
-	}
-	if _, ok := plain.Deps.Runtime.(board.TeamworkPlanSource); ok {
-		t.Fatal("fakeRuntime 不该实现 board.TeamworkPlanSource（这个负例才有意义）")
+	if _, ok := plain.Deps.Runtime.(board.MilestoneSource); ok {
+		t.Fatal("fakeRuntime 不该实现 board.MilestoneSource（这个负例才有意义）")
 	}
 }
 
-// boardPlanRuntime 是"Runtime 额外实现 board.TeamworkPlanSource"的桩（窄可选端口的正例）。
-
-type boardPlanRuntime struct {
+// boardMilestoneRuntime 是"Runtime 额外实现 board.MilestoneSource"的桩（窄可选端口的正例）。
+type boardMilestoneRuntime struct {
 	*fakeRuntime
-	plan storeteamwork.Plan
+	milestones []dto.SessionMilestone
 }
 
-func (runtime *boardPlanRuntime) TeamworkPlanFor(sessionID string) (storeteamwork.Plan, bool) {
+func (runtime *boardMilestoneRuntime) SessionMilestonesFor(sessionID string) ([]dto.SessionMilestone, bool) {
 	if strings.TrimSpace(sessionID) == "" {
-		return storeteamwork.Plan{}, false
+		return nil, false
 	}
-	return runtime.plan, true
+	return runtime.milestones, true
 }
 
 // ---------------------------------------------------------------------------

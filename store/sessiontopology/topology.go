@@ -482,6 +482,29 @@ func (s *Store) ListTopo(_ context.Context, sessionID string) ([]dto.SessionPoin
 	return topology.Edges(scope.SessionID), nil
 }
 
+// ListMilestones 实现 apphub.SessionMilestoneReader：返回上级会话拓扑表里登记的里程碑切片。
+func (s *Store) ListMilestones(_ context.Context, sessionID string) ([]dto.SessionMilestone, error) {
+	scope, err := s.scope(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	topology, err := s.Read(scope)
+	if err != nil {
+		return nil, err
+	}
+	if len(topology.Milestones) == 0 {
+		return nil, nil
+	}
+	out := make([]dto.SessionMilestone, len(topology.Milestones))
+	for i, m := range topology.Milestones {
+		out[i] = m
+		if len(m.DependsOn) > 0 {
+			out[i].DependsOn = append([]string(nil), m.DependsOn...)
+		}
+	}
+	return out, nil
+}
+
 // ReadProvenance 实现 apphub.SessionTopology。
 func (s *Store) ReadProvenance(_ context.Context, sessionID string) (dto.SessionProvenance, error) {
 	scope, err := s.scope(sessionID)

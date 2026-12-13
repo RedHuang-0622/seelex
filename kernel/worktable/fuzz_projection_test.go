@@ -28,7 +28,7 @@ func FuzzBuildWorkTable(f *testing.F) {
 		var tasks []dto.TaskRecord
 		_ = json.Unmarshal([]byte(taskJSON), &tasks)
 
-		rows := worktable.BuildWorkTable(plan, tasks, nil, nil, worktable.Limits{WorkTableRows: 100, EvidenceChars: 800, PlanNodeEvents: 100})
+		rows := worktable.BuildWorkTable(plan, tasks, nil, worktable.Limits{WorkTableRows: 100, EvidenceChars: 800, PlanNodeEvents: 100})
 		if len(rows) > 100 {
 			t.Fatalf("rows = %d exceed limit %d", len(rows), 100)
 		}

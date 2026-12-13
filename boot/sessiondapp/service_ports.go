@@ -12,11 +12,9 @@ import (
 	"github.com/RedHuang-0622/seelex/application/assembly"
 	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
 	applicationreview "github.com/RedHuang-0622/seelex/application/review"
-	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	inputrouter "github.com/RedHuang-0622/seelex/backend/engine/input"
 	limitapproval "github.com/RedHuang-0622/seelex/backend/limit/approval"
 	limitpolicy "github.com/RedHuang-0622/seelex/backend/limit/policy"
-	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	reviewtool "github.com/RedHuang-0622/seelex/backend/tool/review"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/internal/host"
@@ -50,11 +48,10 @@ func ServicePorts(runtime contract.RuntimePort) assembly.ExternalPorts {
 			})
 		},
 		RoleSessions: host.NewRoleSessionsFactory(),
-		TeamworkBoardReader: func(runtime contract.RuntimePort) applicationexecution.BoardReader {
-			return teamwork.NewBoardReader(runtime)
+		TeammateLiveReader: func(runtime contract.RuntimePort) applicationexecution.BoardReader {
+			return applicationexecution.NewBoardReader(runtime)
 		},
-		HostSessionForToolCall: assemble.HostSessionForToolCall,
-		Goal:                   host.NewGoalCoordinator(runtime),
+		Goal: host.NewGoalCoordinator(runtime),
 		// 旧档位→四模式的唯一映射实现由判据包提供，应用层只拿注入的函数
 		// （application 不 import backend）。
 		PermissionLegacyProfile: limitpolicy.ProfileForLegacyTier,

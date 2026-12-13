@@ -25,6 +25,7 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -58,6 +59,7 @@ type Residency struct {
 	busy            map[string]*sessionState
 	durable         map[string]map[contracthub.BusyReason]map[string]struct{}
 	lastFinishedJob map[string]contracthub.JobEventPayload
+	lastTurn        map[string]dto.TurnStatus
 	restore         BusyRestoreReport
 }
 
@@ -153,12 +155,33 @@ func (r *Residency) NoteTurnEvent(sessionID, kind string, payload json.RawMessag
 	state := r.state(sessionID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.lastTurn == nil {
+		r.lastTurn = make(map[string]dto.TurnStatus)
+	}
 	switch kind {
 	case contracthub.HostEventTurnStarted:
 		state.turns[turnID] = struct{}{}
-	case contracthub.HostEventTurnCompleted, contracthub.HostEventTurnInterrupted, contracthub.HostEventTurnFailed:
+		r.lastTurn[sessionID] = dto.TurnProgressing
+	case contracthub.HostEventTurnCompleted:
 		delete(state.turns, turnID)
+		r.lastTurn[sessionID] = dto.TurnCompleted
+	case contracthub.HostEventTurnInterrupted:
+		delete(state.turns, turnID)
+		r.lastTurn[sessionID] = dto.TurnInterrupted
+	case contracthub.HostEventTurnFailed:
+		delete(state.turns, turnID)
+		r.lastTurn[sessionID] = dto.TurnFailed
 	}
+}
+
+// LastTurnStatus 返回某会话最近一次回合事件推导出的回合状态（只读投影）。
+func (r *Residency) LastTurnStatus(sessionID string) dto.TurnStatus {
+	if r == nil {
+		return dto.TurnUnknown
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lastTurn[strings.TrimSpace(sessionID)]
 }
 
 // SetDeclared 用宿主上报的列表替换"宿主侧声明"的那一格（心跳语义 = 最新快照）。
@@ -378,9 +401,7 @@ func (r *Residency) Reasons(sessionID string, entry contracthub.SessionEntry) []
 		if len(state.jobs) > 0 {
 			seen[contracthub.BusyReasonBackgroundJobs] = struct{}{}
 		}
-		if state.subsessions > 0 || len(state.subsessionIDs) > 0 {
-			seen[contracthub.BusyReasonSubsessionAlive] = struct{}{}
-		}
+		// subsession_alive 改由图索引推导（plan §4.6 #7 / §5.2 #9），不再读进程内子会话计数。
 	}
 	// 盘上重建的那一格：宿主退场/板重启之后仍然成立的事实（未结案的审批与作业）。
 	for reason, keys := range r.durable[sessionID] {

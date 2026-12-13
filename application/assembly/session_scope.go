@@ -79,20 +79,6 @@ func (service *Service) bindSessionProjectRoot(sessionID string) {
 	}
 }
 
-// restoreSubagentAnchorsForView 是视图装载面的锚点恢复唯一入口：支持异步的
-// Runtime 走 ScheduleSubagentAnchors（记录/结论/树同步，worktree/git 后台），
-// 否则回退同步的 RestoreSubagentAnchors。worktree 不属于上下文，不该让切换等 git。
-func (service *Service) restoreSubagentAnchorsForView(sessionID string) {
-	if service == nil || service.Deps.Runtime == nil {
-		return
-	}
-	if scheduler, ok := service.Deps.Runtime.(contract.SubagentAnchorScheduler); ok {
-		_ = scheduler.ScheduleSubagentAnchors(sessionID)
-		return
-	}
-	_ = service.Deps.Runtime.RestoreSubagentAnchors(sessionID)
-}
-
 // writeSessionSystemPrompt 把当前 prompt 栈显式写入目标会话。
 func (service *Service) writeSessionSystemPrompt(sessionID string) {
 	if service == nil || service.Deps.Engine == nil || service.promptStack == nil {
@@ -196,16 +182,6 @@ func (service *Service) effortForSession(sessionID string) string {
 		}
 	}
 	return service.effortManager.Current()
-}
-
-// syncSubagentPolicyFor 按会话 effort 向引擎写入该会话的子代理策略槽：
-// fork 在引擎内按执行 ctx 的会话读取自己的槽；chat 起点同步，保证每个会话
-// （含后台）都携带自己的额度，而不是继承进程默认槽。
-func (service *Service) syncSubagentPolicyFor(sessionID string) {
-	if service == nil || service.Deps.Runtime == nil {
-		return
-	}
-	service.Deps.Runtime.SetSubagentPolicyFor(sessionID, prompt.SubagentPolicyFor(service.effortForSession(sessionID)))
 }
 
 // syncSessionReasoningEffortFor 是**回合起点**按会话下发 wire 思考强度的唯一入口

@@ -17,9 +17,6 @@ import (
 	"errors"
 	"io/fs"
 	"testing"
-
-	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
-	"github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 func TestAbsentHeadReadsReturnStateNotIOError(t *testing.T) {
@@ -28,12 +25,6 @@ func TestAbsentHeadReadsReturnStateNotIOError(t *testing.T) {
 
 	// ── ① 空值档：零值 + nil ────────────────────────────────────────────
 	t.Run("空值档", func(t *testing.T) {
-		if plan, err := storeteamwork.New(repository.layout.layout).ReadPlan(key); err != nil || !storeteamwork.PlanIsEmpty(plan) {
-			t.Fatalf("ReadTeamworkPlan = (%+v, %v)，want 空计划 + nil", plan, err)
-		}
-		if events, err := storeteamwork.New(repository.layout.layout).ReadEvents(key); err != nil || len(events) != 0 {
-			t.Fatalf("ReadTeamworkEvents = (%v, %v)，want 空集 + nil", events, err)
-		}
 		if meta, err := repository.layout.boards.ReadGoalBoard(ctx, key); err != nil || meta.Seq != 0 {
 			t.Fatalf("ReadGoalBoard = (%+v, %v)，want 零值 + nil", meta, err)
 		}
@@ -43,16 +34,10 @@ func TestAbsentHeadReadsReturnStateNotIOError(t *testing.T) {
 		if snapshot, ok, err := repository.layout.records.Read(ctx, key); err != nil || ok || snapshot != nil {
 			t.Fatalf("ReadToolRecordSnapshot = (%q, %v, %v)，want (nil, false, nil)", snapshot, ok, err)
 		}
-		if records, err := workunit.New(repository.sessionDir(key)).List(); err != nil || len(records) != 0 {
-			t.Fatalf("ListNodeSessions = (%v, %v)，want 空集 + nil", records, err)
-		}
 	})
 
-	// ── ② 哨兵档：调用方点名了应当存在的东西 / 压缩链要区分"没有"与"读坏" ──
+	// ── ② 哨兵档：压缩链要区分"没有"与"读坏" ──
 	t.Run("哨兵档", func(t *testing.T) {
-		if _, err := workunit.New(repository.sessionDir(key)).Read(key.SessionID, "sub-1"); !errors.Is(err, workunit.ErrNotFound) {
-			t.Fatalf("ReadNodeSession(缺失) = %v，want workunit.ErrNotFound", err)
-		}
 		if _, err := repository.readCheckpointLayout(key); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("readCheckpointLayout(缺失) = %v，want fs.ErrNotExist（压缩链据此区分「没有快照」与「快照读坏了」）", err)
 		}

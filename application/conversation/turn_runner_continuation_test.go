@@ -116,7 +116,6 @@ func (h *continuationSignalHarness) runner(gate *execution.ContinuationApplicati
 		}),
 		Cleanup: NewTurnCleanup(TurnCleanupDeps{
 			StampRoute:        func(string, string) {},
-			DiscardMailbox:    func(string) {},
 			CollectProjection: func(string) view_state.RuntimeStateProjection { return view_state.RuntimeStateProjection{} },
 			RemoveCheckpoints: func(string) error { return nil },
 			RemoveRecovery:    func(string) error { return nil },

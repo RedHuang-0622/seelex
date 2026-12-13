@@ -11075,7 +11075,7 @@ body.is-pane-wide .app-shell { --right-w: min(760px, max(360px, 46vw)); }
 .right-detail-source > .modal-card {
   flex: 1 1 auto;
   width: 100%;
-  /* 弹窗卡片各自写死了宽高（goal-detail / role-session / team-page），页面里必须
+  /* 弹窗卡片各自写死了宽高（goal-detail / role-session），页面里必须
      交还给 flex 分配：这里用更高特异性把它们收敛成"填满宿主 + 内部滚动"。 */
   height: auto;
   min-width: 0;

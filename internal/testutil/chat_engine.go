@@ -7,9 +7,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/snapshot"
 	"github.com/RedHuang-0622/seelex/contract"
-	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // EmbeddedChatEngine 是 ChatEngine 的可嵌底座：所有方法默认 panic，测试
@@ -52,31 +50,3 @@ func (*EmbeddedChatEngine) TokenCount() string {
 	return ""
 }
 func (*EmbeddedChatEngine) AppendHistory(contract.EngineMessage) { panicUnimplemented("AppendHistory") }
-func (*EmbeddedChatEngine) NodeSessionConversation(string) ([]contract.EngineMessage, bool) {
-	panicUnimplemented("NodeSessionConversation")
-	return nil, false
-}
-func (*EmbeddedChatEngine) NodeContextSnapshot(string) (*snapshot.ContextSnapshot, bool) {
-	panicUnimplemented("NodeContextSnapshot")
-	return nil, false
-}
-func (*EmbeddedChatEngine) NodeToolResult(string, string) (string, bool) {
-	panicUnimplemented("NodeToolResult")
-	return "", false
-}
-func (*EmbeddedChatEngine) NodeWorktreeInfoFor(string) (dto.NodeWorktreeInfo, bool) {
-	panicUnimplemented("NodeWorktreeInfoFor")
-	return dto.NodeWorktreeInfo{}, false
-}
-func (*EmbeddedChatEngine) SubscribeSubagentLive(string) ([]dto.SubagentLiveEvent, <-chan dto.SubagentLiveEvent, func(), error) {
-	panicUnimplemented("SubscribeSubagentLive")
-	return nil, nil, func() {}, nil
-}
-func (*EmbeddedChatEngine) SubagentLiveHistoryPage(string, int, int) dto.SubagentLiveHistoryPage {
-	panicUnimplemented("SubagentLiveHistoryPage")
-	return dto.SubagentLiveHistoryPage{}
-}
-func (*EmbeddedChatEngine) SubAgentTree() []dto.SubAgentTreeNode {
-	panicUnimplemented("SubAgentTree")
-	return nil
-}

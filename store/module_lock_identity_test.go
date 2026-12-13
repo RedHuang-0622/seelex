@@ -21,7 +21,7 @@ func allStorageModules() []storageModule {
 		moduleStackPlan, moduleStackTask, moduleStackGoal,
 		moduleLifecycle, moduleRetention, moduleSubagent,
 		moduleSystem, moduleCheckpoint, moduleMedia,
-		moduleToolRefs, moduleTeamwork,
+		moduleToolRefs,
 		moduleBoardGoal, moduleBoardTeam,
 		moduleCompaction,
 	}

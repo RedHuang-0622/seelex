@@ -6,7 +6,7 @@
 //      （不得对 raw snapshot 另写第二套归一化）；
 //   3. 空树渲染为空串（不留空壳）；
 //   4. 树行是 <button>，带 data-agent-kind / key / session / node 与 tree-fork 的层级轨；
-//   5. 节点身份（sessionID）来自快照的 subagent_tree / work_items，不伪造。
+//   5. 节点身份（sessionID）来自代理树数据源（execution.subagent_list 回执），不伪造。
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -29,29 +29,27 @@ const INPUT = {
     { id: "main-1", name: "实现代理树" },
     { id: "other-1", name: "别的会话" }
   ],
-  teamworkBoard: {
-    milestones: [
-      { id: "M1", title: "核心迁移", status: "running", depends_on: [] },
-      { id: "M2", title: "契约 <冻结>", status: "pending", depends_on: ["M1"] }
-    ],
-    work_items: [
-      {
-        id: "wi-1",
-        milestone: "M1",
-        name: "后端拆分",
-        role: "backend-coding",
-        status: "running",
-        session_id: "wi-sess-1"
-      }
-    ]
-  },
-  // 代理树数据源（hub execution.subagent_list 回执 + 权威会话目录）
+  // 代理树数据源（hub execution.subagent_list 回执 + 拓扑表 milestones + 权威会话目录）
   agentTree: buildAgentTreeSource({
     session: { id: "main-1", name: "实现代理树" },
     sessions: [{ id: "main-1", name: "实现代理树" }],
     subagentLists: [{
       session_id: "main-1",
-      subsessions: [{ sub_id: "sa-1", session_id: "sub-sess-1", title: "独立子代理", status: "done" }]
+      milestones: [
+        { id: "M1", title: "核心迁移", status: "running", depends_on: [] },
+        { id: "M2", title: "契约 <冻结>", status: "pending", depends_on: ["M1"] }
+      ],
+      subsessions: [
+        {
+          sub_id: "wi-1",
+          session_id: "wi-sess-1",
+          title: "后端拆分",
+          role: "backend-coding",
+          milestone_id: "M1",
+          status: "running"
+        },
+        { sub_id: "sa-1", session_id: "sub-sess-1", title: "独立子代理", status: "done" }
+      ]
     }]
   })
 };
@@ -73,16 +71,16 @@ test("四层路径与 label：project → mainagent → 里程碑 → subagent",
   assert.equal(milestone.key, "ms:M1");
   assert.deepEqual(milestone.path, ["seelex", "实现代理树", "核心迁移"]);
 
-  const workItem = flattenAgentTree(tree).map(row => row.node).find(node => node.key === "wi:wi-1");
-  assert.ok(workItem, "里程碑内工作项必须挂在该里程碑下");
+  const workItem = flattenAgentTree(tree).map(row => row.node).find(node => node.key === "subagent:wi-sess-1");
+  assert.ok(workItem, "里程碑内子代理必须挂在该里程碑下");
   assert.equal(workItem.kind, "subagent");
   assert.equal(workItem.label, "后端拆分");
-  assert.equal(workItem.sessionID, "wi-sess-1", "会话号来自快照 work_items.session_id");
-  assert.equal(workItem.nodeID, "wi-1");
+  assert.equal(workItem.sessionID, "wi-sess-1", "会话号来自代理树回执");
+  assert.equal(workItem.nodeID, "wi-sess-1");
   assert.deepEqual(workItem.path, ["seelex", "实现代理树", "核心迁移", "后端拆分"]);
   assert.ok(
-    milestone.children.some(node => node.key === "wi:wi-1"),
-    "工作项必须是里程碑的子节点（不是平铺到主代理）"
+    milestone.children.some(node => node.key === "subagent:wi-sess-1"),
+    "子代理必须是里程碑的子节点（不是平铺到主代理）"
   );
 
   const standalone = flattenAgentTree(tree).map(row => row.node).find(node => node.key === "subagent:sub-sess-1");
@@ -98,7 +96,13 @@ test("四层路径与 label：project → mainagent → 里程碑 → subagent",
 test("主代理标题缺省「主会话」，项目缺省「当前项目」", () => {
   const tree = buildAgentTree({
     session: { id: "main-x" },
-    subagentTree: [{ id: "sa-x", session_id: "sub-x", label: "Worker", status: "running" }]
+    agentTree: buildAgentTreeSource({
+      session: { id: "main-x" },
+      subagentLists: [{
+        session_id: "main-x",
+        subsessions: [{ sub_id: "sa-x", session_id: "sub-x", title: "Worker", status: "running" }]
+      }]
+    })
   });
   assert.equal(tree.label, "当前项目");
   assert.equal(tree.children[0].label, "主会话");
@@ -125,7 +129,7 @@ test("拓扑投影与分组复用 subagent-graph.js 的 buildSubagentGraphDSL", 
 
 test("空树渲染空串，不留空壳", () => {
   assert.equal(buildAgentTree({}), null);
-  assert.equal(buildAgentTree({ workspace: null, session: null, subagentTree: [], workTable: [] }), null);
+  assert.equal(buildAgentTree({ workspace: null, session: null, agentTree: null }), null);
   assert.equal(renderAgentTreeHTML(null), "");
   assert.equal(renderAgentTreeHTML(buildAgentTree({})), "");
   assert.equal(agentTreeSignature(null), "");
@@ -133,17 +137,17 @@ test("空树渲染空串，不留空壳", () => {
 
 test("树行是 button，带 kind/key/session/node 与 tree-fork 层级轨", () => {
   const tree = buildAgentTree(INPUT);
-  const html = renderAgentTreeHTML(tree, { activeKey: "wi:wi-1" });
+  const html = renderAgentTreeHTML(tree, { activeKey: "subagent:wi-sess-1" });
   assert.match(html, /<button\b/, "树行必须是可点击按钮");
   assert.match(html, /data-agent-kind="project"/);
   assert.match(html, /data-agent-kind="mainagent"/);
   assert.match(html, /data-agent-kind="milestone"/);
   assert.match(html, /data-agent-kind="subagent"/);
   assert.match(html, /data-agent-key="ms:M1"/);
-  assert.match(html, /data-agent-key="wi:wi-1"/);
+  assert.match(html, /data-agent-key="subagent:wi-sess-1"/);
   assert.match(html, /data-agent-key="subagent:sub-sess-1"/);
   assert.match(html, /data-agent-session="wi-sess-1"/);
-  assert.match(html, /data-agent-node="wi-1"/);
+  assert.match(html, /data-agent-node="wi-sess-1"/);
   assert.match(html, /class="tf-row tf-row--child tf-row--elbow/, "子行必须是 tree-fork 的轨道行");
   assert.match(html, /--tf-depth:3/, "subagent 行是第 3 层缩进（0 基）");
   assert.match(html, /aria-current="true"/, "activeKey 必须标出当前行");
@@ -164,12 +168,12 @@ test("flattenAgentTree 给出深度、末子与祖先续行轨", () => {
 
 test("findAgentNode / agentTreeHasSwarm 是路由与 swarm 页的唯一判据", () => {
   const tree = buildAgentTree(INPUT);
-  const workItem = findAgentNode(tree, "wi:wi-1");
+  const workItem = findAgentNode(tree, "subagent:wi-sess-1");
   assert.equal(workItem.sessionID, "wi-sess-1");
   assert.equal(findAgentNode(tree, "nope"), null);
   assert.equal(agentTreeHasSwarm(tree), true);
 
   const plain = buildAgentTree({ session: { id: "main-2", name: "只有主会话" } });
   assert.equal(agentTreeHasSwarm(plain), false, "没有 subagent 与里程碑时不是 swarm");
-  assert.ok(agentTreeSignature(tree).includes("wi:wi-1"));
+  assert.ok(agentTreeSignature(tree).includes("subagent:wi-sess-1"));
 });

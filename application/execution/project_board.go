@@ -13,10 +13,10 @@ import (
 // ProjectBoardDeps supplies the authoritative live inputs for the project
 // board. WorkTable owns projection construction; the host owns all state.
 type ProjectBoardDeps struct {
-	WorkTableInputs func(sessionID string) (*model.PlanState, []dto.TaskRecord, []dto.SubAgentTreeNode, []dto.AsyncRunRecord)
+	WorkTableInputs func(sessionID string) (*model.PlanState, []dto.TaskRecord, []dto.AsyncRunRecord)
 	WorkTableLimits func() worktable.Limits
 	ProjectRoot     func(sessionID string) string
-	TeamPlan        func(sessionID string) *dto.TeamworkPlan
+	Milestones      func(sessionID string) []dto.SessionMilestone
 }
 
 // ProjectBoardApplication coordinates the four project-board read entries.
@@ -32,8 +32,8 @@ func NewProjectBoard(deps ProjectBoardDeps) *ProjectBoardApplication {
 // WorkTableRowsFor returns one session's live worktable projection.
 func (application *ProjectBoardApplication) WorkTableRowsFor(sessionID string) []model.WorkItem {
 	sessionID = strings.TrimSpace(sessionID)
-	plan, tasks, tree, asyncRuns := application.deps.WorkTableInputs(sessionID)
-	return worktable.BuildWorkTable(plan, tasks, tree, asyncRuns, application.deps.WorkTableLimits())
+	plan, tasks, asyncRuns := application.deps.WorkTableInputs(sessionID)
+	return worktable.BuildWorkTable(plan, tasks, asyncRuns, application.deps.WorkTableLimits())
 }
 
 // ProjectRootFor returns the bound workspace root for the session.
@@ -41,17 +41,10 @@ func (application *ProjectBoardApplication) ProjectRootFor(sessionID string) str
 	return application.deps.ProjectRoot(sessionID)
 }
 
-// ProjectBoardTeamPlanFor returns the optional teamwork plan for the session.
-func (application *ProjectBoardApplication) ProjectBoardTeamPlanFor(sessionID string) *dto.TeamworkPlan {
-	return application.deps.TeamPlan(strings.TrimSpace(sessionID))
-}
-
-// ProjectBoardTeamStateFor extracts the run state from the authoritative plan.
-func (application *ProjectBoardApplication) ProjectBoardTeamStateFor(sessionID string) *dto.TeamworkState {
-	plan := application.ProjectBoardTeamPlanFor(sessionID)
-	if plan == nil {
+// ProjectBoardMilestonesFor returns the optional topology milestones for the session.
+func (application *ProjectBoardApplication) ProjectBoardMilestonesFor(sessionID string) []dto.SessionMilestone {
+	if application == nil || application.deps.Milestones == nil {
 		return nil
 	}
-	state := plan.State
-	return &state
+	return application.deps.Milestones(strings.TrimSpace(sessionID))
 }

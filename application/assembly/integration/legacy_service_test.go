@@ -17,7 +17,6 @@ import (
 	conversationcontext "github.com/RedHuang-0622/seelex/application/conversation/context"
 	applicationedit "github.com/RedHuang-0622/seelex/application/conversation/edit"
 	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
-	subagentview "github.com/RedHuang-0622/seelex/application/execution/subagentview"
 	applicationtable "github.com/RedHuang-0622/seelex/application/execution/table"
 	taskcontext "github.com/RedHuang-0622/seelex/application/execution/taskcontext"
 	applicationtoolhooks "github.com/RedHuang-0622/seelex/application/execution/toolhooks"
@@ -125,8 +124,6 @@ type legacyComponents struct {
 	sessionResume                *applicationsession.ResumeApplication
 	sessions                     *sessionruntime.Coordinator
 	sessionsDomain               *sessionstate.Domain
-	subagent                     *subagentview.Coordinator
-	subagentApplication          *applicationexecution.SubagentApplication
 	submission                   *applicationinput.SubmissionApplication
 	submitApplication            *applicationsession.SubmitApplication
 	tasks                        *taskcontext.Coordinator
@@ -216,8 +213,6 @@ func legacyServiceFor(service *assembly.Service) *legacyTestService {
 			sessionResume:             components.Session.Resume,
 			sessions:                  components.Session.Runtime,
 			sessionsDomain:            components.Session.Domain,
-			subagent:                  components.Execution.SubagentView,
-			subagentApplication:       components.Execution.Subagent,
 			submission:                components.Conversation.Submission,
 			submitApplication:         components.Session.Submit,
 			tasks:                     components.Execution.Tasks,
@@ -400,13 +395,6 @@ func (service *legacyTestService) effortForSession(sessionID string) string {
 		}
 	}
 	return service.effortManager.Current()
-}
-
-func (service *legacyTestService) syncSubagentPolicyFor(sessionID string) {
-	if service.Deps.Runtime == nil {
-		return
-	}
-	service.Deps.Runtime.SetSubagentPolicyFor(sessionID, applicationprompt.SubagentPolicyFor(service.effortForSession(sessionID)))
 }
 
 func (service *legacyTestService) permissionProfileForSession(sessionID string) string {

@@ -123,32 +123,28 @@ func TestJobEventsAreVisibleWithoutHeartbeat(t *testing.T) {
 	}
 }
 
-// TestSubsessionCountsAreNotInflatedByRedelivery 重投不许放大子会话计数（两种宿主口径分开记）。
+// TestSubsessionCountsAreNotInflatedByRedelivery 验证进程内子会话计数不再产出 subsession_alive（plan §4.6 #7 / §5.2 #9）：
+// subsession_alive 唯一来源为 hub 图索引（runningChildrenOf），Residency.Reasons 不再读进程内计数。
 func TestSubsessionCountsAreNotInflatedByRedelivery(t *testing.T) {
 	t.Parallel()
 	r := newResidency()
 	const sessionID = "s-5"
 	entry := contracthub.SessionEntry{SessionID: sessionID}
 
-	// 新宿主口径：带 sub_id，重复 spawned 只算一条。
 	r.NoteSubsessionIdentified(sessionID, "sub-1", true)
 	r.NoteSubsessionIdentified(sessionID, "sub-1", true)
-	if got := r.Reasons(sessionID, entry); !hasReason(got, contracthub.BusyReasonSubsessionAlive) {
-		t.Fatalf("有子会话应 busy(subsession_alive)，得到 %v", got)
+	if got := r.Reasons(sessionID, entry); hasReason(got, contracthub.BusyReasonSubsessionAlive) {
+		t.Fatalf("进程内子会话计数不得再产出 subsession_alive（§4.6 #7），得到 %v", got)
 	}
 	r.NoteSubsessionIdentified(sessionID, "sub-1", false)
-	if got := r.Reasons(sessionID, entry); len(got) != 0 {
-		t.Fatalf("子会话退出后不该再 busy，得到 %v", got)
-	}
-	// 老宿主口径：没有 sub_id，只能按次数记；减到 0 才不 busy。
 	r.NoteSubsession(sessionID, true)
-	if got := r.Reasons(sessionID, entry); !hasReason(got, contracthub.BusyReasonSubsessionAlive) {
-		t.Fatalf("老口径 spawned 也应 busy，得到 %v", got)
+	if got := r.Reasons(sessionID, entry); hasReason(got, contracthub.BusyReasonSubsessionAlive) {
+		t.Fatalf("老口径子会话计数不得再产出 subsession_alive（§4.6 #7），得到 %v", got)
 	}
 	r.NoteSubsession(sessionID, false)
-	r.NoteSubsession(sessionID, false) // 多减一次不许变成负数并继续 busy
+	r.NoteSubsession(sessionID, false) // 多减一次不许变成负数或报错
 	if got := r.Reasons(sessionID, entry); len(got) != 0 {
-		t.Fatalf("计数减到 0 后不该再 busy，得到 %v", got)
+		t.Fatalf("无其它 busy 理由时应为空，得到 %v", got)
 	}
 }
 

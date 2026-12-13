@@ -11,11 +11,11 @@ import (
 func TestProjectBoardApplicationTrimsInputsAndBuildsLiveRows(t *testing.T) {
 	var workSession string
 	application := NewProjectBoard(ProjectBoardDeps{
-		WorkTableInputs: func(sessionID string) (*model.PlanState, []dto.TaskRecord, []dto.SubAgentTreeNode, []dto.AsyncRunRecord) {
+		WorkTableInputs: func(sessionID string) (*model.PlanState, []dto.TaskRecord, []dto.AsyncRunRecord) {
 			workSession = sessionID
 			return nil, []dto.TaskRecord{{
 				ID: "task:1", Phase: "task", Task: "run", Status: dto.TaskRunning, Kind: "task",
-			}}, nil, nil
+			}}, nil
 		},
 		WorkTableLimits: func() worktable.Limits {
 			return worktable.Limits{WorkTableRows: 10, EvidenceChars: 800, PlanNodeEvents: 10}
@@ -26,14 +26,11 @@ func TestProjectBoardApplicationTrimsInputsAndBuildsLiveRows(t *testing.T) {
 			}
 			return "/repo"
 		},
-		TeamPlan: func(sessionID string) *dto.TeamworkPlan {
+		Milestones: func(sessionID string) []dto.SessionMilestone {
 			if sessionID != "session-a" {
-				t.Fatalf("TeamPlan session = %q", sessionID)
+				t.Fatalf("Milestones session = %q", sessionID)
 			}
-			return &dto.TeamworkPlan{
-				TeamID: "team-a",
-				State:  dto.TeamworkState{State: dto.TeamworkStateClosed},
-			}
+			return []dto.SessionMilestone{{ID: "m-1", Title: "里程碑一", Status: "running"}}
 		},
 	})
 	rows := application.WorkTableRowsFor(" session-a ")
@@ -43,29 +40,20 @@ func TestProjectBoardApplicationTrimsInputsAndBuildsLiveRows(t *testing.T) {
 	if root := application.ProjectRootFor(" session-a "); root != "/repo" {
 		t.Fatalf("ProjectRootFor = %q", root)
 	}
-	plan := application.ProjectBoardTeamPlanFor(" session-a ")
-	if plan == nil || plan.TeamID != "team-a" {
-		t.Fatalf("ProjectBoardTeamPlanFor = %+v", plan)
-	}
-	state := application.ProjectBoardTeamStateFor(" session-a ")
-	if state == nil || state.State != dto.TeamworkStateClosed {
-		t.Fatalf("ProjectBoardTeamStateFor = %+v", state)
-	}
-	plan.State.State = "mutated"
-	if state.State != dto.TeamworkStateClosed {
-		t.Fatalf("state aliases plan storage: %+v", state)
+	milestones := application.ProjectBoardMilestonesFor(" session-a ")
+	if len(milestones) != 1 || milestones[0].ID != "m-1" || milestones[0].Title != "里程碑一" {
+		t.Fatalf("ProjectBoardMilestonesFor = %+v", milestones)
 	}
 }
 
-func TestProjectBoardTeamStateUsesPlanOnly(t *testing.T) {
+func TestProjectBoardMilestonesReturnsNilWithoutPort(t *testing.T) {
 	application := NewProjectBoard(ProjectBoardDeps{
-		WorkTableInputs: func(string) (*model.PlanState, []dto.TaskRecord, []dto.SubAgentTreeNode, []dto.AsyncRunRecord) {
-			return nil, nil, nil, nil
+		WorkTableInputs: func(string) (*model.PlanState, []dto.TaskRecord, []dto.AsyncRunRecord) {
+			return nil, nil, nil
 		},
 		WorkTableLimits: func() worktable.Limits { return worktable.Limits{} },
-		TeamPlan:        func(string) *dto.TeamworkPlan { return nil },
 	})
-	if state := application.ProjectBoardTeamStateFor("session-a"); state != nil {
-		t.Fatalf("state without plan = %+v", state)
+	if milestones := application.ProjectBoardMilestonesFor("session-a"); milestones != nil {
+		t.Fatalf("milestones without port = %+v", milestones)
 	}
 }

@@ -20,10 +20,8 @@ func TestSessionRestoringShellClearsAllSessionFacts(t *testing.T) {
 		Runtime: model.RuntimeState{
 			Plan:             &model.PlanState{},
 			TodoItems:        []dto.TodoItem{{Text: "todo-1"}},
-			SubAgentTree:     []dto.SubAgentTreeNode{{ID: "sub-1"}},
 			WorkTable:        []model.WorkItem{{ID: "task-1"}},
 			WorkTableBatches: []model.WorkTableBatch{{ID: "batch-1"}},
-			TeamworkBoard:    &dto.TeamworkBoardView{},
 		},
 		Interaction: &model.Interaction{ID: "approval-1", SessionID: "session-a"},
 	}
@@ -59,8 +57,8 @@ func TestSessionRestoringShellClearsAllSessionFacts(t *testing.T) {
 		t.Fatalf("active/mirrored = %q/%v", activeSession, mirrored)
 	}
 	if snapshot.Task != nil || snapshot.Runtime.Plan != nil || snapshot.Runtime.TodoItems != nil ||
-		snapshot.Runtime.SubAgentTree != nil || snapshot.Runtime.WorkTable != nil ||
-		snapshot.Runtime.WorkTableBatches != nil || snapshot.Runtime.TeamworkBoard != nil ||
+		snapshot.Runtime.WorkTable != nil ||
+		snapshot.Runtime.WorkTableBatches != nil ||
 		snapshot.Interaction != nil {
 		t.Fatalf("restoring shell leaked previous session facts: %+v", snapshot)
 	}

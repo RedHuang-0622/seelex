@@ -70,7 +70,6 @@ func TestTurnRunnerExecutesComponentOrder(t *testing.T) {
 		}),
 		Cleanup: NewTurnCleanup(TurnCleanupDeps{
 			StampRoute:        func(string, string) { calls = append(calls, "route") },
-			DiscardMailbox:    func(string) { calls = append(calls, "mailbox") },
 			CollectProjection: func(string) view_state.RuntimeStateProjection { return view_state.RuntimeStateProjection{} },
 			RemoveCheckpoints: func(string) error { return nil },
 			RemoveRecovery:    func(string) error { return nil },

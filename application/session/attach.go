@@ -18,7 +18,6 @@ type AttachPreparationPort interface {
 	SetWorkspaceWriteScope(workspaceID string)
 	SetRuntimeWorkspace(sessionID, workspaceID string)
 	SwitchTasks(sessionID string)
-	RestoreSubagentAnchors(sessionID string)
 	WorkspaceProjection() (switchworkspace.Projection, bool)
 	StoredPermissionProfile(sessionID string) string
 }
@@ -102,7 +101,6 @@ func (application *AttachApplication) Attach(sessionID string, epoch uint64, sna
 		application.deps.Preparation.SetRuntimeWorkspace(sessionID, workspace.ID)
 	}
 	application.deps.Preparation.SwitchTasks(sessionID)
-	application.deps.Preparation.RestoreSubagentAnchors(sessionID)
 	workspaceProjection, hasWorkspaceProjection := application.deps.Preparation.WorkspaceProjection()
 	storedProfile := application.deps.Preparation.StoredPermissionProfile(sessionID)
 

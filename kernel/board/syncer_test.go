@@ -10,7 +10,6 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/kernel/board/boardtest"
 	"github.com/RedHuang-0622/seelex/middle/protocol/model"
-	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 )
 
 func boardDeps(st ProjectBoardStore, idle time.Duration, rows func(string) []model.WorkItem) ProjectBoardDeps {
@@ -275,42 +274,32 @@ func TestProjectBoardHookFailureNoHalfWrite(t *testing.T) {
 	}
 }
 
-// 团队变更动作必须真的把投影推下去（2026-10-30 现场实测：这是**必然**事件，不是偶发）。
+// 里程碑变更动作（goal_milestone，B10d 改接拓扑表）必须真的把投影推下去。
 //
-// 症状：`team_work` / `team_dispatch` 之后看板一行都不追加——实测同一会话里
-// teamwork.jsonl 的 mtime 不动、行数不变，等 5 秒也不会，直到下一次 `todo_*`
-// 把脏集合撞醒。根因是默认触发档只认 todo/task 族，而投影的**唯一**写入口
-// `OnToolComplete` 对不在触发面里的工具名直接返回。
-//
-// 这条用例从**同步器**这一侧钉：不只看触发表（trigger_test 那条），而是真的落盘；
-// 同时钉住"读面不触发"——否则将来谁把 team_items / team_context 也加进去，
-// 每次读都可能唤起一次落盘。
+// 这条用例从**同步器**这一侧钉：不只看触发表，而是真的落盘；
+// 同时钉住"读面不触发"——否则将来把读工具加进去，每次读都可能唤起一次落盘。
 func TestProjectBoardSyncerFlushesOnTeamworkMutations(t *testing.T) {
 	const idle = 20 * time.Millisecond
 	st := boardtest.NewStore()
 	live := boardtest.NewLiveRows(boardtest.TodoItem("todo:0", "a", "doing"))
 	deps := boardDeps(st, idle, func(string) []model.WorkItem { return live.Rows() })
-	deps.TeamPlanFor = func(string) *storeteamwork.Plan {
-		return &storeteamwork.Plan{
-			TeamID: "team-1", Version: 1,
-			Milestones: []storeteamwork.Milestone{{
-				ID: "m1", Name: "里程碑", Status: storeteamwork.MilestonePending,
-				Items: []storeteamwork.WorkItem{{ID: "i1", Milestone: "m1", Role: "exec", Name: "写代码"}},
-			}},
-		}
+	deps.MilestonesFor = func(string) []dto.SessionMilestone {
+		return []dto.SessionMilestone{{
+			ID: "m1", Title: "里程碑", Status: "pending",
+		}}
 	}
 	syncer := NewProjectBoardSyncer(deps)
 	defer syncer.Close()
 
-	syncer.OnToolComplete("goal_work", nil, "s-1")
+	syncer.OnToolComplete("goal_milestone", nil, "s-1")
 	boardtest.WaitForWrites(t, st, dto.ProjectBoardTeamworkFile, 1)
 	if got := st.WriteCount(dto.ProjectBoardWorkFile); got < 1 {
-		t.Fatal("goal_work 命中了 teamwork 侧却没落 work 侧：触发面与文件白名单不配套")
+		t.Fatal("goal_milestone 命中了 teamwork 侧却没落 work 侧：触发面与文件白名单不配套")
 	}
 
-	// 读面（team_items / team_context / team_join / team_message）不得触发落盘。
+	// 读面不得触发落盘。
 	before := st.WriteCount(dto.ProjectBoardTeamworkFile)
-	for _, name := range []string{"subagent_items", "subagent_context", "goal_join", "subagent_message"} {
+	for _, name := range []string{"goal_join", "goal_status"} {
 		syncer.OnToolComplete(name, nil, "s-1")
 	}
 	boardtest.Settle(idle * 3)

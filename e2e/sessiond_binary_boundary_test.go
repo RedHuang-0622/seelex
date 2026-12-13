@@ -59,15 +59,24 @@ const (
 	//   - 2026-12-13 B10a「删除旧子代理工具、fork 编排与派发端口」：`backend/tool/fork`
 	//     与 `application/workstream` 整包删除，并集 184→182、sessiond 179→177、
 	//     dot-sessiond 177→175。只收缩，未新增任何条目。
+	//   - 2026-12-13 B10b「删除旧子代理/teamwork 执行面」：随着旧执行面、派发器与
+	//     相关支撑包退场，并集 182→172、sessiond 177→167、dot-sessiond 175→165。
+	//     只收缩，未新增任何条目。
 	//   - 2026-12-12 B5「下级会话常驻」经用户授权（按建议推进）：会话宿主首次启动要把
 	//     自己的溯源写进档案、派发后往自己的拓扑表追加指针，因此 `boot/sessiondapp` 引入
 	//     `store/sessiontopology`（并 `store/pointer` 随之进入 sessiond 闭包）。
 	//     sessiond 177→179（+2：sessiontopology + pointer）、dot-sessiond 176→177（+1：
 	//     sessiontopology；dot 侧早已含 pointer）、并集 183→184。这是**结构性 +N**：
 	//     单写者要求这两侧由各自进程写盘，hub 不代写；不是为让门禁转绿。
-	sessiondClosureMax          = 182
-	sessiondBinaryClosureMax    = 177
-	dotSessiondBinaryClosureMax = 175
+	//   - 2026-12-13 B10d「删除 store/teamwork 与 teamworkboard」：删除
+	//     `store/teamwork` 与 `application/execution/board/teamworkboard`，并集
+	//     172→170、sessiond 167→165、dot-sessiond 165→163。只收缩，未新增条目。
+	//   - 2026-12-13 B10e「清理 store/workunit 与 backend/workunit 旧执行面/记录存储」：
+	//     摘除 `boot/sessiondapp` 对 `store/workunit` 的死引用，`store/workunit` 退出
+	//     双二进制闭包，并集 170→169、sessiond 165→164、dot-sessiond 163→162。只收缩。
+	sessiondClosureMax          = 169
+	sessiondBinaryClosureMax    = 164
+	dotSessiondBinaryClosureMax = 162
 )
 
 // sessiondTestOnlyPackages 是**只许出现在测试编译单元里**的包（2026-12-04 实测：
@@ -76,11 +85,6 @@ var sessiondTestOnlyPackages = []string{
 	"testing",
 	"github.com/RedHuang-0622/seelex/internal/pluginstest",
 	"github.com/RedHuang-0622/seelex/internal/testutil",
-	"github.com/RedHuang-0622/seelex/application/hub/server",
-	"github.com/RedHuang-0622/seelex/application/hub/settings",
-	"github.com/RedHuang-0622/seelex/application/hub/units/boardunit",
-	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit",
-	"github.com/RedHuang-0622/seelex/application/hub/units/subagentunit",
 	"github.com/RedHuang-0622/seelex/boot",
 }
 
@@ -95,9 +99,9 @@ var sessiondRetiredSymbolCaps = []struct {
 }{
 	{
 		marker: "workunit.KindTeammate",
-		cap:    3,
+		cap:    0,
 		why: "上游已宣告 legacy decode-only compatibility constant; removed in M8；" +
-			"归零里程碑 = subsession 派发只认 KindSubagent + PersistenceBound 后删掉这三处兼容分支",
+			"B10e 已在 boot/sessiondapp 归零并从 backend/workunit 删除该常量，上限钉死 0",
 	},
 	{
 		marker: "MissingBit",

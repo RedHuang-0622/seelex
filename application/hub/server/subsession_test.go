@@ -29,16 +29,6 @@ func subsessionEntry(t *testing.T, index apphub.SessionIndex, sessionID string) 
 	return entry
 }
 
-// spawnSubsession 让某个宿主上报一次 host.subsession.spawned。
-func spawnSubsession(t *testing.T, c *client, upid contracthub.UPID, sub any) contracthub.Frame {
-	t.Helper()
-	params := map[string]any{"upid": upid}
-	if sub != nil {
-		params["sub"] = sub
-	}
-	return c.request(contracthub.MethodHostSubsessionSpawn, params)
-}
-
 // exitSubsession 让某个宿主上报一次 host.subsession.exited。
 func exitSubsession(t *testing.T, c *client, upid contracthub.UPID, sub any) contracthub.Frame {
 	t.Helper()
@@ -49,131 +39,6 @@ func exitSubsession(t *testing.T, c *client, upid contracthub.UPID, sub any) con
 	return c.request(contracthub.MethodHostSubsessionExit, params)
 }
 
-// TestSubsessionSpawnedLegacyHostNeverReportsFrameError —— 判据 1：
-// 老宿主的两种形状（无 sub、只有 sub_id）都必须被受理，计数照旧 +1（§3.2 第一行）。
-func TestSubsessionSpawnedLegacyHostNeverReportsFrameError(t *testing.T) {
-	h := newHarness(t)
-	const sessionID = "session-legacy-subsession"
-	mustPut(t, h.index, contracthub.SessionEntry{
-		SessionID: sessionID, State: contracthub.SessionStateActive,
-		UpdatedAt: fixedNow, LastActiveAt: fixedNow,
-	})
-	c := h.dialAndHello()
-	parent := hostRun(sessionID, 1, fixedNow.Add(-time.Minute))
-
-	// 形状一：`sub` 整段缺席（本次改动之前 hub 唯一支持的那种）。
-	c.mustRequest(contracthub.MethodHostSubsessionSpawn, map[string]any{"upid": parent})
-	// 形状二：只有 sub_id，新字段全部缺席。
-	c.mustRequest(contracthub.MethodHostSubsessionSpawn, map[string]any{
-		"upid": parent, "sub": map[string]any{"sub_id": "sub-legacy"},
-	})
-
-	entry := subsessionEntry(t, h.index, sessionID)
-	if entry.SubsessionCount != 2 {
-		t.Fatalf("老宿主两次上报应计数 +2，实得 %d", entry.SubsessionCount)
-	}
-	if len(entry.Subsessions) != 1 || entry.Subsessions[0].SubID != "sub-legacy" {
-		t.Fatalf("只带 sub_id 的那一次应留一条投影，实得 %+v", entry.Subsessions)
-	}
-	// 老宿主 -> 新板子：身份那几格全是零值，不许被"补"成任何东西。
-	if summary := entry.Subsessions[0]; summary.PID != 0 || summary.Role != "" || summary.Kind != "" {
-		t.Fatalf("老形状不该凭空多出身份字段：%+v", summary)
-	}
-	t.Logf("老宿主两次上报 -> count=%d subsessions=%+v", entry.SubsessionCount, entry.Subsessions)
-}
-
-// TestSubsessionSpawnedProjectsIdentityIntoIndex —— 判据 4：
-// pid / role / kind / parent_upid / work_item_id 都要在索引投影里读得到具体值。
-func TestSubsessionSpawnedProjectsIdentityIntoIndex(t *testing.T) {
-	h := newHarness(t)
-	const sessionID = "session-identity"
-	mustPut(t, h.index, contracthub.SessionEntry{
-		SessionID: sessionID, State: contracthub.SessionStateActive,
-		UpdatedAt: fixedNow, LastActiveAt: fixedNow,
-	})
-	c := h.dialAndHello()
-	parent := hostRun(sessionID, 3, fixedNow.Add(-2*time.Minute))
-
-	spawnSubsession(t, c, parent, map[string]any{
-		"sub_id":       "arch-1",
-		"pid":          4242,
-		"epoch":        3,
-		"role":         "arch",
-		"kind":         contracthub.SubsessionKindTeammate,
-		"parent_upid":  parent.Key(),
-		"work_item_id": "wi-m1-registry",
-	})
-
-	entry := subsessionEntry(t, h.index, sessionID)
-	if entry.SubsessionCount != 1 || len(entry.Subsessions) != 1 {
-		t.Fatalf("一次带身份的上报应留 1 条投影，实得 count=%d subs=%+v",
-			entry.SubsessionCount, entry.Subsessions)
-	}
-	got := entry.Subsessions[0]
-	want := contracthub.SubsessionIdentity{
-		SubID: "arch-1", PID: 4242, Epoch: 3, Role: "arch",
-		Kind: contracthub.SubsessionKindTeammate,
-		// parent_upid 原样保留（板子不重写它：它是子进程自报的同一事实）。
-		ParentUPID: parent.Key(),
-		WorkItemID: "wi-m1-registry",
-	}
-	if got.SubsessionIdentity != want {
-		t.Fatalf("索引投影身份不符\n got=%+v\nwant=%+v", got.SubsessionIdentity, want)
-	}
-	if got.UpdatedAt == nil || got.UpdatedAt.IsZero() {
-		t.Errorf("投影必须带 UpdatedAt（读面靠它说「这条有多新」；nil 会整键不落）")
-	}
-	// 索引行整体仍然合法（投影是"可选摘要"，但它自己必须是一行能用的摘要）。
-	if err := entry.Validate(); err != nil {
-		t.Fatalf("带投影的索引行不合法：%v", err)
-	}
-	t.Logf("索引投影 -> %+v", got)
-}
-
-// TestSubsessionSpawnedDuplicateDoesNotInflateCount —— 判据 3：
-// 同一 (session_id, sub_id) 重投只更新身份，索引计数与 busy 记账都不许放大。
-func TestSubsessionSpawnedDuplicateDoesNotInflateCount(t *testing.T) {
-	h := newHarness(t)
-	const sessionID = "session-duplicate"
-	mustPut(t, h.index, contracthub.SessionEntry{
-		SessionID: sessionID, State: contracthub.SessionStateActive,
-		UpdatedAt: fixedNow, LastActiveAt: fixedNow,
-	})
-	c := h.dialAndHello()
-	parent := hostRun(sessionID, 1, fixedNow.Add(-time.Minute))
-
-	base := map[string]any{
-		"sub_id": "arch-1", "pid": 4242, "epoch": 1, "role": "arch",
-		"kind": contracthub.SubsessionKindTeammate, "parent_upid": parent.Key(),
-		"work_item_id": "wi-m1-registry",
-	}
-	spawnSubsession(t, c, parent, base)
-	// 重投：同一 sub_id，role 变了（"只更新身份"）——计数不许动。
-	replay := map[string]any{}
-	for key, value := range base {
-		replay[key] = value
-	}
-	replay["role"] = "impl"
-	spawnSubsession(t, c, parent, replay)
-
-	entry := subsessionEntry(t, h.index, sessionID)
-	if entry.SubsessionCount != 1 {
-		t.Fatalf("重投放大了索引计数：count=%d（应为 1）", entry.SubsessionCount)
-	}
-	if len(entry.Subsessions) != 1 {
-		t.Fatalf("重投造出了第二条投影：%+v", entry.Subsessions)
-	}
-	if role := entry.Subsessions[0].Role; role != "impl" {
-		t.Fatalf("重投应更新身份字段（role），实得 %q", role)
-	}
-	// busy 记账同样只算一个活着的子会话（否则这个会话永远躲过 LRU）。
-	if reasons := h.server.busyReasonsOf(sessionID, entry); len(reasons) != 1 ||
-		reasons[0] != contracthub.BusyReasonSubsessionAlive {
-		t.Fatalf("busy 理由应为 [subsession_alive]，实得 %v", reasons)
-	}
-	t.Logf("重投后 count=%d subsessions=%+v", entry.SubsessionCount, entry.Subsessions)
-}
-
 // TestSubsessionExitedWithoutIdentityStillLegal —— 判据 2 的另一半（§3.4 末行）：
 // exited 不带身份也合法：老口径 -1；带 sub_id 时按它移除那条投影。
 func TestSubsessionExitedWithoutIdentityStillLegal(t *testing.T) {
@@ -181,23 +46,30 @@ func TestSubsessionExitedWithoutIdentityStillLegal(t *testing.T) {
 	const sessionID = "session-exited"
 	mustPut(t, h.index, contracthub.SessionEntry{
 		SessionID: sessionID, State: contracthub.SessionStateActive,
-		UpdatedAt: fixedNow, LastActiveAt: fixedNow,
+		SubsessionCount: 1,
+		UpdatedAt:       fixedNow, LastActiveAt: fixedNow,
 	})
 	c := h.dialAndHello()
 	parent := hostRun(sessionID, 1, fixedNow.Add(-time.Minute))
 
-	// 老宿主：spawned/exited 都不带身份 -> 计数一加一减回到 0。
-	c.mustRequest(contracthub.MethodHostSubsessionSpawn, map[string]any{"upid": parent})
+	// 老宿主：exited 不带身份 -> 计数减回到 0。
 	exitSubsession(t, c, parent, nil)
 	if entry := subsessionEntry(t, h.index, sessionID); entry.SubsessionCount != 0 {
 		t.Fatalf("老口径 exited 应把计数减回 0，实得 %d", entry.SubsessionCount)
 	}
 
-	// 新宿主：带 sub_id 上报 -> exited 带着同一个 sub_id 时投影与计数一起消失。
-	spawnSubsession(t, c, parent, map[string]any{"sub_id": "arch-1", "pid": 4242, "role": "arch"})
-	if entry := subsessionEntry(t, h.index, sessionID); entry.SubsessionCount != 1 {
-		t.Fatalf("带身份上报后计数应为 1，实得 %d", entry.SubsessionCount)
-	}
+	// 新宿主：带 sub_id 摘要 -> exited 带着同一个 sub_id 时投影与计数一起消失。
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID:       sessionID,
+		State:           contracthub.SessionStateActive,
+		SubsessionCount: 1,
+		Subsessions: []contracthub.SubsessionSummary{{
+			SubsessionIdentity: contracthub.SubsessionIdentity{
+				SubID: "arch-1", PID: 4242, Role: "arch",
+			},
+		}},
+		UpdatedAt: fixedNow, LastActiveAt: fixedNow,
+	})
 	exitSubsession(t, c, parent, map[string]any{"sub_id": "arch-1"})
 	entry := subsessionEntry(t, h.index, sessionID)
 	if entry.SubsessionCount != 0 {

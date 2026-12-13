@@ -213,6 +213,22 @@ func (g *SessionGraph) ChildrenOf(parentID string) []dto.SessionPointerEdge {
 	return g.childrenOfLocked(parentID)
 }
 
+// MilestonesOf 返回上级会话拓扑表里登记的里程碑（只读；端口未实现或读失败回 nil）。
+func (g *SessionGraph) MilestonesOf(ctx context.Context, sessionID string) []dto.SessionMilestone {
+	if g == nil {
+		return nil
+	}
+	reader, ok := g.topo.(SessionMilestoneReader)
+	if !ok {
+		return nil
+	}
+	milestones, err := reader.ListMilestones(ctx, trimID(sessionID))
+	if err != nil || len(milestones) == 0 {
+		return nil
+	}
+	return milestones
+}
+
 func (g *SessionGraph) childrenOfLocked(parentID string) []dto.SessionPointerEdge {
 	out := make([]dto.SessionPointerEdge, 0, len(g.topoEdges[parentID])+len(g.byProvenance[parentID]))
 	for _, row := range g.topoEdges[parentID] {
@@ -230,11 +246,21 @@ func (g *SessionGraph) childrenOfLocked(parentID string) []dto.SessionPointerEdg
 }
 
 // LiveEdges 返回图里全部在册边（上级、下级升序；重建报告的读数）。
+// 合并 topoEdges 与 byProvenance 两个父键集合，不漏计仅存于下级溯源的边。
 func (g *SessionGraph) LiveEdges() []dto.SessionPointerEdge {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	out := make([]dto.SessionPointerEdge, 0)
+	parents := make(map[string]bool, len(g.topoEdges)+len(g.byProvenance))
 	for parentID := range g.topoEdges {
+		parents[parentID] = true
+	}
+	for parentID, children := range g.byProvenance {
+		if len(children) > 0 {
+			parents[parentID] = true
+		}
+	}
+	out := make([]dto.SessionPointerEdge, 0)
+	for parentID := range parents {
 		out = append(out, g.childrenOfLocked(parentID)...)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -474,9 +500,9 @@ func (g *SessionGraph) Start(ctx context.Context, targetID string, hooks StartHo
 
 // Close 是关闭遍历：深度优先，先后代，后自己。
 //
-// 对 node 的每条在册边：把拓扑表里的行置 end（WriteTopo）、从下级的溯源里去掉 node
-// （RemoveParent）；下级的溯源因此为空时，递归关闭它——还有别的上级的下级不动。
-// 后代都结束之后才归档 node 自己。
+// 对 node 的每条在册边（合并盘上 ListTopo 与内存 ChildrenOf）：把拓扑表里的行置 end
+// （WriteTopo）、从下级的溯源里去掉 node（RemoveParent）；下级的溯源因此为空时，
+// 递归关闭它——还有别的上级的下级不动。后代都结束之后才归档 node 自己。
 //
 // 写失败即中止并返回错误：此时盘上可能只完成了一部分，已解除的边不会回滚（下一次
 // 关闭会接着做完；置 end 与去溯源都是幂等的）。
@@ -486,14 +512,11 @@ func (g *SessionGraph) Close(ctx context.Context, nodeID string, hooks CloseHook
 	if nodeID == "" {
 		return result, errors.New("hub: session graph Close 缺少起始会话")
 	}
-	if g.topo == nil {
-		return result, errors.New("hub: session graph Close 缺少 SessionTopology 端口")
-	}
 	g.traverseMu.Lock()
 	defer g.traverseMu.Unlock()
 	visited := map[string]bool{}
-	var close func(sessionID string) error
-	close = func(sessionID string) error {
+	var closeNode func(sessionID string) error
+	closeNode = func(sessionID string) error {
 		if visited[sessionID] {
 			return nil
 		}
@@ -501,11 +524,10 @@ func (g *SessionGraph) Close(ctx context.Context, nodeID string, hooks CloseHook
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		rows, err := g.topo.ListTopo(ctx, sessionID)
-		if err != nil && !errors.Is(err, dto.ErrSessionDirectoryNotFound) {
-			return fmt.Errorf("hub: 读会话 %s 的拓扑表: %w", sessionID, err)
+		rows, err := g.mergedActiveChildren(ctx, sessionID)
+		if err != nil {
+			return err
 		}
-		sort.Slice(rows, func(i, j int) bool { return rows[i].ChildID < rows[j].ChildID })
 		for _, row := range rows {
 			childID := trimID(row.ChildID)
 			if childID == "" || !row.Active {
@@ -515,20 +537,15 @@ func (g *SessionGraph) Close(ctx context.Context, nodeID string, hooks CloseHook
 				return err
 			}
 			result.EndedEdges = append(result.EndedEdges, row)
-			if err := g.topo.RemoveParent(ctx, childID, sessionID); err != nil &&
-				!errors.Is(err, dto.ErrSessionDirectoryNotFound) {
-				return fmt.Errorf("hub: 从会话 %s 的溯源里去掉 %s: %w", childID, sessionID, err)
-			}
-			provenance, err := g.topo.ReadProvenance(ctx, childID)
-			if errors.Is(err, dto.ErrSessionDirectoryNotFound) {
-				continue // 下级的目录已经不在了：没有东西可关。
-			}
+			remaining, missingOnDisk, err := g.removeParentEdge(ctx, childID, sessionID)
 			if err != nil {
-				return fmt.Errorf("hub: 读会话 %s 的溯源: %w", childID, err)
+				return err
 			}
-			g.PutProvenance(childID, provenance)
-			if len(provenance.Parents) == 0 {
-				if err := close(childID); err != nil {
+			if missingOnDisk && row.PointerID != "" {
+				continue // 下级目录已不存在于盘上：无需递归归档
+			}
+			if remaining == 0 {
+				if err := closeNode(childID); err != nil {
 					return err
 				}
 			}
@@ -541,23 +558,143 @@ func (g *SessionGraph) Close(ctx context.Context, nodeID string, hooks CloseHook
 		result.Archived = append(result.Archived, sessionID)
 		return nil
 	}
-	if err := close(nodeID); err != nil {
+	if err := closeNode(nodeID); err != nil {
 		return result, err
 	}
 	return result, nil
 }
 
-// endEdge 把一条边在两侧落盘的拓扑表一侧置 end，并同步内存索引。
-// 只记在下级溯源里的边（没有指针行）无需回写。
-func (g *SessionGraph) endEdge(ctx context.Context, parentID string, row dto.SessionPointerEdge) error {
-	if row.PointerID == "" {
-		return nil
+// DetachParent 解除一条具体的「parentID → childID」边（拓扑表置 end + 下级溯源去父 + 同步内存索引），
+// 返回解除后 childID 剩余的上级数。用于归档单个下级会话时释放每父配额。
+func (g *SessionGraph) DetachParent(ctx context.Context, parentID, childID string) (int, error) {
+	parentID, childID = trimID(parentID), trimID(childID)
+	if parentID == "" || childID == "" {
+		return 0, nil
 	}
-	if err := g.topo.WriteTopo(ctx, parentID, dto.SessionTopologyChange{EndPointerIDs: []string{row.PointerID}}); err != nil &&
-		!errors.Is(err, dto.ErrSessionDirectoryNotFound) {
-		return fmt.Errorf("hub: 解除会话 %s → %s 的边: %w", parentID, row.ChildID, err)
+	g.traverseMu.Lock()
+	defer g.traverseMu.Unlock()
+	rows, err := g.mergedActiveChildren(ctx, parentID)
+	if err != nil {
+		return 0, err
+	}
+	row := dto.SessionPointerEdge{ParentID: parentID, ChildID: childID, Active: true}
+	for _, candidate := range rows {
+		if trimID(candidate.ChildID) == childID {
+			row = candidate
+			break
+		}
+	}
+	if err := g.endEdge(ctx, parentID, row); err != nil {
+		return 0, err
+	}
+	remaining, _, err := g.removeParentEdge(ctx, childID, parentID)
+	if err != nil {
+		return 0, err
+	}
+	return remaining, nil
+}
+
+// mergedActiveChildren 合并盘上 ListTopo（若已装配）与内存 ChildrenOf(sessionID) 的在册边。
+// 同一 childID 同时存在于盘上与内存时以盘上拓扑表为准（含 PointerID 与 Active 判定）。
+func (g *SessionGraph) mergedActiveChildren(ctx context.Context, sessionID string) ([]dto.SessionPointerEdge, error) {
+	diskSeen := map[string]bool{}
+	activeByChild := map[string]dto.SessionPointerEdge{}
+	if g.topo != nil {
+		rows, err := g.topo.ListTopo(ctx, sessionID)
+		if err != nil && !errors.Is(err, dto.ErrSessionDirectoryNotFound) {
+			return nil, fmt.Errorf("hub: 读会话 %s 的拓扑表: %w", sessionID, err)
+		}
+		for _, row := range rows {
+			childID := trimID(row.ChildID)
+			if childID == "" {
+				continue
+			}
+			diskSeen[childID] = true
+			if row.Active {
+				row.ParentID = sessionID
+				row.ChildID = childID
+				activeByChild[childID] = row
+			}
+		}
+	}
+	for _, memRow := range g.ChildrenOf(sessionID) {
+		childID := trimID(memRow.ChildID)
+		if childID == "" || diskSeen[childID] || !memRow.Active {
+			continue
+		}
+		memRow.ParentID = sessionID
+		memRow.ChildID = childID
+		activeByChild[childID] = memRow
+	}
+	out := make([]dto.SessionPointerEdge, 0, len(activeByChild))
+	for _, row := range activeByChild {
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ChildID < out[j].ChildID })
+	return out, nil
+}
+
+// removeParentEdge 从下级溯源（盘上 + 内存）中移除 parentID，返回剩余上级数与是否盘上目录已缺失。
+func (g *SessionGraph) removeParentEdge(ctx context.Context, childID, parentID string) (remaining int, missingOnDisk bool, err error) {
+	if g.topo != nil {
+		if rmErr := g.topo.RemoveParent(ctx, childID, parentID); rmErr != nil &&
+			!errors.Is(rmErr, dto.ErrSessionDirectoryNotFound) {
+			return 0, false, fmt.Errorf("hub: 从会话 %s 的溯源里去掉 %s: %w", childID, parentID, rmErr)
+		}
+		provenance, readErr := g.topo.ReadProvenance(ctx, childID)
+		if errors.Is(readErr, dto.ErrSessionDirectoryNotFound) {
+			g.removeParentInMemory(childID, parentID)
+			return len(g.ParentsOf(childID)), true, nil
+		}
+		if readErr != nil {
+			return 0, false, fmt.Errorf("hub: 读会话 %s 的溯源: %w", childID, readErr)
+		}
+		g.PutProvenance(childID, provenance)
+		return len(provenance.Parents), false, nil
+	}
+	g.removeParentInMemory(childID, parentID)
+	return len(g.ParentsOf(childID)), false, nil
+}
+
+func (g *SessionGraph) removeParentInMemory(childID, parentID string) {
+	childID, parentID = trimID(childID), trimID(parentID)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if children := g.byProvenance[parentID]; children != nil {
+		delete(children, childID)
+		if len(children) == 0 {
+			delete(g.byProvenance, parentID)
+		}
+	}
+	prev := g.provenance[childID]
+	if len(prev) == 0 {
+		return
+	}
+	kept := make([]string, 0, len(prev))
+	for _, p := range prev {
+		if p != parentID {
+			kept = append(kept, p)
+		}
+	}
+	if len(kept) == 0 {
+		delete(g.provenance, childID)
+	} else {
+		g.provenance[childID] = kept
+	}
+}
+
+// endEdge 把一条边在两侧落盘的拓扑表一侧置 end，并同步内存索引。
+// 只记在内存或下级溯源里的边（没有指针行）无需回写盘面，但仍须将内存边置非活跃。
+func (g *SessionGraph) endEdge(ctx context.Context, parentID string, row dto.SessionPointerEdge) error {
+	if g.topo != nil && row.PointerID != "" {
+		if err := g.topo.WriteTopo(ctx, parentID, dto.SessionTopologyChange{EndPointerIDs: []string{row.PointerID}}); err != nil &&
+			!errors.Is(err, dto.ErrSessionDirectoryNotFound) {
+			return fmt.Errorf("hub: 解除会话 %s → %s 的边: %w", parentID, row.ChildID, err)
+		}
 	}
 	ended := row
+	ended.ParentID = trimID(parentID)
+	ended.ChildID = trimID(row.ChildID)
 	ended.Active = false
 	g.PutEdge(ended)
 	return nil

@@ -9,7 +9,6 @@ package assemble
 import (
 	"github.com/RedHuang-0622/Seele/session"
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx"
-	"github.com/RedHuang-0622/seelex/backend/tool/worktree"
 	"github.com/RedHuang-0622/seelex/internal/docker"
 	storecontext "github.com/RedHuang-0622/seelex/store/context"
 )
@@ -42,4 +41,3 @@ var (
 
 type dockerProbe = docker.Prober
 type ()
-type NodeWorktree = worktree.NodeWorktree

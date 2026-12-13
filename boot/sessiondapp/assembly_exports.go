@@ -63,16 +63,3 @@ func NewBareSessiondApp(opts SessiondOptions) *SessiondApp {
 func (a *SessiondApp) SubsessionIdentity() *contracthub.SubsessionIdentity {
 	return a.subsessionIdentity()
 }
-
-// SubsessionProgressSender is the host progress reporting boundary.
-type SubsessionProgressSender = subsessionProgressSender
-
-// AttachSubagentToolProgress wires tool activity into a progress reporter.
-func AttachSubagentToolProgress(setter subagentToolSetter, reporter *SubsessionProgressReporter) {
-	attachSubagentToolProgress(setter, reporter)
-}
-
-// AttachSubsessionReports wires the parent identity and lifecycle report sink.
-func (s *SubsessionSpawner) AttachSubsessionReports(parent contracthub.UPID, reports SubsessionReports) {
-	s.attach(parent, reports)
-}

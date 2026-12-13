@@ -32,6 +32,9 @@ type fakeHubCaller struct {
 	// listQueue 按调用次序返回列表回执；用完后重复最后一份。
 	listQueue [][]contracthub.SubsessionSummary
 	listCalls int
+	// snapshotRows 按 sessionID 返回 session.snapshot 的会话行。
+	snapshotRows  map[string][]contracthub.ConversationRow
+	snapshotCalls []contracthub.SessionSnapshotParams
 }
 
 func (f *fakeHubCaller) Call(method string, params, out any) error {
@@ -49,6 +52,14 @@ func (f *fakeHubCaller) Call(method string, params, out any) error {
 		f.turnOff = append(f.turnOff, params.(contracthub.TurnOffParams))
 	case contracthub.MethodSessionArchive:
 		f.archived = append(f.archived, params.(contracthub.SessionArchiveParams))
+	case contracthub.MethodSessionSnapshot:
+		p := params.(contracthub.SessionSnapshotParams)
+		f.snapshotCalls = append(f.snapshotCalls, p)
+		result := out.(*contracthub.SessionSnapshotResult)
+		result.SessionID = p.SessionID
+		if f.snapshotRows != nil {
+			result.Rows = f.snapshotRows[p.SessionID]
+		}
 	case contracthub.MethodExecutionSubagentList:
 		p := params.(contracthub.SubagentListParams)
 		rows := []contracthub.SubsessionSummary{}
@@ -206,5 +217,161 @@ func TestChildMilestonesReadyReadsTopology(t *testing.T) {
 	unknown, ok, err := milestones.Ready(context.Background(), "新里程碑")
 	if err != nil || !ok || unknown.Title != "新里程碑" {
 		t.Fatalf("未知里程碑按新建处理：%+v ok=%v err=%v", unknown, ok, err)
+	}
+}
+
+// 红测（P0-1 sessiondapp 侧）：Status == idle（LastTurnStatus 为 unknown/idle）时 Output 不得
+// 恒等满 wait，且终态/非空时通过 session.snapshot 提取最近一条非空 assistant 回复填入 Reply。
+func TestChildHubOutputReturnsOnIdleAndExtractsSnapshotReply(t *testing.T) {
+	hub, caller := newTestChildHub()
+	hub.pollEvery = 5 * time.Millisecond
+	caller.listQueue = [][]contracthub.SubsessionSummary{
+		{childRow("child-1", dto.TurnUnknown, dto.SessionStatusIdle)},
+	}
+	caller.snapshotRows = map[string][]contracthub.ConversationRow{
+		"child-1": {
+			{Role: "user", Content: "请总结"},
+			{Role: "assistant", Content: "第一版草稿"},
+			{Role: "assistant", Content: "最终结论：已完成分析"},
+			{Role: "assistant", Content: "   "},
+			{Role: "user", Content: "收到"},
+		},
+	}
+
+	start := time.Now()
+	got, err := hub.Output(context.Background(), "child-1", 500*time.Millisecond)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("Output: %v", err)
+	}
+	if elapsed >= 250*time.Millisecond {
+		t.Fatalf("Status==idle 时 Output 不得恒等满 wait（实际耗时 %v，listCalls=%d）", elapsed, caller.listCalls)
+	}
+	if got.Reply != "最终结论：已完成分析" {
+		t.Fatalf("Output.Reply = %q，期望提取最近一条非空 assistant 正文", got.Reply)
+	}
+	if len(caller.snapshotCalls) != 1 || caller.snapshotCalls[0].SessionID != "child-1" {
+		t.Fatalf("应调用一次 session.snapshot，实得 %+v", caller.snapshotCalls)
+	}
+}
+
+// 红测（P1-4）：Spawn 建档请求必须带上父会话的 WorkspaceID（若已绑定）。
+func TestChildHubSpawnCarriesParentWorkspaceID(t *testing.T) {
+	store, err := InitStore(filepath.Join(t.TempDir(), "sessions"))
+	if err != nil {
+		t.Fatalf("InitStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	topology := sessiontopology.New(store.Stores.Layout, nil)
+
+	hub, caller := newTestChildHub()
+	hub.BindTopology(topology, "ws-parent-1", "parent-1")
+	if _, err := hub.Spawn(context.Background(), toolreg.SpawnRequest{
+		Title: "子任务", Input: "开始执行",
+	}); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	if caller.createParams.WorkspaceID != "ws-parent-1" {
+		t.Fatalf("SessionCreateParams.WorkspaceID = %q，期望 %q", caller.createParams.WorkspaceID, "ws-parent-1")
+	}
+}
+
+// 红测（P1-5 里程碑自动新建）：Ready 遇到不存在的里程碑时，必须自动调用 UpsertMilestoneIn
+// 新建里程碑并返回真实 MilestoneID，避免后续 AppendPointerIn 因悬空引用失败。
+func TestChildMilestonesReadyAutoCreatesMissingMilestone(t *testing.T) {
+	store, err := InitStore(filepath.Join(t.TempDir(), "sessions"))
+	if err != nil {
+		t.Fatalf("InitStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	topology := sessiontopology.New(store.Stores.Layout, nil)
+
+	hub := newChildSessionHub("parent-1")
+	hub.BindTopology(topology, "proj-1", "parent-1")
+	milestones := newChildMilestonesHub(hub)
+
+	got, ok, err := milestones.Ready(context.Background(), "自动新建阶段")
+	if err != nil || !ok {
+		t.Fatalf("Ready(自动新建阶段) = %+v ok=%v err=%v", got, ok, err)
+	}
+	if got.ID == "" {
+		t.Fatalf("自动新建的里程碑必须返回真实 MilestoneID，实得空 ID：%+v", got)
+	}
+	topo, err := topology.ReadIn("proj-1", "parent-1")
+	if err != nil {
+		t.Fatalf("ReadIn: %v", err)
+	}
+	if len(topo.Milestones) != 1 || topo.Milestones[0].ID != got.ID || topo.Milestones[0].Title != "自动新建阶段" {
+		t.Fatalf("拓扑表应已持久化新建里程碑，实得 %+v", topo.Milestones)
+	}
+	if err := topology.AppendPointerIn("proj-1", "parent-1", "child-new", got.ID); err != nil {
+		t.Fatalf("携带新建 MilestoneID 追加指针不得报悬空引用: %v", err)
+	}
+}
+
+// 红测（P1-5 拓扑对账）：ReconcileChildSessions 在向 hub 发现结果对账时，若父拓扑表缺少某
+// 子会话指针行，必须补写回父拓扑表（已存在不重复、已归档不补写）。
+func TestChildSessionReconcileBackfillsMissingTopologyPointers(t *testing.T) {
+	store, err := InitStore(filepath.Join(t.TempDir(), "sessions"))
+	if err != nil {
+		t.Fatalf("InitStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	topology := sessiontopology.New(store.Stores.Layout, nil)
+	if err := topology.AppendPointerIn("proj-1", "parent-1", "child-existing", ""); err != nil {
+		t.Fatalf("AppendPointerIn: %v", err)
+	}
+
+	hub, caller := newTestChildHub()
+	hub.BindTopology(topology, "proj-1", "parent-1")
+	caller.listQueue = [][]contracthub.SubsessionSummary{{
+		childRow("child-existing", dto.TurnProgressing, dto.SessionStatusRunning),
+		{
+			SubsessionIdentity: contracthub.SubsessionIdentity{
+				SubID: "child-missing", Kind: contracthub.SubsessionKindSubagent,
+			},
+			SessionID:      "child-missing",
+			Title:          "缺失指针的子会话",
+			Status:         dto.SessionStatusIdle,
+			LastTurnStatus: dto.TurnCompleted,
+			MilestoneID:    "m-backfill",
+		},
+		childRow("child-archived", dto.TurnCompleted, dto.SessionStatusArchived),
+	}}
+
+	router := toolreg.NewRouter(toolreg.Deps{
+		ChildSessions:             hub,
+		AsyncExecEnabled:          true,
+		RegisterChildSessionTools: true,
+	})
+	defer router.CloseAsync()
+
+	if err := router.ReconcileChildSessions(context.Background()); err != nil {
+		t.Fatalf("ReconcileChildSessions: %v", err)
+	}
+
+	topo, err := topology.ReadIn("proj-1", "parent-1")
+	if err != nil {
+		t.Fatalf("ReadIn: %v", err)
+	}
+	byChild := map[string]sessiontopology.Row{}
+	for _, row := range topo.Rows {
+		byChild[row.SessionID] = row
+	}
+	if _, ok := byChild["child-existing"]; !ok {
+		t.Fatalf("已有指针行不应丢失: %+v", topo.Rows)
+	}
+	missingRow, ok := byChild["child-missing"]
+	if !ok {
+		t.Fatalf("父拓扑表缺失的 child-missing 必须被补写回拓扑表，实得 %+v", topo.Rows)
+	}
+	if missingRow.MilestoneID != "m-backfill" {
+		t.Fatalf("补写指针应保留 MilestoneID=m-backfill，实得 %+v", missingRow)
+	}
+	if _, ok := byChild["child-archived"]; ok {
+		t.Fatalf("已归档子会话不应补写为在册指针: %+v", topo.Rows)
+	}
+	if len(topo.Rows) != 2 {
+		t.Fatalf("拓扑表行数 = %d，期望 2（existing + missing）", len(topo.Rows))
 	}
 }

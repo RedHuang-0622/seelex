@@ -60,15 +60,9 @@ var methodHandlers = map[string]methodHandler{
 	contracthub.MethodSessionResume: handleSessionResume,
 
 	// 五条"不可淘汰"理由的上报口（宿主面）。
-	contracthub.MethodHostApprovalOpen:    handleHostApprovalOpen,
-	contracthub.MethodHostApprovalClosed:  handleHostApprovalClosed,
-	contracthub.MethodHostSubsessionSpawn: handleHostSubsessionSpawned,
-	contracthub.MethodHostSubsessionExit:  handleHostSubsessionExited,
-
-	// 子进程进度上行（wi-m2-progress-hub）：单向 push、按 (sub_id, seq) 幂等，
-	// 不进 pending 表、不参与计数（§6.2/§6.3）。落点是索引行里的可选 subsessions 摘要。
-	contracthub.MethodHostSubsessionProgress: handleHostSubsessionProgress,
-	contracthub.MethodHostSubsessionReclaim:  handleHostSubsessionReclaim,
+	contracthub.MethodHostApprovalOpen:   handleHostApprovalOpen,
+	contracthub.MethodHostApprovalClosed: handleHostApprovalClosed,
+	contracthub.MethodHostSubsessionExit: handleHostSubsessionExited,
 
 	// 宿主收尾语义：先 drained 再 deregister（判据 6 的顺序证据）。
 	contracthub.MethodHostDrained: handleHostDrained,
@@ -77,10 +71,6 @@ var methodHandlers = map[string]methodHandler{
 	// `SessionEntry.Subsessions`，与 board.state 的 `sessions[].subsessions` 同源同形
 	// ——不自建第二份索引、不向 worker 现场问、不扫事件库（§6.3/§6.4）。
 	contracthub.MethodExecutionSubagentList: handleExecutionSubagentList,
-
-	// v25 子代理/后台作业详情（纯读幂等）：板只做路由，数据在归属宿主的
-	// subagentview.Coordinator（host.invoke 隧道，session.snapshot 同一条 W4 尺）。
-	contracthub.MethodExecutionSubagentDetail: handleExecutionSubagentDetail,
 
 	// v9 goal pull-channel writes: board routes to the sessiond owner.
 	contracthub.MethodGoalPause:    handleGoalPause,
@@ -304,7 +294,7 @@ func handleSessionCreate(ctx context.Context, s *Server, conn *connState, frame 
 			"合法取值见 contract/hub.SessionStates()（dormant/starting/active/idle/crashed/stopping）")
 	}
 	// 下级建档（params.Child 非空，v34/B4）：上级**从连接身份取**，不从参数自报。
-	// 判据顺序：调用方必须是顶层宿主连接（嵌套闸门）→ 每父在册配额 → 图无环。
+	// 判据顺序：调用方必须是顶层宿主连接（嵌套闸门）→ 父会话粒度锁 → 每父在册配额 → 图无环。
 	parentID := ""
 	if params.Child != nil {
 		requester, isSub, isHost := s.hostRequesterOf(conn)
@@ -328,6 +318,9 @@ func handleSessionCreate(ctx context.Context, s *Server, conn *connState, frame 
 				"hub 未装配会话指针图，不能建档下级",
 				"给 hub 传入 --store-path，或注入 hubsrv.Options.Graph")
 		}
+		// 父会话粒度锁覆盖「配额计数 → 查环 → 写索引 → 建图边」整段，防并发超卖（plan §5.3）。
+		unlockParent := s.lockParentSpawn(parentID)
+		defer unlockParent()
 		if limit := s.childSpawnLimit(); limit >= 0 {
 			active := 0
 			for _, edge := range s.opts.Graph.ChildrenOf(parentID) {
@@ -354,33 +347,23 @@ func handleSessionCreate(ctx context.Context, s *Server, conn *connState, frame 
 			"session.create 不做覆盖；先用 session.list 查现有行，或换一个 session_id")
 	}
 	workspaceID := strings.TrimSpace(params.WorkspaceID)
-	if workspaceID != "" {
-		if s.opts.WorkspaceBinder == nil {
-			return nil, protocolError(LocalCodeMethodNotImplemented,
-				"session.create 携带 workspace_id 但 hub 未装配 WorkspaceBinder",
-				"给 hub 传入 --store-path 或在 hubsrv.Options 注入 WorkspaceBinder")
-		}
-		if err := s.opts.WorkspaceBinder.BindSessionWorkspace(ctx, sessionID, workspaceID); err != nil {
-			return nil, protocolError(LocalCodeBadFrame,
-				"绑定会话工作区失败: "+err.Error(),
-				"检查 workspace_id 是否合法以及存储是否可写")
+	// 下级建档未显式传 workspace_id 时，自动继承父会话已绑定的工作区（E1 / P1-4）。
+	if workspaceID == "" && parentID != "" && s.opts.WorkspaceBinder != nil {
+		if inherited, ok := s.opts.WorkspaceBinder.SessionWorkspace(ctx, parentID); ok {
+			workspaceID = strings.TrimSpace(inherited)
 		}
 	}
-	now := s.opts.Now().UTC()
-	entry := contracthub.SessionEntry{
+	entry, workspaceID, regErr := s.registerSessionRecord(ctx, sessionRegistration{
 		SessionID:    sessionID,
 		State:        state,
-		Title:        strings.TrimSpace(params.Title),
-		UpdatedAt:    now,
-		LastActiveAt: now,
+		Title:        params.Title,
+		WorkspaceID:  workspaceID,
+		IsSubsession: parentID != "",
+	})
+	if regErr != nil {
+		return nil, regErr
 	}
-	if parentID != "" {
-		entry.IsSubsession = true
-	}
-	if err := s.opts.Index.Put(ctx, entry); err != nil {
-		return nil, protocolError(LocalCodeBadFrame, "写索引失败: "+err.Error(),
-			"索引实现拒绝了这一行；看错误里的校验项（state/busy 理由/subsession 计数）")
-	}
+	now := entry.UpdatedAt
 	// 建档成功即把边记进内存图（两侧落盘由上级/下级进程各自完成，hub 不写会话目录）：
 	// 边先生效，turn.on 才会按图先把上级叫齐、并按图判归属。
 	if parentID != "" {
@@ -403,6 +386,51 @@ func handleSessionCreate(ctx context.Context, s *Server, conn *connState, frame 
 		Created:     true,
 		WorkspaceID: workspaceID,
 	}, nil
+}
+
+type sessionRegistration struct {
+	SessionID        string
+	State            contracthub.SessionState
+	Title            string
+	WorkspaceID      string
+	RequireWorkspace bool
+	IsSubsession     bool
+}
+
+// registerSessionRecord 是 hub 侧「工作区绑定 + 写入会话索引行」的单一建档原语（D10 / plan §4.6 #6）。
+// handleSessionCreate 与 spawnDispatchWorker 共用此原语，不维护第二份建档实现。
+func (s *Server) registerSessionRecord(ctx context.Context, req sessionRegistration) (contracthub.SessionEntry, string, *contracthub.ProtocolError) {
+	workspaceID := strings.TrimSpace(req.WorkspaceID)
+	if workspaceID != "" || req.RequireWorkspace {
+		if s.opts.WorkspaceBinder == nil {
+			return contracthub.SessionEntry{}, "", protocolError(LocalCodeMethodNotImplemented,
+				"session.create 携带 workspace_id 但 hub 未装配 WorkspaceBinder",
+				"给 hub 传入 --store-path 或在 hubsrv.Options 注入 WorkspaceBinder")
+		}
+		if err := s.opts.WorkspaceBinder.BindSessionWorkspace(ctx, req.SessionID, workspaceID); err != nil {
+			return contracthub.SessionEntry{}, "", protocolError(LocalCodeBadFrame,
+				"绑定会话工作区失败: "+err.Error(),
+				"检查 workspace_id 是否合法以及存储是否可写")
+		}
+	}
+	state := req.State
+	if state == "" {
+		state = contracthub.SessionStateDormant
+	}
+	now := s.opts.Now().UTC()
+	entry := contracthub.SessionEntry{
+		SessionID:    req.SessionID,
+		State:        state,
+		Title:        strings.TrimSpace(req.Title),
+		UpdatedAt:    now,
+		LastActiveAt: now,
+		IsSubsession: req.IsSubsession,
+	}
+	if err := s.opts.Index.Put(ctx, entry); err != nil {
+		return contracthub.SessionEntry{}, "", protocolError(LocalCodeBadFrame, "写索引失败: "+err.Error(),
+			"索引实现拒绝了这一行；看错误里的校验项（state/busy 理由/subsession 计数）")
+	}
+	return entry, workspaceID, nil
 }
 
 // boardStateResult 是 board.state 的回执：板自己的身份 + 会话行 + 汇总。

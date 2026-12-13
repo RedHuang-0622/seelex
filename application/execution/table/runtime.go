@@ -13,7 +13,6 @@ import (
 	viewstate "github.com/RedHuang-0622/seelex/application/session/viewstate"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
-	"github.com/RedHuang-0622/seelex/kernel/sessionpolicy"
 	kernelstate "github.com/RedHuang-0622/seelex/kernel/state"
 	worktable "github.com/RedHuang-0622/seelex/kernel/worktable"
 )
@@ -22,20 +21,17 @@ import (
 // runtime owns synchronization of Plan/subagent sources, lifecycle consumers
 // and WorkTable publication; it does not own Agent execution or persistence.
 type RuntimeDeps struct {
-	Core                             *kernelstate.Core
-	Tasks                            *taskcontext.Coordinator
-	View                             *viewstate.Coordinator
-	Limits                           func() worktable.Limits
-	CloseTerminalSubagentToolRecords func([]dto.SubAgentTreeNode)
-	SubAgentTree                     func() []dto.SubAgentTreeNode
-	PublishBoardChanged              func(uint64, protocol.BoardChanged)
-	PublishSessionEvent              func(event.EventKind, uint64, string, string, any) event.Event
-	PersistTaskState                 func(context.Context, string, []dto.TaskRecord, uint64) error
-	HandleLifecycleFault             func(any)
-	TriggerAsync                     func(map[string]struct{}) int
-	TriggerTeamwork                  func(map[string]struct{}) int
-	AsyncTriggerEnabled              func() bool
-	RuntimeSnapshot                  func() protocol.RuntimeState
+	Core                 *kernelstate.Core
+	Tasks                *taskcontext.Coordinator
+	View                 *viewstate.Coordinator
+	Limits               func() worktable.Limits
+	PublishBoardChanged  func(uint64, protocol.BoardChanged)
+	PublishSessionEvent  func(event.EventKind, uint64, string, string, any) event.Event
+	PersistTaskState     func(context.Context, string, []dto.TaskRecord, uint64) error
+	HandleLifecycleFault func(any)
+	TriggerAsync         func(map[string]struct{}) int
+	AsyncTriggerEnabled  func() bool
+	RuntimeSnapshot      func() protocol.RuntimeState
 	// Continuation 是自动续跑 gate（application/execution.ContinuationApplication）。
 	// 缺省 = 这条通道不存在：不建信号源、不扫门，行为与接线前一致。
 	Continuation ContinuationGate
@@ -191,7 +187,6 @@ func (runtime *Runtime) SyncFromSourcesFor(sessionID string) {
 		ownerSessionID = viewSessionID
 	}
 	plan := runtime.SessionActivePlanLocked(sessionID)
-	tree := worktable.CloneSubAgentTreeForSync(runtime.deps.Core.Snapshot.Runtime.SubAgentTree)
 	scope := sessionID
 	if sessionID == "" || sessionID == viewSessionID {
 		scope = ""
@@ -208,21 +203,6 @@ func (runtime *Runtime) SyncFromSourcesFor(sessionID string) {
 		}
 		walk(plan.Nodes, "")
 	}
-	var walkTree func([]dto.SubAgentTreeNode, string)
-	walkTree = func(items []dto.SubAgentTreeNode, parentID string) {
-		for _, node := range items {
-			if node.ID == "" || node.ID == "main" {
-				walkTree(node.Children, parentID)
-				continue
-			}
-			if strings.TrimSpace(node.MainSessionID) != ownerSessionID {
-				continue
-			}
-			runtime.syncSubagentTask(scope, node, parentID)
-			walkTree(node.Children, node.ID)
-		}
-	}
-	walkTree(tree, "")
 }
 
 // SessionActivePlanLocked returns the active or background session's Plan
@@ -270,47 +250,6 @@ func (runtime *Runtime) syncPlanNodeTask(sessionID string, node protocol.PlanNod
 	}
 }
 
-func (runtime *Runtime) syncSubagentTask(sessionID string, node dto.SubAgentTreeNode, parentID string) {
-	key := "subagent:" + node.ID
-	status := worktable.TaskStatusForSubagent(node.Status)
-	identity := dto.ActorIdentity("subagent", node.SessionID)
-	existing, found, err := runtime.deps.Core.Deps.Runtime.ResolveTaskByKeyFor(sessionID, key)
-	if err != nil {
-		return
-	}
-	if !found {
-		spec := subagentTaskSpecFor(node, parentID)
-		created, _, _ := runtime.deps.Core.Deps.Runtime.TaskAddFor(sessionID, spec)
-		_, _ = runtime.deps.Core.Deps.Runtime.TaskSetStatusFor(sessionID, created.ID, status, "subagent:"+node.Status.String())
-		if identity != "" {
-			_, _ = runtime.deps.Core.Deps.Runtime.TaskAttachParticipant(created.ID, identity)
-		}
-		return
-	}
-	if existing.Status != status {
-		_, _ = runtime.deps.Core.Deps.Runtime.TaskSetStatusFor(sessionID, existing.ID, status, "subagent:"+node.Status.String())
-	}
-	if identity != "" {
-		_, _ = runtime.deps.Core.Deps.Runtime.TaskAttachParticipant(existing.ID, identity)
-	}
-}
-
-// subagentTaskSpecFor 把子代理树节点投影成 task spec。
-//
-// 单一构造点：同步路径与跨层用例共用它，Role（identicon seed）因此不会在
-// 某一跳被漏掉；key/依赖的拼法也只在这里出现一次。
-func subagentTaskSpecFor(node dto.SubAgentTreeNode, parentID string) dto.TaskSpec {
-	key := "subagent:" + node.ID
-	spec := dto.TaskSpec{
-		ID: key, Key: key, Phase: dto.TaskPhaseSubagent, Task: node.Goal, Kind: "subagent",
-		SourceID: node.ID, Role: node.Role,
-	}
-	if parentID != "" {
-		spec.Dependencies = []string{"subagent:" + parentID}
-	}
-	return spec
-}
-
 // WorkItemForRecord maps one task record and fills Plan adjacency dependencies.
 func (runtime *Runtime) WorkItemForRecord(record dto.TaskRecord, sessionID string) protocol.WorkItem {
 	if runtime == nil || runtime.deps.Core == nil {
@@ -342,35 +281,8 @@ func (runtime *Runtime) TraceBlockFor(sessionID string) string {
 		ViewSessionID: viewID,
 		Tasks:         records,
 		AsyncRuns:     runtime.deps.Core.Deps.Runtime.AsyncRunsSnapshot(),
-		TeamworkRuns:  switching.TeamworkJobCompletions(runtime.deps.Core.Deps.Runtime),
 		Limits:        runtime.limits(),
 	})
-}
-
-// RefreshSubagents updates the tree snapshot and synchronizes terminal tool
-// records and task sources.
-func (runtime *Runtime) RefreshSubagents() {
-	if runtime == nil || runtime.deps.Core == nil || runtime.deps.Core.Deps.Engine == nil {
-		return
-	}
-	tree := runtime.deps.Core.Deps.Engine.SubAgentTree()
-	runtime.deps.Core.ViewMu.Lock()
-	runtime.deps.Core.Snapshot.Runtime.SubAgentTree = tree
-	runtime.deps.Core.ViewMu.Unlock()
-	if runtime.deps.CloseTerminalSubagentToolRecords != nil {
-		runtime.deps.CloseTerminalSubagentToolRecords(tree)
-	}
-	revision, sessionID := uint64(0), ""
-	runtime.deps.Core.ViewMu.RLock()
-	revision = runtime.deps.Core.Snapshot.ConversationRevision
-	sessionID = runtime.deps.Core.Snapshot.Session.ID
-	runtime.deps.Core.ViewMu.RUnlock()
-	runtime.SyncFromSourcesFor(sessionID)
-	tasks := runtime.deps.Core.Deps.Runtime.TaskSnapshot()
-	changes, err := runtime.boards.ApplySubagents(
-		context.Background(), sessionID, tree, tasks, revision, runtime.persistedSeq(sessionID), revision,
-	)
-	runtime.publishBoardResult(changes, err)
 }
 
 // RefreshFromSources synchronizes Plan/subagent sources and publishes the
@@ -390,10 +302,8 @@ func (runtime *Runtime) StartLifecycleConsumers() {
 	}
 	hostRuntime := runtime.deps.Core.Deps.Runtime
 	NewLifecycle(LifecycleDeps{
-		SubagentEvents:   hostRuntime.SubagentTreeEvents(),
-		TaskChanges:      hostRuntime.TaskChangedChannel(),
-		Stop:             runtime.lifecycleStop,
-		RefreshSubagents: runtime.RefreshSubagents,
+		TaskChanges: hostRuntime.TaskChangedChannel(),
+		Stop:        runtime.lifecycleStop,
 		TaskContext: func() (uint64, string, string) {
 			runtime.deps.Core.ViewMu.RLock()
 			defer runtime.deps.Core.ViewMu.RUnlock()
@@ -402,11 +312,8 @@ func (runtime *Runtime) StartLifecycleConsumers() {
 		PublishTaskChange: runtime.PublishTaskChanged,
 		SafeCall:          runtime.SafeLifecycleCall,
 		Async: AsyncConsumerDeps{
-			AsyncEvents:          hostRuntime.AsyncRunEvents(),
-			TeamworkEvents:       switching.TeamworkJobEvents(hostRuntime),
-			TeamworkBoardEvents:  switching.TeamworkBoardEvents(hostRuntime),
-			Refresh:              runtime.RefreshFromSources,
-			RefreshTeamworkBoard: runtime.RefreshTeamworkBoard,
+			AsyncEvents: hostRuntime.AsyncRunEvents(),
+			Refresh:     runtime.RefreshFromSources,
 			TriggerAsync: func(triggered map[string]struct{}) int {
 				if runtime.deps.AsyncTriggerEnabled != nil && !runtime.deps.AsyncTriggerEnabled() {
 					return 0
@@ -415,15 +322,6 @@ func (runtime *Runtime) StartLifecycleConsumers() {
 					return 0
 				}
 				return runtime.deps.TriggerAsync(triggered)
-			},
-			TriggerTeamwork: func(triggered map[string]struct{}) int {
-				if runtime.deps.AsyncTriggerEnabled != nil && !runtime.deps.AsyncTriggerEnabled() {
-					return 0
-				}
-				if runtime.deps.TriggerTeamwork == nil {
-					return 0
-				}
-				return runtime.deps.TriggerTeamwork(triggered)
 			},
 			ContinuationEvents: runtime.continuationEvents,
 			TriggerContinuation: func(triggered map[string]struct{}, sessionID string) int {
@@ -458,12 +356,11 @@ func (runtime *Runtime) SafeLifecycleCall(call func()) {
 // derived domain board. Full refreshes are reserved for explicit global
 // reconciliation.
 func (runtime *Runtime) RefreshRuntimeProjection() {
-	runtime.refreshRuntimeProjection(true, true)
+	runtime.refreshRuntimeProjection(true)
 }
 
 // refreshRuntimeProjection is the single runtime-projection implementation.
-// Domain wakeups select only the boards whose source facts changed.
-func (runtime *Runtime) refreshRuntimeProjection(includeTasks, includeTeamwork bool) {
+func (runtime *Runtime) refreshRuntimeProjection(includeTasks bool) {
 	if runtime == nil || runtime.deps.Core == nil || runtime.deps.View == nil {
 		return
 	}
@@ -477,7 +374,6 @@ func (runtime *Runtime) refreshRuntimeProjection(includeTasks, includeTeamwork b
 	sessionID := runtime.deps.Core.Snapshot.Session.ID
 	conversationRevision := runtime.deps.Core.Snapshot.ConversationRevision
 	plan := worktable.ClonePlanForSync(runtime.deps.Core.Snapshot.Runtime.Plan)
-	teamwork := protocol.CloneTeamworkBoardView(runtime.deps.Core.Snapshot.Runtime.TeamworkBoard)
 	runtime.deps.Core.ViewMu.Unlock()
 	if runtime.deps.RuntimeSnapshot != nil {
 		runtime.publishSessionEvent(event.EventRuntimeChanged, revision, requestID, sessionID, runtime.deps.RuntimeSnapshot())
@@ -489,24 +385,11 @@ func (runtime *Runtime) refreshRuntimeProjection(includeTasks, includeTeamwork b
 		)
 		runtime.publishBoardResult(changes, err)
 	}
-	if includeTeamwork {
-		changes, err := runtime.boards.ApplyTeamwork(
-			context.Background(), sessionID, teamwork, conversationRevision,
-			runtime.persistedSeq(sessionID), conversationRevision,
-		)
-		runtime.publishBoardResult(changes, err)
-	}
 }
 
-// RefreshTeamworkBoard refreshes only the teamwork board after team_* facts.
-func (runtime *Runtime) RefreshTeamworkBoard() {
-	runtime.refreshRuntimeProjection(false, true)
-}
-
-// RefreshAfterTodoChange refreshes the runtime todo projection and only the
-// Todo/Task boards after a direct todo status edit. Teamwork is not woken.
+// RefreshAfterTodoChange refreshes the runtime todo projection and the Todo/Task boards.
 func (runtime *Runtime) RefreshAfterTodoChange() {
-	runtime.refreshRuntimeProjection(true, false)
+	runtime.refreshRuntimeProjection(true)
 }
 
 // AsyncRuns returns the host async execution projection.

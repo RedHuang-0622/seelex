@@ -4,10 +4,10 @@ import { activeGoalFrame, renderGoalPanel } from "./goal-board-view.js";
 import { renderWorkbenchSummary } from "./workbench-summary.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
 import { ensurePageStyles } from "./page-factory.js";
-import { TEAM_BOARD_CSS, formatEventTime, parseTeamPageRef, renderTeamBoard, teamEventStamp } from "./team-board-view.js";
+import { formatEventTime } from "./team-board-view.js";
 import { workItemStatusLabel, workTableView } from "./work-table.js";
 
-// page-workbench.js — 右栏「工作台」页（R3：目标 / 任务 / 工具记录 / 团队观察 / 打点表）。
+// page-workbench.js — 右栏「工作台」页（R3：目标 / 任务 / 工具记录 / 打点表）。
 //
 // 生态位：right-pages.js 的注册表按页面 id 找到本模块的 mount，把页面内容区（一个空
 // section）交给它。契约见 docs/2026-12-11-right-pages-refactor/plan.md §4（R3）：
@@ -26,10 +26,6 @@ import { workItemStatusLabel, workTableView } from "./work-table.js";
 //     workTableView 投影、同一份去重与会话收窄）。
 //   · 工具记录：tool-record-board.js 的 renderToolRecordBoard / TOOL_RECORD_CSS；
 //     数据来自端口 ToolRecordBoard（不进快照）。
-//   · 团队观察：team-board-view.js 的 renderTeamBoard；runtime.teamwork_board 的字段
-//     形状**结构满足**它的入参（TeamworkBoardView 自带 team_id/version/members/
-//     milestones/work_items/jobs/events），因此直接传 board，不另写一份搬运投影。
-//     唯一消费侧的加工是审计行的 at（契约把 unix 秒的时间格式化留给消费方）。
 //   · 打点表：数据只取快照已有的 runtime.work_table[].trace（at / operation / evidence）
 //     + 行归属（assignee / role）。快照没有"操作者/说明"之外的第二来源，本页不自造字段。
 
@@ -46,12 +42,11 @@ const PAGE_CSS = `
 // 的 OPEN_FILE_PREVIEW_EVENT 同一手法）。页面不 import app.js、不自己调弹窗函数。
 export const WORKBENCH_DETAIL_EVENT = "seelex:workbench-detail-open";
 
-// 三张表各只注入一份；后两张与 app.js 的 ensureTeamBoardStyles / 工具记录样式注入
-// 同 id，注入判据归页面工厂的 ensurePageStyles（本页不另写一份）。
+// 两张表各只注入一份；第二张与工具记录样式注入同 id，注入判据归页面工厂的
+// ensurePageStyles（本页不另写一份）。
 const PAGE_STYLES = [
   ["workbench-page-styles", PAGE_CSS],
-  ["tool-record-styles", TOOL_RECORD_CSS],
-  ["team-board-styles", TEAM_BOARD_CSS]
+  ["tool-record-styles", TOOL_RECORD_CSS]
 ];
 
 
@@ -98,37 +93,6 @@ function tasksHtml(snapshot) {
   const rows = snapshot?.runtime?.work_table;
   const viewSessionID = String(snapshot?.session?.id || "");
   return `${sectionHeadHtml("task-done", "任务")}<div class="workbench-summary" data-wb-tasks-body>${renderWorkbenchSummary(rows, { viewSessionID })}</div>`;
-}
-
-// teamBoardView 把快照里的只读投影结构满足成 renderTeamBoard 的入参。
-//
-// 为什么不像 app.js 那样逐字段重搬一遍：TeamworkBoardView 与渲染件要的 plan/jobs
-// 字段同名同形（结构满足优先于适配层，AGENTS §8.1），逐字段复制只会多一份会漂移的
-// 投影。唯一需要消费侧加工的是 events[].at：契约（dto.TeamworkEventView）写明
-// "时间格式化留给消费方"，渲染件只认 "YYYY-MM-DDTHH:MM"。
-function teamBoardView(board) {
-  if (!board || typeof board !== "object") return null;
-  return {
-    plan: board,
-    jobs: Array.isArray(board.jobs) ? board.jobs : [],
-    events: Array.isArray(board.events)
-      ? board.events.map(event => ({ ...event, at: teamEventStamp(event?.at) }))
-      : [],
-    maxMembers: Number(board.max_members) || 0,
-    maxJobs: Number(board.max_jobs) || 0,
-    stale: board.stale === true,
-    recovered: board.recovered === true
-  };
-}
-
-// teamHtml 渲染「团队观察」：没有计划（或计划里没有里程碑与工作项）→ 整块退场，
-// 与旧看板同一口径（没有就是没有了，不留空壳）。
-function teamHtml(snapshot) {
-  const board = teamBoardView(snapshot?.runtime?.teamwork_board || null);
-  if (!board) return "";
-  const html = renderTeamBoard(board);
-  if (!html) return "";
-  return `${sectionHeadHtml("group", "团队观察")}<div data-wb-team-body>${html}</div>`;
 }
 
 // tracePoints 是打点表的**唯一**行投影：时间 / 事件 / 操作者 / 说明 四列如实映射
@@ -198,11 +162,9 @@ export function mount(host, ports = { invoke: invokeBridge }) {
   tasksHost.dataset.wb = "tasks";
   const toolsHost = doc.createElement("section");
   toolsHost.dataset.wb = "tools";
-  const teamHost = doc.createElement("section");
-  teamHost.dataset.wb = "team";
   const traceHost = doc.createElement("section");
   traceHost.dataset.wb = "trace";
-  for (const node of [goalHost, errorLine, tasksHost, toolsHost, teamHost, traceHost]) {
+  for (const node of [goalHost, errorLine, tasksHost, toolsHost, traceHost]) {
     root.appendChild(node);
   }
   host.appendChild(root);
@@ -231,9 +193,6 @@ export function mount(host, ports = { invoke: invokeBridge }) {
     goalHost.innerHTML = goalHtml(snapshot);
     tasksHost.innerHTML = tasksHtml(snapshot);
     paintTools();
-    const team = teamHtml(snapshot);
-    teamHost.hidden = !team;
-    teamHost.innerHTML = team;
     traceHost.innerHTML = traceHtml(snapshot);
   }
 
@@ -302,29 +261,7 @@ export function mount(host, ports = { invoke: invokeBridge }) {
     doc.dispatchEvent(new CustomEvent(WORKBENCH_DETAIL_EVENT, { detail }));
   }
 
-  // paginateTeamQueue 是成员排 3×2 网格页脚 ‹ › 的**页内**翻页（旧看板同一份逻辑）：
-  // 翻页不是下钻，因此不发事件。页号记在 section[data-team-queue] 的 data-page 上
-  // （重渲后回第一页，渲染件保持无状态），滚动走原生 scroll-snap + is-current 标记
-  // + 页码文本同步。
-  function paginateTeamQueue(button) {
-    const queue = button.closest?.("[data-team-queue]");
-    const pages = queue?.querySelector?.(".team-roster-pages");
-    if (!queue || !pages) return;
-    const total = Number(pages.children?.length) || 0;
-    if (total <= 0) return;
-    const delta = Number(button.dataset?.teamQueueGoto || 0);
-    const current = Math.min(Math.max(Number(queue.dataset.page || 0), 0), total - 1);
-    const next = Math.min(Math.max(current + delta, 0), total - 1);
-    queue.dataset.page = String(next);
-    pages.scrollTo?.({ left: next * (Number(pages.clientWidth) || 0), behavior: "smooth" });
-    for (const [index, page] of [...pages.children].entries()) {
-      page.classList?.toggle?.("is-current", index === next);
-    }
-    const count = queue.querySelector?.("[data-team-queue-count]");
-    if (count) count.textContent = `${next + 1}/${total}`;
-  }
-
-  // 事件委托挂在页面根上：目标暂停/继续、Todo 状态、工具记录柱子三处共用一次绑定。
+  // 事件委托挂在页面根上：目标暂停/继续、Todo 状态、工具记录柱子、活动目标下钻共用一次绑定。
   root.addEventListener("click", event => {
     const pause = event.target.closest?.("[data-goal-pause]");
     const resume = pause ? null : event.target.closest?.("[data-goal-continue]");
@@ -345,56 +282,10 @@ export function mount(host, ports = { invoke: invokeBridge }) {
       selectToolBar(bar);
       return;
     }
-    // 团队观察 / 目标卡上的下钻钩子（旧看板的 bindTeamBoardActions 与 #goal-view
-    // 委托随面板在 R9 删除，本批接回页面根）：渲染件写了钩子，这里不认领就是
-    // **点不动的入口**（比没有入口更坏）。
-    //
-    // 成员排页脚 ‹ › 先认领：它是页内翻页，不进入下钻分支。
-    const queueGoto = event.target.closest?.("[data-team-queue-goto]");
-    if (queueGoto) {
-      event.preventDefault?.();
-      paginateTeamQueue(queueGoto);
-      return;
-    }
     if (event.target.closest?.("[data-goal-board-open]")) {
       event.preventDefault?.();
       emitDetail({ kind: "goal" });
       return;
-    }
-    const milestone = event.target.closest?.("[data-team-ms-open]");
-    if (milestone?.dataset?.teamMsOpen) {
-      event.preventDefault?.();
-      emitDetail({ kind: "milestone", id: milestone.dataset.teamMsOpen });
-      return;
-    }
-    // 工作项行 / 甘特格 / 活动目标 / 详情页内链共用同一个下钻钩子：ref → { kind, id }
-    // 只认 team-board-view.js 的 parseTeamPageRef（"该看哪一页"没有第二份判据）。
-    const pageOpen = event.target.closest?.("[data-team-page-open]");
-    if (pageOpen?.dataset?.teamPageOpen) {
-      const spec = parseTeamPageRef(pageOpen.dataset.teamPageOpen);
-      if (spec) {
-        event.preventDefault?.();
-        emitDetail({ kind: spec.kind, id: spec.id });
-      }
-      return;
-    }
-    const member = event.target.closest?.("[data-team-member-open]");
-    if (member?.dataset?.teamMemberOpen) {
-      event.preventDefault?.();
-      emitDetail({ kind: "teammate", id: member.dataset.teamMemberOpen });
-      return;
-    }
-    // 「当前会话」chip：带角色名 + 会话号 + 当前工作项（app.js 的
-    // openRoleSessionDetail 就是这三个入参，口径不在这里重写）。
-    const role = event.target.closest?.("[data-team-role-open]");
-    if (role?.dataset?.teamRoleOpen) {
-      event.preventDefault?.();
-      emitDetail({
-        kind: "role",
-        role: role.dataset.teamRoleOpen,
-        session: role.dataset.teamRoleSession || "",
-        item: role.dataset.teamItem || ""
-      });
     }
   });
 

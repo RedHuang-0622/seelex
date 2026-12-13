@@ -13,7 +13,6 @@ package sessiondapp
 import (
 	"strings"
 
-	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/store/sessiontopology"
 )
@@ -70,13 +69,4 @@ func provenanceFromLaunch(parents []string, kind, roleName, toolsPolicy, workspa
 			Persistence: dto.SubagentPersistence(strings.TrimSpace(persistence)),
 		},
 	}, true
-}
-
-// shouldWatchParent 决定本进程要不要盯父进程存活。
-//
-// 只有"旧派工路径"（父进程自己起子进程）才需要这道强杀兜底；hub 按档案拉起的下级
-// （带 --parents）与父宿主没有进程从属关系，父被淘汰/重启时它必须继续跑（B5/D24），
-// 盯父反而会把它误杀。角色表说不盯（顶层会话）时也一样不装。
-func shouldWatchParent(role shared.RoleAssembly, parents []string) bool {
-	return role.WatchesParentProcess && len(dto.NormalizeSessionParents(parents)) == 0
 }

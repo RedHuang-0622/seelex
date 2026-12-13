@@ -53,10 +53,41 @@ func TestHostRegisterPinnedSurvivesCapacitySweep(t *testing.T) {
 		t.Fatalf("pinned 宿主注册失败：%+v", pinnedResult)
 	}
 	clock.Advance(time.Second)
-	decodeResult[contracthub.HostRegisterResult](t, oldPlain.mustRequest(
+	oldPlainReg := decodeResult[contracthub.HostRegisterResult](t, oldPlain.mustRequest(
 		contracthub.MethodHostRegister, map[string]any{
 			"upid": hostRun(oldPlainSession, 0, clock.Now()),
 		}))
+	oldPlainUPID := oldPlainReg.Lease.UPID.Normalize()
+
+	// 模拟真实宿主响应 host.drain：在 newPlain 注册触发 requestSweep 之前就绪，
+	// 收到 host.drain 后回执 host.drained → host.deregister → 断开连接，
+	// 避免 evictLocked 等满 DrainTimeout + 2s + KillHost + 2s 的兜底超时。
+	oldPlainDone := make(chan struct{})
+	go func() {
+		defer close(oldPlainDone)
+		for {
+			frame, err := oldPlain.nextBlocking()
+			if err != nil {
+				return
+			}
+			if frame.Method == contracthub.MethodHostDrain {
+				_ = oldPlain.request(contracthub.MethodHostDrained, contracthub.HostDrainedParams{
+					UPID:   oldPlainUPID,
+					Reason: "test drain",
+				})
+				_ = oldPlain.request(contracthub.MethodHostDeregister, map[string]any{
+					"upid": oldPlainUPID,
+				})
+				oldPlain.close()
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		oldPlain.close()
+		<-oldPlainDone
+	})
+
 	clock.Advance(time.Second)
 	decodeResult[contracthub.HostRegisterResult](t, newPlain.mustRequest(
 		contracthub.MethodHostRegister, map[string]any{
@@ -66,6 +97,7 @@ func TestHostRegisterPinnedSurvivesCapacitySweep(t *testing.T) {
 	// 容量 1、可淘汰宿主 2 → sweep 必然收最旧的普通宿主。
 	// 若 pinned 判据没接线，master 更早、会被收掉（这正是本测试要挡住的事故）。
 	h.server.sweep(context.Background())
+	<-oldPlainDone
 
 	// 判据打在索引态上（路由表要等连接真正断开才消失，不是淘汰的权威出口）：
 	// pinned master 保持 active；最旧的普通宿主被置 dormant 且留下淘汰记录；

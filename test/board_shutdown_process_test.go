@@ -27,6 +27,16 @@ import (
 	"github.com/RedHuang-0622/seelex/store/root"
 )
 
+func requireProcessGate(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("进程级判据在 -short 下跳过（要构建两个二进制并起子进程）")
+	}
+	if os.Getenv("SEELEX_PROCESS_TEST") == "" {
+		t.Skip("进程级判据需显式开启：SEELEX_PROCESS_TEST=1 go test ./test/ -v")
+	}
+}
+
 // TestBoardShutdownProcessDrainsHostAndExitsHub 是 P2 的真进程判据。
 func TestBoardShutdownProcessDrainsHostAndExitsHub(t *testing.T) {
 	pluginstest.SkipIfMissing(t)

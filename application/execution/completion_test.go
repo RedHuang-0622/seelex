@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	switching "github.com/RedHuang-0622/seelex/kernel/sessionpolicy"
 )
 
 func TestCompletionTriggersIdleAsyncJobOnce(t *testing.T) {
@@ -75,39 +74,6 @@ func TestCompletionPrunesRemovedAsyncHandles(t *testing.T) {
 	application.TriggerAsyncCompletions(triggered)
 	if len(triggered) != 0 {
 		t.Fatalf("triggered handles not pruned: %+v", triggered)
-	}
-}
-
-func TestCompletionTriggersTeamworkJobWithNamespacedKey(t *testing.T) {
-	var prompt string
-	application := NewCompletion(CompletionDeps{
-		TeamworkRuns: func() []dto.TeamworkJobCompletionRecord {
-			return []dto.TeamworkJobCompletionRecord{{
-				Handle: "team-job", SessionID: "session-a", Role: "builder", WorkItem: "item-1",
-				Kind: "job", State: dto.AsyncStateDone,
-			}}
-		},
-		SessionIdle: func(string) bool { return true },
-		SubmitConversation: func(_ context.Context, sessionID, text string) error {
-			if sessionID != "session-a" {
-				t.Fatalf("session = %q", sessionID)
-			}
-			prompt = text
-			return nil
-		},
-		EvidenceChars: func() int { return 8 },
-	})
-	triggered := map[string]struct{}{}
-	if pending := application.TriggerTeamworkJobCompletions(triggered); pending != 0 {
-		t.Fatalf("pending = %d", pending)
-	}
-	key := switching.TeamworkTriggeredPrefix + "team-job"
-	if _, ok := triggered[key]; !ok {
-		t.Fatalf("triggered keys = %+v", triggered)
-	}
-	if !strings.Contains(prompt, "teammate: builder（工作项 item-1）") ||
-		!strings.Contains(prompt, "goal_join") {
-		t.Fatalf("teamwork prompt = %q", prompt)
 	}
 }
 

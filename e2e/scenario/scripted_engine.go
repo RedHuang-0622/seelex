@@ -8,10 +8,7 @@ import (
 	"sync"
 
 	"github.com/RedHuang-0622/seelex/application"
-	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
-	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/snapshot"
 	"github.com/RedHuang-0622/seelex/contract"
-	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/testutil"
 )
 
@@ -205,23 +202,6 @@ func (engine *ScriptedEngine) AppendHistory(msg contract.EngineMessage) {
 
 func (*ScriptedEngine) TraceText() string  { return "scripted scenario" }
 func (*ScriptedEngine) TokenCount() string { return "0" }
-func (*ScriptedEngine) NodeSessionConversation(string) ([]contract.EngineMessage, bool) {
-	return nil, false
-}
-func (*ScriptedEngine) NodeContextSnapshot(string) (*snapshot.ContextSnapshot, bool) {
-	return nil, false
-}
-func (*ScriptedEngine) NodeToolResult(string, string) (string, bool) { return "", false }
-func (*ScriptedEngine) NodeWorktreeInfoFor(string) (assemble.NodeWorktreeInfo, bool) {
-	return assemble.NodeWorktreeInfo{}, false
-}
-func (*ScriptedEngine) SubscribeSubagentLive(string) ([]dto.SubagentLiveEvent, <-chan dto.SubagentLiveEvent, func(), error) {
-	return nil, nil, func() {}, nil
-}
-func (*ScriptedEngine) SubagentLiveHistoryPage(nodeID string, offset, limit int) dto.SubagentLiveHistoryPage {
-	return dto.SubagentLiveHistoryPage{ScopeID: nodeID, Offset: offset, Limit: limit}
-}
-func (*ScriptedEngine) SubAgentTree() []dto.SubAgentTreeNode { return nil }
 
 func (engine *ScriptedEngine) Remaining() int {
 	engine.mu.Lock()

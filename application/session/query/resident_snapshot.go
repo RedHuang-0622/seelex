@@ -70,7 +70,7 @@ func BuildResidentSnapshot(input ResidentSnapshotInput) model.SessionSnapshot {
 		snapshot.Task = &task
 	}
 	if len(input.TaskRecords) > 0 || len(input.AsyncRuns) > 0 {
-		rows := worktable.BuildWorkTable(snapshot.Runtime.Plan, input.TaskRecords, nil, input.AsyncRuns, input.Limits)
+		rows := worktable.BuildWorkTable(snapshot.Runtime.Plan, input.TaskRecords, input.AsyncRuns, input.Limits)
 		snapshot.Runtime.WorkTable = rows
 		snapshot.Runtime.WorkTableBatches = worktable.BuildWorkTableBatches(rows)
 	}

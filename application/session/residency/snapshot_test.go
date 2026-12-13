@@ -53,7 +53,6 @@ func (snapshotEngine) SubscribeSubagentLive(string) ([]dto.SubagentLiveEvent, <-
 func (snapshotEngine) SubagentLiveHistoryPage(string, int, int) dto.SubagentLiveHistoryPage {
 	return dto.SubagentLiveHistoryPage{}
 }
-func (snapshotEngine) SubAgentTree() []dto.SubAgentTreeNode { return nil }
 
 type snapshotPort struct{}
 

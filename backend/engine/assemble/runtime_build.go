@@ -12,8 +12,6 @@ import (
 	"github.com/RedHuang-0622/Seele/accountpool"
 	"github.com/RedHuang-0622/Seele/agent"
 	"github.com/RedHuang-0622/Seele/agent/bridge"
-	"github.com/RedHuang-0622/Seele/seelectx"
-	"github.com/RedHuang-0622/Seele/session"
 	"github.com/RedHuang-0622/Seele/types"
 
 	"github.com/RedHuang-0622/seelex/backend/engine/account"
@@ -26,13 +24,10 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/limit/gate"
 	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"github.com/RedHuang-0622/seelex/backend/limit/sandbox"
-	subagentsession "github.com/RedHuang-0622/seelex/backend/multiagent/subagent"
 	"github.com/RedHuang-0622/seelex/backend/tool/io/fs"
 	toolmedia "github.com/RedHuang-0622/seelex/backend/tool/io/media"
-	seenode "github.com/RedHuang-0622/seelex/backend/tool/node"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/backend/tool/task"
-	"github.com/RedHuang-0622/seelex/backend/tool/worktree"
 	"github.com/RedHuang-0622/seelex/internal/config"
 	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
 	context_runtime "github.com/RedHuang-0622/seelex/kernel/context"
@@ -115,8 +110,6 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		// 不反向依赖权限域。
 		scheduler: schedule.NewStateWithStore(storeschedule.NewFileStore(cfg.ScheduledTasksPath)).
 			WithProfileResolver(policy.ResolveProfileValue),
-		toolEvents:                subagentsession.NewToolEventState(),
-		subagentLiveWindow:        cfg.SubagentLiveWindow,
 		toolCallTimeout:           cfg.ToolCallTimeout,
 		planDecisionTimeout:       planDecisionTimeout,
 		approvalTimeout:           approvalTimeout,
@@ -131,9 +124,6 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 			// 波 4 approval 会话级归属：权限审批随调度 ctx 归属发起会话。
 			SessionFromContext: seetelemetry.SessionIDFromContext,
 		},
-		subagentSessions: subagentsession.NewSubagentSessions(tracer),
-		subagentTree:     subagentsession.NewSubagentTree(tracer),
-		subagentContext:  subagentsession.NewSubagentContextActor(tracer),
 
 		window:            seelexctx.NewDefaultWindowPolicy(cfg.WindowConfig),
 		tracer:            tracer,
@@ -191,32 +181,8 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 			}
 		},
 	})
-	// 子代理独立会话工厂（域包 `backend/multiagent/subagent`）：组件模板（Agent/Context/Telemetry）
-	// 由本层装配；本次会话专属的 Hooks/SessionID/ModelName/History 由域包补。
-	r.subagentSessionFactory = subagentsession.NewSessionFactory(subagentsession.SessionFactoryDeps{
-		Components: func() session.SessionComponents {
-			return session.SessionComponents{
-				Agent:     r.agt,
-				Context:   r.nodeContextComponents(),
-				Telemetry: r.hook,
-			}
-		},
-		ModelName:         func() string { return r.model },
-		NewHistory:        r.newPreparedHistory,
-		WorkspaceResolver: r.sessionWorkspaceFor,
-		Registry:          r.subagentSessions,
-	})
-	// 实时流分发器（域包 `backend/multiagent/subagent`）：两个事件源走函数值端口，
-	// 窗口按域包的归一化判据取（配置读数仍是本层的 subagentLiveWindow）。
-	r.live = subagentsession.NewLiveDispatcher(r.subagentLiveWindow, subagentsession.LiveDispatcherDeps{
-		StageEvents: r.NodeStageEvents,
-		ToolEvents: func(fn func(subagentsession.SubagentToolEvent)) func() {
-			if r.toolEvents == nil {
-				return func() {}
-			}
-			return r.toolEvents.Subscribe(fn)
-		},
-	})
+	// 子代理独立会话工厂已随旧 agent-team 执行面（B10b）下线：新子会话走
+	// session_spawn + hub 图 + job 契约，不再在本进程内构造 fork 会话。
 	// 媒体域（待随图队列 + 会话媒体分区读写法）：宿主就是本 Runtime——它只经
 	// media.Host 的两格读面（HistoryRouter / SessionProjectID）回看状态。
 	r.media = toolmedia.New(r)
@@ -230,7 +196,7 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 			ProjectScope: r.projectScope,
 			SessionKey:   seetelemetry.SessionIDFromContext,
 		}),
-		r.toolEvents.Middleware(), r.bashDiagnosticMiddleware())
+		r.bashDiagnosticMiddleware(), nil)
 
 	// 3. Completer / StreamCompleter（共享账号选择器，无 api.ChatClient 强转）
 	if err := r.assembleCompleters(); err != nil {
@@ -258,10 +224,10 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	// 装配，nil 防护回退 false。）
 	r.visibilityPolicy = toolreg.NewPolicy(toolreg.PolicyDeps{
 		GoalSkillActive: func() bool {
-			if r.node == nil {
-				return false
+			if projection := r.visibilityProjection.Load(); projection != nil {
+				return projection.GoalSkillActive
 			}
-			return r.node.GoalSkillActive()
+			return false
 		},
 		GoalActive: func() bool {
 			if projection := r.visibilityProjection.Load(); projection != nil {
@@ -314,41 +280,8 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	}
 	r.agt = agt
 
-	// 6. 节点协调器：session/fork/task 经接口与闭包注入，域内不反向依赖 Runtime。
-	r.node = seenode.NewCoordinator(seenode.CoordinatorDeps{
-		Sessions: r.subagentSessions,
-		Tree:     r.subagentTree,
-		Tasks:    r.tasks,
-		Evidence: r.subagentContext.NodeParentEvidence,
-		Limits:   r.limits,
-		GoalSkillActive: func() bool {
-			if projection := r.visibilityProjection.Load(); projection != nil {
-				return projection.GoalSkillActive
-			}
-			return false
-		},
-		AccountLimits: r.currentAccountLimits,
-		InheritedBlocks: func() []seelectx.PromptBlock {
-			blocks := make([]seelectx.PromptBlock, 0, 2)
-			if project := r.projectBlock(); project != nil {
-				blocks = append(blocks, *project)
-			}
-			blocks = append(blocks, r.prefixStacks()...)
-			return blocks
-		},
-		InheritedTailBlocks: r.tailStacks,
-		RelatedMemory:       r.relatedMemoryBlocks,
-		ResumeNote:          r.SubagentResumeNote,
-	})
-	// worktree 现场适配器：项目根经 deps 注入；重试与收尾分类在 workunit.Host，
-	// 组件不反向依赖 Runtime（构造放在 r 就绪后，因为 deps 引用 r 的方法值）。
-	r.worktreeMgr = worktree.NewWorktreeManager(worktree.WorktreeManagerDeps{
-		Root: r.projectScope.Root,
-		// 会话根解析走装配层那一格（ProjectRootForSession）：未绑定会话回落**主会话
-		// 根**而不是空串——空串会让下面的两级回退在第一级就失明。
-		RootFor:    r.ProjectRootForSession,
-		KnownRoots: func() []string { return r.projectScope.Roots() },
-	})
+	// 6. 旧节点协调器（fork 子代理树/会话注册/阶段日志）随 B10b 下线；
+	// 新子会话由 hub 图与 job 契约管理，不在本进程内建节点树。
 	// telemetry 钩子链统一由 Chain 组装（最外层→最内层，见
 	// internal/telemetry/chain.go）：
 	// 1) DiagnosticHook：bash 停滞诊断，bracket telemetry.After（这是工具
@@ -364,42 +297,19 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	r.hook = seetelemetry.Chain(r.hook,
 		seetelemetry.SessionTagHook,
 		seetelemetry.NewDiagnosticHook(r.observeBash),
-		seetelemetry.NewStageHook(r.node),
 		seetelemetry.NewSummaryHook(r.summaryLog),
 	)
 
 	// 9. MCP 管理器：MCPStack 承接熔断事件 trace，注册表此时已装配。
 	r.mcpManager = mcp.NewManager(r.MCPStack, mcpRegistryAdapter{runtime: r})
 
-	// 10. 子代理工厂：bridge.NewAgentFactory（每条子代理独立 Session，
-	//    工作历史隔离；节点会话组件见 runtime_subagent.go）。
-	planAgentFactory, err := bridge.NewAgentFactory(agt,
-		bridge.WithSessionComponents(r.nodeSessionComponents()),
-		bridge.WithSessionID(r.nodeSessionID),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("seelex: create plan agent factory: %w", err)
-	}
-	r.agentFactory = planAgentFactory
 	// 生命周期登记（装配序；Shutdown 逆序关停）。只登记真实资源持有者；
 	r.lifecycle = nil
 	if r.tasks != nil {
 		r.lifecycle = append(r.lifecycle, r.tasks.Close)
 	}
-	if r.subagentContext != nil {
-		r.lifecycle = append(r.lifecycle, r.subagentContext.Close)
-	}
-	if r.subagentSessions != nil {
-		r.lifecycle = append(r.lifecycle, r.subagentSessions.Close)
-	}
 	if r.scheduler != nil {
 		r.lifecycle = append(r.lifecycle, r.scheduler.Stop)
-	}
-	if r.worktreeMgr != nil {
-		r.lifecycle = append(r.lifecycle, r.worktreeMgr.Close)
-	}
-	if r.node != nil {
-		r.lifecycle = append(r.lifecycle, r.node.Close)
 	}
 	if r.mcpManager != nil {
 		r.lifecycle = append(r.lifecycle, r.mcpManager.Close)
@@ -410,8 +320,5 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	if r.requestLog != nil {
 		r.lifecycle = append(r.lifecycle, func() { _ = r.requestLog.Close() })
 	}
-	// node 第一视角实时流分发器**立即启动**：stage/tool 事件从子代理一开始
-	// 就进入每节点历史缓冲（即使 GUI 从未订阅），打开详情时回放不丢。
-	r.startLiveDispatcher()
 	return r, nil
 }

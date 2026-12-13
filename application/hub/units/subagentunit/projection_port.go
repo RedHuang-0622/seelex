@@ -8,10 +8,3 @@ type Projection struct{}
 func (Projection) List(rows []contracthub.SubsessionSummary) []contracthub.SubsessionSummary {
 	return ListProjection(rows)
 }
-
-func (Projection) Merge(
-	summary contracthub.SubsessionSummary,
-	progress contracthub.SubsessionProgress,
-) (contracthub.SubsessionSummary, bool, bool) {
-	return MergeProgress(summary, progress)
-}

@@ -91,54 +91,11 @@ func CloneRuntimeState(runtime RuntimeState) RuntimeState {
 		planCopy.Edges = append([]dto.PlanEdge(nil), runtime.Plan.Edges...)
 		copyRuntime.Plan = &planCopy
 	}
-	copyRuntime.SubAgentTree = cloneSubAgentTree(runtime.SubAgentTree)
 	copyRuntime.SubagentLists = cloneRawMessages(runtime.SubagentLists)
 	copyRuntime.WorkTable = CloneWorkItems(runtime.WorkTable)
 	copyRuntime.Boards = CloneBoardSnapshots(runtime.Boards)
 	copyRuntime.WorkTableBatches = CloneWorkTableBatches(runtime.WorkTableBatches)
-	copyRuntime.TeamworkBoard = CloneTeamworkBoardView(runtime.TeamworkBoard)
 	return copyRuntime
-}
-
-// CloneTeamworkBoardView 深拷贝团队看板投影：切片**与元素内嵌的切片**都要独立。
-// 快照是并发读者的共享值，浅拷贝会让前端读到一半的写（work_items[].depends_on /
-// milestones[].depends_on 这类内嵌切片最容易被漏掉——外层切片换新、内层仍指向同一
-// 底层数组）。
-func CloneTeamworkBoardView(view *dto.TeamworkBoardView) *dto.TeamworkBoardView {
-	if view == nil {
-		return nil
-	}
-	cloned := *view
-	cloned.Members = append([]dto.TeamworkMemberView(nil), view.Members...)
-	for index, member := range view.Members {
-		// 装配两格也要独立：Plugins 是内嵌切片（同 depends_on 那一类），Assembly 是
-		// **指针**（浅拷贝就是两个读者共享同一条读数，其中一人改一下两边都变）。
-		cloned.Members[index].Plugins = append([]string(nil), member.Plugins...)
-		if member.Assembly != nil {
-			assembly := *member.Assembly
-			assembly.Plugins = append([]string(nil), member.Assembly.Plugins...)
-			assembly.PluginFaceMissing = append([]string(nil), member.Assembly.PluginFaceMissing...)
-			cloned.Members[index].Assembly = &assembly
-		}
-	}
-	if view.Milestones != nil {
-		cloned.Milestones = make([]dto.TeamworkMilestoneView, len(view.Milestones))
-		for index, milestone := range view.Milestones {
-			cloned.Milestones[index] = milestone
-			cloned.Milestones[index].DependsOn = append([]string(nil), milestone.DependsOn...)
-			cloned.Milestones[index].Required = append([]string(nil), milestone.Required...)
-		}
-	}
-	if view.WorkItems != nil {
-		cloned.WorkItems = make([]dto.TeamworkWorkItemView, len(view.WorkItems))
-		for index, item := range view.WorkItems {
-			cloned.WorkItems[index] = item
-			cloned.WorkItems[index].DependsOn = append([]string(nil), item.DependsOn...)
-		}
-	}
-	cloned.Jobs = append([]dto.TeamworkJobView(nil), view.Jobs...)
-	cloned.Events = append([]dto.TeamworkEventView(nil), view.Events...)
-	return &cloned
 }
 
 // CloneWorkTableBatches 深拷贝批次头（Counts map 必须独立，避免并发读者
@@ -156,18 +113,6 @@ func CloneWorkTableBatches(batches []WorkTableBatch) []WorkTableBatch {
 			}
 			cloned[index].Counts = counts
 		}
-	}
-	return cloned
-}
-
-// cloneSubAgentTree 深拷贝子代理树投影（快照克隆不改旧快照的契约）。
-func cloneSubAgentTree(nodes []dto.SubAgentTreeNode) []dto.SubAgentTreeNode {
-	if len(nodes) == 0 {
-		return nil
-	}
-	cloned := append([]dto.SubAgentTreeNode(nil), nodes...)
-	for index := range cloned {
-		cloned[index].Children = cloneSubAgentTree(nodes[index].Children)
 	}
 	return cloned
 }

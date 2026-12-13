@@ -185,9 +185,7 @@ func (service *Service) assembleSessionColdComponents() sessionColdComponents {
 		SwitchTasks: func(sessionID string, tasks []dto.TaskRecord) {
 			service.Deps.Runtime.SwitchSessionTasks(sessionID, tasks)
 		},
-		ClearSubagentTree: func() { _ = service.Deps.Runtime.ClearSubagentTree() },
-		RestoreAnchors:    service.restoreSubagentAnchorsForView,
-		RefreshRuntime:    func(sessionID string) { service.components.view.RefreshRuntimeProjectionForSession(sessionID) },
+		RefreshRuntime: func(sessionID string) { service.components.view.RefreshRuntimeProjectionForSession(sessionID) },
 		PublishSnapshot: func(revision uint64, sessionID string) {
 			service.publishSessionEvent(EventSnapshotChanged, revision, "", sessionID, nil)
 		},

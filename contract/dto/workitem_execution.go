@@ -98,3 +98,44 @@ type PermissionGrantView struct {
 	Abilities []string `json:"abilities"`
 	Explicit  bool     `json:"explicit"`
 }
+
+// PluginAssemblyView 是一个 teammate 的插件装配读数：声明面 + 生效面。
+type PluginAssemblyView struct {
+	Role                  string   `json:"role,omitempty"`
+	Mode                  string   `json:"mode,omitempty"`
+	Plugins               []string `json:"plugins,omitempty"`
+	PluginCount           int      `json:"plugin_count,omitempty"`
+	SkillCount            int      `json:"skill_count,omitempty"`
+	SkillCatalogRunes     int      `json:"skill_catalog_runes,omitempty"`
+	SkillCatalogTokensEst int      `json:"skill_catalog_tokens_est,omitempty"`
+	PluginFaceTools       int      `json:"plugin_face_tools,omitempty"`
+	TotalTools            int      `json:"total_tools,omitempty"`
+	PluginFaceFaulted     bool     `json:"plugin_face_faulted,omitempty"`
+	PluginFaceMissing     []string `json:"plugin_face_missing,omitempty"`
+	PluginFaceNote        string   `json:"plugin_face_note,omitempty"`
+	Yellow                bool     `json:"yellow,omitempty"`
+	YellowReason          string   `json:"yellow_reason,omitempty"`
+}
+
+// TeamworkWorkItemView 是一个工作项的执行投影。
+type TeamworkWorkItemView struct {
+	ID            string   `json:"id"`
+	Milestone     string   `json:"milestone,omitempty"`
+	Role          string   `json:"role,omitempty"`
+	Name          string   `json:"name,omitempty"`
+	Description   string   `json:"description,omitempty"`
+	Goal          string   `json:"goal,omitempty"`
+	DependsOn     []string `json:"depends_on,omitempty"`
+	Status        string   `json:"status,omitempty"`
+	SessionID     string   `json:"session_id,omitempty"`
+	Worktree      string   `json:"worktree,omitempty"`
+	WorkspaceMode string   `json:"workspace_mode,omitempty"`
+	Handle        string   `json:"handle,omitempty"`
+	Note          string   `json:"note,omitempty"`
+	StartedAt     int64    `json:"started_at,omitempty"`
+	FinishedAt    int64    `json:"finished_at,omitempty"`
+	Live          bool     `json:"live,omitempty"`
+	Interrupted   bool     `json:"interrupted,omitempty"`
+	Gate          string   `json:"gate,omitempty"`
+	Next          string   `json:"next,omitempty"`
+}

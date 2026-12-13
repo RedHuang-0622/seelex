@@ -84,17 +84,22 @@ function makeSessionNode({ sessionID, nodeID, label, status, milestoneID = "", r
   };
 }
 
-function makeMilestoneNode(milestoneID, children) {
+function makeMilestoneNode(milestoneID, meta, children) {
+  const list = Array.isArray(children) ? children : [];
+  const dependsOn = Array.isArray(meta?.depends_on)
+    ? meta.depends_on.map(clean).filter(Boolean)
+    : [];
   return {
     kind: "milestone",
     key: `ms:${milestoneID}`,
     id: milestoneID,
     sessionID: "",
     nodeID: "",
-    label: milestoneID,
-    status: milestoneStatus(children),
+    label: clean(meta?.title) || milestoneID,
+    status: clean(meta?.status) || milestoneStatus(list),
+    dependsOn,
     milestoneID,
-    children
+    children: list
   };
 }
 
@@ -122,10 +127,17 @@ export function buildAgentTreeSource({ session = null, sessions = [], subagentLi
   if (!rootID) return root;
 
   const receipts = new Map();
+  const milestoneMetaByParent = new Map();
   for (const receipt of Array.isArray(subagentLists) ? subagentLists : []) {
     const parentID = clean(receipt?.session_id);
     if (!parentID || receipts.has(parentID)) continue;
     receipts.set(parentID, Array.isArray(receipt.subsessions) ? receipt.subsessions : []);
+    const metaMap = new Map();
+    for (const ms of Array.isArray(receipt.milestones) ? receipt.milestones : []) {
+      const msID = clean(ms?.id);
+      if (msID && !metaMap.has(msID)) metaMap.set(msID, ms);
+    }
+    milestoneMetaByParent.set(parentID, metaMap);
   }
 
   const seenSessions = new Set([rootID]);
@@ -133,6 +145,7 @@ export function buildAgentTreeSource({ session = null, sessions = [], subagentLi
 
   const attach = parent => {
     const entries = receipts.get(parent.sessionID) || [];
+    const metaMap = milestoneMetaByParent.get(parent.sessionID) || new Map();
     const milestoneByID = new Map();
     for (const entry of entries) {
       if (!entry || typeof entry !== "object") continue;
@@ -162,7 +175,7 @@ export function buildAgentTreeSource({ session = null, sessions = [], subagentLi
       } else {
         let milestone = milestoneByID.get(milestoneID);
         if (!milestone) {
-          milestone = makeMilestoneNode(milestoneID, []);
+          milestone = makeMilestoneNode(milestoneID, metaMap.get(milestoneID), []);
           milestoneByID.set(milestoneID, milestone);
           parent.children.push(milestone);
         }
@@ -170,9 +183,17 @@ export function buildAgentTreeSource({ session = null, sessions = [], subagentLi
       }
       attach(node);
     }
+    // 拓扑表里已声明但暂未派生子会话的里程碑也同步建组，保持依赖链完整可见。
+    for (const [msID, meta] of metaMap.entries()) {
+      if (milestoneByID.has(msID)) continue;
+      const milestone = makeMilestoneNode(msID, meta, []);
+      milestoneByID.set(msID, milestone);
+      parent.children.push(milestone);
+    }
     // 里程碑状态按名下下级的最终事实汇总（挂完再算一次，避免中途 pending 定格）。
     for (const milestone of milestoneByID.values()) {
-      milestone.status = milestoneStatus(milestone.children);
+      const meta = metaMap.get(milestone.milestoneID);
+      milestone.status = clean(meta?.status) || milestoneStatus(milestone.children);
     }
   };
 

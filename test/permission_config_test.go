@@ -9,7 +9,6 @@ import (
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
 	security "github.com/RedHuang-0622/seelex/backend/limit/gate"
 	"github.com/RedHuang-0622/seelex/backend/limit/policy"
-	seenode "github.com/RedHuang-0622/seelex/backend/tool/node"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	boot "github.com/RedHuang-0622/seelex/boot"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -56,8 +55,6 @@ var permissionToolNames = []string{
 	"task_complete", "task_failed", "task_needs_user_decision", "task_check_node",
 	"ask_approve",
 	"goal_begin", "goal_update", "goal_done",
-	// Goal 计划面（ctl 簇，旧 team_* alias 与 subagent_* 执行面已删除）
-	"goal_plan", "goal_work", "goal_item", "goal_milestone", "goal_join", "goal_close",
 	// adm 属主簇
 	"switch_plugin", "switch_mode", "plugins_reload", "mcp_create", "mcp_load",
 }
@@ -134,9 +131,9 @@ func TestMergedConfigSubagentAndEmployee(t *testing.T) {
 	}
 
 	// 子代理：worktree 节点（SceneScope.WorkspaceID = 沙箱根）。
-	subCtx := seenode.WithSceneScope(
+	subCtx := dto.WithSceneScope(
 		toolspermission.WithSessionID(context.Background(), "sess-sub"),
-		seenode.SceneScope{SceneID: "node-1", Role: dto.RoleSubAgent, WorkspaceID: root},
+		dto.SceneScope{SceneID: "node-1", Role: dto.RoleSubAgent, WorkspaceID: root},
 	)
 	if ran, err := run(subCtx, "write_file", `{"path":"a.txt"}`); err != nil || ran != 1 {
 		t.Fatalf("子代理在沙箱内的写应放行：err=%v ran=%d", err, ran)

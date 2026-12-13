@@ -26,7 +26,6 @@ import (
 	"github.com/RedHuang-0622/seelex/store"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"github.com/RedHuang-0622/seelex/store/sessiontopology"
-	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 )
 
 // HubOptions 是 seelex-hub 一次装配的全部输入。
@@ -88,6 +87,9 @@ type HubOptions struct {
 	// HistoryWindow 是驱动读面的窗口口径（`limits.history_window`，出厂 200）。
 	// 零值 = 由本函数从 kernel/limit 取（见下方装配），入口不必自己读。
 	HistoryWindow int
+	// ChildSpawnMaxPerParent 是每个上级会话允许派发的在册下级上限（`limits.child_spawn_max_per_parent`，出厂 8）。
+	// 零值 = 由本函数从 kernel/limit 取；显式非零值优先（负数 = 不设上限，仅供测试）。
+	ChildSpawnMaxPerParent int
 	// OrphanLedger 是孤儿审批处置的入账口（wi-p5-orphan）。空 = 未装配：
 	// orphan.dispose 显式回 METHOD_NOT_IMPLEMENTED（处置必须入账，不改半截状态）。
 	// 给了 StorePath 而没注入时，本函数用 `boot/hub_decision.go` 的
@@ -326,22 +328,11 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		release()
 		return nil, err
 	}
-	var reclaimTeams hubReclaimTeamStore
-	var reclaimSessions hubReclaimSessionStore
+	var sessionRouter *store.Router
 	if eventHistoryStores != nil {
-		reclaimTeams = storeteamwork.New(eventHistoryStores.Layout)
-		reclaimSessions = eventHistoryStores.Router
+		sessionRouter = eventHistoryStores.Router
 	}
-	subsessionReclaimer, err := newHubSubsessionReclaimer(reclaimTeams, reclaimSessions, opts.StorePath)
-	if err != nil {
-		if eventHistoryStores != nil {
-			_ = eventHistoryStores.Close()
-		}
-		_ = listener.Close()
-		release()
-		return nil, err
-	}
-	sessionDataDeleter, err := newHubSessionDataDeleter(reclaimSessions, opts.StorePath)
+	sessionDataDeleter, err := newHubSessionDataDeleter(sessionRouter, opts.StorePath)
 	if err != nil {
 		if eventHistoryStores != nil {
 			_ = eventHistoryStores.Close()
@@ -397,6 +388,10 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	// docs/arch/infra-binaries-and-entries.md §2）。零值 = 取 limits.history_window。
 	if opts.HistoryWindow == 0 {
 		opts.HistoryWindow = limit.Get().HistoryWindow
+	}
+	childSpawnMaxPerParent := opts.ChildSpawnMaxPerParent
+	if childSpawnMaxPerParent == 0 {
+		childSpawnMaxPerParent = limit.Get().ChildSpawnMaxPerParentOrDefault()
 	}
 	settingsOwner := opts.Settings
 	if settingsOwner == nil {
@@ -477,23 +472,22 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	// 没有（重启后绿/红点消失）。
 	statusLedger := newSessionStatusLedger(opts.StorePath, opts.Out)
 	serving, err := hubsrv.New(hubsrv.Options{
-		Hub:                 hubUPID,
-		Index:               index,
-		WorkspaceBinder:     workspaceBinder,
-		Leases:              leases,
-		Push:                push,
-		Settings:            settingsOwner,
-		EventHistory:        eventHistory,
-		Limits:              opts.Limits,
-		Launcher:            opts.Launcher,
-		Graph:               sessionGraph,
-		Reads:               reads,
-		EditFork:            editFork,
-		SubsessionReclaimer: subsessionReclaimer,
-		SessionDataDeleter:  sessionDataDeleter,
-		SessionStatus:       statusLedger,
-		Dots:                dots,
-		DotPointers:         dotPointers,
+		Hub:                hubUPID,
+		Index:              index,
+		WorkspaceBinder:    workspaceBinder,
+		Leases:             leases,
+		Push:               push,
+		Settings:           settingsOwner,
+		EventHistory:       eventHistory,
+		Limits:             opts.Limits,
+		Launcher:           opts.Launcher,
+		Graph:              sessionGraph,
+		Reads:              reads,
+		EditFork:           editFork,
+		SessionDataDeleter: sessionDataDeleter,
+		SessionStatus:      statusLedger,
+		Dots:               dots,
+		DotPointers:        dotPointers,
 		// v30 D4：聊天会话面（仲裁只读索引 + 群聊静默记账缓冲）。同一份数据根
 		// 装配；数据根拿不到时不装配（turn.on 退回 v29 普通投递语义）。
 		ChatSessions:        chatSessions,
@@ -507,6 +501,8 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		// 读面的窗口口径从这里进服务端：入口（infra/hub）把它从 kernel/limit 的
 		// limits.history_window 读进来，服务端只认这一个数。
 		HistoryWindow: opts.HistoryWindow,
+		// 每父在册下级上限从这里进服务端：显式选项优先，零值从 kernel/limit 读取。
+		ChildSpawnMaxPerParent: childSpawnMaxPerParent,
 		// 孤儿审批处置的账本落点（wi-p5-orphan）：没装配时服务端显式拒绝处置，
 		// 不会"只改内存状态"。
 		OrphanLedger: resolveOrphanLedger(opts),

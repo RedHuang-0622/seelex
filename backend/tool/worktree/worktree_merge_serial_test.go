@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/internal/model"
 )
 
@@ -205,120 +204,6 @@ func TestFinishWithoutActorOverlapsMerges(t *testing.T) {
 
 	if git.maxInMerge != 2 {
 		t.Fatalf("对照组的 maxInMerge = %d, want 2（无 actor 时两次 merge 必然重叠）", git.maxInMerge)
-	}
-}
-
-// scenePortForTest 把真实的 WorktreeManager.Finish 接成生命周期实现的现场端口：
-// 这样"同一份脚本化 git 输入"可以同时经过现场适配器（单次事实）与 Host（重试判据）。
-type scenePortForTest struct{ mgr *WorktreeManager }
-
-func (scenePortForTest) BeginScene(context.Context, workunit.Ownership, string, string) (workunit.Scene, error) {
-	return workunit.Scene{}, nil
-}
-
-func (p scenePortForTest) MergeScene(ctx context.Context, _ workunit.Ownership, nodeID, _ string) error {
-	return p.mgr.Finish(ctx, nodeID, p.mgr.WorktreeForNode(nodeID))
-}
-
-func (p scenePortForTest) ReleaseScene(nodeID string) { p.mgr.Release(nodeID) }
-
-func (scenePortForTest) AdoptScenes(context.Context, string) error { return nil }
-
-func (p scenePortForTest) SceneRegistered(nodeID string) bool {
-	return p.mgr.WorktreeForNode(nodeID) != nil
-}
-
-// zeroUnits 是"没有团队归属"的编排端口：本文件的用例只走 subagent 那一侧。
-type zeroUnits struct{}
-
-func (zeroUnits) Owned(context.Context, string, workunit.Ownership) bool { return false }
-
-func (zeroUnits) Settled(context.Context, string, string) (bool, error) { return false, nil }
-
-func (zeroUnits) SettleUnit(context.Context, string, workunit.Ownership, error, error) (workunit.Outcome, error) {
-	return workunit.Outcome{}, nil
-}
-
-func (zeroUnits) ReclaimUnit(context.Context, string, string) error { return nil }
-
-func (zeroUnits) RecoverUnits(context.Context, string) (workunit.Resume, error) {
-	return workunit.Resume{}, nil
-}
-
-// zeroRecords 是"没有会话记录"的账本；Clear 由 Immediate 策略在落定后调用。
-type zeroRecords struct{}
-
-func (zeroRecords) Status(context.Context, workunit.Ownership, string, string) (string, bool, error) {
-	return "", false, nil
-}
-
-func (zeroRecords) Readout(context.Context, workunit.Ownership, string, string) (workunit.Resume, error) {
-	return workunit.Resume{}, nil
-}
-
-func (zeroRecords) SaveRecord(context.Context, workunit.Ownership, string, string, string, string, string) {
-}
-
-func (zeroRecords) SettleRecord(context.Context, workunit.Ownership, string, string, workunit.Outcome) {
-}
-
-func (zeroRecords) Clear(context.Context, workunit.Ownership, string, string) error { return nil }
-
-type sceneUnit struct{ id string }
-
-func (sceneUnit) Kind() workunit.Kind { return workunit.KindSubagent }
-
-func (u sceneUnit) ID() string { return u.id }
-
-func (sceneUnit) SessionPath() string { return "sess-worktree" }
-
-func (sceneUnit) Policy() workunit.FinishPolicy { return workunit.Immediate{} }
-
-func (sceneUnit) Owns() workunit.Ownership { return workunit.Ownership{} }
-
-// TestHostRetriesWorktreeBlockedMergeWithinBudget："主工作区脏、正好压在本次合并
-// 路径上"不是确定性失败——现场适配器只交回一次挡路事实，Host 在预算内等到主工作区
-// 干净并把改动合上；阶段 awaiting_merge 也由 Host 报出。
-func TestHostRetriesWorktreeBlockedMergeWithinBudget(t *testing.T) {
-	git := newScriptedGit()
-	git.mergeHook = func(_ string, attempt int) (string, error) {
-		if attempt <= 2 {
-			return mainDirtyBlocked, errors.New("exit status 1")
-		}
-		return "merged", nil
-	}
-	manager, _ := newScriptedManager(t, git)
-	wt := manager.BeginNamed("impl")
-	if wt == nil {
-		t.Fatal("begin must succeed with scripted git")
-	}
-	var phases phaseLog
-	host := workunit.NewHost(
-		scenePortForTest{mgr: manager}, zeroUnits{}, zeroRecords{},
-		workunit.WithMergeRetry(workunit.MergeRetry{
-			Budget:   time.Second,
-			Interval: time.Millisecond,
-			Observe:  phases.record,
-		}),
-	)
-	outcome, err := host.Finish(context.Background(), sceneUnit{id: "impl"}, workunit.Result{}, nil)
-	if err != nil {
-		t.Fatalf("被主工作区挡住的合并必须在预算内自愈，got %v", err)
-	}
-	if outcome.Kind != workunit.OutcomeSettled {
-		t.Fatalf("outcome = %+v, want settled", outcome)
-	}
-	if git.mergeCalls != 3 {
-		t.Fatalf("merge 尝试次数 = %d, want 3（2 次被挡 + 1 次成功）", git.mergeCalls)
-	}
-	if !phases.has(workunit.MergePhaseAwaiting) {
-		t.Fatalf("阶段必须报出 %s（前端要能看见'在等主工作区'）", workunit.MergePhaseAwaiting)
-	}
-	if !containsCall(git.snapshot(), "worktree remove --force "+wt.Path) {
-		t.Fatalf("合上之后必须清理现场：calls=%v", git.snapshot())
-	}
-	if _, ok := manager.Info("impl"); ok {
-		t.Fatal("落定后 Immediate 策略应把注册表也清掉")
 	}
 }
 

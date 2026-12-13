@@ -11,7 +11,7 @@
 //   · 状态文案复用 subagent-graph.js 的 ganttStatusMeta（五态词表只有一份）。
 //
 // 边界：纯模型 + HTML 字符串；import 期不访问 window / document。节点身份
-// （sessionID）只从代理树数据源与 teamwork_board.work_items 读取，不从 label 或顺序猜。
+// （sessionID）只从代理树数据源读取，不从 label 或顺序猜。
 
 import { escapeHtml } from "./components.js";
 import { buildSubagentGraphDSL, ganttStatusMeta } from "./subagent-graph.js";
@@ -39,16 +39,6 @@ function resolveSessionLabel(session, sessions) {
   return clean(row?.meta?.alias) || clean(row?.name) || "主会话";
 }
 
-// indexWorkItems 只给 teamwork 工作项补会话号（数据源仍在团队看板，不是代理树）。
-function indexWorkItems(teamworkBoard) {
-  const out = new Map();
-  for (const item of Array.isArray(teamworkBoard?.work_items) ? teamworkBoard.work_items : []) {
-    const id = clean(item?.id);
-    if (id) out.set(id, item);
-  }
-  return out;
-}
-
 function makeNode({ kind, key, label, status, sessionID = "", nodeID = "", path, children = [] }) {
   return { kind, key, label, status, sessionID, nodeID, path, children };
 }
@@ -56,17 +46,16 @@ function makeNode({ kind, key, label, status, sessionID = "", nodeID = "", path,
 // buildAgentTree 把快照投影成四层代理树（根 = project 节点）。
 //
 //   workspace/session/sessions 来自快照；`agentTree` 是 agent-tree-source.js 的
-//   唯一代理树投影（含里程碑分组），`teamworkBoard` 只补 goal 工作项；dsl 可由
-//   调用方预先算好传入，避免同帧重复投影（app.js 与 swarm 画布共用）。
+//   唯一代理树投影（含里程碑分组与拓扑表标题）；dsl 可由调用方预先算好传入，
+//   避免同帧重复投影（app.js 与 swarm 画布共用）。
 export function buildAgentTree({
   workspace = null,
   session = null,
   sessions = [],
-  teamworkBoard = null,
   agentTree = null,
   dsl: providedDSL = null
 } = {}) {
-  const dsl = providedDSL || buildSubagentGraphDSL({ teamworkBoard, agentTree });
+  const dsl = providedDSL || buildSubagentGraphDSL({ agentTree });
   const sessionID = clean(session?.id);
   const projectLabel = clean(workspace?.name) || "当前项目";
   const hasAnything = Boolean(sessionID) || Boolean(clean(workspace?.name)) || Boolean(clean(workspace?.id)) || dsl.mode !== "empty";
@@ -109,7 +98,6 @@ export function buildAgentTree({
 
   // 子代理层：节点身份来自 DSL（DSL 只搬运代理树数据源的会话身份）；
   // 分组/父子关系来自 DSL（不另做归一化）。
-  const workItemByID = indexWorkItems(teamworkBoard);
   const hierarchyParent = new Map();
   for (const edge of Array.isArray(dsl.edges) ? dsl.edges : []) {
     if (edge?.kind !== "hierarchy") continue;
@@ -119,13 +107,12 @@ export function buildAgentTree({
   for (const dslNode of Array.isArray(dsl.nodes) ? dsl.nodes : []) {
     if (!dslNode || dslNode.kind !== "subagent" || dslNode.id === dsl.root?.id) continue;
     const rawID = clean(dslNode.rawID || dslNode.detailID);
-    const workItem = workItemByID.get(rawID) || null;
     const node = makeNode({
       kind: "subagent",
       key: dslNode.id,
       label: clean(dslNode.label) || rawID || dslNode.id,
       status: dslNode.status || "pending",
-      sessionID: clean(dslNode.sessionID) || clean(workItem?.session_id),
+      sessionID: clean(dslNode.sessionID),
       nodeID: rawID || clean(dslNode.detailID),
       path: []
     });

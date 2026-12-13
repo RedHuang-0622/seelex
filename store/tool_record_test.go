@@ -14,7 +14,7 @@ import (
 // 工具记录读数的会话级落盘：一行一批（整份快照）、读侧取最后一行、按会话隔离、
 // 残尾/坏行跳过——2026-10-15 用户口径："走会话粒度下的 store + 批次更新"。
 func TestToolRecordSnapshotIsSessionScopedAndLastLineWins(t *testing.T) {
-	repository, key := teamworkFixture(t)
+	repository, key := boardFixture(t)
 	ctx := context.Background()
 
 	if _, found, err := repository.layout.records.Read(ctx, key); err != nil || found {
@@ -57,7 +57,7 @@ func TestToolRecordSnapshotIsSessionScopedAndLastLineWins(t *testing.T) {
 
 // 崩溃语义：最后一行没写完（残尾）= 没提交，读侧回退到**上一行完整快照**。
 func TestToolRecordSnapshotSkipsCrashTail(t *testing.T) {
-	repository, key := teamworkFixture(t)
+	repository, key := boardFixture(t)
 	ctx := context.Background()
 	if err := repository.layout.records.Append(ctx, key, map[string]any{"at": "ok-1"}); err != nil {
 		t.Fatalf("AppendToolRecordSnapshot: %v", err)

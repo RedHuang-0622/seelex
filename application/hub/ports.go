@@ -215,13 +215,6 @@ type EditForker interface {
 	DeleteFork(ctx context.Context, childSessionID string) error
 }
 
-// SubsessionReclaimer owns the cross-session half of team_close. The requesting
-// sessiond supplies only session IDs; the implementation validates ownership
-// against the durable team plan/bindings before deleting another session.
-type SubsessionReclaimer interface {
-	ReclaimSubsession(ctx context.Context, mainSessionID, targetSessionID, reason string) error
-}
-
 // SessionDataDeleter 是 hub 直接删除会话持久数据的窄端口（B-删除改设计）：
 // 删除休眠会话**不得唤醒 sessiond**——为一个删除拉起整个宿主进程是凭空的
 // 性能热点。实现方（组合根）持有 store 的 Router 与工作区绑定，负责按
@@ -250,6 +243,11 @@ type SessionTopology interface {
 	ReadProvenance(ctx context.Context, sessionID string) (dto.SessionProvenance, error)
 	WriteTopo(ctx context.Context, sessionID string, change dto.SessionTopologyChange) error
 	RemoveParent(ctx context.Context, childID string, parentID string) error
+}
+
+// SessionMilestoneReader 读取上级会话拓扑表里的里程碑定义（供 subagent_list 附带标题与依赖）。
+type SessionMilestoneReader interface {
+	ListMilestones(ctx context.Context, sessionID string) ([]dto.SessionMilestone, error)
 }
 
 // ErrOrphanLedgerNotWired 表示板子没有装配决策账本：此时 `orphan.dispose` 一律

@@ -108,7 +108,6 @@ func newTurnStartTestApplication(t *testing.T, view *turnStartTestView, unit *se
 		PublishChatState:          func(string) { calls = append(calls, "publish-chat") },
 		SetCurrentTaskBatch:       func(string, string) { calls = append(calls, "batch") },
 		PublishRuntimeProjections: func() { calls = append(calls, "runtime") },
-		DiscardMailbox:            func(string) { calls = append(calls, "mailbox") },
 		PublishEvent: func(_ event.EventKind, _ uint64, _, _ string, _ any) {
 			calls = append(calls, "event")
 		},
@@ -243,9 +242,8 @@ func TestTurnStartAdmissionReturnsTurnIDForIdleSubmission(t *testing.T) {
 		TitleFor:       func(input string) model.SessionTitle { return model.SessionTitle{Value: input} },
 		SetSessionChat: func(string, model.ChatState) {}, PublishChatState: func(string) {},
 		SetCurrentTaskBatch: func(string, string) {}, PublishRuntimeProjections: func() {},
-		DiscardMailbox: func(string) {},
-		PublishEvent:   func(event.EventKind, uint64, string, string, any) {},
-		Dispatch:       func(context.Context, string, string, applicationconversation.Request) {},
+		PublishEvent: func(event.EventKind, uint64, string, string, any) {},
+		Dispatch:     func(context.Context, string, string, applicationconversation.Request) {},
 	})
 
 	request := applicationconversation.Request{DisplayInput: "hello"}.WithClientMsgIDs("client-2")

@@ -104,9 +104,6 @@ type Options struct {
 	// EditFork owns board-side child creation for session.edit_and_fork.
 	// nil preserves the legacy in-process route for mono/test assemblies.
 	EditFork apphub.EditForker
-	// SubsessionReclaimer owns hub-side cleanup requested by a team owner.
-	// nil makes host.subsession.reclaim explicitly unavailable.
-	SubsessionReclaimer apphub.SubsessionReclaimer
 	// SessionDataDeleter deletes a session's persisted data hub-side（休眠会话
 	// 删除不走唤醒）。nil = 无 store 装配，session.delete 对休眠会话回
 	// HOST_UNREACHABLE（与旧行为一致）。
@@ -267,7 +264,6 @@ type Server struct {
 	// board-migration-plan.md §2.2：驻留判定是领域，传输层只该剩帧、监听、写超时。
 	residency        apphub.SessionResidency
 	settings         apphub.SettingsOwner
-	reclaimer        apphub.SubsessionReclaimer
 	dataDeleter      apphub.SessionDataDeleter
 	statusLedger     apphub.SessionStatusLedger
 	statusBroadcast  *statusBroadcast
@@ -365,7 +361,6 @@ func New(opts Options) (*Server, error) {
 	}
 	s.residency = opts.SessionResidency
 	s.settings = opts.Settings
-	s.reclaimer = opts.SubsessionReclaimer
 	s.dataDeleter = opts.SessionDataDeleter
 	s.statusLedger = opts.SessionStatus
 	s.statusBroadcast = newStatusBroadcast(opts.StatusBroadcastInterval)

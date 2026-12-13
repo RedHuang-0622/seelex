@@ -117,9 +117,9 @@ test("工作台与子代理读面迁进页面模块：旧 section 不再挂在 i
   ]) {
     assert.equal(html.includes(retired), false, `旧工作台面板的宿主已随 R9 删除：${retired}`);
   }
-  // 接替面：任务/目标/团队由工作台页渲染，拓扑与信息卡由子代理页复用图渲染件。
+  // 接替面：任务/目标由工作台页渲染，拓扑与信息卡由子代理页复用图渲染件。
   assert.match(page, /renderWorkbenchSummary\(/, "工作台页必须渲染任务摘要");
-  assert.match(page, /renderTeamBoard\(/, "工作台页必须渲染团队看板");
+  assert.equal(page.includes("renderTeamBoard("), false, "B10d 退场：工作台页不再渲染团队看板");
   assert.match(subagent, /from "\.\/subagent-graph\.js"/, "子代理页必须复用图拓扑渲染件");
   assert.match(subagent, /mountSubagentGraphCanvas/, "子代理页必须复用拓扑画布挂载件");
   assert.match(subagent, /mountGraph\(/, "子代理页必须真正挂载拓扑画布");

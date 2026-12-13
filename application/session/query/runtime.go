@@ -16,7 +16,6 @@ func SessionRuntimeOf(runtime model.RuntimeState) model.SessionRuntime {
 		Replan:            runtime.Replan,
 		Plan:              model.CloneRuntimeState(model.RuntimeState{Plan: runtime.Plan}).Plan,
 		TodoItems:         append([]dto.TodoItem(nil), runtime.TodoItems...),
-		SubAgentTree:      append([]dto.SubAgentTreeNode(nil), runtime.SubAgentTree...),
 		GoalSkillActive:   runtime.GoalSkillActive,
 		GoalGovernance:    CloneGoalGovernanceView(runtime.GoalGovernance),
 		ActiveSkills:      append([]string(nil), runtime.ActiveSkills...),

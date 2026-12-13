@@ -11,20 +11,8 @@ import (
 
 // SubagentSessionDetail 返回子代理节点详情（会话记录 + 上下文快照 +
 // 功能打点；条目详情弹窗唯一的数据面）。
-//
-// `sessionID` 是**隧道路由键**（v25：板按它把请求转发到归属 sessiond 的
-// subagentview.Coordinator——详情数据只在宿主进程里）。两段必填、缺号显式报错
-// （与 AgentTeamRoleSnapshot 的 role_session_id 同一纪律：缺号即报错，不猜）。
-// 回退链：`SubagentDetail`（v25 线上窄面）→ `Subagents.Detail`（mono 测试夹具
-// 路径，无路由键）→ unwired 显式报错。
-func (bridge *Bridge) SubagentSessionDetail(nodeID, sessionID string) (*protocol.SubagentDetail, error) {
-	ctx := bridge.requestContext()
-	if trimmed := strings.TrimSpace(sessionID); trimmed != "" && bridge.deps.SubagentDetail != nil {
-		return bridge.deps.SubagentDetail.SubagentDetail(ctx, trimmed, nodeID)
-	}
-	// 回退：进程内读法（mono 形态 / 测试夹具）。那一面没有 session_id 参数，
-	// 是同一语义在单进程里的形状，不与线上读面合并。
-	return bridge.deps.Subagents.Detail(ctx, nodeID)
+func (bridge *Bridge) SubagentSessionDetail(nodeID, _ string) (*protocol.SubagentDetail, error) {
+	return bridge.deps.Subagents.Detail(bridge.requestContext(), nodeID)
 }
 
 // ClearSubagentTree 清空子代理树（工作区「子代理」分区清空按钮）。

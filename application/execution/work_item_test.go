@@ -30,9 +30,6 @@ func TestWorkItemApplicationDelegatesExecutionReads(t *testing.T) {
 	runtime := &workItemRuntimeStub{}
 	application := NewWorkItem(WorkItemDeps{
 		Runtime: runtime,
-		BoardView: func(sessionID string) *dto.TeamworkBoardView {
-			return &dto.TeamworkBoardView{TeamID: sessionID}
-		},
 		SessionLive: func(sessionID string) dto.TeammateSessionLiveView {
 			return dto.TeammateSessionLiveView{SessionID: sessionID}
 		},
@@ -47,9 +44,6 @@ func TestWorkItemApplicationDelegatesExecutionReads(t *testing.T) {
 	inspection, err := application.TeammateInspection(context.Background(), "main", "builder")
 	if err != nil || inspection.Role != "builder" {
 		t.Fatalf("TeammateInspection = %+v, %v", inspection, err)
-	}
-	if board := application.BoardView("session-a"); board == nil || board.TeamID != "session-a" {
-		t.Fatalf("BoardView = %+v", board)
 	}
 	if live := application.SessionLive("session-a"); live.SessionID != "session-a" {
 		t.Fatalf("SessionLive = %+v", live)

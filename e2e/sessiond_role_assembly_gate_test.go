@@ -25,7 +25,6 @@ func sessiondProtocolMethods() []string {
 	return []string{
 		apphub.UnitMethodSessionSnapshot, apphub.UnitMethodSessionHistory, apphub.UnitMethodSessionEvents,
 		apphub.UnitMethodGoalPause, apphub.UnitMethodGoalContinue,
-		apphub.UnitMethodSubagentDetail,
 		apphub.UnitMethodToolRecordBoard, apphub.UnitMethodReferenceResult, apphub.UnitMethodRoleSessionRead,
 		apphub.UnitMethodAccountList, apphub.UnitMethodAccountSelect, apphub.UnitMethodAccountBalance,
 		apphub.UnitMethodWorkspaceRead,

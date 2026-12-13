@@ -96,9 +96,7 @@ type BoardPresence interface {
 	FrontendEntries() []contracthub.FrontendEntry
 }
 
-// SubagentProjection owns the idempotent merge and list projection for the
-// board-side subagent summary rows.
+// SubagentProjection owns the list projection for the board-side subagent summary rows.
 type SubagentProjection interface {
 	List([]contracthub.SubsessionSummary) []contracthub.SubsessionSummary
-	Merge(contracthub.SubsessionSummary, contracthub.SubsessionProgress) (contracthub.SubsessionSummary, bool, bool)
 }

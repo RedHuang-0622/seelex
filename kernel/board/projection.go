@@ -4,8 +4,8 @@ package board
 //
 // 口径（与 store/project_board.go 的存储面同一份契约，写在这里防误读）：
 //
-//  1. 本文件**不产出任何判定**（I3）：只把活体投影的字段搬到投影行里（"零判定"）。
-//     状态/依赖/收口一律**原样搬运**；域内判定照旧读 task 注册表、plan、teamwork 事实。
+//  1. 本文件**不产出任何判定**（I3）：只把活体投影与拓扑表里程碑搬到投影行里（"零判定"）。
+//     状态/依赖一律**原样搬运**；域内判定照旧读 task 注册表与 store/sessiontopology。
 //  2. 投影**不是输入**（I2）：本文件里的任何函数都不进入模型上下文、不参与领域判定；
 //     投影文件被篡改只影响"文件的读"，活体投影与判定一字不变。
 //  3. 投影**可删可重建**（I1）：落盘失败 / 文件被删 / 进程重启都只意味着"下次触发重建"，
@@ -13,31 +13,22 @@ package board
 //  4. 触发面是一张**表**（TriggerFor）：不在调用点上散落 `name == "…"`。
 //  5. 同步器**不做 IO**：OnToolComplete 只做「判触发面 → 标脏 → 唤醒唯一 flush goroutine」；
 //     写盘只有 flush 一条路，且在独立 goroutine 上跑（回合路径零开销）。
-//  6. 落点只有两个白名单文件：work 行 → ProjectBoardWorkFile；milestone / milestone_item
-//     行 → ProjectBoardTeamworkFile（I6：空集合**不建文件**，"没有就是没有"）。
+//  6. 落点只有两个白名单文件：work 行 → ProjectBoardWorkFile；milestone 行 →
+//     ProjectBoardTeamworkFile（I6：空集合**不建文件**，"没有就是没有"）。
 //
 // 不搬的字段（显式列出，避免"漏了"与"故意"读不出来）：
-//   - worktree（TeamworkWorkItem.Worktree）：绝对路径。投影文件是派生数据，落绝对路径会把
-//     用户机器上的目录布局写进一份跨机不可复现的文件里（与其他行的纪律不一致）。现场归属
-//     的活体口径在 teamwork 事实源（绑定账本 / 工作项本身）。
-//   - handle（TeamworkWorkItem.Handle）：**进程内投影**（jobs I-4：句柄只在内存，重启即作废）。
-//     落盘等于把一份注定过期的指针固化成"事实"，读侧要么误用、要么再判一次"它还算不算数"。
 //   - trace / 打点（WorkItem.Trace）：高频、体量最大、对"看板"无新信息（看板看的是"活与状态"，
 //     过程读数归工作表格活体读面）。
-//   - attachments（WorkItem.Attachments）：可能含绝对路径，同 worktree。
+//   - attachments（WorkItem.Attachments）：可能含绝对路径，跨机不可复现。
 //
 // 未新写第二份状态判定（"交付列复用清单"，一句话：本文件里没有任何一处是在**解释**状态）：
 //   buildWorkTable            application/assembly/work_table.go:30   活体 work 行（唯一实现）
 //   taskRecordsForSession     application/session/viewstate.TaskScope   按会话取 task 注册表快照的 scope 判据（与打点块同源）
-//   TeamworkPlan.Milestones   store/teamwork.go:98         里程碑与工作项的唯一事实源
-//   TeamworkState.Milestones  store/teamwork.go:151        里程碑运行态（优先读法）
-//   TeamworkState.State       store/teamwork.go:167        整队收口（空 = 未收口）
+//   Topology.Milestones       store/sessiontopology/topology.go       会话拓扑表里的里程碑事实源
 //   WorkItem                  middle/protocol/model/state.go:612      工作表格行（字段映射的输入）
 //
 // 本项**没有**第二份判定的地方（逐条对应）：无 status 归一/翻译（原样搬运，空串不补值）；
-// 无依赖推导（merger/planDependencies 那套留在活体投影里）；无收口判定（只与
-// dto.TeamworkStateClosed 这一个常量比对）；无会话归属判定（沿用行自带的
-// SessionID）；无"计划是否算有编排"这类内容判定（teamworkPlanHasOrchestration 是看板读侧的事）。
+// 无依赖推导；无会话归属判定（沿用行自带的 SessionID）。
 import (
 	"crypto/sha256"
 	"encoding/hex"
@@ -82,24 +73,17 @@ var projectBoardWorkKindProjected = map[string]bool{
 // 映射规则（全部是字段搬运）：
 //   - work 行：只搬 kind ∈ {todo, task}（判据表见 projectBoardWorkKindProjected），
 //     key = "work:<id>"，载荷 = model.WorkItem 的字段白名单；
-//   - milestone 行：来自 teamPlan.Milestones，key = "milestone:<id>"，状态取数 =
-//     运行态 TeamworkState.Milestones[id] 优先、计划里 ms.Status 兜底（**空串原样保留**：
-//     "空 = pending"是存储层的约定，投影不替它补值——补值就是第二份判据）；
-//   - milestone_item 行：来自 ms.Items，key = "milestone_item:<id>"，状态原样搬运。
-//
-// key 带 kind 前缀不是装饰：折叠读（FoldProjectBoardRows）**只按 Key 取最大 Seq**，
-// 而里程碑 id 与工作项 id 是两套命名空间（ValidateTeamworkPlan 不查它们互不相同），
-// 前缀是"同一条 key 不会跨 kind 撞车"的唯一保证。
+//   - milestone 行：来自拓扑表的 milestones，key = "milestone:<id>"，标题、依赖与状态
+//     原样搬运（空串不补默认值）。
 func BuildProjectBoardRows(
 	scope dto.ProjectBoardScope,
 	seq uint64,
 	at int64,
 	workItems []model.WorkItem,
-	teamPlan *dto.TeamworkPlan,
-	teamState *dto.TeamworkState,
+	milestones []dto.SessionMilestone,
 	evidenceChars int,
 ) []dto.ProjectBoardRow {
-	rows := make([]dto.ProjectBoardRow, 0, len(workItems)+8)
+	rows := make([]dto.ProjectBoardRow, 0, len(workItems)+len(milestones))
 	for _, item := range workItems {
 		if !projectBoardWorkKindProjected[strings.TrimSpace(item.Kind)] {
 			continue
@@ -111,27 +95,14 @@ func BuildProjectBoardRows(
 		rows = append(rows, projectBoardRow(scope, seq, at,
 			dto.ProjectBoardKindWork, "work:"+id, projectBoardWorkPayload(item, evidenceChars)))
 	}
-	if teamPlan == nil {
-		return rows
-	}
-	state := projectBoardTeamState(teamPlan, teamState)
-	for _, milestone := range teamPlan.Milestones {
+	for _, milestone := range milestones {
 		milestoneID := strings.TrimSpace(milestone.ID)
 		if milestoneID == "" {
 			continue
 		}
 		rows = append(rows, projectBoardRow(scope, seq, at,
 			dto.ProjectBoardKindMilestone, "milestone:"+milestoneID,
-			projectBoardMilestonePayload(milestone, state, evidenceChars)))
-		for _, item := range milestone.Items {
-			itemID := strings.TrimSpace(item.ID)
-			if itemID == "" {
-				continue
-			}
-			rows = append(rows, projectBoardRow(scope, seq, at,
-				dto.ProjectBoardKindMilestoneItem, "milestone_item:"+itemID,
-				projectBoardMilestoneItemPayload(milestoneID, item, evidenceChars)))
-		}
+			projectBoardMilestonePayload(milestone, evidenceChars)))
 	}
 	return rows
 }
@@ -188,79 +159,15 @@ func projectBoardWorkPayload(item model.WorkItem, evidenceChars int) map[string]
 	return payload
 }
 
-// projectBoardMilestonePayload 把里程碑映射成载荷。
-//
-// 整队收口写在里程碑行上（载荷 team_state / team_closed）：它是"这一板还在不在册"的唯一读法，
-// 而里程碑行是**团队块**的锚（work 行是"活"，里程碑行是"编排"）。没有里程碑时无从表达——
-// 没有编排就没有"收口"这一问（不是漏读）。
-func projectBoardMilestonePayload(milestone dto.TeamworkMilestone, state dto.TeamworkState, evidenceChars int) map[string]any {
+// projectBoardMilestonePayload 把拓扑表里程碑映射成载荷（字段原样搬运，空串不补值）。
+func projectBoardMilestonePayload(milestone dto.SessionMilestone, evidenceChars int) map[string]any {
 	payload := map[string]any{"id": strings.TrimSpace(milestone.ID)}
-	projectBoardPutText(payload, "name", milestone.Name)
-	projectBoardPutText(payload, "status", projectBoardMilestoneStatus(milestone, state))
-	projectBoardPutText(payload, "content", worktable.TruncateWorkEvidence(milestone.Content, evidenceChars))
+	projectBoardPutText(payload, "title", worktable.TruncateWorkEvidence(milestone.Title, evidenceChars))
+	projectBoardPutText(payload, "status", milestone.Status)
 	if len(milestone.DependsOn) > 0 {
 		payload["depends_on"] = append([]string(nil), milestone.DependsOn...)
 	}
-	if len(milestone.Required) > 0 {
-		payload["required"] = append([]string(nil), milestone.Required...)
-	}
-	payload["team_closed"] = state.State == dto.TeamworkStateClosed
-	projectBoardPutText(payload, "team_state", state.State)
 	return payload
-}
-
-// projectBoardMilestoneStatus 是里程碑状态的**唯一读法**：运行态优先、声明态兜底。
-//
-// 空串**原样返回**（不补 "pending"）：`空 = pending` 是存储层的约定
-// （store/teamwork.go 的常量注释），补值就是把同一条约定写成第二份判据。
-func projectBoardMilestoneStatus(milestone dto.TeamworkMilestone, state dto.TeamworkState) string {
-	if runtime := strings.TrimSpace(state.Milestones[strings.TrimSpace(milestone.ID)]); runtime != "" {
-		return runtime
-	}
-	return strings.TrimSpace(milestone.Status)
-}
-
-// projectBoardMilestoneItemPayload 把里程碑内的工作项映射成载荷（状态/依赖原样搬运）。
-//
-// milestone 取**父节点 id**：归属就是 plan 的结构，而声明的 item.Milestone 在
-// ValidateTeamworkPlan 里必须与父节点一致（不一致整份计划被拒），读侧不再二次判定。
-func projectBoardMilestoneItemPayload(milestoneID string, item dto.TeamworkWorkItem, evidenceChars int) map[string]any {
-	payload := map[string]any{
-		"id":        strings.TrimSpace(item.ID),
-		"milestone": milestoneID,
-	}
-	projectBoardPutText(payload, "role", item.Role)
-	projectBoardPutText(payload, "name", item.Name)
-	projectBoardPutText(payload, "status", item.Status)
-	projectBoardPutText(payload, "description", worktable.TruncateWorkEvidence(item.Description, evidenceChars))
-	projectBoardPutText(payload, "goal", worktable.TruncateWorkEvidence(item.Goal, evidenceChars))
-	projectBoardPutText(payload, "session_id", item.SessionID)
-	projectBoardPutText(payload, "note", worktable.TruncateWorkEvidence(item.Note, evidenceChars))
-	if len(item.DependsOn) > 0 {
-		payload["depends_on"] = append([]string(nil), item.DependsOn...)
-	}
-	if item.StartedAt > 0 {
-		payload["started_at"] = item.StartedAt
-	}
-	if item.FinishedAt > 0 {
-		payload["finished_at"] = item.FinishedAt
-	}
-	return payload
-}
-
-// projectBoardTeamState 取整队运行态：显式传入的 TeamworkState 优先，否则用计划里那份兜底。
-//
-// 注意计划里的 `State` **本身就是**一个 TeamworkState（TeamworkPlan.State 字段类型，见
-// store/teamwork.go:98）——所以"读整队收口"读的永远是 TeamworkState.State，
-// 不存在"TeamworkPlan.State 是另一个字符串"这种事。
-func projectBoardTeamState(plan *dto.TeamworkPlan, state *dto.TeamworkState) dto.TeamworkState {
-	if state != nil {
-		return *state
-	}
-	if plan != nil {
-		return plan.State
-	}
-	return dto.TeamworkState{}
 }
 
 // projectBoardPutText 把非空文本写进载荷（空字段不落盘：读侧沿用"缺失 = 空 = 该域约定值"
@@ -295,12 +202,11 @@ func projectBoardRowsForFile(
 	seq uint64,
 	at int64,
 	workItems []model.WorkItem,
-	teamPlan *dto.TeamworkPlan,
-	teamState *dto.TeamworkState,
+	milestones []dto.SessionMilestone,
 	file string,
 	evidenceChars int,
 ) []dto.ProjectBoardRow {
-	work, teamwork := projectBoardBlocks(BuildProjectBoardRows(scope, seq, at, workItems, teamPlan, teamState, evidenceChars))
+	work, teamwork := projectBoardBlocks(BuildProjectBoardRows(scope, seq, at, workItems, milestones, evidenceChars))
 	if file == dto.ProjectBoardTeamworkFile {
 		return teamwork
 	}
@@ -351,20 +257,11 @@ var projectBoardTriggerTable = map[string]struct {
 }{
 	// off：投影关掉（一行都不落）。
 	ProjectBoardHookModeOff: {},
-	// todo_list（**默认档**）：只看"活"变了没有——todolist 四个动作与 task 的两个端点，
-	// 加上 goal_* 里**会改看板**的那几个动作。
-	//
-	// 为什么它们必须在这里（2026-10-30 现场实测）：投影的**唯一**写入口是
-	// `OnToolComplete`，而它对不在本表里的工具名直接返回——于是
-	// `goal_plan` / `goal_work` 改变了活（计划、工作项、作业行），
-	// 默认档下 teamwork.jsonl 却**一行都不会追加**（等 5 秒也不会，不是抖动）：
-	// 实测同一会话里派发之后 mtime 不动、行数不变，直到下一次 todo_* 才被撞醒。
-	// 只收**变更面**：goal_join 是读面，收进来只会制造无谓唤醒。
+	// todo_list（**默认档**）：只看"活"变了没有——todolist 四个动作、task 的两个端点，
+	// 加上里程碑变更工具 `goal_milestone`。只收变更面：`goal_join` 是读面，不收进来。
 	ProjectBoardHookModeTodoList: {names: []string{
 		"todo_init", "todo_add", "todo_done", "todo_status", "task_add", "task_complete",
-		"goal_plan", "goal_work", "goal_item", "goal_milestone", "goal_close",
-		"team_plan", "team_work", "team_item", "team_milestone", "team_dispatch",
-		"team_accept", "team_fail", "team_recover", "team_close",
+		"goal_milestone",
 	}},
 	// task_complete：只在一次活收尾时投影（省流档；代价是进行中的状态要等收尾才上板）。
 	ProjectBoardHookModeTaskComplete: {names: []string{"task_complete"}},

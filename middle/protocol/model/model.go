@@ -178,10 +178,6 @@ func CloneRuntimeState(runtime RuntimeState) RuntimeState {
 	return protocol.CloneRuntimeState(runtime)
 }
 
-func CloneTeamworkBoardView(view *dto.TeamworkBoardView) *dto.TeamworkBoardView {
-	return protocol.CloneTeamworkBoardView(view)
-}
-
 func CloneWorkTableBatches(batches []WorkTableBatch) []WorkTableBatch {
 	return protocol.CloneWorkTableBatches(batches)
 }

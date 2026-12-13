@@ -14,8 +14,7 @@ func TestConversationTurnCleanupRunsFullSuccessfulPath(t *testing.T) {
 	var calls []string
 	projection := view_state.RuntimeStateProjection{}
 	cleanup := applicationconversation.NewTurnCleanup(applicationconversation.TurnCleanupDeps{
-		StampRoute:     func(string, string) { calls = append(calls, "route") },
-		DiscardMailbox: func(string) { calls = append(calls, "mailbox") },
+		StampRoute: func(string, string) { calls = append(calls, "route") },
 		CollectProjection: func(string) view_state.RuntimeStateProjection {
 			calls = append(calls, "projection")
 			return projection
@@ -36,7 +35,7 @@ func TestConversationTurnCleanupRunsFullSuccessfulPath(t *testing.T) {
 	if !reflect.DeepEqual(got, projection) {
 		t.Fatalf("projection = %+v", got)
 	}
-	want := "flush,route,mailbox,projection,checkpoints,recovery,stop-draft"
+	want := "flush,route,projection,checkpoints,recovery,stop-draft"
 	if strings.Join(calls, ",") != want {
 		t.Fatalf("calls = %v, want %s", calls, want)
 	}
@@ -48,8 +47,7 @@ func TestConversationTurnCleanupCombinesErrorsAndKeepsRunning(t *testing.T) {
 	var recorded error
 	var calls []string
 	cleanup := applicationconversation.NewTurnCleanup(applicationconversation.TurnCleanupDeps{
-		StampRoute:     func(string, string) { calls = append(calls, "route") },
-		DiscardMailbox: func(string) { calls = append(calls, "mailbox") },
+		StampRoute: func(string, string) { calls = append(calls, "route") },
 		CollectProjection: func(string) view_state.RuntimeStateProjection {
 			calls = append(calls, "projection")
 			return view_state.RuntimeStateProjection{}
@@ -73,7 +71,7 @@ func TestConversationTurnCleanupCombinesErrorsAndKeepsRunning(t *testing.T) {
 	if !errors.Is(err, turnErr) || recorded != turnErr {
 		t.Fatalf("Cleanup error = %v recorded=%v", err, recorded)
 	}
-	want := "route,mailbox,projection,checkpoints,record,stop-draft"
+	want := "route,projection,checkpoints,record,stop-draft"
 	if strings.Join(calls, ",") != want {
 		t.Fatalf("calls = %v, want %s", calls, want)
 	}
@@ -96,7 +94,6 @@ func TestConversationTurnCleanupWrapsFlushAndRecoveryErrors(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			cleanup := applicationconversation.NewTurnCleanup(applicationconversation.TurnCleanupDeps{
 				StampRoute:        func(string, string) {},
-				DiscardMailbox:    func(string) {},
 				CollectProjection: func(string) view_state.RuntimeStateProjection { return view_state.RuntimeStateProjection{} },
 				RemoveCheckpoints: func(string) error { return nil },
 				RemoveRecovery:    func(string) error { return test.recovery },

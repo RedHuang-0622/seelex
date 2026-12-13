@@ -154,7 +154,6 @@ func (service *Service) assembleConversationTurnComponents() {
 
 	execution := applicationconversation.NewTurnExecution(applicationconversation.TurnExecutionDeps{
 		BindProjectRoot:     service.bindSessionProjectRoot,
-		SyncSubagentPolicy:  service.syncSubagentPolicyFor,
 		SyncReasoningEffort: service.syncSessionReasoningEffortFor,
 		SyncFullAccess:      service.syncFullAccessFor,
 	})
@@ -215,8 +214,7 @@ func (service *Service) assembleConversationTurnComponents() {
 		Fail:                    service.components.tasks.FailTaskLocked,
 	})
 	cleanup := applicationconversation.NewTurnCleanup(applicationconversation.TurnCleanupDeps{
-		StampRoute:     service.components.conversationStreamRuntime.StampServedRoute,
-		DiscardMailbox: service.discardPendingSubagentContextsFor,
+		StampRoute: service.components.conversationStreamRuntime.StampServedRoute,
 		CollectProjection: func(sessionID string) view_state.RuntimeStateProjection {
 			return service.components.view.CollectRuntimeProjectionFor(context.Background(), sessionID)
 		},
@@ -288,7 +286,6 @@ func (service *Service) assembleConversationTurnComponents() {
 		PublishChatState:          service.publishChatStateFor,
 		SetCurrentTaskBatch:       service.Deps.Runtime.SetCurrentTaskBatch,
 		PublishRuntimeProjections: service.publishRuntimeProjections,
-		DiscardMailbox:            service.discardPendingSubagentContextsFor,
 		PublishEvent: func(kind event.EventKind, revision uint64, requestID, sessionID string, payload any) {
 			service.publishSessionEvent(kind, revision, requestID, sessionID, payload)
 		},

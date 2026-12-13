@@ -19,7 +19,7 @@ var repositoryModules = []string{
 	"kernel/context", "backend/engine/input",
 	"kernel/state",
 	"kernel/prompt", "kernel/prompt/assets", "kernel/session",
-	"application/execution/subagentview", "kernel/task",
+	"kernel/task",
 	"application/session/state", "application/session/residency", "application/session/history",
 	"application/session/fork",
 	"application/workspace/switch",
@@ -46,7 +46,6 @@ var repositoryModules = []string{
 	"kernel/goal",
 	// M5-R8b：agentteam（角色身份 + 写入侧规整，包名 `agentteam` → `team`）与
 	// resume（领域无关恢复模板）归位多代理板块（plan §2.7）。
-	"backend/multiagent/team", "backend/multiagent/resume",
 	"middle/protocol/event", "middle/protocol/model", "application/prompt",
 	"console", "backend/limit/accountwindow", "backend/limit/approval",
 	"kernel/limit", "kernel/limit/effort", "kernel/limit/loop",
@@ -66,7 +65,6 @@ var repositoryModules = []string{
 	"backend/engine/assemble", "backend/engine/obs", "backend/tool/io/fs",
 	"backend/tool/io/media", "internal/config",
 	"backend/workunit",
-	"backend/multiagent/teamwork",
 	"internal/model", "internal/stream",
 	"internal/telemetry",
 	"backend/tool/search", "backend/limit/gate", "backend/tool/task", "backend/tool/websearch", "backend/engine/context/seelectx", "backend/engine/context/seelectx/compactor",

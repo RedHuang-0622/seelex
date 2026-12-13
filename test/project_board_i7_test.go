@@ -125,8 +125,9 @@ func TestProjectBoardPrefixBytesIdentical(t *testing.T) {
 	// 能力开的这一臂按生产装配补齐两件事：注入订阅口 + 注册读取面。
 	sink, closeSink, err := boot.ProjectBoardSinkFor(
 		onLimits.ProjectBoard, storeboardrouter.New(),
-		on.components.Execution.ProjectBoard.WorkTableRowsFor, assembly.ComponentsFor(on.app).Execution.ProjectBoard.ProjectBoardTeamPlanFor,
-		assembly.ComponentsFor(on.app).Execution.ProjectBoard.ProjectBoardTeamStateFor, on.components.Execution.ProjectBoard.ProjectRootFor,
+		on.components.Execution.ProjectBoard.WorkTableRowsFor,
+		assembly.ComponentsFor(on.app).Execution.ProjectBoard.ProjectBoardMilestonesFor,
+		on.components.Execution.ProjectBoard.ProjectRootFor,
 		func() int { return limit.Get().EvidenceChars },
 	)
 	if err != nil {
@@ -165,8 +166,9 @@ func TestProjectBoardNeverReachesRequest(t *testing.T) {
 	harness := newFullChainHarnessWithLimits(t, AccountsPath, projectRoot, 30*time.Second, true, limits)
 	sink, closeSink, err := boot.ProjectBoardSinkFor(
 		limits.ProjectBoard, storeboardrouter.New(),
-		harness.components.Execution.ProjectBoard.WorkTableRowsFor, assembly.ComponentsFor(harness.app).Execution.ProjectBoard.ProjectBoardTeamPlanFor,
-		assembly.ComponentsFor(harness.app).Execution.ProjectBoard.ProjectBoardTeamStateFor, harness.components.Execution.ProjectBoard.ProjectRootFor,
+		harness.components.Execution.ProjectBoard.WorkTableRowsFor,
+		assembly.ComponentsFor(harness.app).Execution.ProjectBoard.ProjectBoardMilestonesFor,
+		harness.components.Execution.ProjectBoard.ProjectRootFor,
 		func() int { return limit.Get().EvidenceChars },
 	)
 	if err != nil {

@@ -258,18 +258,8 @@ func TestRestFacesThreePlaces(t *testing.T) {
 // updated_at，而 state/seq 是 `host.subsession.progress` 维护进同一份索引投影的——所以"进度"
 // 不是第二条驱动方法（它的方向是 host → board）。这里把这条进度通道也在板上核一遍。
 func TestSubagentFaceRoundTripAndNegative(t *testing.T) {
-	client, pipePath, stateDir := startDriverBoard(t)
+	client, _, _ := startDriverBoard(t)
 	ctx := context.Background()
-
-	// 面板的"进度"通道（host → board）必须在契约与板侧都存在：驱动侧没有承载实现是**设计如此**。
-	const progress = "host.subsession.progress"
-	if !contracthub.IsKnownMethod(progress) {
-		t.Fatalf("%q 不在契约里：子代理列表的 state/seq 就没有来源", progress)
-	}
-	wire := dialMonoOnlyWire(t, pipePath, stateDir)
-	if !slices.Contains(wire.implemented, progress) {
-		t.Fatalf("hello.implemented 里没有 %q：板子不认进度帧，面板只能显示一行不动的摘要", progress)
-	}
 
 	// 真往返：`startDriverBoard` 用真实写入路径种了 sess-one，它没有子代理（合法常态）。
 	result, err := client.SubagentList(ctx, "sess-one")

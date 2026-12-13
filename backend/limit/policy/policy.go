@@ -179,10 +179,8 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				// goal 栈是主代理的治理状态：policy.go 对子代理整族不可见，
 				// 因此跟着 ctl 一起断位（比设计稿 §3.2 的 rw 更贴合现有口径）。
 				"goal_begin", "goal_update", "goal_done",
-				// Goal 计划面（旧 team_* alias 与 subagent_* 执行面已删除）。
-				"goal_plan", "goal_work", "goal_item", "goal_milestone", "goal_join", "goal_close",
 				// 新作业契约：下级会话派发与追问（委派面）。
-				"session_spawn", "job_send",
+				"session_spawn", "job_send", "goal_milestone",
 				// im_send（2026-11-21，v26 Dot-IM）：Dot master 的 IM 发送面。归 ctl
 				// 而非 rw：它不写项目与会话的任何持久事实（正文经 dot.send 事件过
 				// 板落盘，工具本身零写），是"会话对外发一条消息"的循环控制面——

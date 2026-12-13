@@ -80,12 +80,6 @@ type Deps struct {
 	Goals interface {
 		GoalGovernanceViewFor(sessionID string) *dto.GoalGovernanceView
 	}
-	// Teamwork 提供会话级**团队看板**只读投影（计划 + 作业行 + 审计流水；
-	// 无计划返回 nil）。nil 时投影留空（未装配 teamwork 编排面），前端整块退场。
-	// 契约：docs/arch/team-board-gui-tui-contract.md §3。
-	Teamwork interface {
-		TeamworkBoardViewFor(sessionID string) *dto.TeamworkBoardView
-	}
 	// ContextUsage 提供会话上下文分段占用读面（kernel/context owner；四区 +
 	// 工具 schema + board 粗估）。nil 时投影留空（未装配 context 协调器），
 	// 前端整块退场。裁决与口径见
@@ -125,9 +119,6 @@ type Coordinator struct {
 	}
 	goals interface {
 		GoalGovernanceViewFor(sessionID string) *dto.GoalGovernanceView
-	}
-	teamwork interface {
-		TeamworkBoardViewFor(sessionID string) *dto.TeamworkBoardView
 	}
 	contextUsage interface {
 		ContextUsageViewFor(sessionID string) *dto.ContextUsageView
@@ -180,7 +171,6 @@ func NewCoordinator(deps Deps) *Coordinator {
 		draftView:                deps.DraftView,
 		titleForSession:          deps.TitleForSession,
 		goals:                    deps.Goals,
-		teamwork:                 deps.Teamwork,
 		contextUsage:             deps.ContextUsage,
 		compactionLatency:        deps.CompactionLatency,
 		limits:                   deps.Limits,
@@ -328,7 +318,6 @@ func (c *Coordinator) CollectRuntimeProjectionFor(ctx context.Context, sessionID
 			TodoItems:          append([]dto.TodoItem(nil), c.Deps.Runtime.TodoSnapshot()...),
 			ScheduledTasks:     append([]dto.ScheduledTaskStatus(nil), c.Deps.Runtime.ScheduledTasksSnapshot()...),
 			ScheduledCommands:  append([]dto.ScheduledCommandInfo(nil), c.Deps.Runtime.ScheduledCommands()...),
-			SubAgentTree:       c.Deps.Engine.SubAgentTree(),
 		},
 		// 后台作业投影同样在锁外采样（Deps.Runtime.AsyncRunsSnapshot()）。
 		AsyncRuns: c.Deps.Runtime.AsyncRunsSnapshot(),
@@ -365,12 +354,6 @@ func (c *Coordinator) CollectRuntimeProjectionFor(ctx context.Context, sessionID
 		if goalView := c.goals.GoalGovernanceViewFor(sessionID); goalView != nil {
 			copyView := *goalView
 			projection.Runtime.GoalGovernance = &copyView
-		}
-	}
-	if c.teamwork != nil {
-		if boardView := c.teamwork.TeamworkBoardViewFor(sessionID); boardView != nil {
-			copyView := *boardView
-			projection.Runtime.TeamworkBoard = &copyView
 		}
 	}
 	// 工作表格是**项目/全局**读模型（跨会话台账）：无论视图会话还是后台

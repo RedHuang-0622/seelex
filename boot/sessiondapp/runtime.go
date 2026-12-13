@@ -25,7 +25,6 @@ import (
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"github.com/RedHuang-0622/seelex/store/workspace"
-	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 // runtimeLimits 是 initRuntime 加载的 limits（后续初始化消费）。
@@ -116,22 +115,7 @@ type Store struct {
 	*store.Stores
 }
 
-// openWorkUnitSessionStore 按角色需要打开 workunit 会话记录存储。
-//
-// 根 store 只提供**会话根适配器**（store.NewWorkUnitSessionRoots），记录存储本体在
-// store/workunit：组合根在这里把两者接起来。装配表不声明 AttachSubSessionStore 的
-// 角色不打开（缺席 = 未装配，消费方必须显式报出来，不许静默当成功）。
-func openWorkUnitSessionStore(st *Store) *storeworkunit.SessionStore {
-	if st == nil || st.Stores == nil || st.Router == nil {
-		return nil
-	}
-	return storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(st.Router))
-}
-
 // sessionProjectID 返回本进程的项目键：Router 的 active workspace（未绑定时为空）。
-//
-// 口径与 workunit 会话根适配器完全一致（同一个 Router.Workspace()），但**不经过**
-// workunit 存储——那条存储按角色装配，未装配的角色仍然要有项目键。
 func sessionProjectID(assembly *SessionAssembly) string {
 	if assembly == nil || assembly.Store == nil || assembly.Store.Stores == nil ||
 		assembly.Store.Router == nil {

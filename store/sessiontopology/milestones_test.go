@@ -96,3 +96,29 @@ func TestUpsertMilestoneInRequiresIDOrTitle(t *testing.T) {
 		t.Fatalf("拒绝后不得留下半条记录：%+v", read.Milestones)
 	}
 }
+
+func TestListMilestonesReturnsDefensiveCopy(t *testing.T) {
+	store, shared, exists := newTestStore(t)
+	ensure(t, shared, exists, "parent-1")
+
+	if _, err := store.UpsertMilestoneIn("proj-1", "parent-1", dto.SessionMilestone{
+		ID: "m-1", Title: "标题一", DependsOn: []string{"m-0"}, Status: "pending",
+	}); err != nil {
+		t.Fatalf("UpsertMilestoneIn: %v", err)
+	}
+	got, err := store.ListMilestones(t.Context(), "parent-1")
+	if err != nil {
+		t.Fatalf("ListMilestones: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != "m-1" || got[0].Title != "标题一" {
+		t.Fatalf("ListMilestones = %+v", got)
+	}
+	got[0].DependsOn[0] = "mutated"
+	again, err := store.ListMilestones(t.Context(), "parent-1")
+	if err != nil {
+		t.Fatalf("ListMilestones again: %v", err)
+	}
+	if !reflect.DeepEqual(again[0].DependsOn, []string{"m-0"}) {
+		t.Fatalf("DependsOn 应返回独立副本：%+v", again[0].DependsOn)
+	}
+}

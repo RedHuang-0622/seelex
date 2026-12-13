@@ -117,8 +117,8 @@ function pagedQueue(startPage = 0) {
   return { queue, list, button, count, scrolls, pages };
 }
 
-// ── 1. 页面根的点击委托覆盖六类下钻钩子 ───────────────────────────────────
-test("页面根委托：目标卡 / 里程碑 / 成员 / 角色会话 / 团队页 ref 各发一条 WORKBENCH_DETAIL_EVENT", () => {
+// ── 1. 页面根的点击委托覆盖目标下钻钩子（B10d 退场后团队下钻随看板移除） ───────
+test("页面根委托：目标卡发 WORKBENCH_DETAIL_EVENT", () => {
   const { root, events, handle } = mountPage();
 
   root.fire("click", { target: clickable("[data-goal-board-open]") });
@@ -126,59 +126,11 @@ test("页面根委托：目标卡 / 里程碑 / 成员 / 角色会话 / 团队�
   assert.equal(events[0].type, WORKBENCH_DETAIL_EVENT, "事件名取页面导出的唯一常量");
   assert.deepEqual(events[0].detail, { kind: "goal" }, "目标卡 → { kind: \"goal\" }");
 
-  root.fire("click", { target: clickable("[data-team-ms-open]", { teamMsOpen: "M2" }) });
-  assert.deepEqual(events.at(-1).detail, { kind: "milestone", id: "M2" }, "里程碑行 → { kind: \"milestone\", id }");
-
-  root.fire("click", { target: clickable("[data-team-member-open]", { teamMemberOpen: "impl" }) });
-  assert.deepEqual(events.at(-1).detail, { kind: "teammate", id: "impl" }, "成员头像 → { kind: \"teammate\", id }");
-
-  root.fire("click", {
-    target: clickable("[data-team-role-open]", { teamRoleOpen: "impl", teamRoleSession: "s-2", teamItem: "WI-1" })
-  });
-  assert.deepEqual(
-    events.at(-1).detail,
-    { kind: "role", role: "impl", session: "s-2", item: "WI-1" },
-    "「当前会话」chip → { kind: \"role\", role, session, item }"
-  );
-
-  handle.destroy();
-});
-
-test("data-team-page-open 走 team-board-view.js 的 parseTeamPageRef（该看哪一页只有一处判据）", () => {
-  const { root, events, handle } = mountPage();
-
-  root.fire("click", { target: clickable("[data-team-page-open]", { teamPageOpen: "item:WI-3" }) });
-  assert.deepEqual(events.at(-1).detail, { kind: "item", id: "WI-3" }, "ref 解析成 { kind, id }");
-  root.fire("click", { target: clickable("[data-team-page-open]", { teamPageOpen: "milestone:M1" }) });
-  assert.deepEqual(events.at(-1).detail, { kind: "milestone", id: "M1" });
-
-  const before = events.length;
-  root.fire("click", { target: clickable("[data-team-page-open]", { teamPageOpen: "认不出来的 ref" }) });
-  assert.equal(events.length, before, "parseTeamPageRef 认不出来 → 不打开（不猜一个默认页）");
-
-  // 单一实现：页面引用既有解析件，不自写第二份 ref 解析。
-  assert.match(pageSource, /import \{[^}]*parseTeamPageRef[^}]*\} from "\.\/team-board-view\.js"/, "必须引用既有解析件");
-  assert.ok(!/split\(":"\)/.test(pageSource), "页面不得自写第二份 ref 解析");
-  handle.destroy();
-});
-
-test("data-team-queue-goto 是页内翻页（本地 DOM），不发事件", () => {
-  const { root, events, handle } = mountPage();
-  const paged = pagedQueue(0);
-
-  root.fire("click", { target: paged.button });
-
-  assert.equal(events.length, 0, "翻页不是下钻：不得发 WORKBENCH_DETAIL_EVENT");
-  assert.equal(paged.queue.dataset.page, "1", "页号记在 section[data-team-queue] 上");
-  assert.deepEqual(paged.scrolls, [{ left: 300, behavior: "smooth" }], "滚动到下一页（clientWidth × page）");
-  assert.equal(paged.count.textContent, "2/3", "页码文本同步");
-  assert.deepEqual(paged.pages[1].classList.toggles, [["is-current", true]], "当前页标记同步");
-
   handle.destroy();
 });
 
 // ── 2. app.js：唯一监听 + 唯一转调点 ──────────────────────────────────────
-test("app.js 用同一个事件常量注册唯一监听，并按 kind 转调三个既有入口", () => {
+test("app.js 用同一个事件常量注册唯一监听，并按 kind 转调目标与角色详情入口", () => {
   const registrations = [...appSource.matchAll(/document\.addEventListener\(\s*WORKBENCH_DETAIL_EVENT/g)];
   assert.equal(registrations.length, 1, "监听只能有一处（第二处就是第二份判据）");
   assert.match(appSource, /import \{[^}]*WORKBENCH_DETAIL_EVENT[^}]*\} from "\.\/page-workbench\.js"/, "事件名从页面模块导入，不写字面量");
@@ -188,7 +140,7 @@ test("app.js 用同一个事件常量注册唯一监听，并按 kind 转调三�
     appSource.indexOf("document.addEventListener(WORKBENCH_DETAIL_EVENT") + 1200
   );
   assert.match(body, /openGoalDetail\(\)/, "goal → 既有 openGoalDetail");
-  assert.match(body, /openTeamPage\(/, "milestone / item / teammate → 既有 openTeamPage");
+  assert.equal(body.includes("openTeamPage("), false, "B10d 退场：不再转调 openTeamPage");
   assert.match(body, /openRoleSessionDetail\(/, "role → 既有 openRoleSessionDetail");
   assert.match(body, /catch/, "转调失败不外抛（一次点击没打开不该带崩渲染循环）");
 

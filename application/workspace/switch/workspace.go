@@ -80,7 +80,6 @@ type Runtime interface {
 	SetSessionWorkspace(sessionID, workspaceID string)
 	TaskSnapshotFor(sessionID string) []dto.TaskRecord
 	SwitchSessionTasks(sessionID string, records []dto.TaskRecord)
-	ClearSubagentTree() error
 }
 
 // Engine 是工作区切换涉及的引擎窄端口（contract.ChatEngine 结构满足）。
@@ -408,7 +407,6 @@ func (usecase *UseCase) bindInfo(info model.WorkspaceInfo) error {
 	// 冷恢复同一套协议；缺这一步会把旧项目的活动任务前置进新会话）。
 	if startFreshSession {
 		usecase.deps.Runtime.SwitchSessionTasks(currentSessionID, usecase.deps.Runtime.TaskSnapshotFor(currentSessionID))
-		_ = usecase.deps.Runtime.ClearSubagentTree()
 		usecase.deps.RefreshWorkTable()
 	}
 	usecase.publish(revision)

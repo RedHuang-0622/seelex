@@ -20,7 +20,6 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 	"github.com/RedHuang-0622/seelex/store"
 	workspacerepo "github.com/RedHuang-0622/seelex/store/workspace"
-	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -271,7 +270,6 @@ func newFullChainHarnessWithLimits(t *testing.T, AccountsPath, projectRoot strin
 	// **记录一律不落盘，恢复链在基座上读的是一个空集**，而所有走 harness 的用例
 	// 都跑在这个装配上（2026-10-06 实测：teammate 端到端用例的"单元记录在册"
 	// 断言在补上这一句之前恒为空集，冒烟因为读的是**计划**而不是记录，一直没发现）。
-	runtimeBridge.AttachSubSessionStore(storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(st.Router)))
 	runtimeBridge.SetEventPersister(store.NewEventStore(st.Router).Append)
 
 	skills := boot.InitSkillSystem()

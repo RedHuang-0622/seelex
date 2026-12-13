@@ -188,23 +188,6 @@ func TestPanelHeightMatchesRenderedLines(t *testing.T) {
 	if model.convHeight() >= before {
 		t.Fatalf("目标面板打开后对话区没有变矮：before=%d after=%d", before, model.convHeight())
 	}
-
-	// Alt+T：打开团队看板面板。J-1a（2026-10-12）之后它**不再排异步命令**——
-	// 面板内容全在会话快照里（Runtime.TeamworkBoard），IO 不落 Update。
-	model, command := press(t, model, altRuneKey('t'))
-	if command != nil {
-		t.Fatal("团队看板面板只读快照，不该排任何异步命令（成员表读面已随 J-1a 退场）")
-	}
-	if got, want := model.panelHeight(), strings.Count(model.renderPanel(), "\n")+1; got != want {
-		t.Fatalf("团队面板高度 = %d, 渲染行数 = %d", got, want)
-	}
-	// 对话区高度必须扣掉面板占用的行数。
-	if want := max(model.height-model.topPanelH()-model.planPanelH()-model.panelHeight()-model.midPanelH()-model.bottomPanelH(), 4); model.convHeight() != want {
-		t.Fatalf("convHeight = %d, want %d", model.convHeight(), want)
-	}
-	if model.convHeight() >= before {
-		t.Fatalf("团队看板面板打开后对话区没有变矮：before=%d after=%d", before, model.convHeight())
-	}
 }
 
 // TestPanelKeysDoNotHijackInteractionOrInput：待批选择优先；普通按键进入输入框

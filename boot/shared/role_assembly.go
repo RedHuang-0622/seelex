@@ -46,14 +46,6 @@ type RoleAssembly struct {
 	SubsessionScope bool
 	// SubsessionIdentity：register 时带 parent 块（子会话身份）。
 	SubsessionIdentity bool
-	// SelfIsSubsession：spawner 认为"本进程自己算一层"（子进程祖先层数 +1、派生早拒）。
-	SelfIsSubsession bool
-	// SubsessionScene：回合最外层打子会话场景标记（进度帧的锚点）。
-	SubsessionScene bool
-	// ReportsSubsessionProgress：进度帧接宿主上报口；否则显式 Disable 并留原因。
-	ReportsSubsessionProgress bool
-	// WatchesParentProcess：父进程没了就 drain 退出（强杀兜底）。
-	WatchesParentProcess bool
 	// EphemeralWorkspaceCleanup：关机时删临时工作区（仅 ephemeral 持久化）。
 	EphemeralWorkspaceCleanup bool
 	// TeammateTurnFace：员工回合执行器（TeammateTurnRunner）。
@@ -69,18 +61,12 @@ type RoleAssembly struct {
 	RegisterBuiltinTools bool
 	// ActivateDefaultPlugin：激活宿主默认插件。
 	ActivateDefaultPlugin bool
-	// AttachSubSessionStore：把子会话记录存储挂进执行面。
-	AttachSubSessionStore bool
 	// RegisterProductTools：注册产品工具面（get_time/web_search/mcp_*/switch_*/ask_approve 等）。
 	RegisterProductTools bool
 	// RegisterScheduledTaskTools：注册定时任务运维工具面。
 	RegisterScheduledTaskTools bool
 	// RegisterAgentProfileTools：装配 Agent Profile 目录与 agent_* 工具面。
 	RegisterAgentProfileTools bool
-	// AssembleTeamwork：装 teamwork 后端（goal_*/team_*；旧子代理工具面已在 B10a 删除）。
-	AssembleTeamwork bool
-	// SubsessionProgressReporter：建子会话进度上报器并接工具活动回调。
-	SubsessionProgressReporter bool
 	// RegisterGoalTools：注册 goal_begin/update/status/done。
 	RegisterGoalTools bool
 	// RegisterChildSessionTools：注册下级会话工具面（session_spawn / job_send）。
@@ -90,8 +76,6 @@ type RoleAssembly struct {
 	RegisterSkillActivateTool bool
 	// ScheduledTaskCapability：注册调度能力并恢复已落盘的定时任务。
 	ScheduledTaskCapability bool
-	// InstallSubsessionSpawner：装配本地子会话进程派生器（D4：Dot 派发走 hub dot.dispatch.*，不装本地 spawner）。
-	InstallSubsessionSpawner bool
 	// AssembleDream：装配 dream/memory 命令面（D1c / Q4：除 subsession 外所有角色都需要）。
 	AssembleDream bool
 
@@ -110,8 +94,6 @@ var allHostInvokeMethods = []string{
 	"session.snapshot", "session.history", "session.events",
 	// 目标面
 	"goal.pause", "goal.continue",
-	// 子代理详情
-	"execution.subagent_detail",
 	// P1：工具记录板 / 引用结果 / 角色会话读
 	"tool_record.board", "reference.tool_result", "role_session.read",
 	// P1B：账号读面与工作区读
@@ -170,17 +152,13 @@ var sessionRoleAssembly = RoleAssembly{
 	// B9 切换：session 角色不再装进程内派发执行面与 teamwork。派活改走作业契约
 	// （session_spawn / job_* / goal_milestone），下级由 hub 拉起；这几项留给 subsession
 	// 角色，直到 B10 整批删除实现。
-	AttachSubSessionStore:      false,
 	RegisterProductTools:       true,
 	RegisterScheduledTaskTools: true,
 	RegisterAgentProfileTools:  true,
-	AssembleTeamwork:           false,
-	SubsessionProgressReporter: false,
 	RegisterGoalTools:          true,
 	RegisterChildSessionTools:  true,
 	RegisterSkillActivateTool:  true,
 	ScheduledTaskCapability:    true,
-	InstallSubsessionSpawner:   false,
 	AssembleDream:              true,
 	Methods:                    allHostInvokeMethods,
 }
@@ -197,24 +175,16 @@ var subsessionRoleAssembly = RoleAssembly{
 	TeammateSpec:               true,
 	SubsessionScope:            true,
 	SubsessionIdentity:         true,
-	SelfIsSubsession:           true,
-	SubsessionScene:            true,
-	ReportsSubsessionProgress:  true,
-	WatchesParentProcess:       true,
 	EphemeralWorkspaceCleanup:  true,
 	TeammateTurnFace:           true,
 	RegisterBuiltinTools:       true,
 	ActivateDefaultPlugin:      true,
-	AttachSubSessionStore:      true,
 	RegisterProductTools:       true,
 	RegisterScheduledTaskTools: true,
 	RegisterAgentProfileTools:  true,
-	AssembleTeamwork:           true,
-	SubsessionProgressReporter: true,
 	RegisterGoalTools:          true,
 	RegisterSkillActivateTool:  true,
 	ScheduledTaskCapability:    true,
-	InstallSubsessionSpawner:   true,
 	Methods:                    allHostInvokeMethods,
 }
 
@@ -278,9 +248,3 @@ func ProtocolInvokeMethods() []string {
 	sort.Strings(out)
 	return out
 }
-
-// SubsessionChildRole 是 spawn 侧写进子进程 argv 的角色名。
-//
-// 它是**派工契约**（子进程是什么角色），不是本进程的角色分支：内核只把它拼进
-// argv 与早拒文案，不据此分叉行为。
-const SubsessionChildRole = SessiondRoleSubsession

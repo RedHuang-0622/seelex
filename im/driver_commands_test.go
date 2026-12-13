@@ -152,11 +152,11 @@ func TestApprovalCardCancel(t *testing.T) {
 }
 
 func TestActivityCommandGroups(t *testing.T) {
-	reads := &fakeReads{view: `{"runtime":{"teamwork_board":{"work_items":[
-		{"id":"wi-1","title":"重构分片","status":"running","role":"impl"},
-		{"id":"wi-2","title":"写文档","status":"pending","role":"docs"},
-		{"id":"wi-3","title":"修 bug","status":"done","role":"fix"}
-	]}}}`}
+	reads := &fakeReads{view: `{"runtime":{"work_table":[
+		{"id":"wi-1","task":"重构分片","status":"running","assignee":"impl"},
+		{"id":"wi-2","task":"写文档","status":"pending","assignee":"docs"},
+		{"id":"wi-3","task":"修 bug","status":"done","assignee":"fix"}
+	]}}`}
 	_, adapter, _, _ := startDriverWith(t, func(deps *Deps) { deps.Reads = reads })
 
 	adapter.updates <- Incoming{ChatID: "42", MessageID: "5001", SenderID: "7", Text: "/activity"}

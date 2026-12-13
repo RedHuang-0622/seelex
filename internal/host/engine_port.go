@@ -10,11 +10,8 @@ import (
 	frameworkSession "github.com/RedHuang-0622/Seele/session"
 	"github.com/RedHuang-0622/Seele/telemetry"
 	"github.com/RedHuang-0622/Seele/types"
-	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
-	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/snapshot"
 	"github.com/RedHuang-0622/seelex/backend/engine/obs"
 	"github.com/RedHuang-0622/seelex/contract"
-	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/host/messageadapter"
 	"github.com/RedHuang-0622/seelex/kernel/limit/loop"
 )
@@ -62,29 +59,6 @@ type EnginePort struct {
 	// sessionPrompts 按会话存放 system prompt（逐会话工作台：一个会话的提示词不许
 	// 串到别的会话）。缺这一格的会话回落 systemPrompt（进程默认值）。
 	sessionPrompts map[string]string
-	// nodeConversations 是子代理会话记录查询（节点详情数据面；Runtime 注入，
-	// 只读子代理 actor，安全——不经过主会话锁）。
-	nodeConversations func(string) ([]types.Message, bool)
-	// nodeContextSnapshot 是子代理结构化上下文查询（详情弹窗"上下文"标签；
-	// Runtime 注入，只读子代理 actor，安全）。
-	nodeContextSnapshot func(string) (*snapshot.ContextSnapshot, bool)
-	// nodeToolResult 是子代理工具结果读回（ref 带 node:<nodeID>: 前缀；
-	// Runtime 注入，只读子代理归档器，安全）。
-	nodeToolResult func(string, string) (string, bool)
-	// nodeWorktree 是节点 worktree 现场查询（失败现场恢复入口；Runtime 注入）。
-	nodeWorktree func(string) (assemble.NodeWorktreeInfo, bool)
-	// subAgentTree 是 fork 子代理树投影查询（GUI 树视图数据源；Runtime
-	// 注入，内存态只读 actor，安全）。
-	subAgentTree func() []dto.SubAgentTreeNode
-	// subagentLive 是 node 第一视角实时流订阅源（Runtime 注入，即时输出面；
-	// 返回历史回放 + 实时通道 + 取消）。
-	subagentLive func(nodeID string) ([]dto.SubagentLiveEvent, <-chan dto.SubagentLiveEvent, func(), error)
-	// subagentLivePage 是同一份实时回放窗口的**分页读法**（Runtime 注入）：
-	// "只有尾巴"改成"有界窗口 + 分页"之后的翻页入口。
-	subagentLivePage func(nodeID string, offset, limit int) dto.SubagentLiveHistoryPage
-	// nodeStageLogs 是 node 第一视角阶段日志历史查询（详情弹窗"第一视角"
-	// 历史回放源；Runtime 注入，只读子代理 actor，安全）。
-	nodeStageLogs func(nodeID string) []dto.NodeStageLog
 	// releaseSessionBundle 是桥侧会话本体释放面（assemble.Runtime.ReleaseSession）：
 	// 会话释放面把框架 Session + 会话上下文存储 + 主历史一起放掉（见
 	// application/assembly/session_release.go）。nil = 未装配（legacy 引擎/测试）。
@@ -94,25 +68,6 @@ type EnginePort struct {
 // EnginePortDeps 是 EnginePort 的启动期装配（wiring/bootstrap 装配点一次注入；
 // 对应原散装单字段 setter，统一走 Deps 结构——禁止再新增单字段 setter）。
 type EnginePortDeps struct {
-	// NodeConversations 子代理会话记录查询（节点详情数据面；只读子代理
-	// actor，安全——不经过主会话锁）。
-	NodeConversations func(string) ([]types.Message, bool)
-	// NodeContext 子代理结构化上下文快照查询（详情弹窗"上下文"标签）。
-	NodeContext func(string) (*snapshot.ContextSnapshot, bool)
-	// NodeToolResult 子代理工具结果读回（ref 带 node:<nodeID>: 前缀）。
-	NodeToolResult func(string, string) (string, bool)
-	// NodeWorktree 节点 worktree 现场查询（失败现场恢复入口；只读注册表）。
-	NodeWorktree func(string) (assemble.NodeWorktreeInfo, bool)
-	// SubAgentTree fork 子代理树投影查询（GUI 树视图数据源；内存态只读
-	// actor，安全）。
-	SubAgentTree func() []dto.SubAgentTreeNode
-	// SubagentLive node 第一视角实时流订阅源（历史回放 + 即时输出面）。
-	SubagentLive func(nodeID string) ([]dto.SubagentLiveEvent, <-chan dto.SubagentLiveEvent, func(), error)
-	// SubagentLivePage 同一份实时回放窗口的分页读法（"有界窗口 + 分页"的翻页入口）。
-	SubagentLivePage func(nodeID string, offset, limit int) dto.SubagentLiveHistoryPage
-	// NodeStageLogs node 第一视角阶段日志历史查询（详情弹窗"第一视角"
-	// 历史回放源；只读子代理 actor，安全）。
-	NodeStageLogs func(nodeID string) []dto.NodeStageLog
 	// PrepareHistory Runtime-owned one-shot handoff（framework Session 的
 	// DurableHistory.Load 使用；启动期配置，必须在并发开始前完成）。
 	PrepareHistory func(string, []types.Message)
@@ -131,14 +86,6 @@ func (port *EnginePort) ApplyDeps(deps EnginePortDeps) {
 	}
 	port.mu.Lock()
 	defer port.mu.Unlock()
-	port.nodeConversations = deps.NodeConversations
-	port.nodeContextSnapshot = deps.NodeContext
-	port.nodeToolResult = deps.NodeToolResult
-	port.nodeWorktree = deps.NodeWorktree
-	port.subAgentTree = deps.SubAgentTree
-	port.subagentLive = deps.SubagentLive
-	port.subagentLivePage = deps.SubagentLivePage
-	port.nodeStageLogs = deps.NodeStageLogs
 	port.prepareHistory = deps.PrepareHistory
 	port.releaseSessionBundle = deps.ReleaseSessionBundle
 }
@@ -451,78 +398,6 @@ func (port *EnginePort) ReplaceHistoryFor(sessionID string, history []contract.E
 // ReplaceRawHistoryFor 是 ReplaceHistoryFor 的原始消息版本。
 func (port *EnginePort) ReplaceRawHistoryFor(sessionID string, history []types.Message) error {
 	return port.replaceRawHistoryFor(sessionID, history)
-}
-
-// NodeSessionConversation 转发子代理会话记录查询（节点详情数据面；
-// 查询源经 ApplyDeps 注入，只读子代理 actor，安全）。
-func (port *EnginePort) NodeSessionConversation(nodeID string) ([]contract.EngineMessage, bool) {
-	if port == nil || port.nodeConversations == nil {
-		return nil, false
-	}
-	conversation, ok := port.nodeConversations(nodeID)
-	return messageadapter.Adapt(conversation), ok
-}
-
-// NodeContextSnapshot 转发子代理结构化上下文查询（详情弹窗"上下文"标签；
-// 查询源经 ApplyDeps 注入，只读子代理 actor，安全）。
-func (port *EnginePort) NodeContextSnapshot(nodeID string) (*snapshot.ContextSnapshot, bool) {
-	if port == nil || port.nodeContextSnapshot == nil {
-		return nil, false
-	}
-	return port.nodeContextSnapshot(nodeID)
-}
-
-// NodeToolResult 转发子代理工具结果读回（ref 带 node:<nodeID>: 前缀；
-// 查询源经 ApplyDeps 注入，只读子代理归档器，安全）。
-func (port *EnginePort) NodeToolResult(nodeID, ref string) (string, bool) {
-	if port == nil || port.nodeToolResult == nil {
-		return "", false
-	}
-	return port.nodeToolResult(nodeID, ref)
-}
-
-// NodeWorktreeInfoFor 转发节点 worktree 现场查询（失败现场恢复入口；
-// 查询源经 ApplyDeps 注入，只读注册表，安全）。
-func (port *EnginePort) NodeWorktreeInfoFor(nodeID string) (assemble.NodeWorktreeInfo, bool) {
-	if port == nil || port.nodeWorktree == nil {
-		return assemble.NodeWorktreeInfo{}, false
-	}
-	return port.nodeWorktree(nodeID)
-}
-
-// SubAgentTree 转发 fork 子代理树投影查询（GUI 树视图数据源；内存态
-// 只读 actor，安全——不触碰主会话锁）。
-func (port *EnginePort) SubAgentTree() []dto.SubAgentTreeNode {
-	if port == nil || port.subAgentTree == nil {
-		return nil
-	}
-	return port.subAgentTree()
-}
-
-// SubscribeSubagentLive 订阅 node 第一视角实时流（历史回放 + 即时输出面）。
-func (port *EnginePort) SubscribeSubagentLive(nodeID string) ([]dto.SubagentLiveEvent, <-chan dto.SubagentLiveEvent, func(), error) {
-	if port == nil || port.subagentLive == nil {
-		return nil, nil, func() {}, fmt.Errorf("subagent live stream is not configured")
-	}
-	return port.subagentLive(nodeID)
-}
-
-// SubagentLiveHistoryPage 转发同一份实时回放窗口的分页读法（翻页入口；窗口上限
-// 与"超出丢最旧"语义都在 Runtime 侧，这里只是转发，不另立形状）。
-func (port *EnginePort) SubagentLiveHistoryPage(nodeID string, offset, limit int) dto.SubagentLiveHistoryPage {
-	if port == nil || port.subagentLivePage == nil {
-		return dto.SubagentLiveHistoryPage{ScopeID: nodeID, Offset: offset, Limit: limit}
-	}
-	return port.subagentLivePage(nodeID, offset, limit)
-}
-
-// NodeStageLogs 转发 node 第一视角阶段日志历史查询（详情弹窗"第一视角"
-// 历史回放源；查询源经 ApplyDeps 注入，只读子代理 actor，安全）。
-func (port *EnginePort) NodeStageLogs(nodeID string) []dto.NodeStageLog {
-	if port == nil || port.nodeStageLogs == nil {
-		return nil
-	}
-	return port.nodeStageLogs(nodeID)
 }
 
 // AppendHistory 追加消息到引擎内部对话历史。

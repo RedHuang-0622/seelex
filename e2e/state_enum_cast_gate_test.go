@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -161,131 +160,14 @@ func scanModuleForStateEnumCasts(root string) ([]string, error) {
 	return found, err
 }
 
-// scanTreeForStateEnumCasts 递归扫一棵源码树（保留给按树的定点检查）。
-func scanTreeForStateEnumCasts(root, dir string) ([]string, error) {
-	found := []string{}
-	err := filepath.Walk(filepath.Join(root, dir), func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") {
-			return nil
-		}
-		source, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return readErr
-		}
-		relative, relErr := filepath.Rel(root, path)
-		if relErr != nil {
-			relative = path
-		}
-		found = append(found, stateEnumStringCasts(filepath.ToSlash(relative), source)...)
-		return nil
-	})
-	return found, err
-}
-
-// stateFieldCastWhitelist 登记"在声明过状态面的文件里，`string(x.Status)` 读的却**不是**我们
-// 这一格"的位置。每条写清理由；没有条目时它就该是空的——不许当藏东西的地毯。
-var stateFieldCastWhitelist = []struct {
-	file     string
-	receiver string
-	reason   string
-}{}
-
-// stateFieldStringCasts 找 `string(<x>.Status/State/Phase)`，**只在声明过状态面的文件里**判。
-//
-// 为什么这样划界：`string(x.Status)` 在 x 是普通字符串字段时是无害的 no-op，在 x 是枚举字段时
-// 才是控制字符陷阱——没有类型信息就分不清。所以这一条**不是类型系统**，它是"在最可能出事的
-// 文件里查这一种形态"（本波踩到的正是 application/assembly/work_table.go 里的 `string(record.Status)`）。
-// 真正的兜底顺序：字段类型（编译器）→ 用例 → 这条启发式。
-func stateFieldStringCasts(relative string, source []byte) []string {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, relative, source, 0)
-	if err != nil {
-		return []string{relative + ": 解析失败：" + err.Error()}
-	}
-	found := []string{}
-	ast.Inspect(file, func(node ast.Node) bool {
-		call, ok := node.(*ast.CallExpr)
-		if !ok || len(call.Args) != 1 {
-			return true
-		}
-		if function, ok := call.Fun.(*ast.Ident); !ok || function.Name != "string" {
-			return true
-		}
-		selector, ok := call.Args[0].(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		switch selector.Sel.Name {
-		case "Status", "State", "Phase":
-		default:
-			return true
-		}
-		receiver := selectorText(selector)
-		if receiver == "" {
-			return true
-		}
-		for _, allowed := range stateFieldCastWhitelist {
-			if allowed.file == relative && allowed.receiver == receiver {
-				return true
-			}
-		}
-		position := fset.Position(call.Pos())
-		found = append(found, relative+":"+strconv.Itoa(position.Line)+"  string("+receiver+")  "+strings.TrimSpace(lineAt(source, position.Line)))
-		return true
-	})
-	return found
-}
-
-// statusVocabularyFileSet 收集门禁已经声明过的文件（那一批文件里确定存在状态枚举值）。
-func statusVocabularyFileSet() map[string]bool {
-	files := map[string]bool{}
-	for _, scope := range statusVocabularyScopes {
-		for file := range scope.files {
-			files[file] = true
-		}
-	}
-	return files
-}
-
-// TestStateEnumFieldCastInDeclaredFiles：在声明过状态面的文件里，不许出现 string(x.Status)。
-func TestStateEnumFieldCastInDeclaredFiles(t *testing.T) {
-	root := repoRoot()
-	declared := statusVocabularyFileSet()
-	files := make([]string, 0, len(declared))
-	for file := range declared {
-		files = append(files, file)
-	}
-	sort.Strings(files)
-	for _, file := range files {
-		source, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
-		if err != nil {
-			t.Fatalf("清单里的 %s 读不到：%v", file, err)
-		}
-		for _, violation := range stateFieldStringCasts(file, source) {
-			t.Errorf("%s\n  枚举字段要对外词就用 `.String()`（string(枚举值) 得到的是控制字符）", violation)
-		}
-	}
-}
-
-// selectorText 把 `x.Status` / `a.b.Status` 还原成源码文本；认不出的形态给空串（跳过）。
-func selectorText(selector *ast.SelectorExpr) string {
-	prefix := ""
-	switch qualifier := selector.X.(type) {
-	case *ast.Ident:
-		prefix = qualifier.Name
-	case *ast.SelectorExpr:
-		prefix = selectorText(qualifier)
-	default:
+// lineAt 返回源码第 line 行（1 起）的文本；越界返回空串。
+func lineAt(source []byte, line int) string {
+	if line <= 0 {
 		return ""
 	}
-	if prefix == "" {
+	lines := strings.Split(string(source), "\n")
+	if line > len(lines) {
 		return ""
 	}
-	return prefix + "." + selector.Sel.Name
+	return lines[line-1]
 }

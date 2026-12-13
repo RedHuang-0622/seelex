@@ -160,7 +160,7 @@ test("workbench renders in its page module and separates todo from task and suba
   // R9：旧内联摘要宿主随工作台面板删除，摘要由工作台页模块渲染。
   assert.doesNotMatch(html, /id="workbench-summary-view"/, "旧工作台摘要宿主必须删除");
   assert.match(page, /renderWorkbenchSummary\(/, "工作台页必须渲染任务摘要");
-  assert.match(page, /renderTeamBoard\(/, "工作台页必须渲染团队看板");
+  assert.equal(page.includes("renderTeamBoard("), false, "B10d 退场：工作台页不再渲染团队看板");
   assert.match(summary, /renderWorkbenchSummary\(/);
   assert.match(summary, /暂时没有 todo 项/);
   assert.doesNotMatch(app, /function openWorkTable\(/);

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
@@ -48,6 +49,57 @@ func TestSubagentListMergesGraphChildren(t *testing.T) {
 	}
 	if child.Title != "渲染实现" {
 		t.Fatalf("Title = %q，期望索引行里的标题", child.Title)
+	}
+}
+
+type milestoneFakeTopology struct {
+	milestones []dto.SessionMilestone
+}
+
+func (f milestoneFakeTopology) ListTopo(context.Context, string) ([]dto.SessionPointerEdge, error) {
+	return nil, nil
+}
+
+func (f milestoneFakeTopology) ReadProvenance(context.Context, string) (dto.SessionProvenance, error) {
+	return dto.SessionProvenance{}, nil
+}
+
+func (f milestoneFakeTopology) WriteTopo(context.Context, string, dto.SessionTopologyChange) error {
+	return nil
+}
+
+func (f milestoneFakeTopology) RemoveParent(context.Context, string, string) error {
+	return nil
+}
+
+func (f milestoneFakeTopology) ListMilestones(context.Context, string) ([]dto.SessionMilestone, error) {
+	return f.milestones, nil
+}
+
+func TestSubagentListIncludesTopologyMilestones(t *testing.T) {
+	graph := apphub.NewSessionGraph(milestoneFakeTopology{
+		milestones: []dto.SessionMilestone{
+			{ID: "m-research", Title: "调研阶段", DependsOn: []string{"m-init"}, Status: "running"},
+		},
+	}, nil)
+	h := newHarnessWithOptions(t, Options{
+		Index:  apphub.NewMemoryIndex(),
+		Leases: apphub.NewMemoryLeases(),
+		Now:    func() time.Time { return fixedNow },
+		Graph:  graph,
+	})
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID: "parent-ms", State: contracthub.SessionStateActive,
+		Title: "上级", UpdatedAt: fixedNow, LastActiveAt: fixedNow,
+	})
+	c := h.dialAndHello()
+	reply := c.mustRequest(contracthub.MethodExecutionSubagentList, map[string]any{"session_id": "parent-ms"})
+	result := decodeResult[contracthub.SubagentListResult](t, reply)
+	if len(result.Milestones) != 1 || result.Milestones[0].ID != "m-research" || result.Milestones[0].Title != "调研阶段" {
+		t.Fatalf("Milestones = %+v, want m-research(调研阶段)", result.Milestones)
+	}
+	if len(result.Milestones[0].DependsOn) != 1 || result.Milestones[0].DependsOn[0] != "m-init" {
+		t.Fatalf("DependsOn = %+v, want [m-init]", result.Milestones[0].DependsOn)
 	}
 }
 

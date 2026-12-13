@@ -125,10 +125,6 @@ func (harnessRuntime) PermissionProfile() string {
 func (harnessRuntime) SetPermissionProfileFor(string, string) error                        { return nil }
 func (harnessRuntime) SetAllowDesktopFor(string, bool)                                     {}
 func (harnessRuntime) SetRuntimeVisibilityProjection(assemble.RuntimeVisibilityProjection) {}
-func (harnessRuntime) SetParentEvidenceProjection(assemble.ParentEvidenceProjection)       {}
-func (harnessRuntime) DrainSubagentContexts() []string                                     { return nil }
-func (harnessRuntime) SetSubagentPolicy(dto.SubagentPolicy)                                {}
-func (harnessRuntime) SetSubagentPolicyFor(string, dto.SubagentPolicy)                     {}
 func (harnessRuntime) BindProjectRoot(string) error                                        { return nil }
 func (harnessRuntime) UnbindProjectRoot()                                                  {}
 func (harnessRuntime) BindProjectRootFor(string, string) error                             { return nil }
@@ -165,7 +161,6 @@ func (harnessRuntime) TaskAttachParticipant(string, string) (dto.TaskRecord, err
 	return dto.TaskRecord{}, nil
 }
 func (harnessRuntime) TaskChangedChannel() <-chan dto.TaskRecord { return nil }
-func (harnessRuntime) SubagentTreeEvents() <-chan struct{}       { return nil }
 func (harnessRuntime) TakeServedRoute(string) (dto.ServedRoute, bool) {
 	return dto.ServedRoute{}, false
 }
@@ -184,27 +179,7 @@ func (harnessRuntime) ScheduleTask(context.Context, assemble.ScheduledTaskSpec) 
 func (harnessRuntime) UpdateScheduledTask(context.Context, string, assemble.ScheduledTaskSpec) (*assemble.ScheduledTaskStatus, error) {
 	return nil, fmt.Errorf("harness: scheduled tasks are not supported in e2e scenarios")
 }
-func (harnessRuntime) CancelScheduledTask(string) error    { return nil }
-func (harnessRuntime) ClearSubagentTree() error            { return nil }
-func (harnessRuntime) RestoreSubagentAnchors(string) error { return nil }
-
-func (harnessRuntime) ListSubagentRecovery(string) ([]dto.SubagentRecoveryView, error) {
-	return []dto.SubagentRecoveryView{}, nil
-}
-
-func (harnessRuntime) ResumeInterruptedSubagents(context.Context, string) (dto.SubagentResumeReport, error) {
-	return dto.SubagentResumeReport{}, nil
-}
-
-func (harnessRuntime) ResumeSubagent(context.Context, string, string) (dto.SubagentResumeResult, error) {
-	return dto.SubagentResumeResult{}, nil
-}
-
-func (harnessRuntime) ForkSubagents(context.Context, string, []dto.SubagentForkSpec) (string, error) {
-	return "", nil
-}
-
-func (harnessRuntime) SetSubagentParentRepairer(func(string) error) {}
+func (harnessRuntime) CancelScheduledTask(string) error { return nil }
 
 func (harnessRuntime) SearchHistory(context.Context, string, int) (seelexctxsearch.Result, error) {
 	return seelexctxsearch.Result{}, nil

@@ -1019,9 +1019,6 @@ test("(o2) 子页上栏统一：三页共用同一套抬头 + 切换行（类种
   assert.match(TEAM_BOARD_CSS, /\.team-page-tabs\s*\{[^}]*overflow-x:\s*auto/);
   assert.match(TEAM_BOARD_CSS, /\.team-page-back\s*\{[^}]*text-overflow:\s*ellipsis/);
   assert.match(TEAM_BOARD_CSS, /\.team-page-tab-count\s*\{/);
-  // app.js 的弹窗头只写「团队详情」，标题归页自己的抬头（之前两处都写 = 同一句话出现两遍）。
-  assert.match(APP, /const title = '<span class="eyebrow">团队详情<\/span>'/);
-  assert.doesNotMatch(APP, /eyebrow">团队详情<\/span><h2>/);
 });
 
 test("(p) 页签：tab 原样带回（刷新不把用户拽回第一页），认不出来的 tab 退回第一页", () => {
@@ -1309,48 +1306,28 @@ test("(v2) TEAM_BOARD_CSS 自身结构完整：模板没有被反引号提前截
   assert.equal(css.includes("*/"), true);
 });
 
-test("(w) 接线：三个入口都有钩子，且 app.js 真的挂上了监听", () => {
-  // 渲染件写钩子。
+test("(w) 接线：渲染件钩子仍在，B10d 后 app.js / page-workbench.js / index.html 不再挂载 team-page", () => {
+  // 渲染件保留自身钩子。
   assert.match(SRC, /data-team-ms-open=/);
   assert.match(SRC, /data-team-member-open=/);
   assert.match(SRC, /data-team-page-open=/);
   assert.match(SRC, /data-team-tab=/);
   assert.match(SRC, /data-team-page-back=/);
   assert.match(SRC, /is-openable/);
-  // 详情弹窗绑监听（写在渲染件上却不绑 = 点不动的按钮，比没有入口更坏）。
-  // 旧看板宿主 #team-board-view 的入口委托随工作台面板在 R9 删除；看板的渲染与
-  // 入口钩子由 page-workbench.js 承接，详情页自己的四个钩子仍由 app.js 处理。
-  for (const hook of ["data-team-page-open", "data-team-tab", "data-team-page-back", "data-team-role-open"]) {
-    assert.ok(APP.includes(hook), `app.js 必须处理 ${hook}`);
-  }
-  assert.match(PAGE, /renderTeamBoard\(/, "看板渲染必须迁到工作台页");
-  assert.match(PAGE, /from "\.\/team-board-view\.js"/, "工作台页必须引看板渲染件");
   assert.equal(APP.includes('elements["team-board-view"]'), false, "旧看板宿主引用必须删除");
   assert.equal(APP.includes("bindTeamBoardActions"), false, "旧看板入口委托必须删除");
-  assert.match(APP, /elements\["team-page-view"\]\?\.addEventListener/);
-  assert.match(APP, /renderTeamPage\(/);
-  assert.match(APP, /openRoleSessionDetail\(openRole\.dataset\.teamRoleOpen/, "会话入口复用同一个 openRoleSessionDetail");
-  assert.match(APP, /currentTeamBoardInput = input/, "详情页读的是同一份只读投影");
-  // R9 第四步：团队详情从弹窗改成右栏详情子页——关闭走 closePage（不再有遮罩可点），
-  // 壳仍是同一套（同一个 renderTeamPage 画进同一个 #team-page-view）。
-  assert.match(APP, /function closeTeamPage\(\)[\s\S]{0,400}?rightPages\.closePage\(teamPagePageId\(top\)\)/, "关页走页面控制器");
-  assert.match(APP, /elements\["team-page-close"\]\?\.addEventListener\("click", closeTeamPage\)/, "✕ 关闭仍必须挂上");
-  assert.match(APP, /"team-page", "team-page-close", "team-page-title", "team-page-view"/, "详情页的 id 必须登记进 elements");
-  for (const id of ["team-page", "team-page-close", "team-page-title", "team-page-view"]) {
-    assert.ok(INDEX.includes(`id="${id}"`), `index.html 缺少详情页挂载点 ${id}`);
-  }
-  assert.match(INDEX, /id="team-page" class="right-detail-source hidden"/, "详情页源节点由 openDetailPage 搬进页面宿主");
+  assert.equal(APP.includes('elements["team-page-view"]'), false, "B10d 退场：team-page 宿主引用必须删除");
+  assert.equal(INDEX.includes('id="team-page"'), false, "B10d 退场：team-page DOM 源节点必须删除");
+  assert.equal(PAGE.includes("renderTeamBoard("), false, "B10d 退场：工作台页不再渲染团队看板");
 });
 
-test("(w2) 工作项行可点：整行（左列编号 + 右列格子）都是热区，走详情页同一条下钻钩子", () => {
+test("(w2) 工作项行可点：渲染件产出整行热区钩子，app.js 不再保留 parseTeamPageRef 接线", () => {
   const html = renderTeamGantt(MS_PLAN);
   assert.match(html, /<button type="button" class="team-dag-wi-open is-openable" data-team-page-open="item:wi-req"/, "编号可点");
   assert.match(html, /<div class="team-gantt-item-plot is-openable" data-item="wi-req" data-slot="0" data-team-page-open="item:wi-req"/, "右侧甘特条可点");
   assert.equal((html.match(/is-openable/g) || []).length, 10, "两块抬头 + 四行两处热区");
-  // 「该开哪一页」只有 parseTeamPageRef 一处判据：看板行与详情页里的下钻链走同一个钩子、同一个函数。
   assert.match(SRC, /data-team-page-open="\$\{escapeHtml\(teamPageRef\("item", id\)\)\}"/);
-  assert.match(APP, /\[data-team-page-open\]/);
-  assert.match(APP, /parseTeamPageRef\(open\.dataset\.teamPageOpen\)/);
+  assert.equal(APP.includes("parseTeamPageRef"), false, "B10d 退场：app.js 不再解析 team page ref");
 });
 
 // ── ⑧ 装配契约（2026-10-05 冻结）：声明面 chips + 生效读数 + 黄牌 / 失灵 ──────────

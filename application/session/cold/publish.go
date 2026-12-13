@@ -8,18 +8,16 @@ import (
 
 // PublishDeps supplies context, task, runtime and LRU publication callbacks.
 type PublishDeps struct {
-	SetGlobalPrompt   func(prompt string)
-	AttachContext     func(location session_runtime.Location, sessionID string) error
-	LoadTasks         func(sessionID string) ([]dto.TaskRecord, bool, error)
-	SwitchTasks       func(sessionID string, tasks []dto.TaskRecord)
-	ClearSubagentTree func()
-	RestoreAnchors    func(sessionID string)
-	RefreshRuntime    func(sessionID string)
-	PublishSnapshot   func(revision uint64, sessionID string)
-	PublishRuntime    func()
-	RefreshCatalog    func()
-	TouchResident     func(sessionID string)
-	TouchContent      func(sessionID string)
+	SetGlobalPrompt func(prompt string)
+	AttachContext   func(location session_runtime.Location, sessionID string) error
+	LoadTasks       func(sessionID string) ([]dto.TaskRecord, bool, error)
+	SwitchTasks     func(sessionID string, tasks []dto.TaskRecord)
+	RefreshRuntime  func(sessionID string)
+	PublishSnapshot func(revision uint64, sessionID string)
+	PublishRuntime  func()
+	RefreshCatalog  func()
+	TouchResident   func(sessionID string)
+	TouchContent    func(sessionID string)
 }
 
 // PublishApplication owns post-unlock cold-load publication.
@@ -61,8 +59,6 @@ func (application *PublishApplication) Publish(
 	}
 	if mayActivate {
 		application.deps.SwitchTasks(sessionID, tasks)
-		application.deps.ClearSubagentTree()
-		application.deps.RestoreAnchors(sessionID)
 		application.deps.RefreshRuntime(sessionID)
 		application.deps.PublishSnapshot(revision, sessionID)
 		application.deps.PublishRuntime()

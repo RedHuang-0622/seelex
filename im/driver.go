@@ -595,7 +595,7 @@ func deletePending(d *Driver, chatID string) {
 }
 
 // handleActivity 处理 /activity（M2）：读 master 会话快照的 View 投影
-// （runtime.teamwork_board），折成 In progress / Scheduled / Completed 三段。
+// （runtime.work_table / scheduled_tasks），折成 In progress / Scheduled / Completed 三段。
 // 数据源是既有投影（不新造任务列表判据——plan §3.6）。
 func (d *Driver) handleActivity(ctx context.Context, incoming Incoming) {
 	route, ok := d.routeFor(ctx, incoming)
@@ -621,14 +621,12 @@ func (d *Driver) handleActivity(ctx context.Context, incoming Incoming) {
 // protocol.Snapshot 的真身很大，驱动不整份展开）。
 type activityView struct {
 	Runtime struct {
-		TeamworkBoard *struct {
-			WorkItems []struct {
-				ID     string `json:"id"`
-				Title  string `json:"title,omitempty"`
-				Status string `json:"status"`
-				Role   string `json:"role,omitempty"`
-			} `json:"work_items,omitempty"`
-		} `json:"teamwork_board,omitempty"`
+		WorkTable []struct {
+			ID       string `json:"id"`
+			Task     string `json:"task,omitempty"`
+			Status   string `json:"status"`
+			Assignee string `json:"assignee,omitempty"`
+		} `json:"work_table,omitempty"`
 		ScheduledTasks []struct {
 			ID    string `json:"id"`
 			Title string `json:"title,omitempty"`
@@ -657,21 +655,19 @@ func activityFromView(dotName string, view json.RawMessage) string {
 	total := 0
 	for _, group := range activityStatusGroups {
 		lines := make([]string, 0, 4)
-		if parsed.Runtime.TeamworkBoard != nil {
-			for _, item := range parsed.Runtime.TeamworkBoard.WorkItems {
-				if !containsFold(group.status, item.Status) {
-					continue
-				}
-				title := item.Title
-				if strings.TrimSpace(title) == "" {
-					title = item.ID
-				}
-				line := "  • " + title
-				if item.Role != "" {
-					line += "（" + item.Role + "）"
-				}
-				lines = append(lines, line)
+		for _, item := range parsed.Runtime.WorkTable {
+			if !containsFold(group.status, item.Status) {
+				continue
 			}
+			title := item.Task
+			if strings.TrimSpace(title) == "" {
+				title = item.ID
+			}
+			line := "  • " + title
+			if item.Assignee != "" {
+				line += "（" + item.Assignee + "）"
+			}
+			lines = append(lines, line)
 		}
 		if len(lines) == 0 && group.label == "Scheduled" && len(parsed.Runtime.ScheduledTasks) > 0 {
 			for _, task := range parsed.Runtime.ScheduledTasks {

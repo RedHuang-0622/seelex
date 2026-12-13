@@ -1177,25 +1177,28 @@ func TestEmbeddedFilePreviewEditWiring(t *testing.T) {
 // 里重造第二套。
 func TestEmbeddedGitCommitDrilldownWiring(t *testing.T) {
 	t.Parallel()
-	script, err := embeddedFrontend.ReadFile("frontend/dist/app.js")
+	pageGit, err := embeddedFrontend.ReadFile("frontend/dist/page-git.js")
 	if err != nil {
-		t.Fatalf("embedded frontend app.js: %v", err)
+		t.Fatalf("embedded frontend page-git.js: %v", err)
 	}
 	view, err := embeddedFrontend.ReadFile("frontend/dist/git-log-view.js")
 	if err != nil {
 		t.Fatalf("embedded frontend git-log-view.js: %v", err)
 	}
+	pageGitSource := string(pageGit)
 	viewSource := string(view)
-	for _, method := range []string{"WorkspaceGitCommitDetail", "WorkspaceGitCommitFileContent"} {
-		if !strings.Contains(string(script), `invoke("`+method+`"`) {
-			t.Fatalf("提交记录下钻必须经 Bridge.%s", method)
-		}
+	if !strings.Contains(pageGitSource, `invoke("WorkspaceGitCommitDetail"`) ||
+		!strings.Contains(pageGitSource, `"WorkspaceGitCommitFileContent"`) {
+		t.Fatal("提交记录下钻必须在 page-git.js 中经 Bridge.WorkspaceGitCommitDetail / WorkspaceGitCommitFileContent")
 	}
-	if !strings.Contains(viewSource, `from "./file-preview.js"`) ||
+	if !strings.Contains(pageGitSource, `from "./file-preview.js"`) ||
+		!strings.Contains(pageGitSource, "renderReadOnlyContent(") ||
+		!strings.Contains(viewSource, `from "./file-preview.js"`) ||
 		!strings.Contains(viewSource, "renderReadOnlyContent") {
 		t.Fatal("提交内文件内容必须复用 file-preview 的只读渲染器，不得重造第二套")
 	}
-	if strings.Contains(viewSource, "WorkspaceWriteFile") || strings.Contains(viewSource, "canEditPreview") {
+	if strings.Contains(pageGitSource, "WorkspaceWriteFile") || strings.Contains(pageGitSource, "canEditPreview") ||
+		strings.Contains(viewSource, "WorkspaceWriteFile") || strings.Contains(viewSource, "canEditPreview") {
 		t.Fatal("提交内文件内容必须只读：不得出现任何写回或编辑入口")
 	}
 	for _, hook := range []string{"data-git-commit=", "data-git-file=", "data-git-back="} {
@@ -2083,12 +2086,12 @@ func TestEmbeddedFrontendExists(t *testing.T) {
 		strings.Contains(wheelSource, "normalizeWheelKind") {
 		t.Fatal("conversation wheel must index user inputs only and plan read-back locating")
 	}
-	// 详情弹窗与会话记录区可调整大小：复用工作表格弹窗的 data-resizable +
-	// .modal-resize-handle 交互；内容按框内宽度自适应（width:100% +
-	// overflow-wrap:anywhere + min-width:0），长行/代码块/URL 不横向溢出。
-	if !strings.Contains(string(index), `class="modal-card node-detail-card" data-resizable`) ||
-		!strings.Contains(string(index), "modal-resize-handle") {
-		t.Fatal("node detail modal must be user-resizable (data-resizable + resize handle)")
+	// 节点详情已从二级弹窗迁为右栏详情子页（#node-detail-page .right-detail-source hidden），
+	// 经 openDetailPage 挂载到页面宿主；内容按框内宽度自适应（overflow-wrap:anywhere）。
+	if !strings.Contains(string(index), `id="node-detail-page" class="right-detail-source hidden"`) ||
+		!strings.Contains(string(index), `class="modal-card node-detail-card"`) ||
+		!strings.Contains(string(script), `openDetailPage(nodeDetailPageId(nodeKey), "node-detail-page"`) {
+		t.Fatal("node detail must be mounted as a right-detail-source subpage via openDetailPage")
 	}
 	stylesCSS, err := embeddedFrontend.ReadFile("frontend/dist/styles.css")
 	if err != nil {
@@ -2136,14 +2139,35 @@ func TestEmbeddedFrontendExists(t *testing.T) {
 		!strings.Contains(string(script), "createComposerKnobs") {
 		t.Fatal("思考强度必须在 composer（先于 Runtime modal），循环次数与「无限循环」必须在 Runtime modal 内，且档位滑杆不许再回到界面上")
 	}
-	if !strings.Contains(rightPanel, `id="project-status"`) || !strings.Contains(rightPanel, `id="worktree-view"`) || !strings.Contains(rightPanel, `id="file-count"`) {
-		t.Fatal("right sidebar must render project status and the work tree panel")
+	pageStatus, err := embeddedFrontend.ReadFile("frontend/dist/page-status.js")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(html, `id="work-table-open"`) || strings.Contains(html, `id="work-table-modal"`) || !strings.Contains(rightPanel, `id="workbench-summary-view"`) {
-		t.Fatal("工作台必须内联渲染摘要，不再保留打开按钮或表格弹窗")
+	pageFiles, err := embeddedFrontend.ReadFile("frontend/dist/page-files.js")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(string(script), "createWorkbenchSummaryView(") {
-		t.Fatal("工作台内联摘要必须接入 workbench-summary.js")
+	pageWorkbench, err := embeddedFrontend.ReadFile("frontend/dist/page-workbench.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rightPages, err := embeddedFrontend.ReadFile("frontend/dist/right-pages.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rightPanel, `id="right-pages-host"`) ||
+		!strings.Contains(rightPanel, `id="right-page-stack"`) ||
+		!strings.Contains(string(rightPages), `id: "status"`) ||
+		!strings.Contains(string(rightPages), `id: "files"`) ||
+		!strings.Contains(string(pageFiles), `createWorkTreeView`) ||
+		!strings.Contains(string(pageFiles), `WorkspaceFileCount`) {
+		t.Fatal("right sidebar must host right-pages-host and wire status/files pages with worktree + file count")
+	}
+	if strings.Contains(html, `id="work-table-open"`) || strings.Contains(html, `id="work-table-modal"`) || !strings.Contains(string(rightPages), `id: "workbench"`) {
+		t.Fatal("工作台必须内联渲染在右栏页面体系中，不再保留打开按钮或表格弹窗")
+	}
+	if !strings.Contains(string(pageWorkbench), "renderWorkbenchSummary(") {
+		t.Fatal("工作台内联摘要必须由 page-workbench.js 接入 workbench-summary.js")
 	}
 	editorStart := strings.Index(html, `id="scheduled-editor"`)
 	mainStart := strings.Index(html, `<main class="workspace">`)
@@ -2180,12 +2204,10 @@ func TestEmbeddedFrontendExists(t *testing.T) {
 	if !strings.Contains(html, `id="command-modal"`) || !strings.Contains(string(script), "updateInlineSuggestions") {
 		t.Fatal("embedded frontend does not include GUI command mode")
 	}
-	// 账户栏搬到右栏「状态」子页的状态一栏之下（用户口径）：左栏只留会话树。
-	if strings.Contains(leftPanel, `id="account-list"`) || !strings.Contains(rightPanel, `id="account-list"`) {
-		t.Fatal("账户栏必须挂在右栏「状态」子页，左侧栏只留会话")
-	}
-	if strings.Contains(html, `id="accounts-section" open>`) && !strings.Contains(rightPanel, `id="accounts-section"`) {
-		t.Fatal("账户区折叠块必须随账户列表一起落到右栏")
+	// 账户栏由右栏「状态」页（page-status.js）渲染，设置页保留只读总览（#settings-account-overview），左栏只留会话树。
+	if strings.Contains(leftPanel, `id="account-list"`) || strings.Contains(html, `id="account-list"`) ||
+		!strings.Contains(string(pageStatus), "status-account-row") || !strings.Contains(html, `id="settings-account-overview"`) {
+		t.Fatal("账户栏必须由右栏状态页与设置页总览承载，左侧栏不得包含账户列表")
 	}
 	// 树/分叉统一走 tree-fork：不许再出现「├─ / └─ / │」这类字符画连线。
 	treeFork, err := embeddedFrontend.ReadFile("frontend/dist/tree-fork.js")
@@ -2247,10 +2269,12 @@ func TestEmbeddedFrontendExists(t *testing.T) {
 	if strings.Contains(string(index), `id="team-section"`) || strings.Contains(string(index), `id="team-view"`) {
 		t.Fatal("「状态」页的 Agent Team 折叠块必须整块删除")
 	}
-	// 保留面两件：①团队看板（数据源 runtime.teamwork_board）仍在；②角色会话只读观察面
-	// 有新房客（渲染件搬过去，不是删掉）。
-	if !strings.Contains(string(script), "renderTeamBoard(") || !strings.Contains(string(script), "teamwork_board") {
-		t.Fatal("团队看板必须保留（团队面只剩这一块：数据源 runtime.teamwork_board）")
+	// 团队看板已随 B10d 下线：page-workbench.js 与 app.js 不得再引用 renderTeamBoard 或 teamwork_board；
+	// 角色会话只读观察面（role-session-view.js）与目标面板保留。
+	for _, retired := range []string{"renderTeamBoard", "teamwork_board"} {
+		if strings.Contains(string(pageWorkbench), retired) || strings.Contains(string(script), retired) {
+			t.Fatalf("团队看板已退场，page-workbench.js / app.js 不得再引用 %q", retired)
+		}
 	}
 	if _, err := embeddedFrontend.ReadFile("frontend/dist/role-session-view.js"); err != nil {
 		t.Fatalf("角色会话只读观察面必须有落点（面板退场不等于读面退场）：%v", err)
@@ -2258,16 +2282,12 @@ func TestEmbeddedFrontendExists(t *testing.T) {
 	if got := strings.Count(string(script), `invoke("AgentTeamRoleSnapshot"`); got != 2 {
 		t.Fatalf("AgentTeamRoleSnapshot 只许剩 open + refresh 两处调用点，实际 %d 处", got)
 	}
-	// 右侧「状态」子页的信息也条目化（指标行，不是自由网格）。
-	//
-	// 旧判据要求 `class="status-table"`（老键值表格）。该表格已被遥测卡替换
-	// （telemetry-panel.js 的 renderStatusTelemetryPanel 注释写明 "replacing the
-	// legacy key-value table"），所以 status-table 在 HEAD 与工作区都是 0 处——
-	// 旧断言断言的是一个已退场的结构，继续照旧写就是空壳。这里改为钉**当前权威
-	// 结构**：状态页经 renderStatusTelemetryPanel 渲染，条目化承载者是
-	// `data-tp-kpi` 指标格与 `tp-mem-row` 内存行；老键值表格不得回归。
-	if !strings.Contains(string(script), "renderStatusTelemetryPanel(") {
-		t.Fatal("「状态」子页必须经 renderStatusTelemetryPanel 渲染（遥测卡唯一渲染件）")
+	// 右侧「状态」页由 page-status.js 承载条目化指标格（.status-metrics / .status-stat / .status-kv），
+	// 旧键值表格 class="status-table" 已退场且不得回归；telemetry-panel.js 保留遥测卡纯渲染件。
+	if !strings.Contains(string(pageStatus), "status-metrics") ||
+		!strings.Contains(string(pageStatus), "status-stat") ||
+		!strings.Contains(string(pageStatus), "status-kv") {
+		t.Fatal("「状态」页必须由 page-status.js 渲染条目化指标（status-metrics / status-stat / status-kv）")
 	}
 	telemetryPanel, err := embeddedFrontend.ReadFile("frontend/dist/telemetry-panel.js")
 	if err != nil {
@@ -2276,16 +2296,18 @@ func TestEmbeddedFrontendExists(t *testing.T) {
 	telemetrySource := string(telemetryPanel)
 	for _, want := range []string{"export function renderStatusTelemetryPanel", "data-tp-kpi=", "tp-mem-row"} {
 		if !strings.Contains(telemetrySource, want) {
-			t.Fatalf("项目状态必须渲染成条目化指标行（telemetry-panel.js 缺 %q）", want)
+			t.Fatalf("遥测卡渲染件（telemetry-panel.js）缺 %q", want)
 		}
 	}
-	if strings.Contains(telemetrySource, `class="status-table"`) || strings.Contains(string(script), `class="status-table"`) {
-		t.Fatal(`旧键值表格 class="status-table" 已由遥测卡替换，不得回归`)
+	if strings.Contains(telemetrySource, `class="status-table"`) ||
+		strings.Contains(string(pageStatus), `class="status-table"`) ||
+		strings.Contains(string(script), `class="status-table"`) {
+		t.Fatal(`旧键值表格 class="status-table" 已退场，不得回归`)
 	}
 }
 
 // TestEmbeddedWorkbenchInlineSummary：工作台不再用按钮 + 弹窗查看表格；
-// Todo / Task / Subagent 直接渲染在右栏，且三种信息语言由独立模块承载。
+// Todo / Task / Subagent 直接渲染在右栏工作台页中，且三种信息语言由独立模块承载。
 func TestEmbeddedWorkbenchInlineSummary(t *testing.T) {
 	t.Parallel()
 	page, err := embeddedFrontend.ReadFile("frontend/dist/index.html")
@@ -2293,20 +2315,30 @@ func TestEmbeddedWorkbenchInlineSummary(t *testing.T) {
 		t.Fatalf("embedded frontend index.html: %v", err)
 	}
 	html := string(page)
-	if !strings.Contains(html, `id="workbench-summary-view"`) {
-		t.Fatal("right workbench must host the inline summary")
+	if !strings.Contains(html, `id="right-pages-host"`) || !strings.Contains(html, `id="right-page-stack"`) {
+		t.Fatal("right sidebar must host right-pages-host for inline workbench summary")
 	}
-	for _, banned := range []string{`id="work-table-open"`, `id="work-table-modal"`, `id="work-table-modal-view"`} {
+	for _, banned := range []string{`id="work-table-open"`, `id="work-table-modal"`, `id="work-table-modal-view"`, `id="workbench-summary-view"`} {
 		if strings.Contains(html, banned) {
-			t.Fatalf("work table modal surface must be removed, still contains %s", banned)
+			t.Fatalf("legacy work table modal / static workbench container must be removed, still contains %s", banned)
 		}
 	}
 	script, err := embeddedFrontend.ReadFile("frontend/dist/app.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(script), "createWorkbenchSummaryView(") || strings.Contains(string(script), "openWorkTable(") {
-		t.Fatal("app must render the inline workbench and must not own a work-table modal opener")
+	pageWorkbench, err := embeddedFrontend.ReadFile("frontend/dist/page-workbench.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rightPages, err := embeddedFrontend.ReadFile("frontend/dist/right-pages.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rightPages), `from "./page-workbench.js"`) ||
+		!strings.Contains(string(pageWorkbench), "renderWorkbenchSummary(") ||
+		strings.Contains(string(script), "openWorkTable(") {
+		t.Fatal("workbench page must render the inline summary via page-workbench.js and app must not own a work-table modal opener")
 	}
 	summary, err := embeddedFrontend.ReadFile("frontend/dist/workbench-summary.js")
 	if err != nil {

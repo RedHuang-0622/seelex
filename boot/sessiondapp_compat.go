@@ -37,11 +37,6 @@ type TeammateExecution = sessiondapp.TeammateExecution
 type TeammateLease = sessiondapp.TeammateLease
 type TeammateTask = sessiondapp.TeammateTask
 type TeammateSpec = sessiondapp.TeammateSpec
-type SubsessionProgressReporter = sessiondapp.SubsessionProgressReporter
-type SubsessionReports = sessiondapp.SubsessionReports
-type SubsessionSpawnerOptions = sessiondapp.SubsessionSpawnerOptions
-type SubsessionSpawner = sessiondapp.SubsessionSpawner
-type SubsessionRecordLedger = sessiondapp.SubsessionRecordLedger
 
 const protoVersion = contracthub.ProtoVersion
 
@@ -74,8 +69,6 @@ var (
 	ReadSystemPromptFile            = sessiondapp.ReadSystemPromptFile
 	OwnerOnlyProblem                = sessiondapp.OwnerOnlyProblem
 	OwnerOnlyEnforced               = sessiondapp.OwnerOnlyEnforced
-	NewSubsessionProgressReporter   = sessiondapp.NewSubsessionProgressReporter
-	NewSubsessionSpawner            = sessiondapp.NewSubsessionSpawner
 	NewHealth                       = sessiondapp.NewHealth
 	InitSkillSystem                 = sessiondapp.InitSkillSystem
 	InitPluginSystem                = sessiondapp.InitPluginSystem

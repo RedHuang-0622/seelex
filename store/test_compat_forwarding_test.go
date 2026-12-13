@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 )
 
 type BoardRepository interface {
@@ -18,24 +17,9 @@ type BoardRepository interface {
 	ReadTeamBoard(context.Context, Key) (dto.TeamBoardMeta, error)
 }
 
-type TeamworkRepository interface {
-	WriteTeamworkPlan(context.Context, Key, storeteamwork.Plan, int) error
-	ReadTeamworkPlan(context.Context, Key) (storeteamwork.Plan, error)
-	AppendTeamworkEvent(context.Context, Key, storeteamwork.Event) error
-	ReadTeamworkEvents(context.Context, Key) ([]storeteamwork.Event, error)
-	TeamworkJobOutputDir(context.Context, Key) (string, error)
-	AppendTeamworkBinding(context.Context, Key, storeteamwork.Binding) error
-	ReadTeamworkBindings(context.Context, Key) ([]storeteamwork.Binding, error)
-}
-
 func Boards(repository Repository) (BoardRepository, bool) {
 	boards, ok := repository.(BoardRepository)
 	return boards, ok
-}
-
-func Teamwork(repository Repository) (TeamworkRepository, bool) {
-	work, ok := repository.(TeamworkRepository)
-	return work, ok
 }
 
 func (router *Router) BoardsFor() (BoardRepository, bool) {
@@ -49,14 +33,6 @@ func (router *Router) BoardsFor() (BoardRepository, bool) {
 		return nil
 	})
 	return boards, ok
-}
-
-func (repository *jsonRepository) ReadTeamworkPlan(_ context.Context, key Key) (storeteamwork.Plan, error) {
-	return storeteamwork.New(repository.layout.layout).ReadPlan(key)
-}
-
-func (repository *jsonRepository) ReadTeamworkEvents(_ context.Context, key Key) ([]storeteamwork.Event, error) {
-	return storeteamwork.New(repository.layout.layout).ReadEvents(key)
 }
 
 func (repository *jsonRepository) ReadGoalBoard(ctx context.Context, key Key) (dto.GoalBoardMeta, error) {
@@ -78,26 +54,6 @@ func (repository *jsonRepository) WriteGoalBoard(ctx context.Context, key Key, m
 
 func (repository *jsonRepository) WriteTeamBoard(ctx context.Context, key Key, meta dto.TeamBoardMeta) error {
 	return repository.layout.boards.WriteTeamBoard(ctx, key, meta)
-}
-
-func (repository *jsonRepository) WriteTeamworkPlan(ctx context.Context, key Key, plan storeteamwork.Plan, maxTeammates int) error {
-	return storeteamwork.New(repository.layout.layout).WritePlan(key, plan, maxTeammates)
-}
-
-func (repository *jsonRepository) AppendTeamworkEvent(_ context.Context, key Key, event storeteamwork.Event) error {
-	return storeteamwork.New(repository.layout.layout).AppendEvent(key, event)
-}
-
-func (repository *jsonRepository) AppendTeamworkBinding(_ context.Context, key Key, binding storeteamwork.Binding) error {
-	return storeteamwork.New(repository.layout.layout).AppendBinding(key, binding)
-}
-
-func (repository *jsonRepository) ReadTeamworkBindings(_ context.Context, key Key) ([]storeteamwork.Binding, error) {
-	return storeteamwork.New(repository.layout.layout).ReadBindings(key)
-}
-
-func (repository *jsonRepository) TeamworkJobOutputDir(_ context.Context, key Key) (string, error) {
-	return storeteamwork.New(repository.layout.layout).JobOutputDir(key)
 }
 
 func (repository *jsonRepository) AppendToolRecordSnapshot(ctx context.Context, key Key, payload any) error {

@@ -9,7 +9,7 @@ package worktree
 // 三条判据（2026-11-25 事故后补。事故形：绑定根 G:\Project\fashMaker 下已有真仓库
 // FashMaker\，这里在根上 init 了第二个仓库，`git add` 把 73,070 个虚拟环境文件
 // （705MB）连 private_key.pem、fashmaker.db 一起提交进基线，随后 git 的自动维护
-// 又同步 repack 了 17 分钟，goal_plan 一共卡了 20 分钟）：
+// 又同步 repack 了 17 分钟，计划编排 一共卡了 20 分钟）：
 //
 //  1. **不认错根**：工作区根若还不是仓库、而它下面已经有一个仓库，绝不在这里再造
 //     第二个仓库——交回点名真仓库的错误，让调用方去绑真正的仓库。手工在这里
@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	// baselineStageTimeout 是基线暂存的硬上界：goal_plan 是同步路径，不能无限等。
+	// baselineStageTimeout 是基线暂存的硬上界：计划编排 是同步路径，不能无限等。
 	baselineStageTimeout = 10 * time.Second
 	// baselineCommitMessage 是基线提交的固定说明（首次初始化与自我修复都用它）。
 	baselineCommitMessage = "chore: initialize Seelex teamwork baseline"
@@ -58,7 +58,7 @@ var baselineStageFileBudget = 20000
 var baselineGateArgs = []string{"-c", "gc.auto=0", "-c", "maintenance.auto=false"}
 
 // baselineStageExcludes 避免在无 HEAD 的大型/Python/Node 项目里把环境目录、
-// 备份或已有 worktree 树全量塞进基线提交导致 goal_plan 阻塞。
+// 备份或已有 worktree 树全量塞进基线提交导致 计划编排 阻塞。
 var baselineStageExcludes = []string{
 	":(exclude).venv*",
 	":(exclude)venv*",
@@ -175,7 +175,7 @@ func firstNestedRepository(root string) string {
 
 // stageBaseline 把项目可见文件暂存进索引，返回暂存条目数。
 //
-// 上界有两道：`git add` 的 10s 超时（goal_plan 不能无限等）与文件数预算
+// 上界有两道：`git add` 的 10s 超时（计划编排 不能无限等）与文件数预算
 // （挡「没有 .gitignore 的大目录」）。任一触发都返回错误，由调用方清空索引。
 func stageBaseline(root string) (int, error) {
 	args := append(append([]string{}, baselineGateArgs...), "add", "--", ".")
@@ -224,7 +224,7 @@ func baselineTreeEmpty(root string) (bool, error) {
 // baselineIncompleteError 把「基线没纳管项目文件」收敛成一条可处置的诊断：
 // 说清已建立空基线（不会阻塞派工）、后果（现场是空目录）和下一步（补 .gitignore 后重试）。
 func baselineIncompleteError(root string, cause error) error {
-	return fmt.Errorf("%w: %s — an empty baseline was created so worktrees stay derivable and goal_plan keeps going, but the project files were NOT included, so derived worktrees would start empty; add a .gitignore for virtualenvs/backups/build output (or run `git add -A && git commit` yourself) and retry: %v",
+	return fmt.Errorf("%w: %s — an empty baseline was created so worktrees stay derivable and 计划编排 keeps going, but the project files were NOT included, so derived worktrees would start empty; add a .gitignore for virtualenvs/backups/build output (or run `git add -A && git commit` yourself) and retry: %v",
 		ErrBaselineIncomplete, root, cause)
 }
 

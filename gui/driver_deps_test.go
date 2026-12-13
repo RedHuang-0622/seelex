@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -518,19 +519,27 @@ func (s *syncReads) History(_ context.Context, sessionID string, _ uint64, _ int
 	return port.HistoryPage{SessionID: sessionID}, nil
 }
 
-// gatedLifecycle 的 resume 进入后阻塞到放行：模拟 session.resume 拉起 sessiond
-// 进程的真实时延（QA 实测 ~1s），并发快照轮询因此能稳定撞进 Begin 的窗口。
+// gatedLifecycle 的 CreateSession 进入后阻塞到放行：模拟 session.create 的
+// 真实时延，并发快照轮询因此能稳定撞进 Begin 的单飞窗口。
 type gatedLifecycle struct {
-	mu      sync.Mutex
-	created []string
-	resumed []string
-	release chan struct{}
+	mu          sync.Mutex
+	created     []string
+	resumed     []string
+	entered     chan struct{}
+	enteredOnce sync.Once
+	release     chan struct{}
 }
 
 func (g *gatedLifecycle) CreateSession(_ context.Context, request port.CreateSessionRequest) (port.CreateSessionReceipt, error) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.created = append(g.created, request.SessionID)
+	g.mu.Unlock()
+	if g.entered != nil {
+		g.enteredOnce.Do(func() { close(g.entered) })
+	}
+	if g.release != nil {
+		<-g.release
+	}
 	return port.CreateSessionReceipt{Created: true}, nil
 }
 
@@ -557,7 +566,10 @@ func (g *gatedLifecycle) SetSessionPinned(_ context.Context, _ string, pinned bo
 // 同语义实现（kernel/sessionpolicy/draft.go 的草稿槽：一份进入新草稿的意图 =
 // 一个早分配 SID；application/session/draft_entry.go 的 `state.Draft → nil`）。
 func TestDriverSnapshotRacesEnterExactlyOneDraftSession(t *testing.T) {
-	lifecycle := &gatedLifecycle{release: make(chan struct{})}
+	lifecycle := &gatedLifecycle{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
 	deps, view := DriverDependencies(DriverPortSet{
 		Catalog: &stubCatalog{}, Reads: &syncReads{}, Lifecycle: lifecycle,
 		Turns: &stubTurns{}, Answers: &stubAnswers{},
@@ -582,9 +594,10 @@ func TestDriverSnapshotRacesEnterExactlyOneDraftSession(t *testing.T) {
 		}()
 	}
 	close(start)
-	// 给所有 racer 时间撞进 Begin 的窗口（resume 阻塞中，没有任何 racer 能在
-	// 放行前完成 Begin），再统一放行。
-	time.Sleep(100 * time.Millisecond)
+	// 等首个 racer 进入 session.create 后再让出调度并放行，确保同时覆盖
+	// "inFlight 阻塞等待" 与 "CreateSession 放行后其余 racer 陆续入锁" 两条路径。
+	<-lifecycle.entered
+	runtime.Gosched()
 	close(lifecycle.release)
 
 	for i := 0; i < racers; i++ {
@@ -603,6 +616,61 @@ func TestDriverSnapshotRacesEnterExactlyOneDraftSession(t *testing.T) {
 	}
 	if view.SessionID() != lifecycle.created[0] {
 		t.Fatalf("视图应停在唯一草稿 %q：view=%q", lifecycle.created[0], view.SessionID())
+	}
+}
+
+// TestDriverSnapshotRacesNoTOCTOUAfterFastCreate 验证 fast CreateSession 场景下
+// ensureViewSession 的 view.SessionID() 检查与 driverDraft.BeginIfEmpty 之间不存在
+// TOCTOU 竞态：即使首个 Begin 在其他并发 Snapshot 进入单飞锁前就已完成并清掉
+// inFlight，后续并发 Snapshot 也必须看到已选中的视图会话而不再创建第二个草稿。
+func TestDriverSnapshotRacesNoTOCTOUAfterFastCreate(t *testing.T) {
+	for round := 0; round < 20; round++ {
+		lifecycle := &gatedLifecycle{}
+		deps, view := DriverDependencies(DriverPortSet{
+			Catalog: &stubCatalog{}, Reads: &syncReads{}, Lifecycle: lifecycle,
+			Turns: &stubTurns{}, Answers: &stubAnswers{},
+		}, DriverOptions{DriverID: "seelex-gui"})
+
+		const racers = 16
+		start := make(chan struct{})
+		results := make(chan error, racers)
+		for i := 0; i < racers; i++ {
+			go func() {
+				<-start
+				snapshot, err := deps.ViewSnapshot.Snapshot(context.Background())
+				if err != nil {
+					results <- err
+					return
+				}
+				if snapshot.Session.ID == "" {
+					results <- errors.New("并发快照返回了空视图会话")
+					return
+				}
+				results <- nil
+			}()
+		}
+		close(start)
+
+		for i := 0; i < racers; i++ {
+			select {
+			case err := <-results:
+				if err != nil {
+					t.Fatalf("round %d: 并发快照不应失败: %v", round, err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("round %d: 并发快照 10s 内没有返回", round)
+			}
+		}
+		lifecycle.mu.Lock()
+		created := append([]string(nil), lifecycle.created...)
+		lifecycle.mu.Unlock()
+		if len(created) != 1 {
+			t.Fatalf("round %d: 并发快照轮询只允许一个 Begin，实际 session.create %d 次：%v",
+				round, len(created), created)
+		}
+		if view.SessionID() != created[0] {
+			t.Fatalf("round %d: 视图应停在唯一草稿 %q：view=%q", round, created[0], view.SessionID())
+		}
 	}
 }
 
@@ -1477,61 +1545,6 @@ func assertUnwired(t *testing.T, err error, want string) {
 	}
 }
 
-// stubSubagentDetailReader 记录路由键与节点 id（v25 组合判据的探针）。
-type stubSubagentDetailReader struct {
-	sessionID string
-	nodeID    string
-	detail    *protocol.SubagentDetail
-}
-
-func (stub *stubSubagentDetailReader) SubagentDetail(_ context.Context, sessionID, nodeID string) (*protocol.SubagentDetail, error) {
-	stub.sessionID, stub.nodeID = sessionID, nodeID
-	return stub.detail, nil
-}
-
-// TestDriverDependenciesRoutesSubagentDetailThroughOnlineReader 是 v25 的组合判据：
-// split 装配下详情读走线上窄面 `port.SubagentDetailReader`（sessionID 透传成隧道路由键），
-// `Subagents.ClearTree` 仍显式未接线（写面不过界）。它同时钉住 nil 兜底：
-// 窄面缺席（老板子）时依赖格是 nil——那是"没有板子提供"，桥会回退
-// `Subagents.Detail`（unwired 桩），不是 nil panic。
-func TestDriverDependenciesRoutesSubagentDetailThroughOnlineReader(t *testing.T) {
-	reader := &stubSubagentDetailReader{detail: &protocol.SubagentDetail{Goal: "gofmt check on tracked Go files"}}
-	deps, _ := DriverDependencies(DriverPortSet{
-		Reads:          &stubReads{},
-		Catalog:        &stubCatalog{},
-		Turns:          &stubTurns{},
-		Answers:        &stubAnswers{},
-		Lifecycle:      &stubLifecycle{},
-		SubagentDetail: reader,
-	}, DriverOptions{DriverID: "seelex-gui"})
-
-	detail, err := deps.SubagentDetail.SubagentDetail(context.Background(), "sess-1", "async:bt-2")
-	if err != nil {
-		t.Fatalf("线上窄面读详情: %v", err)
-	}
-	if detail == nil || detail.Goal != "gofmt check on tracked Go files" {
-		t.Fatalf("详情没有穿过窄面：%+v", detail)
-	}
-	if reader.sessionID != "sess-1" || reader.nodeID != "async:bt-2" {
-		t.Fatalf("路由键/节点 id 没透传：sessionID=%q nodeID=%q", reader.sessionID, reader.nodeID)
-	}
-
-	err = deps.Subagents.ClearTree(context.Background())
-	assertUnwired(t, err, "execution.subagent_clear")
-
-	// nil 兜底：窄面缺席时 deps.SubagentDetail 就是 nil（optional 格，同 Observations），
-	// 桥按回退链落到 Subagents.Detail（unwired 显式报错），不存在 nil panic。
-	bare, _ := DriverDependencies(DriverPortSet{
-		Reads: &stubReads{}, Catalog: &stubCatalog{}, Turns: &stubTurns{},
-		Answers: &stubAnswers{}, Lifecycle: &stubLifecycle{},
-	}, DriverOptions{DriverID: "seelex-gui"})
-	if bare.SubagentDetail != nil {
-		t.Fatal("没给端口的装配不应编出窄面（D17：恒 nil 装饰字段）")
-	}
-	_, err = bare.Subagents.Detail(context.Background(), "async:bt-2")
-	assertUnwired(t, err, "port.SubagentDetailReader")
-}
-
 // TestDriverDependenciesFillEveryPort 钉住装配表的**完整性**。
 //
 // 2026-11-30 用户旅程验收首跑抓到的真缺陷：`Dependencies.DotTaskBoard` /
@@ -1545,10 +1558,9 @@ func TestDriverDependenciesRoutesSubagentDetailThroughOnlineReader(t *testing.T)
 func TestDriverDependenciesFillEveryPort(t *testing.T) {
 	deps, _ := DriverDependencies(DriverPortSet{}, DriverOptions{DriverID: "seelex-gui"})
 	allowNil := map[string]string{
-		"SubagentDetail": "老板子探测口：调用点判空后回退 unwired（D17）",
-		"EventReads":     "Bridge.Events 有 nil 判据（bridge.go）：老板子没有 session.events 时该格本就缺席",
-		"Observations":   "NewBridge 构造期强制非 nil：零值装配表只用于本结构门禁，建不出可用桥",
-		"Residency":      "attachResidency 文档允许 nil（没有板子时退出只断连接）",
+		"EventReads":   "Bridge.Events 有 nil 判据（bridge.go）：老板子没有 session.events 时该格本就缺席",
+		"Observations": "NewBridge 构造期强制非 nil：零值装配表只用于本结构门禁，建不出可用桥",
+		"Residency":    "attachResidency 文档允许 nil（没有板子时退出只断连接）",
 	}
 	value := reflect.ValueOf(deps)
 	typ := value.Type()

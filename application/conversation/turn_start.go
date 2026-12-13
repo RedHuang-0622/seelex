@@ -59,7 +59,6 @@ type TurnStartDeps struct {
 	PublishChatState          func(sessionID string)
 	SetCurrentTaskBatch       func(sessionID, requestID string)
 	PublishRuntimeProjections func()
-	DiscardMailbox            func(sessionID string)
 	PublishEvent              func(kind event.EventKind, revision uint64, requestID, sessionID string, payload any)
 	ResetLiveBarrier          func(sessionID string)
 	Dispatch                  func(ctx context.Context, sessionID, requestID string, request Request)
@@ -323,7 +322,6 @@ func (application *TurnStartApplication) publishStart(
 	assistant.TurnID = requestID
 	application.deps.SetCurrentTaskBatch(sessionID, requestID)
 	application.deps.PublishRuntimeProjections()
-	application.deps.DiscardMailbox(sessionID)
 	application.deps.PublishChatState(sessionID)
 	application.deps.PublishEvent(event.EventMessageAdded, revision, requestID, sessionID, user)
 	application.deps.PublishEvent(event.EventMessageAdded, revision, requestID, sessionID, assistant)

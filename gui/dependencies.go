@@ -151,12 +151,6 @@ type WorkItems = port.WorkItems
 // 退为"ClearTree 未接线的兜底 + mono 测试回退"，不再是详情的落点。
 type Subagents = port.SubagentInspector
 
-// SubagentDetail 是子代理/后台作业**详情读**的线上窄面（v25，owner：
-// `execution.subagent_detail`——板按 session_id 走 host.invoke 隧道到归属宿主）。
-// split 形态下工作台「后台任务」（`async:<句柄>`）与子代理详情弹窗的三块数据面
-// 靠它取数；nil 时弹窗回退 `Subagents.Detail`（unwired，显式报错不撒谎）。
-type SubagentDetail = port.SubagentDetailReader
-
 // RoleSessionReader 是角色会话只读观察面（owner：装配后的 `contract.RoleSessionsPort`）。
 type RoleSessionReader = port.RoleSessionReader
 
@@ -274,9 +268,6 @@ type Dependencies struct {
 	// v25 起 split 的详情读走下一格；本格只剩 ClearTree（split 下显式未接线）
 	// 与 mono 测试回退。
 	Subagents Subagents
-	// SubagentDetail：子代理/后台作业详情的线上窄面（v25 execution.subagent_detail）。
-	// nil = 板子或装配面没提供（老板子），弹窗回退 Subagents.Detail 并如实报错。
-	SubagentDetail SubagentDetail
 	// RoleSessions：角色会话只读观察。
 	RoleSessions RoleSessionReader
 	// ToolRecords：工具台账看板与开关。

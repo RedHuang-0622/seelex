@@ -53,48 +53,37 @@ func TestStoreDDDM9RoleWorkUnitOwnershipGate(t *testing.T) {
 		}
 	}
 
-	// 1) store/workunit：记录形状 + 落盘 owner。
+	// 1) store/workunit：仅保留 worktree 现场恢复所需的最小记录形状；旧执行面
+	// subagents/ 单元记录存储与根适配已随 B10e 物理删除。
 	record := read("store", "workunit", "record.go")
 	assertContains("store/workunit/record.go", record,
 		"SchemaVersion = 1",
 		`json:"schema_version"`,
 		`json:"node_id"`,
-		`json:"main_session_id"`,
-		"ErrNotFound",
+		"type WorktreeRecord struct",
+		"type Record struct",
 	)
 	assertNoRootImport("store/workunit/record.go", record)
-
-	workunitStore := read("store", "workunit", "store.go")
-	assertContains("store/workunit/store.go", workunitStore,
-		`DirName = "subagents"`,
-		"os.MkdirAll",
-		"storeroot.WriteAtomic",
-		"os.ReadDir",
-		"sort.Slice",
-		"os.Remove",
-		"func FileName(",
-	)
-	assertNoRootImport("store/workunit/store.go", workunitStore)
+	for _, retired := range []string{
+		"store/workunit/store.go",
+		"store/workunit/session_store.go",
+		"store/workunit/subsession.go",
+		"store/workunit_roots.go",
+	} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(retired))); !os.IsNotExist(err) {
+			t.Fatalf("%s 应已在 B10e 物理删除，实际 err=%v", retired, err)
+		}
+	}
 	if _, err := os.Stat(filepath.Join(root, "store", "workunit", "README.md")); err != nil {
 		t.Fatalf("store/workunit 缺少模块 README：%v", err)
 	}
 
-	// 2) 根 node/subagent wrapper 已物理删除；作用域入口由 owner 提供，根包只留路径适配器。
-	nodeStore := read("store", "workunit", "session_store.go")
-	assertContains("store/workunit/session_store.go", nodeStore,
-		"func (s *SessionStore) Save(", "func (s *SessionStore) Load(", "func (s *SessionStore) List(", "func (s *SessionStore) Delete(")
-	assertNoRootImport("store/workunit/session_store.go", nodeStore)
-	rootRoots := read("store", "workunit_roots.go")
-	assertContains("store/workunit_roots.go", rootRoots, "WithSessionRoot", "NewWorkUnitSessionRoots")
+	// 2) 根 node/subagent wrapper 已物理删除。
 	if _, err := os.Stat(filepath.Join(root, "store", "node_session_store.go")); !os.IsNotExist(err) {
 		t.Fatalf("store/node_session_store.go 应已物理删除，实际 err=%v", err)
 	}
-	if writerBytes, err := os.ReadFile(filepath.Join(root, "store", "unit_record_writer.go")); err == nil {
-		writer := string(writerBytes)
-		assertContains("store/unit_record_writer.go", writer, "workunit.")
-		assertAbsent("store/unit_record_writer.go", writer, "errors.New", "NodeSessionStore")
-	} else if !os.IsNotExist(err) {
-		t.Fatalf("读取 store/unit_record_writer.go：%v", err)
+	if _, err := os.Stat(filepath.Join(root, "store", "unit_record_writer.go")); !os.IsNotExist(err) {
+		t.Fatalf("store/unit_record_writer.go 应已物理删除，实际 err=%v", err)
 	}
 
 	// 3) store/role：draft（只追加 + 残尾 + 每角色锁 + 排序 + 同步语义）。
@@ -178,4 +167,11 @@ func TestStoreDDDM9RoleWorkUnitOwnershipGate(t *testing.T) {
 	)
 	heads := read("store", "module_heads.go")
 	assertContains("store/module_heads.go", heads, "func newSubsessionEngine(")
+
+	// 8) team registry 的 owner 是 store/role（角色身份/策略；与角色会话同子树）。
+	registry := read("store", "role", "registry.go")
+	assertContains("store/role/registry.go", registry, "storeroot.WriteAtomic", "sync.Map", "func Normalize(")
+	if _, err := os.Stat(filepath.Join(root, "store", "role", "README.md")); err != nil {
+		t.Fatalf("store/role 缺少模块 README：%v", err)
+	}
 }

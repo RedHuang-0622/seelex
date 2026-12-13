@@ -17,6 +17,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { buildAgentTree, findAgentNode } from "./agent-tree.js";
+import { buildAgentTreeSource } from "./agent-tree-source.js";
 
 const read = name => readFile(new URL(`./${name}`, import.meta.url), "utf8");
 
@@ -116,19 +117,23 @@ test("路由模型：canvas 节点 key 能解析出会话，无会话节点不�
   const tree = buildAgentTree({
     workspace: { id: "ws", name: "seelex" },
     session: { id: "main-1", name: "主会话" },
-    teamworkBoard: {
-      milestones: [{ id: "M1", title: "里程碑", status: "running" }],
-      work_items: [
-        { id: "wi-1", milestone: "M1", name: "有会话", status: "running", session_id: "sess-1" },
-        { id: "wi-2", milestone: "M1", name: "无会话", status: "pending" }
-      ]
-    }
+    agentTree: buildAgentTreeSource({
+      session: { id: "main-1", name: "主会话" },
+      sessions: [{ id: "main-1", name: "主会话" }],
+      subagentLists: [{
+        session_id: "main-1",
+        milestones: [{ id: "M1", title: "里程碑", status: "running" }],
+        subsessions: [
+          { sub_id: "wi-1", session_id: "sess-1", milestone_id: "M1", title: "有会话", status: "running" }
+        ]
+      }]
+    })
   });
-  const withSession = findAgentNode(tree, "wi:wi-1");
+  const withSession = findAgentNode(tree, "subagent:sess-1");
   assert.equal(withSession.sessionID, "sess-1");
-  assert.equal(withSession.nodeID, "wi-1");
-  const withoutSession = findAgentNode(tree, "wi:wi-2");
+  assert.equal(withSession.nodeID, "sess-1");
+  const withoutSession = findAgentNode(tree, "ms:M1");
   assert.equal(withoutSession.sessionID, "", "无会话节点必须如实留空");
-  assert.equal(withoutSession.nodeID, "wi-2", "无会话节点仍能走既有 node 详情页");
+  assert.equal(withoutSession.nodeID, "M1", "无会话节点仍能走既有 node 详情页");
   assert.equal(findAgentNode(tree, "missing"), null);
 });

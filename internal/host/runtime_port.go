@@ -42,16 +42,6 @@ func (port RuntimePort) PerSessionExecution() bool {
 func (port RuntimePort) SetRuntimeVisibilityProjection(projection assemble.RuntimeVisibilityProjection) {
 	port.Runtime.SetRuntimeVisibilityProjection(projection)
 }
-func (port RuntimePort) SetParentEvidenceProjection(projection assemble.ParentEvidenceProjection) {
-	port.Runtime.SetParentEvidenceProjection(projection)
-}
-func (port RuntimePort) DrainSubagentContexts() []string { return port.Runtime.DrainSubagentContexts() }
-func (port RuntimePort) SetSubagentPolicy(policy dto.SubagentPolicy) {
-	port.Runtime.SetSubagentPolicy(policy)
-}
-func (port RuntimePort) SetSubagentPolicyFor(sessionID string, policy dto.SubagentPolicy) {
-	port.Runtime.SetSubagentPolicyFor(sessionID, policy)
-}
 func (port RuntimePort) BindProjectRoot(rootPath string) error {
 	return port.Runtime.BindProjectRoot(rootPath)
 }
@@ -116,9 +106,6 @@ func (port RuntimePort) TaskAttachParticipant(id, participant string) (dto.TaskR
 func (port RuntimePort) TaskChangedChannel() <-chan dto.TaskRecord {
 	return port.Runtime.TaskChangedChannel()
 }
-func (port RuntimePort) SubagentTreeEvents() <-chan struct{} {
-	return port.Runtime.SubagentTreeEvents()
-}
 func (port RuntimePort) TakeServedRoute(sessionID string) (dto.ServedRoute, bool) {
 	return port.Runtime.TakeServedRoute(sessionID)
 }
@@ -142,27 +129,6 @@ func (port RuntimePort) UpdateScheduledTask(ctx context.Context, id string, spec
 }
 func (port RuntimePort) CancelScheduledTask(id string) error {
 	return port.Runtime.CancelScheduledTask(id)
-}
-func (port RuntimePort) ClearSubagentTree() error {
-	return port.Runtime.ClearSubagentTree()
-}
-func (port RuntimePort) RestoreSubagentAnchors(sessionID string) error {
-	return port.Runtime.RestoreSubagentAnchors(sessionID)
-}
-func (port RuntimePort) ListSubagentRecovery(sessionID string) ([]dto.SubagentRecoveryView, error) {
-	return port.Runtime.ListSubagentRecovery(sessionID)
-}
-func (port RuntimePort) ResumeInterruptedSubagents(ctx context.Context, sessionID string) (dto.SubagentResumeReport, error) {
-	return port.Runtime.ResumeInterruptedSubagents(ctx, sessionID)
-}
-func (port RuntimePort) ResumeSubagent(ctx context.Context, sessionID, nodeID string) (dto.SubagentResumeResult, error) {
-	return port.Runtime.ResumeSubagent(ctx, sessionID, nodeID)
-}
-func (port RuntimePort) ForkSubagents(ctx context.Context, sessionID string, specs []dto.SubagentForkSpec) (string, error) {
-	return port.Runtime.ForkSubagents(ctx, sessionID, specs)
-}
-func (port RuntimePort) SetSubagentParentRepairer(fn func(sessionID string) error) {
-	port.Runtime.SetSubagentParentRepairer(fn)
 }
 func (port RuntimePort) SearchHistory(ctx context.Context, query string, limit int) (seelexctxsearch.Result, error) {
 	return port.Runtime.SearchHistory(ctx, query, limit)

@@ -131,7 +131,7 @@ func classifyToolFailure(toolName string, err error) (Presented, bool) {
 			module:  "工具执行",
 			method:  method,
 			summary: "失败原因 [wrong_job_table]：句柄所属作业表与当前管理工具不匹配。",
-			next:    "请区分作业表：bt-*（bash_bg / read_batch 的后台工具作业）用 job_list / job_output / job_kill / job_close；bteam-*（teammate 作业）用 goal_join 一族的团队工具面。",
+			next:    "请确认句柄属于当前作业表：bt-*（bash_bg / read_batch 的后台工具作业）请使用 job_list / job_output / job_kill / job_close。",
 		}, true
 	case strings.Contains(msg, "old_string not found"):
 		return Presented{

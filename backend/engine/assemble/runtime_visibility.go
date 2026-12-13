@@ -8,16 +8,10 @@ package assemble
 
 import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	"github.com/RedHuang-0622/seelex/internal/model"
 )
 
 // RuntimeVisibilityProjection is an immutable application-to-runtime message.
 type RuntimeVisibilityProjection = dto.RuntimeVisibilityProjection
-
-// ParentEvidenceProjection is the minimal application-owned data needed for a
-// Runtime-local parent evidence snapshot. Runtime adds its own telemetry and
-// stores the resulting immutable snapshot for subagents to read.
-type ParentEvidenceProjection = model.ParentEvidenceProjection
 
 // SetRuntimeVisibilityProjection publishes a value copy from Application. It
 // has no synchronous reverse callback and is safe from Runtime tool hooks.
@@ -50,11 +44,4 @@ func projectionGoalActive(p *RuntimeVisibilityProjection) bool {
 	return p.GoalGovernance != nil && p.GoalGovernance.Active
 }
 
-// SetParentEvidenceProjection turns the application projection into a
-// Runtime-owned immutable snapshot. A blank session clears stale evidence.
-func (r *Runtime) SetParentEvidenceProjection(projection ParentEvidenceProjection) {
-	if r == nil {
-		return
-	}
-	r.subagentContext.SetParentEvidenceProjection(projection)
-}
+// SetParentEvidenceProjection 已随 B10b 下线：父证据只服务旧 fork 子代理。

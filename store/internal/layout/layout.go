@@ -40,14 +40,10 @@ type Scope struct {
 // ModuleID identifies one independently published metadata head.
 type ModuleID string
 
-// ModuleTeamwork 是 teamwork 计划 head 的模块身份（metadata/teamwork.json）。
-// 定义在布局机制包，根 store 与 store/teamwork 共用同一事实源，根 store 不必反向 import 领域包。
-const ModuleTeamwork ModuleID = "teamwork"
-
 // ModuleSessionTopology 是上级会话的下属会话表 head 的模块身份
 // （metadata/session_topology.json：一行一条指针，外加一份里程碑清单）。
-// 与 ModuleTeamwork 同一纪律：定义在布局机制包，根 store 的扫描读法与
-// store/sessiontopology 共用同一事实源，根 store 不必反向 import 领域包。
+// 定义在布局机制包，根 store 的扫描读法与 store/sessiontopology 共用同一事实源，
+// 根 store 不必反向 import 领域包。
 const ModuleSessionTopology ModuleID = "session_topology"
 
 // Guide is the stable session layout routing envelope.

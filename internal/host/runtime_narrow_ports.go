@@ -45,18 +45,7 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/context"
 	goaldomain "github.com/RedHuang-0622/seelex/kernel/goal"
 	storeboard "github.com/RedHuang-0622/seelex/store/board"
-	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 )
-
-// TeamworkBoardSnapshot 实现 contract.TeamworkBoardProjection：把某会话的团队看板
-// 只读投影（计划 + 作业行 + 审计流水）交给核心。nil = 未装配 teamwork / 解析不出
-// 作用域 / 该会话尚无计划——前端据此整块退场（不留空壳），本层不改变这个语义。
-func (port RuntimePort) TeamworkBoardSnapshot(sessionID string) *dto.TeamworkBoardView {
-	if port.Runtime == nil {
-		return nil
-	}
-	return port.Runtime.TeamworkBoardSnapshot(sessionID)
-}
 
 // SessionContextStoreFor 实现 application/assembly 的会话上下文存储取用面：goal 第五栈
 // （以及绑定它的两块看板存档面）经它按会话注入。未实例化/未绑定 → nil，goal 域退回
@@ -155,101 +144,6 @@ func accountBalanceDTO(name string, balance account.Balance, fetchedAt time.Time
 var _ contract.AccountBalancePort = RuntimePort{}
 var _ contract.AccountRoleSelectionPort = RuntimePort{}
 
-// TeammateSessionLive 实现 contract.TeammateSessionProjection：**当前 teammate 会话**
-// 的实时只读投影（这件事的会话此刻在说什么）。漏了它，"查看这件事的会话"就只能从会话库
-// 读——而 teammate 的一轮活是进程内执行面、正文不落盘，读出来的是主会话的历史（用户报
-// 的就是"全是历史会话，不是当前的 teammate 的会话"）。
-func (port RuntimePort) TeammateSessionLive(sessionID string) dto.TeammateSessionLiveView {
-	if port.Runtime == nil {
-		return dto.TeammateSessionLiveView{SessionID: sessionID}
-	}
-	return port.Runtime.TeammateSessionLive(sessionID)
-}
-
-// TeammateSessionLivePage 是同一份读数的**分页读法**（"只有尾巴"改成"有界窗口 +
-// 分页"的翻页入口）。与 TeammateSessionLive 共用一个事实源，转发不另立形状；窗口/裁剪
-// 判据都在 seelebridge 侧，这里只搬。
-func (port RuntimePort) TeammateSessionLivePage(sessionID string, offset, limit int) dto.TeammateSessionLiveView {
-	if port.Runtime == nil {
-		return dto.TeammateSessionLiveView{SessionID: sessionID, Offset: offset, Limit: limit}
-	}
-	return port.Runtime.TeammateSessionLivePage(sessionID, offset, limit)
-}
-
-// ViewAgentConversation / ChatAgentConversation / RecoverAgentConversation 实现
-// contract.AgentConversationPort。application/assembly 通过类型断言选择 subagent /
-// teammate 的统一会话适配器；漏接时这两类窗口会报"adapter not configured"。
-func (port RuntimePort) ViewAgentConversation(ctx context.Context, ref dto.ConversationSessionRef, request dto.ConversationViewRequest) (dto.SessionRecordPage, error) {
-	if port.Runtime == nil {
-		return dto.SessionRecordPage{}, errors.New("conversation: runtime is unavailable")
-	}
-	return port.Runtime.ViewAgentConversation(ctx, ref, request)
-}
-
-func (port RuntimePort) ChatAgentConversation(ctx context.Context, ref dto.ConversationSessionRef, request dto.ConversationChatRequest) (dto.ChatReceipt, error) {
-	if port.Runtime == nil {
-		return dto.ChatReceipt{}, errors.New("conversation: runtime is unavailable")
-	}
-	return port.Runtime.ChatAgentConversation(ctx, ref, request)
-}
-
-func (port RuntimePort) RecoverAgentConversation(ctx context.Context, ref dto.ConversationSessionRef) (dto.SessionRecovery, error) {
-	if port.Runtime == nil {
-		return dto.SessionRecovery{}, errors.New("conversation: runtime is unavailable")
-	}
-	return port.Runtime.RecoverAgentConversation(ctx, ref)
-}
-
-// WorkItemExecution 实现 contract.WorkItemExecutionPort：WorkItem 详情与 teammate
-// 进度页共用同一个 adapter。
-func (port RuntimePort) WorkItemExecution(ctx context.Context, mainSessionID, itemID string, page dto.ConversationViewRequest) (dto.WorkItemExecutionView, error) {
-	if port.Runtime == nil {
-		return dto.WorkItemExecutionView{}, errors.New("workitem execution: runtime is unavailable")
-	}
-	return port.Runtime.WorkItemExecution(ctx, mainSessionID, itemID, page)
-}
-
-// TeammateInspection 实现 contract.TeammateInspectionPort。
-func (port RuntimePort) TeammateInspection(ctx context.Context, mainSessionID, role string) (dto.TeammateInspectionView, error) {
-	if port.Runtime == nil {
-		return dto.TeammateInspectionView{}, errors.New("teammate inspection: runtime is unavailable")
-	}
-	return port.Runtime.TeammateInspection(ctx, mainSessionID, role)
-}
-
-// TeamworkJobCompletions / TeamworkJobEvents 实现 contract.TeamworkJobCompletion：teammate
-// 作业（jobs.Manager 里的 worker 作业）的终态只读投影与变化信号口——「做完自动返回」那条
-// 链的输入。漏了它**不会报错**：core 侧的类型断言失败 ⇒ 信号口读成 nil ⇒ 空闲会话的触发
-// 回合静默消失（leader 上下文里永远没有"谁跑完了"的回声，这正是 2026-10-04 的现场）。
-// 两张作业表的取回工具不是同一个（subagents_* vs job_*），因此这一路投影只搬 teammate
-// 那一张表的读数，不合表。
-func (port RuntimePort) TeamworkJobCompletions() []dto.TeamworkJobCompletionRecord {
-	if port.Runtime == nil {
-		return nil
-	}
-	return port.Runtime.TeamworkJobCompletions()
-}
-
-func (port RuntimePort) TeamworkJobEvents() <-chan struct{} {
-	if port.Runtime == nil {
-		return nil
-	}
-	return port.Runtime.TeamworkJobEvents()
-}
-
-// TeamworkBoardEvents 实现「团队看板事实变了」的唤醒信号口（窄可选，结构满足
-// kernel/sessionpolicy 的 teamworkBoardPort 断言）。
-//
-// 它与上面那张作业表信号口**不是一件事**：作业表信号回答"谁跑完了"（触发回合），
-// 这一条回答"看板该重算了"（重算投影 + 下发 runtime.changed）。少了它，teammate 尾插把
-// 工作项落成 review 之后，界面要等下一次回合边界才看见——缓存已经失效了，但没有人来读。
-func (port RuntimePort) TeamworkBoardEvents() <-chan struct{} {
-	if port.Runtime == nil {
-		return nil
-	}
-	return port.Runtime.TeamworkBoardEvents()
-}
-
 // WithPluginAssembly 实现 application/assembly 的「按轮插件装配」探测点（定时任务：
 // 任务声明的插件集合带进这一轮执行 ctx）。漏了它**不会报错**：core 侧的断言失败
 // ⇒ 定时任务的插件装配整块消失（任务照跑，但用的是宿主全局激活的那个插件），
@@ -274,30 +168,9 @@ func (port RuntimePort) SetSessionReasoningEffort(effort string) int {
 	return port.Runtime.SetSessionReasoningEffort(effort)
 }
 
-// TeamworkPlanFor 实现 application/assembly 的 `TeamworkPlanSource` 窄可选端口
-// （project_board.go 的类型断言）：按会话取 teamwork 计划，未装配 / 该会话没有
-// 计划 ⇒ false。
-//
-// 漏了它**不会报错**：core 侧断言恒 false ⇒ `ProjectBoardTeamPlanFor` 永远返回
-// nil ⇒ 项目看板的"这件事的团队计划/运行态"两格整块为空（`ProjectBoardTeamStateFor`
-// 也一起空）。这与 2026-10-02 那次 TeamworkBoardSnapshot 漏接是同一类：bridge 上
-// 有这个方法、core 也在探测，中间少了一行转发就功能整块消失。
-func (port RuntimePort) TeamworkPlanFor(sessionID string) (storeteamwork.Plan, bool) {
-	if port.Runtime == nil {
-		return storeteamwork.Plan{}, false
-	}
-	return port.Runtime.TeamworkPlanFor(sessionID)
-}
-
 // 编译期断言：application/assembly / view_state 用类型断言探测的每一个窄可选端口，
 // 生产包装都必须满足。少一个方法，这里就编译不过——不留"运行时静默 false"。
 var (
-	_ contract.TeamworkBoardProjection    = RuntimePort{}
-	_ contract.TeammateSessionProjection  = RuntimePort{}
-	_ contract.AgentConversationPort      = RuntimePort{}
-	_ contract.WorkItemExecutionPort      = RuntimePort{}
-	_ contract.TeammateInspectionPort     = RuntimePort{}
-	_ contract.TeamworkJobCompletion      = RuntimePort{}
 	_ context_runtime.CompactionIndexPort = RuntimePort{}
 	// contract.ReasoningEffortPort（application/assembly/session_scope.go 的
 	// syncSessionReasoningEffort）：effort 档位 → wire 思考强度的下发口。
@@ -317,10 +190,5 @@ var (
 	} = RuntimePort{}
 	_ interface {
 		WithPluginAssembly(context.Context, []string) context.Context
-	} = RuntimePort{}
-	// board.TeamworkPlanSource（middle/view/board/syncer.go，包内命名接口）：
-	// 项目看板按会话取 teamwork 计划 + 运行态。断言失败 = 那两格恒空。
-	_ interface {
-		TeamworkPlanFor(string) (storeteamwork.Plan, bool)
 	} = RuntimePort{}
 )

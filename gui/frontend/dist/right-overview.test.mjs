@@ -72,12 +72,7 @@ test("renderRightIslandSummary 无活跃 Goal 时不渲染 GOAL，有活跃 Goal
             { sub_id: "sub-2", session_id: "sub-2", title: "补全单测", status: "done" }
           ]
         }],
-        teamwork_board: {
-          jobs: [
-            { handle: "j1", state: "running" },
-            { handle: "j2", state: "done" }
-          ]
-        },
+        teamwork_board_removed_marker: true,
         context_usage: {
           available: true,
           window: 100000,
@@ -120,7 +115,7 @@ test("renderRightIslandSummary 无活跃 Goal 时不渲染 GOAL，有活跃 Goal
   assert.ok(meta.subagentMetaHtml.includes(">2<"));
   assert.ok(meta.subagentMetaHtml.includes("right-ov-avatars-strip"));
   assert.ok(meta.subagentMetaHtml.includes('class="identicon"'));
-  assert.equal(meta.jobsMetaHtml, "3");
+  assert.equal(meta.jobsMetaHtml, "1");
 });
 
 test("右栏概览的子代理头像 seed 取稳定会话 id（回执没有 role）", () => {

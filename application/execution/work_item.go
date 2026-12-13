@@ -11,10 +11,9 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
-// WorkItemDeps supplies Runtime execution reads and the team board reader.
+// WorkItemDeps supplies Runtime execution reads.
 type WorkItemDeps struct {
 	Runtime     contract.RuntimePort
-	BoardView   func(sessionID string) *dto.TeamworkBoardView
 	SessionLive func(sessionID string) dto.TeammateSessionLiveView
 	SessionPage func(sessionID string, offset, limit int) dto.TeammateSessionLiveView
 	RefreshTodo func()
@@ -53,14 +52,6 @@ func (application *WorkItemApplication) TeammateInspection(ctx context.Context, 
 		return dto.TeammateInspectionView{}, errors.New("teammate inspection: adapter is not configured")
 	}
 	return port.TeammateInspection(ctx, mainSessionID, role)
-}
-
-// BoardView returns the team board projection.
-func (application *WorkItemApplication) BoardView(sessionID string) *dto.TeamworkBoardView {
-	if application == nil {
-		return nil
-	}
-	return application.deps.BoardView(sessionID)
 }
 
 // SessionLive returns a teammate's live session view.

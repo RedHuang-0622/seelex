@@ -39,10 +39,8 @@ func (application *RestoringShellApplication) PointLocked(
 	snapshot.Task = nil
 	snapshot.Runtime.Plan = nil
 	snapshot.Runtime.TodoItems = nil
-	snapshot.Runtime.SubAgentTree = nil
 	snapshot.Runtime.WorkTable = nil
 	snapshot.Runtime.WorkTableBatches = nil
-	snapshot.Runtime.TeamworkBoard = nil
 	snapshot.Interaction = nil
 	application.deps.SetSessionChat(sessionID, unit.ChatState())
 	application.deps.MirrorActiveView()

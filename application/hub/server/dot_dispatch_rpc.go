@@ -132,23 +132,16 @@ func handleDotDispatchCreate(ctx context.Context, s *Server, _ *connState, frame
 	return &contracthub.DotDispatchCreateResult{Record: record}, nil
 }
 
-// spawnDispatchWorker 建档 + Wake + 投任务首回合（与 session.create/dot.chat.summon
-// 同源的机械，不造第二种形状）。
+// spawnDispatchWorker 建档 + Wake + 投任务首回合（复用 registerSessionRecord 单一建档原语，D10）。
 func (s *Server) spawnDispatchWorker(ctx context.Context, sessionID, workspaceID, title, taskPrompt string) error {
-	workspaceID = strings.TrimSpace(workspaceID)
-	if s.opts.WorkspaceBinder == nil {
-		return fmt.Errorf("hub 未装配 WorkspaceBinder（无法绑定 worker 工作区）")
-	}
-	if err := s.opts.WorkspaceBinder.BindSessionWorkspace(ctx, sessionID, workspaceID); err != nil {
-		return fmt.Errorf("绑定工作区失败: %w", err)
-	}
-	now := s.opts.Now().UTC()
-	if err := s.opts.Index.Put(ctx, contracthub.SessionEntry{
-		SessionID: sessionID, State: contracthub.SessionStateDormant,
-		Title:     strings.TrimSpace(title),
-		UpdatedAt: now, LastActiveAt: now,
-	}); err != nil {
-		return fmt.Errorf("写会话索引失败: %w", err)
+	if _, _, regErr := s.registerSessionRecord(ctx, sessionRegistration{
+		SessionID:        sessionID,
+		State:            contracthub.SessionStateDormant,
+		Title:            title,
+		WorkspaceID:      workspaceID,
+		RequireWorkspace: true,
+	}); regErr != nil {
+		return fmt.Errorf("%s", regErr.Message)
 	}
 	if _, wakeErr := s.Wake(ctx, sessionID, "dot.dispatch.create"); wakeErr != nil {
 		return fmt.Errorf("拉起 worker 宿主失败: %w", wakeErr)

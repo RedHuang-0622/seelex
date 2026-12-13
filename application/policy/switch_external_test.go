@@ -371,13 +371,6 @@ func TestPolicyApplicationSwitchEffortRunsFullPath(t *testing.T) {
 			calls = append(calls, "apply:"+level)
 			return nil
 		},
-		SubagentPolicy: func() dto.SubagentPolicy {
-			calls = append(calls, "policy")
-			return dto.SubagentPolicy{Effort: "policy-high"}
-		},
-		SetSubagentPolicy: func(policy dto.SubagentPolicy) {
-			calls = append(calls, "subagent:"+policy.Effort)
-		},
 		SyncReasoningEffort: func(level string) int {
 			calls = append(calls, "reasoning:"+level)
 			return 1
@@ -402,7 +395,7 @@ func TestPolicyApplicationSwitchEffortRunsFullPath(t *testing.T) {
 		t.Fatalf("SwitchEffort: %v", err)
 	}
 
-	want := "idle,cycle,apply:high,policy,subagent:policy-high,current,reasoning:high,prompt,set-prompt:session-a,commit:high"
+	want := "idle,cycle,apply:high,current,reasoning:high,prompt,set-prompt:session-a,commit:high"
 	if strings.Join(calls, ",") != want {
 		t.Fatalf("calls = %v, want %s", calls, want)
 	}
@@ -438,13 +431,7 @@ func TestPolicyApplicationSwitchEffortStopsOnIdleCycleAndApplyErrors(t *testing.
 					}
 					return "high", nil
 				},
-				ApplyEffort:    func(string) error { return test.applyErr },
-				SubagentPolicy: func() dto.SubagentPolicy { return dto.SubagentPolicy{} },
-				SetSubagentPolicy: func(dto.SubagentPolicy) {
-					if test.applyErr != nil {
-						t.Fatal("apply 失败后不得下发 subagent policy")
-					}
-				},
+				ApplyEffort:         func(string) error { return test.applyErr },
 				SyncReasoningEffort: func(string) int { return 0 },
 				CurrentEffort:       func() string { return "high" },
 				RenderPrompt:        func() string { return "" },

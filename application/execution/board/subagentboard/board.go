@@ -2,8 +2,6 @@ package subagentboard
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 
 	"github.com/RedHuang-0622/seelex/application/execution/board/foundation"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -11,9 +9,8 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/worktable"
 )
 
-// Fact replaces subagent tree and task rows.
+// Fact replaces subagent task rows.
 type Fact struct {
-	Tree            []dto.SubAgentTreeNode
 	Tasks           []dto.TaskRecord
 	IdempotencyKey  string
 	SourceSeq       uint64
@@ -22,7 +19,7 @@ type Fact struct {
 	CauseToolCallID string
 }
 
-// Board owns subagent rows and the tree payload.
+// Board owns subagent task rows.
 type Board struct {
 	actor  *foundation.Actor[Fact]
 	limits func() worktable.Limits
@@ -43,16 +40,8 @@ func New(sessionID string, limits func() worktable.Limits) *Board {
 			}
 			rows = append(rows, worktable.TaskRecordToWorkItem(record, limits))
 		}
-		tree := fact.Tree
-		if tree == nil {
-			tree = []dto.SubAgentTreeNode{}
-		}
-		payload, err := json.Marshal(tree)
-		if err != nil {
-			return foundation.Change{}, fmt.Errorf("subagentboard: encode tree: %w", err)
-		}
 		return foundation.Change{
-			Mutation: model.BoardMutationReset, Rows: rows, Payload: payload,
+			Mutation: model.BoardMutationReset, Rows: rows,
 			ActiveSeq: fact.SourceSeq, PersistedSeq: fact.PersistedSeq,
 			CauseSeq: fact.CauseSeq, CauseToolCallID: fact.CauseToolCallID,
 		}, nil

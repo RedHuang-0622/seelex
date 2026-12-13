@@ -12,7 +12,6 @@ import (
 
 	"github.com/RedHuang-0622/seelex/application/execution/board/subagentboard"
 	"github.com/RedHuang-0622/seelex/application/execution/board/taskboard"
-	"github.com/RedHuang-0622/seelex/application/execution/board/teamworkboard"
 	"github.com/RedHuang-0622/seelex/application/execution/board/todoboard"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
@@ -34,7 +33,6 @@ type Set struct {
 	todo     *todoboard.Board
 	task     *taskboard.Board
 	subagent *subagentboard.Board
-	teamwork *teamworkboard.Board
 }
 
 // NewRegistry constructs the board composition root.
@@ -58,7 +56,6 @@ func (registry *Registry) set(sessionID string) (*Set, error) {
 		todo:     todoboard.New(sessionID, registry.limits),
 		task:     taskboard.New(sessionID, registry.limits),
 		subagent: subagentboard.New(sessionID, registry.limits),
-		teamwork: teamworkboard.New(sessionID),
 	}
 	registry.sets[sessionID] = created
 	return created, nil
@@ -117,7 +114,6 @@ func (registry *Registry) ApplyTasks(
 func (registry *Registry) ApplySubagents(
 	ctx context.Context,
 	sessionID string,
-	tree []dto.SubAgentTreeNode,
 	tasks []dto.TaskRecord,
 	sourceSeq, persistedSeq, causeSeq uint64,
 ) ([]model.BoardChanged, error) {
@@ -126,33 +122,9 @@ func (registry *Registry) ApplySubagents(
 		return nil, err
 	}
 	change, applied, err := set.subagent.Apply(ctx, subagentboard.Fact{
-		Tree: tree, Tasks: tasks,
-		IdempotencyKey: "subagent:" + signature(struct {
-			Tree  []dto.SubAgentTreeNode
-			Tasks []dto.TaskRecord
-		}{tree, tasks}),
-		SourceSeq: sourceSeq, PersistedSeq: persistedSeq, CauseSeq: causeSeq,
-	})
-	if err != nil || !applied {
-		return nil, err
-	}
-	return []model.BoardChanged{change}, nil
-}
-
-// ApplyTeamwork updates only the teamwork board.
-func (registry *Registry) ApplyTeamwork(
-	ctx context.Context,
-	sessionID string,
-	view *dto.TeamworkBoardView,
-	sourceSeq, persistedSeq, causeSeq uint64,
-) ([]model.BoardChanged, error) {
-	set, err := registry.set(sessionID)
-	if err != nil {
-		return nil, err
-	}
-	change, applied, err := set.teamwork.Apply(ctx, teamworkboard.Fact{
-		View: view, IdempotencyKey: "teamwork:" + signature(view),
-		SourceSeq: sourceSeq, PersistedSeq: persistedSeq, CauseSeq: causeSeq,
+		Tasks:          tasks,
+		IdempotencyKey: "subagent:" + signature(tasks),
+		SourceSeq:      sourceSeq, PersistedSeq: persistedSeq, CauseSeq: causeSeq,
 	})
 	if err != nil || !applied {
 		return nil, err
@@ -173,8 +145,6 @@ func (registry *Registry) Snapshot(ctx context.Context, sessionID string, kind m
 		return set.task.Snapshot(ctx)
 	case model.BoardSubagent:
 		return set.subagent.Snapshot(ctx)
-	case model.BoardTeamwork:
-		return set.teamwork.Snapshot(ctx)
 	default:
 		return model.BoardSnapshot{}, ErrUnknownBoard
 	}
@@ -214,7 +184,6 @@ func (registry *Registry) Close() {
 		set.todo.Close()
 		set.task.Close()
 		set.subagent.Close()
-		set.teamwork.Close()
 	}
 }
 

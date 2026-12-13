@@ -61,15 +61,9 @@ func (service *Service) publishRuntimeProjections() {
 		goalGovernance = service.components.goal.GoalGovernanceViewFor(service.Core.Snapshot.Session.ID)
 	}
 	projection := applicationadmin.RuntimeVisibility(service.components.tasks.GoalSkillActive(), goalGovernance)
-	evidence := applicationadmin.ParentEvidence(
-		service.Core.Snapshot.Session.ID,
-		service.Core.Snapshot.Conversation,
-		service.Core.Snapshot.TotalMessages,
-	)
 	service.ViewMu.RUnlock()
 	if service.Deps.Runtime != nil {
 		service.Deps.Runtime.SetRuntimeVisibilityProjection(projection)
-		service.Deps.Runtime.SetParentEvidenceProjection(evidence)
 	}
 }
 

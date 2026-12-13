@@ -71,8 +71,6 @@ func ComponentsFor(service *Service) componentgraph.Components {
 			ProjectBoard:     service.components.projectBoardQuery,
 			ProjectBoardSink: service.components.projectBoard,
 			WorkTable:        service.components.workTableRuntime,
-			Subagent:         service.components.subagentApplication,
-			SubagentView:     service.components.subagent,
 			Tasks:            service.components.tasks,
 			TerminalHandler:  service.components.terminalHandler,
 			ToolRecords:      service.toolRecords,

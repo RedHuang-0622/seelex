@@ -26,8 +26,6 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 	promptassets "github.com/RedHuang-0622/seelex/kernel/prompt/assets"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
-	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
-	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 // 本文件是"一个会话宿主"的真装配（wi-p2-host）：与 `boot.Run` 同一数据根、
@@ -55,18 +53,9 @@ type SessionAssembly struct {
 	// 由 GUI 记账占着主观察槽位）。宿主上报口用它 AddObserver 追加自己的
 	// 观察面（wi-p5-approval-truth）：审批事实必须同时进 GUI 记账与 hub 记账。
 	Approval *limitapproval.ApprovalBroker
-	// Progress 是本进程的子进程进度上报器（wi-m2-progress-emit）：工具活动 →
-	// `host.subsession.progress`。**装配时就建、就注入**（见 RunSessionAssembly 里那一行），
-	// 上报口等宿主 register 之后再接（那一刻还没有连接，接早了只能接个空）。
-	Progress *SubsessionProgressReporter
 	// LiveEvents is the synchronous application-event sink bound after
 	// host.register.
-	LiveEvents       *LiveBridge
-	TeamworkResetter *HubSessionResetter
-	// WorkUnits 是子会话记录存储（会话作用域的那一格）。**按角色装配**：只有装配表
-	// 声明 AttachSubSessionStore 的角色才打开它；缺席 = 未装配，消费方必须显式报
-	// 「未装配」，不许 panic、不许静默当成功。
-	WorkUnits  *storeworkunit.SessionStore
+	LiveEvents *LiveBridge
 	closeStack []func()
 }
 
@@ -131,11 +120,7 @@ func (r *EngineTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input
 			turnImagesFromContext(ctx),
 			TurnClientMsgIDsFromContext(ctx),
 			func(streamCtx context.Context, streamSessionID, _ string, onChunk func(string)) (string, error) {
-				reply, err := r.Engine.ChatStreamFor(streamSessionID, streamCtx, input, onChunk)
-				if sink := subsessionRoundTextSinkFromContext(ctx); sink != nil && reply != "" {
-					sink(reply)
-				}
-				return reply, err
+				return r.Engine.ChatStreamFor(streamSessionID, streamCtx, input, onChunk)
 			},
 		)
 	}
@@ -303,17 +288,6 @@ func runSessionAssemblyWithScope(
 	// 下级会话作业端口（B6-2）：工具注册发生在 RegisterBuiltins 里，所以端口必须在
 	// 那之前灌进 Runtime；实现与 hub 客户端的绑定由调用方在注册之后完成。
 	runtime.SetChildSessionPorts(ports.Children, ports.Milestones, ports.RegisterTools)
-	// 子进程进度上报点（wi-m2-progress-emit）：**装配面就把工具活动回调接上**。
-	//
-	// 这里是那条确证空洞的落点：全仓此前只有 `boot/app.go:434` 一处注入
-	// `SubagentToolCallback`，而隔离出来的子进程走的是本函数——它一处也没有注入，
-	// 于是子进程"没有任何工具活动来源"，`host.subsession.progress` 无话可报。
-	// 只调用既有接口（`Runtime.SetSubagentToolCallback` → `subagent.ToolEventState.SetCallback`），
-	// backend 一行不改；帧的形状与上限全在 subsession_progress.go。
-	if table.SubsessionProgressReporter {
-		out.Progress = NewSubsessionProgressReporter(sessionID, nil)
-		attachSubagentToolProgress(runtime, out.Progress)
-	}
 	// 强制打开多进程开关（D11）：档 B 的前提就是"每会话一进程共写同一数据根"，
 	// 一致性由 per-session lease + epoch 补上（D12），不靠数据根文件锁。
 	// 关着它的话，hub 先起就会把宿主锁在门外——那不是"更安全"，是"跑不起来"。
@@ -340,24 +314,14 @@ func runSessionAssemblyWithScope(
 	}
 	if parentWorkspaceID = strings.TrimSpace(parentWorkspaceID); parentWorkspaceID != "" {
 		// Store 根一建出来就对齐写作用域，早于 Application、记录与任何领域写入。
-		// 子进程的转录、workunit 与父侧回读因此落在同一个 project 格。
 		st.Router.SetWorkspace(parentWorkspaceID)
 	}
 	out.Store = st
-	out.TeamworkResetter = NewHubSessionResetter(sessionID)
 	out.Plugins = pluginManager
 	out.Skills = skillRegistry
 	out.closeStack = append(out.closeStack, func() { _ = st.Close() })
 	runtime.AttachHistoryRouter(st.Router)
 	runtime.AttachMediaStore(st.Media)
-	if table.AttachSubSessionStore {
-		// M3-1：workunit 记录存储**按角色打开**（根 store 不再持有它）。
-		out.WorkUnits = openWorkUnitSessionStore(st)
-		if out.WorkUnits == nil {
-			return fail(fmt.Errorf("boot: 子会话记录存储未装配（workunit 会话根适配器缺席）"))
-		}
-		runtime.AttachSubSessionStore(out.WorkUnits)
-	}
 	probeStage("store", stageMark)
 	stageMark = time.Now()
 	events := event.NewEventHub()
@@ -401,21 +365,15 @@ func runSessionAssemblyWithScope(
 		return fail(err)
 	}
 	taskStates := NewSessionTaskStateStore(st.TaskStates, workspaces)
-	if table.AssembleTeamwork {
-		if err := ConfigureTeamwork(runtime, storeteamwork.New(st.Layout), st.Boards, workspaces, runtimeLimits, out.TeamworkResetter); err != nil {
-			return fail(err)
-		}
-	}
 	for _, registerExtra := range extraToolRegistrars {
 		if registerExtra != nil {
 			registerExtra(runtime, storePath, table)
 		}
 	}
 	// 权限 v2 S1 启动门禁（fail-closed）：到这里静态工具面已全部注册
-	// （RegisterBuiltins / RegisterProductTools / RegisterScheduledTaskTools /
-	// ConfigureTeamwork 的 team_* 与 subagents_*），MCP 等动态 provider 也已经
-	// 在挂载适配器里登记了保守声明。任何一个已注册工具没有 defaultpolicy.Decl
-	// 都直接让装配失败并点名——不放行、不运行期降级。
+	// （RegisterBuiltins / RegisterProductTools / RegisterScheduledTaskTools 及
+	// extraToolRegistrars），MCP 等动态 provider 也已经在挂载适配器里登记了保守声明。
+	// 任何一个已注册工具没有 defaultpolicy.Decl 都直接让装配失败并点名——不放行、不运行期降级。
 	if err := runtime.ValidateToolDeclarations(); err != nil {
 		return fail(err)
 	}
@@ -484,16 +442,10 @@ func runSessionAssemblyWithScope(
 		probeStage("resume", stageMark)
 	}
 	components := assembly.ComponentsFor(app)
-	// 急停 C5（docs/arch/goal-auto-continue.md §2.8.8）：把"在飞 role/teammate
-	// 回合"的取消登记接到会话域。Runtime 只接收函数值（backend 不 import
-	// application），登记表、枚举与取消判据的唯一实现都在会话域。
-	if components.Session.Domain != nil {
-		runtime.SetRoleTurnCancelRegistrar(components.Session.Domain.RegisterRoleTurn)
-	}
 	// Goal 工具族（goal_begin/update/status/done）是 `$goal` skill 的入口，也是
 	// goal_* 计划面可见性门禁的开关（GoalActive）。它必须在 Application 装配后
 	// 注册——handler 就是 Goal 应用本身；注册完再跑一次声明门禁，因为启动门禁
-	// 此前只覆盖到 ConfigureTeamwork 的静态工具面。
+	// 此前只覆盖到 Application 装配前的静态工具面。
 	if table.RegisterGoalTools {
 		RegisterGoalTools(runtime, components.Admin.Goal)
 	}

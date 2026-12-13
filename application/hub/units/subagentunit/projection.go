@@ -25,25 +25,3 @@ func ListProjection(subsessions []contracthub.SubsessionSummary) []contracthub.S
 	out := make([]contracthub.SubsessionSummary, 0, len(subsessions))
 	return append(out, subsessions...)
 }
-
-// MergeProgress 把一帧进度并进父会话索引投影里的那条摘要。
-//
-// 返回 (新的摘要, 真的改了, 是重投)。三种"没改"必须分清：
-//   - 重投（`seq <= 已有`）：幂等命中，投影与计数都不动，duplicate=true；
-//   - 乱序旧帧（同样 `seq <= 已有`）：进度只有"最新一格"这一个语义，按丢弃处理，
-//     与重投同一个方向，duplicate=true；
-//   - 空 `state`：`Seq` 会前进（"我收到了第 N 帧"是事实）但阶段格不被空值抹掉。
-//
-// 判据顺序不能换：先比 `Seq` 再判 `state`。反过来会让一帧空 state 的重投被读成
-// "改了投影"，把幂等命中报成落地（`applied`/`duplicate` 两个读数就再也分不清）。
-func MergeProgress(summary contracthub.SubsessionSummary,
-	progress contracthub.SubsessionProgress) (contracthub.SubsessionSummary, bool, bool) {
-	if progress.Seq <= summary.Seq {
-		return summary, false, true
-	}
-	if progress.State != "" {
-		summary.State = progress.State
-	}
-	summary.Seq = progress.Seq
-	return summary, true, false
-}

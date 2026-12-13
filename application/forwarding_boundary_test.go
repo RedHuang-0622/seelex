@@ -60,8 +60,6 @@ func TestCoreHasNoPackageFunctionForwarders(t *testing.T) {
 		"maxLoopsFor":            "application/prompt",
 		"reasoningEffortFor":     "application/prompt",
 		"reactBudgetFor":         "application/prompt",
-		"teamworkJobCompletions": "kernel/sessionpolicy",
-		"teamworkJobEvents":      "kernel/sessionpolicy",
 		"splitSigil":             "application/input",
 		"deepCopyForkRecord":     "kernel/sessionpolicy",
 		"ApplyWindowConfig":      "application/window",

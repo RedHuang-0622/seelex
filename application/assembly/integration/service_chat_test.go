@@ -88,52 +88,6 @@ func TestReActBudgetUsesReservedFinalDeliveryTurn(t *testing.T) {
 	}
 }
 
-// TestRuntimeMailboxDrainedAndDiscarded：子代理 merge-back 邮箱的内容不得进入
-// 引擎历史/可见会话/transcript，且回合起点必须把邮箱排空（保持有界）。
-//
-// 迁移说明：原先直接调 `service.discardPendingSubagentContexts()`（未导出）。
-// 生产触发点是回合起点的 TurnExecution.DiscardMailbox，这里改用公开提交
-// （Conversation.Submission.Submit）驱动同一条路径，断言不变。
-func TestRuntimeMailboxDrainedAndDiscarded(t *testing.T) {
-	engine := &fakeEngine{}
-	runtime := &fakeRuntime{mailbox: []string{"child conclusion"}}
-	service := mustNewLegacy(t, contract.Dependencies{
-		Engine: engine, Runtime: runtime, Plugins: &fakePlugins{current: model.PluginInfo{Name: "default"}},
-		Skills: fakeSkills{}, Sessions: fakeSessions{},
-	})
-	defer service.components.lifecycleApplication.Shutdown()
-
-	if err := service.components.submission.Submit(context.Background(), "hello"); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.components.lifecycleApplication.WaitForIdle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	history := engine.History()
-	for _, message := range history {
-		if strings.Contains(message.Content, "child conclusion") {
-			t.Fatalf("mailbox content was injected into Engine history: %#v", history)
-		}
-	}
-	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
-	for _, message := range snapshot.Conversation {
-		if strings.Contains(message.Content, "child conclusion") {
-			t.Fatalf("mailbox content leaked into visible conversation: %#v", snapshot.Conversation)
-		}
-	}
-	for _, event := range service.components.tasks.TranscriptFor(snapshot.Session.ID) {
-		if strings.Contains(event.Content, "child conclusion") {
-			t.Fatalf("mailbox content leaked into transcript: %#v", event)
-		}
-	}
-	if pending := runtime.DrainSubagentContexts(); len(pending) != 0 {
-		t.Fatalf("runtime mailbox was not drained: %#v", pending)
-	}
-}
-
-// sessionBackedEngine 模拟生产 session-backed 引擎（OnIterationComplete 在
-// Session 锁内执行，不可重入历史操作）。
-
 func TestSessionBackedIterationInterruptsOnQueuedInput(t *testing.T) {
 	service := newLegacyTestService(t, &sessionBackedEngine{fakeEngine: &fakeEngine{}})
 	bridge := assembly.NewToolHookBridge()

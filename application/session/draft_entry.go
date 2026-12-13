@@ -39,7 +39,6 @@ type DraftEntryDeps struct {
 	EnterShell                func(slot DraftSlot, storedProfile string) uint64
 	PublishRuntimeProjections func()
 	SwitchTasks               func(sessionID string)
-	ClearSubagentTree         func()
 	RefreshWorkTable          func()
 	PublishSnapshot           func(revision uint64, sessionID string)
 	DrainingError             error
@@ -92,7 +91,6 @@ func (application *DraftEntryApplication) Begin() error {
 	revision := application.deps.EnterShell(slot, storedProfile)
 	application.deps.PublishRuntimeProjections()
 	application.deps.SwitchTasks(slot.ID)
-	application.deps.ClearSubagentTree()
 	application.deps.RefreshWorkTable()
 	application.deps.PublishSnapshot(revision, slot.ID)
 	return nil

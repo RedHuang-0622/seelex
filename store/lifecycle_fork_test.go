@@ -5,7 +5,6 @@ import (
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -338,53 +337,6 @@ func TestForkStoreConsistentSnapshot(t *testing.T) {
 	}
 }
 
-// TestForkStoreSubagentTree 对应 T-FK-05：spawn 生成 subagent_<hash>/ 子树
-// （metadata/message/event），无独立 blob 目录。
-func TestForkStoreSubagentTree(t *testing.T) {
-	store, key := lifecycleFixture(t)
-	commitRoundRows(t, store, key, roundRows(30))
-	childStore, childKey, err := newSubagentSession(store, key, "sub-1", 20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := childStore.sessionRoot(childKey)
-	for _, dir := range []string{"metadata", "message", "event"} {
-		if _, err := os.Stat(filepath.Join(root, dir)); err != nil {
-			t.Fatalf("subagent %s dir missing: %v", dir, err)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(root, "big_tool_result")); err == nil {
-		t.Fatal("subagent must not own a blob directory")
-	}
-	rows, err := childStore.readRows(childKey, 1, 0)
-	if err != nil || len(rows) != 20 {
-		t.Fatalf("subagent rows=%d err=%v", len(rows), err)
-	}
-}
-
-// TestForkStoreSubagentReusesMainBlob 对应 T-FK-06：子代理大工具输出复用主会话
-// big_tool_result，可读回。
-func TestForkStoreSubagentReusesMainBlob(t *testing.T) {
-	store, key := lifecycleFixture(t)
-	commitRoundRows(t, store, key, roundRows(10))
-	blob, err := writeBlobForTest(store, key, "big_tool", "超长输出-"+string(make([]byte, 0))+repeatStr("数据", 10))
-	if err != nil {
-		t.Fatal(err)
-	}
-	childStore, childKey, err := newSubagentSession(store, key, "sub-2", 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 子消息引用主会话 blob：可读回。
-	content, err := readBlobForTest(store, key, blob.Hash)
-	if err != nil || !containsStr(content, "数据") {
-		t.Fatalf("read blob err=%v", err)
-	}
-	if _, err := os.Stat(filepath.Join(childStore.sessionRoot(childKey), "big_tool_result")); err == nil {
-		t.Fatal("subagent created independent blob dir")
-	}
-}
-
 // TestForkStoreChildSurvivesParentDelete 对应 T-FK-07：fork 后删除父会话，子会话
 // 自包含可恢复。
 func TestForkStoreChildSurvivesParentDelete(t *testing.T) {
@@ -400,30 +352,6 @@ func TestForkStoreChildSurvivesParentDelete(t *testing.T) {
 	rows, err := store.readRows(childKey, 1, 0)
 	if err != nil || len(rows) != 40 {
 		t.Fatalf("child after parent delete rows=%d err=%v", len(rows), err)
-	}
-}
-
-// TestForkStoreArchiveSubagentParentOK 对应 T-FK-08：归档 subagent 后主会话不受
-// 影响，保留 subagent EVENT。
-func TestForkStoreArchiveSubagentParentOK(t *testing.T) {
-	store, key := lifecycleFixture(t)
-	commitRoundRows(t, store, key, roundRows(10))
-	if _, _, err := newSubagentSession(store, key, "sub-3", 10); err != nil {
-		t.Fatal(err)
-	}
-	items, err := store.readSubagents(key)
-	if err != nil || len(items) != 1 {
-		t.Fatalf("subagents=%+v err=%v", items, err)
-	}
-	// 归档：status 更新 + 父会话仍可读（当前引擎保持 running 记录，校验父
-	// 会话消息与 EVENT 完整）。
-	rows, err := store.readRows(key, 1, 0)
-	if err != nil || len(rows) != 10 {
-		t.Fatalf("parent rows after subagent=%d err=%v", len(rows), err)
-	}
-	events, err := store.readEvents(key, 0, 0)
-	if err != nil || len(events) == 0 {
-		t.Fatalf("parent events after subagent=%d err=%v", len(events), err)
 	}
 }
 

@@ -294,7 +294,7 @@ case "teammate.tool.completed":
 const BOARD_ORDER = ["todo", "task", "subagent"];
 
 function applyBoardChanged(snapshot, payload) {
-  if (!payload || !BOARD_ORDER.includes(payload.board) && payload.board !== "teamwork") return false;
+  if (!payload || !BOARD_ORDER.includes(payload.board)) return false;
   if (!Array.isArray(payload.rows) && payload.mutation !== "reset") return false;
   const boards = snapshot.boards && typeof snapshot.boards === "object"
     ? { ...snapshot.boards }
@@ -319,9 +319,6 @@ function applyBoardChanged(snapshot, payload) {
     payload: payload.payload ?? previous.payload
   };
   snapshot.boards = boards;
-  if (payload.board === "teamwork") {
-    snapshot.runtime.teamwork_board = payload.payload || null;
-  }
   composeSnapshotBoards(snapshot, boards);
   return true;
 }

@@ -29,13 +29,3 @@ func (application *Application) StageSubagentEvent(ownerSessionID string, event 
 func (application *Application) CloseSubagentUnit(ownerSessionID, nodeID string) {
 	application.CloseUnit(ownerSessionID, SubagentUnitID(nodeID, ""))
 }
-
-// CloseTerminalSubagents commits every terminal subagent node's staged reading.
-func (application *Application) CloseTerminalSubagents(nodes []dto.SubAgentTreeNode) {
-	for _, node := range nodes {
-		if node.ID != "" && TerminalSubagentStatus(node.Status) {
-			application.CloseSubagentUnit(node.MainSessionID, node.ID)
-		}
-		application.CloseTerminalSubagents(node.Children)
-	}
-}

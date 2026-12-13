@@ -81,7 +81,6 @@ func frontendDependencies(service *assembly.Service) Dependencies {
 		Composer:     &fakeComposerMedia{},
 		Schedules:    testMonoScheduledTasks{owner: components.Runtime.Scheduler},
 		WorkItems:    testMonoWorkItems{owner: components.Execution.WorkItem},
-		Subagents:    testMonoSubagentInspector{owner: components.Execution.Subagent},
 		RoleSessions: testMonoRoleSessionReader{owner: components.Policy.RoleSessions},
 		ToolRecords:  testMonoToolRecords{owner: components.Execution.ToolRecords},
 	}
@@ -558,17 +557,6 @@ func (adapter testMonoWorkItems) SessionPage(_ context.Context, sessionID string
 }
 func (adapter testMonoWorkItems) UpdateWorkItemStatus(_ context.Context, id, status string) error {
 	return adapter.owner.UpdateWorkItemStatus(id, status)
-}
-
-type testMonoSubagentInspector struct {
-	owner *execution.SubagentApplication
-}
-
-func (adapter testMonoSubagentInspector) Detail(_ context.Context, nodeID string) (*model.SubagentDetail, error) {
-	return adapter.owner.Detail(nodeID)
-}
-func (adapter testMonoSubagentInspector) ClearTree(_ context.Context) error {
-	return adapter.owner.ClearTree()
 }
 
 type testMonoRoleSessionReader struct{ owner contract.RoleSessionsPort }

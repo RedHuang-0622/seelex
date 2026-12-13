@@ -125,7 +125,6 @@ import { decideReviewApply, reviewRequestEntries } from "./review-request.js";
 import { mergeCompactionProgress } from "./compaction-format.js";
 import { contextCacheStatus } from "./context-cache.js";
 import { renderGoalDetail } from "./goal-board-view.js";
-import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamPage, teamEventStamp, teamPageTitle, teammateSessionEntry } from "./team-board-view.js";
 import { createRuntimeEventBinder } from "./runtime-events.js";
 import { buildScheduledTaskSpec, renderScheduledTasks, scheduledTaskFormFields } from "./scheduled-tasks-view.js";
 import { buildDotBindSpec, buildDotCreateSpec, renderContactsGroupList, renderDotContactContextMenu, renderDots, renderDotBoard, renderDotChatContextMenu, renderDotChatCreateForm, renderDotChatHeader, renderDotCreateStage, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotRouteRow, renderDotTaskStrip, renderDotWindowList, renderDotWorkerPointers, renderDotWorkspacePickerList, groupDispatchesByChat } from "./dot-view.js";
@@ -275,10 +274,6 @@ const elements = Object.fromEntries([
   "agent-tree-host", "agent-tree-body", "agent-tree-toggle",
   "agent-conversation-host", "agent-conversation-body", "agent-conversation-host-label", "agent-conversation-detail", "agent-conversation-back",
   "composer-compact-status",  "role-session-page", "role-session-close", "role-session-title", "role-session-view",
-  // 团队详情页（里程碑 / Work Item / teammate 三种页共用一套壳）：壳与落点在这里登记，
-  // 页的内容全归渲染件 team-board-view.js 的 renderTeamPage。壳是右栏详情子页的
-  // **源节点**（index.html 里 hidden），由 openDetailPage 搬进页面宿主。
-  "team-page", "team-page-close", "team-page-title", "team-page-view",
   "goal-detail-page", "goal-detail-close", "goal-detail-title", "goal-detail-view",
   "file-preview-pane", "file-preview-view", "file-preview-tabs", "file-preview-hide-panes", "file-preview-close", "file-preview-divider", "file-preview-collapse", "file-preview-rail", "code-split",
   "file-save-modal", "file-save-title", "file-save-message", "file-save-keep", "file-save-discard", "file-save-cancel",
@@ -1642,7 +1637,6 @@ function render(snapshot, options = {}) {
   if (!conversationUnchanged) refreshInputIndex(snapshot);
   if (!conversationUnchanged) renderTrajectory(snapshot);
   refreshPlanDetailData(snapshot);
-  syncTeamBoardProjection(snapshot);
   // 代理树 / swarm 左页与右栏页面同源同帧：同一份 snapshot 投影，不自己订阅事件。
   syncAgentTree(snapshot);
   // 目标详情的只读输入（governance + 最近用户输入）必须每帧推进：它的旧写入口
@@ -1701,7 +1695,6 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     renderPlugins(snapshot.runtime || {});
     renderAccounts(snapshot.runtime || {});
     refreshPlanDetailData(snapshot);
-    syncTeamBoardProjection(snapshot);
     syncAgentTree(snapshot);
     renderScheduledTaskPanel(snapshot.runtime || {});
     renderSelectedPluginSkills(snapshot.runtime || {});
@@ -1721,7 +1714,6 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
   }
   if (kind === "board.changed") {
     refreshPlanDetailData(snapshot);
-    if (payload?.board === "teamwork") syncTeamBoardProjection(snapshot);
     syncAgentTree(snapshot);
     renderRightOverview(snapshot);
     return;
@@ -3565,38 +3557,6 @@ function renderSkillList(skills, emptyText = "当前插件没有可召回的 Ski
     renderPluginSkillRows(skills, emptyText));
 }
 
-// ── 「团队看板」投影（旧工作台子页已随 R9 删除）──────────────────
-// 数据源：runtime.teamwork_board（后端只读投影：计划 + 作业行 + 审计流水）。
-// 旧面板的 DOM 渲染（team-board-section / team-board-view）已由 page-workbench.js
-// 的「团队观察」分区接替；这里只剩**保留详情子页**（team 详情页的里程碑 /
-// Work Item / teammate 三种页、role 详情页的会话入口）要读的那一份只读
-// 投影。判据（有里程碑或工作项才可看）仍走 teamBoardInput，不写第二份。
-//
-// currentTeamPlan 是最近一帧看板计划（没有看板 = null）：只服务"会话入口"这一处
-// （openRoleSessionDetail 解析"这位 teammate 此刻那件事的会话"，见那里的注释）。
-let currentTeamPlan = null;
-
-// currentTeamBoardInput 是最近一帧看板的**整份只读入参**（plan + jobs + events + 标记）：
-// 详情页（里程碑 / Work Item / teammate）读的就是它。
-//
-// 为什么不从 DOM 里捞：详情页要的字段（描述 / 结论 / 作业行 / 审计流水）大多**没有**进
-// 侧边栏那一份 HTML（那正是"侧边栏只报最小可读集"的意思）。要读全量，只能拿同一份投影。
-let currentTeamBoardInput = null;
-
-function syncTeamBoardProjection(snapshot) {
-  const input = teamBoardInput(snapshot?.runtime || {});
-  if (input) input.mainSessionID = String(snapshot?.session?.id || "");
-  // 「这位 teammate 此刻那件事的会话」的解析面留给会话入口用（见 openRoleSessionDetail）：
-  // 团队看板是这条事实的权威投影（在编行的角色名/会话号都出自它），少了这一份，
-  // 入口就只能退到角色会话（那是主代理的会话，不是 teammate 自己的）。
-  currentTeamPlan = input ? input.plan : null;
-  // 详情页与看板同源同帧：快照一到，两边一起重绘（开着的详情页因此不会停在旧读数上）。
-  currentTeamBoardInput = input;
-  // 没有可看的编排 = 详情页也没有可读的东西：关掉它，不留一个指向已消失计划的空壳。
-  if (!input) closeTeamPage();
-  else void refreshTeamPage();
-}
-
 // ── 代理树 / swarm 左页 / 主区子代理会话（M2）──────────────────────────
 //
 // 拓扑投影只有一份：subagent-graph.js 的 buildSubagentGraphDSL。代理树与左栏
@@ -3608,7 +3568,6 @@ function agentProjection(snapshot) {
     workspace: snapshot?.current_workspace || null,
     session: snapshot?.session || null,
     sessions: Array.isArray(snapshot?.sessions) ? snapshot.sessions : [],
-    teamworkBoard: snapshot?.runtime?.teamwork_board || null,
     // 代理树数据源唯一入口：hub execution.subagent_list 回执 + 权威会话目录。
     agentTree: agentTreeSourceOf(snapshot)
   };
@@ -3629,7 +3588,6 @@ function agentConversationNodeOption(node) {
 function syncAgentTree(snapshot) {
   const input = agentProjection(snapshot);
   agentTreeDSL = buildSubagentGraphDSL({
-    teamworkBoard: input.teamworkBoard,
     agentTree: input.agentTree
   });
   lastAgentTree = buildAgentTree({ ...input, dsl: agentTreeDSL });
@@ -3775,95 +3733,6 @@ function closeAgentConversation() {
   syncAgentTree(client?.current?.() || null);
 }
 
-// teamBoardInput 把后端 DTO 搬成渲染件的入参；没有可看的编排 → null（调用方据此退场）。
-//
-// 「可看的编排」的判据 = 有里程碑**或**工作项（与后端 teamworkPlanHasOrchestration
-// 同口径）。**没有 stages 这个概念**（2026-10-04）：阶段口径整条退场，把它留在搬运里
-// 就等于把已退场的形状又接回前端一次。
-//
-// events[].at 由后端给 **unix 秒**：这里转成 "YYYY-MM-DDTHH:MM"（**本地时间**，与渲染件
-// formatEventTime 的正则同形）。不转成 toISOString()：那是 UTC，面板上会显示成差 8 小时的
-// 时间——面板要的是"用户看到几点"。
-function teamBoardInput(runtime) {
-  const board = runtime?.teamwork_board;
-  const milestones = Array.isArray(board?.milestones) ? board.milestones : [];
-  const workItems = Array.isArray(board?.work_items) ? board.work_items : [];
-  if (!board || (milestones.length === 0 && workItems.length === 0)) return null;
-  return {
-    plan: {
-      team_id: board.team_id || "",
-      version: board.version || 0,
-      members: Array.isArray(board.members) ? board.members : [],
-      milestones,
-      // 工作项是**扁平**投影（每条自带 milestone），按 milestone 分组由渲染件做。
-      // 之前这里漏搬了 work_items，甘特里每个里程碑都只剩"尚未排活"——工作项与里程碑的
-      // 关系因此在看板上不可见（用户当面指出的那条）。
-      work_items: workItems.map(item => ({
-        id: item?.id || "",
-        milestone: item?.milestone || "",
-        role: item?.role || "",
-        name: item?.name || "",
-        description: item?.description || "",
-        goal: item?.goal || "",
-        depends_on: Array.isArray(item?.depends_on) ? item.depends_on : [],
-        status: item?.status || "",
-        session_id: item?.session_id || "",
-        worktree: item?.worktree || "",
-        workspace_mode: item?.workspace_mode || "",
-        handle: item?.handle || "",
-        note: item?.note || "",
-        live: item?.live === true,
-        interrupted: item?.interrupted === true,
-      })),
-    },
-    // 在编上限来自后端（TeamworkBackend.MaxTeammates）；缺失/0 = 不限制，
-    // 渲染件据此把「在编 n」写成「在编 n/max」。
-    maxMembers: Number(board.max_members) || 0,
-    maxJobs: Number(board.max_jobs) || 0,
-    jobs: (Array.isArray(board.jobs) ? board.jobs : []).map(job => ({
-      handle: job?.handle || "",
-      state: job?.state || "",
-      exit_code: job?.exit_code || 0,
-      bytes: job?.bytes || 0,
-      // 归属只有一格：node（工作项 id / 里程碑 id）。阶段口径已退场，不再搬 stage。
-      node: job?.node || "",
-      role: job?.role || "",
-      scope: job?.scope || {},
-    })),
-    events: (Array.isArray(board.events) ? board.events : []).map(event => ({
-      ...event,
-      at: teamEventStamp(event?.at),
-    })),
-    stale: board.stale === true,
-    // recovered = 这份看板由后端从会话存档兜底恢复（活体投影给不出）。它只是**痕迹**：
-    // 前端不为它改任何事实，也不缓存它——活体一恢复，下一次快照自然把它撤掉。
-    recovered: board.recovered === true,
-  };
-}
-
-// ensureTeamBoardStyles 把看板样式注入一次，来源 = team-board-view.js 的 TEAM_BOARD_CSS。
-// 不往 styles.css 里抄第二份：抄一份就是两处色值，改一处漏一处。
-function ensureTeamBoardStyles() {
-  if (document.getElementById("team-board-styles")) return;
-  const style = document.createElement("style");
-  style.id = "team-board-styles";
-  style.textContent = TEAM_BOARD_CSS;
-  document.head.appendChild(style);
-}
-
-// ── 团队详情页（里程碑 / Work Item / teammate 三种页共用一套壳）──────────────
-//
-// 侧边栏只报最小可读集（口径见 team-board-view.js 的文件头），细节一律走这里。三种页由
-// **同一个 renderTeamPage** 渲染，而 Work Item 页被另外两种页复用（里程碑页的「Work Item」
-// 表、teammate 页的「负责的 Work Item」表都点进它）——前端不各写一份"差不多的详情"。
-//
-// 页面栈在**前端**：只有这里知道用户是从哪儿点进来的（返回键要回到那一页），渲染件只认
-// "当前页 ref"与"上一层是什么"。栈是本地读状态：不进快照、不落盘、没有写入口。
-
-const teamPageStack = [];
-
-let teamPageExecution = null;
-let teamPageInspection = null;
 const agentConversationStates = new Map();
 const AGENT_CONVERSATION_LIMIT = 200;
 const AGENT_CONVERSATION_CACHE_LIMIT = 32;
@@ -3873,136 +3742,6 @@ const AGENT_CONVERSATION_CACHE_LIMIT = 32;
 const AGENT_CHAT_WAIT_MS = 1500;
 // 轮询窗口：超过它就不再自动刷（用户仍可手动刷新），避免一个已经死掉的会话被无限轮询。
 const AGENT_POLL_WINDOW_MS = 60000;
-
-function teamPageTop() {
-  return teamPageStack[teamPageStack.length - 1] || null;
-}
-
-// teamPagePageId 是团队详情子页 id 的唯一拼法：ref 已是 `kind:id`（parseTeamPageRef
-// 的口径），页面前缀只在这里加一次，不另写一份解析。
-function teamPagePageId(top) {
-  return `team:${top.ref}`;
-}
-
-// openTeamPageDetail 把**栈顶页**作为详情子页打开/带回前台。只有显式入口
-// （openTeamPage / 返回键）调用它；快照刷新只重绘已开的页，不主动弹页。
-function openTeamPageDetail() {
-  const top = teamPageTop();
-  if (!top || !currentTeamBoardInput) return null;
-  ensureTeamBoardStyles();
-  return openDetailPage(teamPagePageId(top), "team-page", teamPageTitle({ plan: currentTeamBoardInput.plan, ref: top.ref }));
-}
-
-// openTeamPage 打开一页并压栈。同一页重复点不重复压栈（否则返回键要在同一页上按两次）。
-function openTeamPage(kind, id) {
-  const ref = `${String(kind || "")}:${String(id || "")}`;
-  if (!parseTeamPageRef(ref)) return;
-  // 同一页：栈不动，只把它重新带回前台（页面被 × 关掉时栈还在，重开也要画）。
-  if (teamPageTop()?.ref !== ref) {
-    teamPageStack.push({ ref, kind: String(kind), id: String(id), tab: "" });
-    teamPageExecution = null;
-    teamPageInspection = null;
-  }
-  openTeamPageDetail();
-  refreshTeamPage();
-}
-
-// teamPageBack 出栈一层；栈空了就关页（返回键走到头 = 回到看板）。
-function teamPageBack() {
-  if (teamPageStack.length === 0) return;
-  teamPageStack.pop();
-  teamPageExecution = null;
-  teamPageInspection = null;
-  if (teamPageStack.length === 0) {
-    closeTeamPage();
-    return;
-  }
-  // 上一层的页面在打开下一层时已被关掉（同一时刻只有一个详情页），返回要重新打开它。
-  openTeamPageDetail();
-  refreshTeamPage();
-}
-
-function closeTeamPage() {
-  const top = teamPageTop();
-  teamPageStack.length = 0;
-  teamPageExecution = null;
-  teamPageInspection = null;
-  if (top) rightPages.closePage(teamPagePageId(top));
-}
-
-// teamPagePainted 记住"上一次画下去的是什么"：快照一到就重绘是必要的（状态会变），但
-// **重绘一样的内容**只有一个副作用——把用户滚到一半的位置和选中的文字清掉。
-// 渲染件是幂等的（同一份入参 → 逐字节相同的字符串），所以这里按字符串比一比就能安全跳过。
-let teamPagePainted = { title: "", html: "" };
-
-// paintTeamPage 只画当前页（不发请求、不改栈）：快照刷新、压栈、出栈、切页签都复用它，
-// 于是"刷新一下详情页闪一下"这件事不会发生，页签位置也不会被拽回第一页（tab 存在栈里）。
-function paintTeamPage() {
-  const top = teamPageTop();
-  if (!top) return;
-  const input = currentTeamBoardInput;
-  if (!input) return;
-  const agentRef = teamPageAgentRef(top);
-  const agentState = agentRef ? agentConversationState(agentRef) : null;
-  const parent = teamPageStack[teamPageStack.length - 2] || null;
-  // 详情页头只写"这是什么"(团队详情)：**标题归页自己的抬头**（teamPageHead：类种 + id · 名字）。
-  // 之前两处都写标题，同一句话在屏幕上出现两遍——上栏看着就是乱的。
-  const title = '<span class="eyebrow">团队详情</span>';
-  const html = renderTeamPage({
-    plan: input.plan,
-    jobs: input.jobs,
-    events: input.events,
-    ref: top.ref,
-    tab: top.tab,
-    // 只画**属于这一页**的读数：换页时上一页的执行面正文不许跟着漂过来。
-    execution: teamPageExecution?.ref === top.ref ? teamPageExecution.view : null,
-    inspection: teamPageInspection?.ref === top.ref ? teamPageInspection.view : null,
-    agentRef,
-    agentConversation: agentState?.page || null,
-    agentLoading: Boolean(agentState?.loading || (top.tab === "session" && !agentState?.page)),
-    agentError: agentState?.error || "",
-    deferAgentConversation: true,
-    liveLoading: false,
-    parent: parent ? { ref: parent.ref, label: teamPageTitle({ plan: input.plan, ref: parent.ref }) } : null,
-  });
-  if (teamPagePainted.title === title && teamPagePainted.html === html) {
-    refreshAgentConversationViews(elements["team-page-view"]);
-    return;
-  }
-  teamPagePainted = { title, html };
-  elements["team-page-title"].innerHTML = title;
-  elements["team-page-view"].className = "team-page-view";
-  elements["team-page-view"].innerHTML = html;
-  mountAgentConversationComposers(elements["team-page-view"]);
-}
-
-function planItemOf(id) {
-  const items = Array.isArray(currentTeamBoardInput?.plan?.work_items) ? currentTeamBoardInput.plan.work_items : [];
-  return items.find(item => String(item?.id || "") === String(id || "")) || null;
-}
-
-function agentRefForWorkItem(item) {
-  if (!item) return null;
-  const sessionID = String(item.session_id || "").trim();
-  const mainSessionID = String(currentTeamBoardInput?.mainSessionID || "").trim();
-  if (!sessionID || !mainSessionID) return null;
-  return normalizeAgentConversationRef({
-    kind: "teammate",
-    session_id: sessionID,
-    main_session_id: mainSessionID,
-    team_id: String(currentTeamBoardInput?.plan?.team_id || ""),
-    role: String(item.role || ""),
-    work_item_id: String(item.id || "")
-  });
-}
-
-function teamPageAgentRef(top) {
-  if (!top) return null;
-  if (top.kind === "item") return agentRefForWorkItem(planItemOf(top.id));
-  if (top.kind !== "teammate") return null;
-  const current = planItemOf(teamPageInspection?.view?.current_work_item?.id || "");
-  return agentRefForWorkItem(current);
-}
 
 function agentConversationState(ref) {
   const normalized = normalizeAgentConversationRef(ref);
@@ -4271,102 +4010,14 @@ function startAgentConversationPoll(state) {
 }
 
 function paintAgentConversationSurfaces() {
-  const teamTop = teamPageTop();
-  if (teamTop && rightPages.isOpen(teamPagePageId(teamTop))) paintTeamPage();
   if (roleSessionDetail?.agentRef && rightPages.isOpen(roleDetailPageId(roleSessionDetail.roleName))) {
     renderRoleSessionView(roleSessionDetail.snapshot || null);
   }
   paintActiveNodeAgentConversation();
 }
 
-async function loadWorkItemExecution(top, itemID) {
-  const mainSessionID = String(currentTeamBoardInput?.mainSessionID || "").trim();
-  if (!top || !mainSessionID || !itemID) return;
-  const ref = agentRefForWorkItem(planItemOf(itemID));
-  const conversation = ref ? loadAgentConversation(ref) : Promise.resolve(null);
-  try {
-    const view = await invoke("WorkItemExecution", mainSessionID, String(itemID), 0, TEAMMATE_LIVE_PAGE_SIZE);
-    if (teamPageTop()?.ref !== top.ref) return;
-    teamPageExecution = { ref: top.ref, itemID: String(itemID), view };
-    paintTeamPage();
-  } catch {
-    if (teamPageTop()?.ref !== top.ref) return;
-    teamPageExecution = { ref: top.ref, itemID: String(itemID), view: null };
-    paintTeamPage();
-  }
-  await conversation;
-}
-
-async function loadTeammateInspection(top) {
-  const mainSessionID = String(currentTeamBoardInput?.mainSessionID || "").trim();
-  if (!top || top.kind !== "teammate" || !mainSessionID) return;
-  try {
-    const view = await invoke("TeammateInspection", mainSessionID, top.id);
-    if (teamPageTop()?.ref !== top.ref) return;
-    teamPageInspection = { ref: top.ref, view };
-    paintTeamPage();
-    const currentItemID = String(view?.current_work_item?.id || "").trim();
-    if (currentItemID) await loadWorkItemExecution(top, currentItemID);
-  } catch {
-    if (teamPageTop()?.ref !== top.ref) return;
-    teamPageInspection = { ref: top.ref, view: null };
-    paintTeamPage();
-  }
-}
-
-// switchTeamPageTab 切页签：**只动 DOM 的双类**（渲染件把三块面板全渲出来了），不重算、
-// 不重渲——切回去永远给出与第一次相同的读数。唯一会发请求的是「执行会话」页签第一次打开。
-function switchTeamPageTab(key) {
-  const top = teamPageTop();
-  if (!top) return;
-  top.tab = String(key || "");
-  const page = elements["team-page-view"]?.querySelector?.(".team-page");
-  if (page) {
-    for (const tab of page.querySelectorAll("[data-team-tab]")) {
-      const on = tab.dataset.teamTab === top.tab;
-      tab.classList.toggle("is-active", on);
-      tab.setAttribute("aria-selected", String(on));
-    }
-    for (const panel of page.querySelectorAll("[data-team-panel]")) {
-      panel.classList.toggle("is-active", panel.dataset.teamPanel === top.tab);
-    }
-  }
-  paintTeamPage();
-  if (top.kind === "item" && top.tab === "session" && teamPageExecution?.ref !== top.ref) {
-    loadWorkItemExecution(top, top.id);
-  }
-  if (top.kind === "item" && top.tab === "session") {
-    const ref = agentRefForWorkItem(planItemOf(top.id));
-    if (ref && !agentConversationState(ref).page) loadAgentConversation(ref);
-  }
-  if (top.kind === "teammate" && top.tab === "session" && teamPageExecution?.ref !== top.ref) {
-    if (teamPageInspection?.ref !== top.ref) loadTeammateInspection(top);
-    else loadWorkItemExecution(top, teamPageInspection.view?.current_work_item?.id || "");
-  }
-}
-
-// refreshTeamPage 重绘当前页 + 按需补读执行面（快照刷新 / 打开 / 返回都走这一条）。
-// 它**不负责打开页面**（那归 openTeamPageDetail）：页面没开就只留栈，下一帧也不弹。
-async function refreshTeamPage() {
-  const top = teamPageTop();
-  if (!top) return;
-  if (!currentTeamBoardInput) {
-    closeTeamPage();
-    return;
-  }
-  if (!rightPages.isOpen(teamPagePageId(top))) return;
-  paintTeamPage();
-  if (top.kind === "teammate" && teamPageInspection?.ref !== top.ref) {
-    await loadTeammateInspection(top);
-  } else if (top.kind === "item" && top.tab === "session" && teamPageExecution?.ref !== top.ref) {
-    await loadWorkItemExecution(top, top.id);
-  }
-}
-
-// 旧看板 `#team-board-view` 的入口委托随面板在 R9 删除：团队观察现在由
-// page-workbench.js 渲染，它那几枚下钻钩子的消费者是页面根的委托（页面只发
-// WORKBENCH_DETAIL_EVENT，见本文件里那唯一一条转调）。
-// 保留面是 `#team-page-view` 自己的委托（下钻 / 返回 / 切页签 / 开当前会话）。
+// 旧看板 `#team-board-view` 与团队详情页已随 B10d 退场：
+// 本文件只保留主区工作台详情通道（goal / role）。
 
 // ── 「目标」读面数据新鲜度（旧工作台子页已随 R9 删除）──────────────────
 // 目标分区（看板 + 治理只读块 + goal 域 skill chips + GOAL 徽标）现在只由
@@ -4505,43 +4156,10 @@ function renderScheduledTaskPanel(runtime) {
 // 名册来源是团队看板的在编名单（roleSessionTargets，见下）。
 let roleSessionDetail = null;
 
-// roleSessionTargets 汇总「员工会话视图」里可切换的员工：来源 = **团队看板的在编名单**
-// （`runtime.teamwork_board` 的 `members[]`，与看板行同一份投影——不在前端另编一份名册）。
-// 每行给 roleName / roleKind / roleSessionID（没有"这件事自己的会话"时为空串，切过去
-// 由后端兜底解析：teammateSessionEntry 的判定不变，没有自己的会话就是不打开）。
 function roleSessionTargets() {
-  const plan = currentTeamPlan;
-  const members = Array.isArray(plan?.members) ? plan.members : [];
-  return members
-    .map(member => String(member?.role || "").trim())
-    .filter(Boolean)
-    .map(roleName => {
-      const entry = teammateSessionEntry(plan, roleName);
-      return {
-        roleName,
-        roleKind: "",
-        roleSessionID: entry?.kind === "live" ? String(entry.session_id || "") : ""
-      };
-    });
+  return [];
 }
 
-// openRoleSessionDetail 打开某个角色的独立会话（入口 = 团队看板在编行的「当前会话」
-// chip / 详情页同一个钩子）：DS-A2A 里
-// EXEC（main）与 ADVISOR（tl）是两个会话，主对话只显示 EXEC 的可见消息，
-// 这里按角色身份单独展示该 agent 自己的行，避免两个 agent 都渲染成 AGENT。
-// 视图顶部的「切员工」条把目标换成同会话的另一位员工——这就是"对话视图切员工"。
-//
-// **teammate 的会话口径**（2026-10-04，用户口径修正：查看 teammate 的会话"总是看到主代理
-// 的会话"）：入口只带角色名与"员工的长期角色会话号"，而那条读面（`AgentTeamRoleSnapshot`
-// → `RoleSnapshot`）是**群聊车道**形状——main 车道 = 主会话整段，teammate 自己那条车道在
-// 存储里从来没有行（worker 回合是进程内执行面，不写存储）。于是"没有工作项上下文"的调用
-// 会把主代理的会话画成这位的会话。修法：**同一份事实只有一个判定面**——`teammateSessionEntry`
-// 按团队看板（看板的 teammate 行就是按它写入口的）判定一次：
-//   - live：这位是 teammate 且有"这件事自己的会话" → 走实时读面（那才是 teammate 自己的正文）；
-//   - none：这位是 teammate 但此刻没有自己的会话 → **不开**（如实说一句，而不是退回角色会话）；
-//   - role：不是 teammate（goal-a2a 的 tl 等真有自己角色会话的角色）→ 照旧走角色会话。
-// roleDetailPageId 是角色会话详情子页 id 的唯一拼法（role:<role>）：同一角色重复
-// 打开命中同一个页面（页面已开则带回前台），换角色就是换页面。
 function roleDetailPageId(roleName) {
   return `role:${String(roleName || "").trim()}`;
 }
@@ -4549,27 +4167,15 @@ function roleDetailPageId(roleName) {
 async function openRoleSessionDetail(roleName, roleSessionID, workItemID) {
   const name = String(roleName || "").trim();
   if (!name) return;
-  let workItem = String(workItemID || "").trim();
-  let sessionID = String(roleSessionID || "").trim();
-  if (!workItem && currentTeamPlan) {
-    const entry = teammateSessionEntry(currentTeamPlan, name);
-    if (entry.kind === "live") {
-      workItem = String(entry.work_item || "");
-      sessionID = String(entry.session_id || "");
-    } else if (entry.kind === "none") {
-      showToast(new Error(entry.reason));
-      return;
-    }
-  }
+  const workItem = String(workItemID || "").trim();
+  const sessionID = String(roleSessionID || "").trim();
   try {
     if (workItem) {
-      // WorkItem 是 teammate 唯一允许的对话窗口：View/Chat 都显式带 team、role
-      // 与 work_item，后端据此拒绝“绕过 WorkItem 的角色私聊”或串到别的会话。
       const ref = normalizeAgentConversationRef({
         kind: "teammate",
         session_id: sessionID,
-        main_session_id: String(currentTeamBoardInput?.mainSessionID || client.current()?.session?.id || ""),
-        team_id: String(currentTeamPlan?.team_id || ""),
+        main_session_id: String(client.current()?.session?.id || ""),
+        team_id: "",
         role: name,
         work_item_id: workItem
       });
@@ -4708,39 +4314,10 @@ document.addEventListener(WORKBENCH_DETAIL_EVENT, event => {
       }
       return;
     }
-    if (detail.kind && detail.id) openTeamPage(detail.kind, detail.id);
   } catch (error) {
     showToast(error);
   }
 });
-
-// 团队详情页的点击委托（一个容器管三种页）：下钻 / 返回 / 切页签 / 开当前会话 / 翻会话页。
-// 钩子写在渲染件上，监听必须真的挂上——不挂就是点不动的按钮（比没有入口更坏）。
-// 这一条挂在 `#team-page-view` 上（它不是看板的子树）。
-elements["team-page-view"]?.addEventListener("click", event => {
-  const open = event.target.closest?.("[data-team-page-open]");
-  if (open?.dataset.teamPageOpen) {
-    const spec = parseTeamPageRef(open.dataset.teamPageOpen);
-    if (spec) openTeamPage(spec.kind, spec.id);
-    return;
-  }
-  if (event.target.closest?.("[data-team-page-back]")) {
-    teamPageBack();
-    return;
-  }
-  const tab = event.target.closest?.("[data-team-tab]");
-  if (tab?.dataset.teamTab) {
-    switchTeamPageTab(tab.dataset.teamTab);
-    return;
-  }
-  // 详情页里的「当前会话」chip 与看板行上那枚是同一个入口（同一份 teammateSessionEntry 判定）。
-  const openRole = event.target.closest?.("[data-team-role-open]");
-  if (openRole?.dataset.teamRoleOpen) {
-    openRoleSessionDetail(openRole.dataset.teamRoleOpen, openRole.dataset.teamRoleSession, openRole.dataset.teamItem || "");
-    return;
-  }
-});
-elements["team-page-close"]?.addEventListener("click", closeTeamPage);
 
 elements["role-session-close"]?.addEventListener("click", closeRoleSessionDetail);
 // 角色会话页的委托：刷新键 / 切员工。遮罩点关闭随弹窗语义一起删除——页面靠页签 ×

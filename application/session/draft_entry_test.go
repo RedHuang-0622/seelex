@@ -35,7 +35,6 @@ func TestDraftEntryOrdersIdleSessionCleanup(t *testing.T) {
 		},
 		PublishRuntimeProjections: func() { calls = append(calls, "runtime") },
 		SwitchTasks:               func(string) { calls = append(calls, "tasks") },
-		ClearSubagentTree:         func() { calls = append(calls, "subagents") },
 		RefreshWorkTable:          func() { calls = append(calls, "worktable") },
 		PublishSnapshot:           func(uint64, string) { calls = append(calls, "snapshot") },
 		DrainingError:             draining,
@@ -43,7 +42,7 @@ func TestDraftEntryOrdersIdleSessionCleanup(t *testing.T) {
 	if err := application.Begin(); err != nil {
 		t.Fatal(err)
 	}
-	want := "persist:old:workspace-a,history,skill,detach,slot,unbind,shell:draft-a:manual,runtime,tasks,subagents,worktable,snapshot"
+	want := "persist:old:workspace-a,history,skill,detach,slot,unbind,shell:draft-a:manual,runtime,tasks,worktable,snapshot"
 	if got := joinCalls(calls); got != want {
 		t.Fatalf("calls = %s, want %s", got, want)
 	}
@@ -71,7 +70,6 @@ func TestDraftEntrySkipsPersistenceForRunningSession(t *testing.T) {
 		EnterShell:                func(DraftSlot, string) uint64 { return 1 },
 		PublishRuntimeProjections: func() {},
 		SwitchTasks:               func(string) {},
-		ClearSubagentTree:         func() {},
 		RefreshWorkTable:          func() {},
 		PublishSnapshot:           func(uint64, string) {},
 	})

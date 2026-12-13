@@ -37,8 +37,6 @@ type SwitchDeps struct {
 	EnsureViewIdle      func(label string) (string, error)
 	CycleEffort         func() (string, error)
 	ApplyEffort         func(level string) error
-	SubagentPolicy      func() dto.SubagentPolicy
-	SetSubagentPolicy   func(policy dto.SubagentPolicy)
 	SyncReasoningEffort func(level string) int
 	CurrentEffort       func() string
 	RenderPrompt        func() string
@@ -257,7 +255,6 @@ func (application *SwitchApplication) SwitchEffort(level string) error {
 	if err := application.deps.ApplyEffort(level); err != nil {
 		return err
 	}
-	application.deps.SetSubagentPolicy(application.deps.SubagentPolicy())
 	currentEffort := application.deps.CurrentEffort()
 	application.deps.SyncReasoningEffort(currentEffort)
 	application.deps.SetSystemPrompt(sessionID, application.deps.RenderPrompt())

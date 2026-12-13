@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -327,5 +328,92 @@ func TestChildSessionReconcileDoesNotHoldLock(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("回合进行中调用作业工具死锁：对账期间不得持有 Router 锁")
+	}
+}
+
+// TestChildJobOutputMapsStatesAndRunningStatus 覆盖 P0-1（registry 侧）红测：
+// TurnStatus / SessionStatus 不得直接喂给 dto.ParseAsyncState 落成 unknown，
+// 且未终态时 status 必须为 "running" 而非硬写 "finished"。
+func TestChildJobOutputMapsStatesAndRunningStatus(t *testing.T) {
+	cases := []struct {
+		rawState   string
+		wantState  string
+		wantStatus string
+	}{
+		{rawState: "completed", wantState: "done", wantStatus: "finished"},
+		{rawState: "interrupted", wantState: "killed", wantStatus: "finished"},
+		{rawState: "failed", wantState: "failed", wantStatus: "finished"},
+		{rawState: "progressing", wantState: "running", wantStatus: "running"},
+		{rawState: "running", wantState: "running", wantStatus: "running"},
+		{rawState: "idle", wantState: "done", wantStatus: "finished"},
+		{rawState: "queued", wantState: "running", wantStatus: "running"},
+		{rawState: "pending", wantState: "running", wantStatus: "running"},
+		{rawState: "archived", wantState: "done", wantStatus: "finished"},
+		{rawState: "done", wantState: "done", wantStatus: "finished"},
+		{rawState: "killed", wantState: "killed", wantStatus: "finished"},
+		{rawState: "unknown", wantState: "unknown", wantStatus: "finished"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.rawState, func(t *testing.T) {
+			children := &fakeChildSessions{
+				list:         []ChildSession{{SessionID: "child-1", Title: "调研模块 A"}},
+				outputResult: ChildSessionOutput{SessionID: "child-1", Title: "调研模块 A", State: tc.rawState, Reply: "正文"},
+			}
+			router := childTestRouter(t, children, nil)
+			ctx := childTestContext(t)
+
+			raw, err := router.scopedJobOutput(ctx, `{"handle":"child-1","wait_ms":0}`)
+			if err != nil {
+				t.Fatalf("scopedJobOutput(%q): %v", tc.rawState, err)
+			}
+			var payload struct {
+				Status string `json:"status"`
+				State  string `json:"state"`
+				Output string `json:"output"`
+			}
+			if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+				t.Fatalf("unmarshal payload %q: %v", raw, err)
+			}
+			if payload.State != tc.wantState || payload.Status != tc.wantStatus {
+				t.Fatalf("rawState=%q -> got status=%q state=%q, want status=%q state=%q",
+					tc.rawState, payload.Status, payload.State, tc.wantStatus, tc.wantState)
+			}
+		})
+	}
+}
+
+type fakeReconcilingChildSessions struct {
+	*fakeChildSessions
+	reconciled [][]ChildSession
+}
+
+func (f *fakeReconcilingChildSessions) Reconcile(_ context.Context, discovered []ChildSession) error {
+	f.reconciled = append(f.reconciled, append([]ChildSession(nil), discovered...))
+	return nil
+}
+
+// TestReconcileChildSessionsInvokesTopologyBackfill 覆盖 P1-5（registry 侧）红测：
+// ReconcileChildSessions 在向 hub 发现下级后，若端口支持回写，必须触发对账回写。
+func TestReconcileChildSessionsInvokesTopologyBackfill(t *testing.T) {
+	base := &fakeChildSessions{
+		list: []ChildSession{{SessionID: "child-9", Title: "补账子会话", Status: "idle", MilestoneID: "m1"}},
+	}
+	children := &fakeReconcilingChildSessions{fakeChildSessions: base}
+	router := NewRouter(Deps{
+		ToolCallTimeout:           time.Minute,
+		DisableDockerAutoStart:    true,
+		SessionKey:                asyncSessionFromCtx,
+		AsyncExecEnabled:          true,
+		RegisterChildSessionTools: true,
+		AsyncBatchID:              func(string) string { return "req-test" },
+		ChildSessions:             children,
+	})
+	t.Cleanup(router.CloseAsync)
+
+	if err := router.ReconcileChildSessions(childTestContext(t)); err != nil {
+		t.Fatalf("ReconcileChildSessions: %v", err)
+	}
+	if len(children.reconciled) != 1 || len(children.reconciled[0]) != 1 || children.reconciled[0][0].SessionID != "child-9" {
+		t.Fatalf("ReconcileChildSessions 必须触发端口回写，实得 %+v", children.reconciled)
 	}
 }

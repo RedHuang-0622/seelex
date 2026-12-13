@@ -234,7 +234,7 @@ func TestSessionAttachCommitsOneCurrentSessionProjection(t *testing.T) {
 	if snapshot.CurrentWorkspace == nil || snapshot.CurrentWorkspace.ID != "workspace-a" {
 		t.Fatalf("workspace projection = %+v", snapshot.CurrentWorkspace)
 	}
-	want := "content,running,prompt-before,workspace,bind-root,write-scope,runtime-workspace,tasks,anchors,projection,tier-read,lock,title,active,unit,tier-apply,chat,mirror-view,task,plan,mirror-plan,approvals,apply-workspace,system-prompt,bump,unlock,prompt-global,refresh,snapshot,runtime,catalog,touch-resident,touch-content"
+	want := "content,running,prompt-before,workspace,bind-root,write-scope,runtime-workspace,tasks,projection,tier-read,lock,title,active,unit,tier-apply,chat,mirror-view,task,plan,mirror-plan,approvals,apply-workspace,system-prompt,bump,unlock,prompt-global,refresh,snapshot,runtime,catalog,touch-resident,touch-content"
 	if got := joinAttachCalls(calls); got != want {
 		t.Fatalf("calls =\n%s\nwant=\n%s", got, want)
 	}

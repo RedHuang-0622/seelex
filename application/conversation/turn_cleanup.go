@@ -9,7 +9,6 @@ import (
 // TurnCleanupDeps supplies stream, route, context and projection callbacks.
 type TurnCleanupDeps struct {
 	StampRoute        func(sessionID, requestID string)
-	DiscardMailbox    func(sessionID string)
 	CollectProjection func(sessionID string) view_state.RuntimeStateProjection
 	RemoveCheckpoints func(sessionID string) error
 	RemoveRecovery    func(sessionID string) error
@@ -38,7 +37,6 @@ func (application *TurnCleanupApplication) Cleanup(
 		turnErr = fmt.Errorf("flush streamed response: %w", flushErr)
 	}
 	application.deps.StampRoute(sessionID, requestID)
-	application.deps.DiscardMailbox(sessionID)
 	projection := application.deps.CollectProjection(sessionID)
 	if cleanupErr := application.deps.RemoveCheckpoints(sessionID); cleanupErr != nil && turnErr == nil {
 		turnErr = cleanupErr

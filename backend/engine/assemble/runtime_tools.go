@@ -338,9 +338,7 @@ func (r *Runtime) RegisterBuiltins() {
 	r.registerTaskTools()
 	// computer use（截屏/窗口/输入注入）已于 M4-1 下沉出 assemble.Runtime，由工程宿主
 	// 组合根（infra/sessiond）按角色注入，不再包级链接进 dot-sessiond。
-	// teamwork leader 六件套：仅在注入了 teamwork backend 时注册
-	// （未装配 = 不摆出一族永远报错的工具）。
-	r.registerTeamworkTools()
+	// 旧 teamwork leader 工具族已随 B10b 下线（子会话改走 session_spawn + hub 图）。
 	r.scopedToolsReady = true
 	// Seele workplan 工具面已退役（2026-10-17 用户裁决：teamwork 足够）；
 	// plan_load/plan_run/plan_status/plan_clear/plan_validate/plan_export 不再注册。

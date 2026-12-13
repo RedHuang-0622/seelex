@@ -39,7 +39,6 @@ import (
 	"github.com/RedHuang-0622/seelex/store"
 	storememory "github.com/RedHuang-0622/seelex/store/memory"
 	storeproject "github.com/RedHuang-0622/seelex/store/project"
-	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 )
 
 // pluginPromptEngine 是「能被推 system prompt 的引擎」这一格能力面（RegisterProductTools
@@ -992,14 +991,13 @@ func RegisterAskApprove(runtime *assemble.Runtime, approval application.Approval
 // （board.ProjectBoardHookModes）校验：拼错的名字**显式启动失败**，不静默降级成 off
 // ——后者会把"开了但没生效"变成一桩只能靠读代码才能解的悬案。
 //
-// 取数依赖一律用 application 侧的只读口（WorkTableRowsFor / ProjectBoardTeamPlanFor /
-// ProjectBoardTeamStateFor / ProjectRootFor）：同步器不重算任何状态（I3）。
+// 取数依赖一律用 application 侧的只读口（WorkTableRowsFor / ProjectBoardMilestonesFor /
+// ProjectRootFor）：同步器不重算任何状态（I3）。
 func ProjectBoardSinkFor(
 	limits limit.ProjectBoardLimits,
 	st board.ProjectBoardStore,
 	workTableRows func(sessionID string) []model.WorkItem,
-	teamPlanFor func(sessionID string) *storeteamwork.Plan,
-	teamStateFor func(sessionID string) *storeteamwork.State,
+	milestonesFor func(sessionID string) []dto.SessionMilestone,
 	projectRootFor func(sessionID string) string,
 	evidenceChars func() int,
 ) (board.ProjectBoardSink, func(), error) {
@@ -1013,8 +1011,7 @@ func ProjectBoardSinkFor(
 	syncer := board.NewProjectBoardSyncer(board.ProjectBoardDeps{
 		Store:          st,
 		WorkTableRows:  workTableRows,
-		TeamPlanFor:    teamPlanFor,
-		TeamStateFor:   teamStateFor,
+		MilestonesFor:  milestonesFor,
 		ProjectRootFor: projectRootFor,
 		EvidenceChars:  evidenceChars,
 		Triggers:       board.TriggerFor(hook),
@@ -1064,7 +1061,6 @@ func RegisterGoalTools(runtime *assemble.Runtime, handlers goalToolHandlers) {
 			"action": map[string]interface{}{"type": "string", "enum": []string{"finish", "abort"}, "description": "finish = 目标达成收口（缺省），abort = 放弃/终止"},
 			"reason": map[string]interface{}{"type": "string", "description": "收口理由（可选，进审计）"},
 			"result": map[string]interface{}{"type": "string", "description": "最终结果/证据（可选，进审计）"},
-			"force":  map[string]interface{}{"type": "boolean", "description": "存在未终态在飞 subagent 派发时传 true 强制收口并留痕（缺省 false）"},
 		},
 	}
 	runtime.RegisterTool(

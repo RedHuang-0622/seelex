@@ -17,7 +17,6 @@ import (
 	seelexctxsearch "github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/search"
 	inputrouter "github.com/RedHuang-0622/seelex/backend/engine/input"
 	limitapproval "github.com/RedHuang-0622/seelex/backend/limit/approval"
-	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	reviewtool "github.com/RedHuang-0622/seelex/backend/tool/review"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -84,7 +83,6 @@ func (*guiChainEngine) SetMaxLoops(int)                      {}
 func (*guiChainEngine) TraceText() string                    { return "" }
 func (*guiChainEngine) TokenCount() string                   { return "0" }
 func (*guiChainEngine) AppendHistory(contract.EngineMessage) {}
-func (*guiChainEngine) SubAgentTree() []dto.SubAgentTreeNode { return nil }
 
 type guiChainRuntime struct {
 	mu                  sync.Mutex
@@ -122,7 +120,6 @@ func (runtime *guiChainRuntime) SetFullAccessFor(sessionID string, on bool) {
 	runtime.mu.Unlock()
 }
 func (*guiChainRuntime) SetRuntimeVisibilityProjection(assemble.RuntimeVisibilityProjection) {}
-func (*guiChainRuntime) SetParentEvidenceProjection(assemble.ParentEvidenceProjection)       {}
 func (runtime *guiChainRuntime) PermissionProfile() string {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
@@ -287,11 +284,10 @@ func guiChainExternalPorts(runtime contract.RuntimePort) assembly.ExternalPorts 
 			})
 		},
 		RoleSessions: host.NewRoleSessionsFactory(),
-		TeamworkBoardReader: func(runtime contract.RuntimePort) applicationexecution.BoardReader {
-			return teamwork.NewBoardReader(runtime)
+		TeammateLiveReader: func(runtime contract.RuntimePort) applicationexecution.BoardReader {
+			return applicationexecution.NewBoardReader(runtime)
 		},
-		HostSessionForToolCall: assemble.HostSessionForToolCall,
-		Goal:                   host.NewGoalCoordinator(runtime),
+		Goal: host.NewGoalCoordinator(runtime),
 		ReviewProcessor: func(owner applicationreview.Host) applicationreview.RequestProcessor {
 			return reviewtool.NewRequests(owner)
 		},

@@ -22,6 +22,10 @@ func TestEmbeddedGoalBoardWiring(t *testing.T) {
 	if err != nil {
 		t.Fatalf("embedded frontend app.js: %v", err)
 	}
+	workbench, err := embeddedFrontend.ReadFile("frontend/dist/page-workbench.js")
+	if err != nil {
+		t.Fatalf("embedded frontend page-workbench.js: %v", err)
+	}
 	index, err := embeddedFrontend.ReadFile("frontend/dist/index.html")
 	if err != nil {
 		t.Fatalf("embedded frontend index.html: %v", err)
@@ -31,19 +35,23 @@ func TestEmbeddedGoalBoardWiring(t *testing.T) {
 		t.Fatalf("embedded frontend goal-board-view.js: %v", err)
 	}
 	app := string(script)
+	workbenchSource := string(workbench)
 	boardSource := string(board)
 
-	if !strings.Contains(app, `from "./goal-board-view.js"`) ||
-		!strings.Contains(app, "renderGoalPanel(") ||
+	if !strings.Contains(workbenchSource, `from "./goal-board-view.js"`) ||
+		!strings.Contains(workbenchSource, "renderGoalPanel(") ||
+		!strings.Contains(app, `from "./goal-board-view.js"`) ||
 		!strings.Contains(app, "renderGoalDetail(") {
-		t.Fatal("面板/看板/详情必须由 ./goal-board-view.js 的纯渲染件承担（app.js 只做接线）")
+		t.Fatal("面板/看板必须由 page-workbench.js 经 ./goal-board-view.js 渲染，详情必须由 app.js 经 renderGoalDetail 渲染")
 	}
-	if !strings.Contains(app, `[data-goal-board-open]`) || !strings.Contains(app, "openGoalDetail()") {
-		t.Fatal("看板卡片的点击落点必须接上详情弹窗（否则点了没反应）")
+	if !strings.Contains(workbenchSource, `[data-goal-board-open]`) ||
+		!strings.Contains(workbenchSource, `emitDetail({ kind: "goal" })`) ||
+		!strings.Contains(app, "openGoalDetail()") {
+		t.Fatal("看板卡片的点击落点必须经 WORKBENCH_DETAIL_EVENT 接上详情子页（否则点了没反应）")
 	}
-	for _, id := range []string{"goal-detail-modal", "goal-detail-close", "goal-detail-title", "goal-detail-view"} {
+	for _, id := range []string{"goal-detail-page", "goal-detail-close", "goal-detail-title", "goal-detail-view"} {
 		if !strings.Contains(string(index), `id="`+id+`"`) {
-			t.Fatalf("缺少目标详情弹窗元素 %s", id)
+			t.Fatalf("缺少目标详情子页元素 %s", id)
 		}
 	}
 	// 看板的两行与详情面：大 active seq / 小字最近输入 / 完整打点流水。
@@ -67,15 +75,30 @@ func TestEmbeddedGoalBoardWiring(t *testing.T) {
 	// 席位轮转的三个概念（轮次/座次/断环）不得从门外再爬回来：面板既不渲染它们，
 	// 也没有任何写 goal 状态的入口（前端只读，真值在后端）。
 	for _, retired := range []string{"current_seat", "round_error", "break_reason", "goal-gov-broken", "goal-gov-error"} {
-		if strings.Contains(app, retired) {
-			t.Fatalf("席位轮转已退场，app.js 不得再引用 %q", retired)
+		if strings.Contains(app, retired) || strings.Contains(workbenchSource, retired) {
+			t.Fatalf("席位轮转已退场，app.js / page-workbench.js 不得再引用 %q", retired)
 		}
 	}
 	// 标签的生命周期归 goal 状态机（2026-10-02 现场）：面板不得拿 skill 激活态当
 	// 标签判据——`$goal`/`$teamwork` 一召回就长期为真，目标收口归档后 GOAL 徽标与
 	// chips 会一直贴着。判据只能是治理视图里"栈上还有 active 帧"。
-	if strings.Contains(app, "goal_skill_active") {
+	if strings.Contains(app, "goal_skill_active") || strings.Contains(workbenchSource, "goal_skill_active") {
 		t.Fatal("「目标」面板的标签必须由 goal 状态机（治理视图的 active 帧）驱动，不得由 skill 激活态驱动")
+	}
+	if strings.Contains(app, "round_steps") || strings.Contains(workbenchSource, "round_steps") {
+		t.Fatal("评审过程已退场：app.js / page-workbench.js 不得再引用 round_steps")
+	}
+	if strings.Contains(boardSource, "renderGoalSteps") {
+		t.Fatal("评审过程已退场：「目标」面板不得再渲染它")
+	}
+	if !strings.Contains(boardSource, "goal-recovered") || !strings.Contains(boardSource, "自快照恢复") {
+		t.Fatal("「目标」看板必须显形 recovered（这一帧来自存档快照）")
+	}
+	if !strings.Contains(boardSource, "export function renderGoalHistory(") {
+		t.Fatal("「目标」面板必须把 history 单成一节渲染（不得混进看板卡片）")
+	}
+	if !strings.Contains(boardSource, "${renderGoalHistory(governance)}") {
+		t.Fatal("renderGoalPanel 必须真的把「历史目标」一节放进面板")
 	}
 }
 
@@ -88,9 +111,9 @@ func TestEmbeddedGoalBoardWiring(t *testing.T) {
 // 由同目录的 goal-board-view.test.mjs 与 goal-continuation-wiring.test.mjs 真跑。
 func TestEmbeddedGoalContinuationWiring(t *testing.T) {
 	t.Parallel()
-	script, err := embeddedFrontend.ReadFile("frontend/dist/app.js")
+	workbench, err := embeddedFrontend.ReadFile("frontend/dist/page-workbench.js")
 	if err != nil {
-		t.Fatalf("embedded frontend app.js: %v", err)
+		t.Fatalf("embedded frontend page-workbench.js: %v", err)
 	}
 	board, err := embeddedFrontend.ReadFile("frontend/dist/goal-board-view.js")
 	if err != nil {
@@ -100,7 +123,7 @@ func TestEmbeddedGoalContinuationWiring(t *testing.T) {
 	if err != nil {
 		t.Fatalf("embedded frontend styles.css: %v", err)
 	}
-	app := string(script)
+	workbenchSource := string(workbench)
 	boardSource := string(board)
 
 	// 1. 渲染：操作条容器 + 两个按钮的属性名（= 契约常量 GoalPauseButtonAttr /
@@ -118,19 +141,19 @@ func TestEmbeddedGoalContinuationWiring(t *testing.T) {
 		}
 	}
 
-	// 2. 接线：两个选择器 + 两条 RPC 都在这一个点击委托里（app.js 只做接线）。
+	// 2. 接线：两个选择器 + 两条 RPC 都在 page-workbench.js 的点击委托里。
 	for _, want := range []string{`[data-goal-pause]`, `[data-goal-continue]`, `"GoalPause"`, `"GoalContinue"`} {
-		if !strings.Contains(app, want) {
-			t.Fatalf("app.js 缺少续跑按钮的接线 %q（点了没反应）", want)
+		if !strings.Contains(workbenchSource, want) {
+			t.Fatalf("page-workbench.js 缺少续跑按钮的接线 %q（点了没反应）", want)
 		}
 	}
 	// 3. 不冒泡：拦默认行为与冒泡必须都在，否则点击落到外层看板卡片上会弹详情。
-	if !strings.Contains(app, "event.stopPropagation()") || !strings.Contains(app, "event.preventDefault()") {
-		t.Fatal("续跑按钮的点击必须 preventDefault + stopPropagation，否则会触发 data-goal-board-open 的详情弹窗")
+	if !strings.Contains(workbenchSource, "event.stopPropagation?.()") || !strings.Contains(workbenchSource, "event.preventDefault?.()") {
+		t.Fatal("续跑按钮的点击必须 preventDefault + stopPropagation，否则会触发 data-goal-board-open 的详情子页")
 	}
-	// 4. 失败不静默：走全应用同一套 showToast。
-	if !strings.Contains(app, "showToast(error)") {
-		t.Fatal("续跑 RPC 失败必须用 showToast 报出来，不能静默")
+	// 4. 失败不静默：页内 role="alert" 错误行（showError(errorLine, error)）是唯一可见出口。
+	if !strings.Contains(workbenchSource, "showError(errorLine, error)") || !strings.Contains(workbenchSource, `setAttribute("role", "alert")`) {
+		t.Fatal("续跑 RPC 失败必须通过页内 role=alert 错误行报出来，不能静默")
 	}
 	// 5. 样式跟着现有 goal 看板走，不留没有规则的 DOM。
 	for _, want := range []string{".goal-continuation {", ".goal-continuation-btn {", ".goal-continuation-btn:disabled"} {

@@ -1,5 +1,5 @@
 {
-  "count": 182,
+  "count": 169,
   "schema_version": 1,
   "milestone": "sessiond-binary-boundary",
   "packages": [
@@ -20,9 +20,7 @@
     "github.com/RedHuang-0622/seelex/application/execution/board/foundation",
     "github.com/RedHuang-0622/seelex/application/execution/board/subagentboard",
     "github.com/RedHuang-0622/seelex/application/execution/board/taskboard",
-    "github.com/RedHuang-0622/seelex/application/execution/board/teamworkboard",
     "github.com/RedHuang-0622/seelex/application/execution/board/todoboard",
-    "github.com/RedHuang-0622/seelex/application/execution/subagentview",
     "github.com/RedHuang-0622/seelex/application/execution/table",
     "github.com/RedHuang-0622/seelex/application/execution/taskcontext",
     "github.com/RedHuang-0622/seelex/application/execution/toolhooks",
@@ -59,7 +57,6 @@
     "github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/compactor",
     "github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/lifecycle",
     "github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/memory",
-    "github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/merger",
     "github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/provider",
     "github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/search",
     "github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/snapshot",
@@ -79,12 +76,6 @@
     "github.com/RedHuang-0622/seelex/backend/limit/overlay",
     "github.com/RedHuang-0622/seelex/backend/limit/policy",
     "github.com/RedHuang-0622/seelex/backend/limit/sandbox",
-    "github.com/RedHuang-0622/seelex/backend/multiagent/agentsession",
-    "github.com/RedHuang-0622/seelex/backend/multiagent/resume",
-    "github.com/RedHuang-0622/seelex/backend/multiagent/round",
-    "github.com/RedHuang-0622/seelex/backend/multiagent/subagent",
-    "github.com/RedHuang-0622/seelex/backend/multiagent/team",
-    "github.com/RedHuang-0622/seelex/backend/multiagent/teamwork",
     "github.com/RedHuang-0622/seelex/backend/tool/computer",
     "github.com/RedHuang-0622/seelex/backend/tool/dotchat",
     "github.com/RedHuang-0622/seelex/backend/tool/io/fs",
@@ -92,14 +83,12 @@
     "github.com/RedHuang-0622/seelex/backend/tool/io/media",
     "github.com/RedHuang-0622/seelex/backend/tool/jobs",
     "github.com/RedHuang-0622/seelex/backend/tool/memory",
-    "github.com/RedHuang-0622/seelex/backend/tool/node",
     "github.com/RedHuang-0622/seelex/backend/tool/registry",
     "github.com/RedHuang-0622/seelex/backend/tool/review",
     "github.com/RedHuang-0622/seelex/backend/tool/schedule",
     "github.com/RedHuang-0622/seelex/backend/tool/search",
     "github.com/RedHuang-0622/seelex/backend/tool/task",
     "github.com/RedHuang-0622/seelex/backend/tool/websearch",
-    "github.com/RedHuang-0622/seelex/backend/tool/worktree",
     "github.com/RedHuang-0622/seelex/backend/workunit",
     "github.com/RedHuang-0622/seelex/boot/dotsessiondapp",
     "github.com/RedHuang-0622/seelex/boot/hostspec",
@@ -182,8 +171,6 @@
     "github.com/RedHuang-0622/seelex/store/session",
     "github.com/RedHuang-0622/seelex/store/sessiontopology",
     "github.com/RedHuang-0622/seelex/store/task",
-    "github.com/RedHuang-0622/seelex/store/teamwork",
-    "github.com/RedHuang-0622/seelex/store/workspace",
-    "github.com/RedHuang-0622/seelex/store/workunit"
+    "github.com/RedHuang-0622/seelex/store/workspace"
   ]
 }

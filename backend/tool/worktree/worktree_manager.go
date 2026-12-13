@@ -198,13 +198,13 @@ func (w *WorktreeManager) submitFinish(ctx context.Context, nodeID string, wt *N
 
 // SchedulePrune 把一次残留回收**排到后台**，立即返回。
 //
-// 为什么要异步：Prune 曾经直接挂在会话热挂载的 `RestoreSubagentAnchors` 里，于是每次
+// 为什么要异步：Prune 曾经直接挂在会话热挂载的锚点恢复里，于是每次
 // 切会话都要等两个 git 子进程（实测空闲 216ms、嵌套会话并发跑工具时 263-547ms），
 // 而它唯一的产出是一行日志。用户点一下切会话不该等一个 GC——实测归因：一次热切换
 // 95%+ 的时间就花在这里，会话本身的内容装载是亚毫秒级。
 //
 // **顺序不变**：调用方仍须在「认领现场」之后再排回收。Prune 的判据是「不在册 + 干净」
-// （见 Runtime.RestoreSubagentAnchors 与 runtime_teamwork_scene.go），认领晚了现场
+// （见旧 teamwork 场景恢复路径），认领晚了现场
 // 就已经被当孤儿删掉了——异步只改变"什么时候跑"，不改变"跑之前谁必须在册"。
 //
 // 合并 + 节流：已有待办就丢弃本次（通道容量 1），距上次回收不足 pruneInterval 也不排队。
@@ -894,7 +894,7 @@ func (w *WorktreeManager) Release(nodeID string) {
 
 // Restore 从持久化记录重建 worktree 注册表（重启/恢复锚点）：
 // 崩溃遗留节点的现场信息（path/branch/baseCommit）重新登记，
-// NodeWorktreeInfoFor 恢复可用。
+// 节点 worktree 现场查询恢复可用。
 //
 // **已不存在的目录不登记**：手工删掉目录（或它从未真正建成）后，把路径重新登记成
 // 「现场」会造出幽灵条目——`Info` 会报一个不存在的路径，`team_close` 收口步 2 会对着

@@ -86,24 +86,18 @@ test("app.js hot-updates the role-session detail from teammate.tool.* frames", (
   );
 });
 
-// 面板退场后，「切员工」的名册不再来自 TeamView（那支 RPC 随面板走）：它改读**团队看板
-// 的在编名单**（runtime.teamwork_board 的 members[]，与看板行同一份投影）——同一条事实
-// 只有一个来源，不在前端另编一份名册。
-test("app.js switches the role-session view to another member, from the board roster", () => {
+// B10d 退场：teamwork_board / currentTeamPlan 已删除，保留切换容器与角色会话入口。
+test("app.js switches the role-session view cleanly without retired teamwork_board", () => {
   assert.ok(
     appSource.includes('"[data-role-session-switch]"'),
     "the switcher must be wired so the view can move to another employee's session"
   );
   assert.ok(
     appSource.includes("roleSessionTargets"),
-    "the switcher's members must come from the session roster, not be invented in the DOM"
+    "the switcher hook remains wired"
   );
   assert.ok(
-    appSource.includes("teammateSessionEntry(plan, roleName)") && appSource.includes("currentTeamPlan"),
-    "the roster must be read from the teamwork board projection (one source of truth), not a second roster"
-  );
-  assert.ok(
-    !appSource.includes("AgentTeamView") && !appSource.includes("agentTeamView"),
-    "the retired TeamView RPC must not be called any more (the board projection is the source)"
+    !appSource.includes("AgentTeamView") && !appSource.includes("agentTeamView") && !appSource.includes("currentTeamPlan"),
+    "retired TeamView RPC and teamwork_board roster must not be called"
   );
 });

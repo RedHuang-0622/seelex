@@ -247,18 +247,13 @@ func (bridge *Bridge) DotMemorySummary(dotID string) (map[string]any, error) {
 }
 
 // DotBoard 是 Dot 的**任务运行看板**（v26）：读 master 会话快照的 View 投影
-// （runtime.teamwork_board / scheduled_tasks），原样带给前端——状态词表与任务
-// 判定都在板侧投影里，桥只搬运（不分组、不造第二份判据；IM 侧 /activity 的
-// 分组是它自己的展示策略，GUI 侧直接渲染权威状态）。
+// （runtime.scheduled_tasks），原样带给前端——状态词表与任务
+// 判定都在板侧投影里，桥只搬运。
 //
 // 返回形状（前端 dot-view.js 消费）：
 //
 //	{ dot: DotView, master: {state, busy_reasons, subsessions, missing},
-//	  board: {session_id, state, recovered,
-//	          work_items:[{id,name,role,status,live,interrupted,note,gate,next,
-//	                      session_id,worktree,workspace_mode,started_at,finished_at}],
-//	          milestones:[{id,content,status}], jobs:[{handle,title,kind,state,role}],
-//	          members:[{role,status,worktree,tools_policy,current_session_id,queue}] } }
+//	  board: {session_id, scheduled_tasks} }
 func (bridge *Bridge) DotBoard(dotID string) (map[string]any, error) {
 	dots, _, err := bridge.deps.Dots.ListDots(bridge.requestContext())
 	if err != nil {
@@ -292,61 +287,9 @@ func (bridge *Bridge) DotBoard(dotID string) (map[string]any, error) {
 }
 
 // dotBoardFromView 从 View 投影解出看板格子（只解需要的字段）。
-//
-// v26.1（工作台改造）：work item 行补齐**任务会话的上下文面**（session_id / worktree /
-// gate / next / interrupted / 时间戳）——主区任务进程条要"hover 看上下文、点击跳会话"，
-// 这些字段就是那两件事的数据面；members 一并下发（worker 的 status / worktree /
-// current_session_id 是进程条的 worker 段）。仍然只搬运不判定：状态词表与 gate/next
-// 的语义都在板侧投影（dto.TeamworkBoardView），前端照字面渲染。
 func dotBoardFromView(sessionID string, raw json.RawMessage) map[string]any {
 	var parsed struct {
 		Runtime struct {
-			TeamworkBoard *struct {
-				State     string `json:"state,omitempty"`
-				Recovered bool   `json:"recovered,omitempty"`
-				WorkItems []struct {
-					ID            string `json:"id"`
-					Milestone     string `json:"milestone,omitempty"`
-					Role          string `json:"role,omitempty"`
-					Name          string `json:"name,omitempty"`
-					Description   string `json:"description,omitempty"`
-					Status        string `json:"status,omitempty"`
-					SessionID     string `json:"session_id,omitempty"`
-					Worktree      string `json:"worktree,omitempty"`
-					WorkspaceMode string `json:"workspace_mode,omitempty"`
-					Note          string `json:"note,omitempty"`
-					StartedAt     int64  `json:"started_at,omitempty"`
-					FinishedAt    int64  `json:"finished_at,omitempty"`
-					Live          bool   `json:"live,omitempty"`
-					Interrupted   bool   `json:"interrupted,omitempty"`
-					Gate          string `json:"gate,omitempty"`
-					Next          string `json:"next,omitempty"`
-				} `json:"work_items,omitempty"`
-				Milestones []struct {
-					ID      string `json:"id"`
-					Content string `json:"content,omitempty"`
-					Status  string `json:"status,omitempty"`
-				} `json:"milestones,omitempty"`
-				Jobs []struct {
-					Handle   string `json:"handle"`
-					Title    string `json:"title,omitempty"`
-					Kind     string `json:"kind,omitempty"`
-					State    string `json:"state,omitempty"`
-					ExitCode int    `json:"exit_code,omitempty"`
-					Node     string `json:"node,omitempty"`
-					Role     string `json:"role,omitempty"`
-				} `json:"jobs,omitempty"`
-				Members []struct {
-					Role             string   `json:"role"`
-					RoleSessionID    string   `json:"role_session_id,omitempty"`
-					Worktree         string   `json:"worktree,omitempty"`
-					ToolsPolicy      string   `json:"tools_policy,omitempty"`
-					Status           string   `json:"status,omitempty"`
-					CurrentSessionID string   `json:"current_session_id,omitempty"`
-					CurrentWorkItem  string   `json:"current_work_item,omitempty"`
-					Queue            []string `json:"queue,omitempty"`
-				} `json:"members,omitempty"`
-			} `json:"teamwork_board,omitempty"`
 			ScheduledTasks []struct {
 				ID    string `json:"id"`
 				Title string `json:"title,omitempty"`
@@ -357,17 +300,10 @@ func dotBoardFromView(sessionID string, raw json.RawMessage) map[string]any {
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &parsed)
 	}
-	board := map[string]any{"session_id": sessionID}
-	if tb := parsed.Runtime.TeamworkBoard; tb != nil {
-		board["state"] = tb.State
-		board["recovered"] = tb.Recovered
-		board["work_items"] = tb.WorkItems
-		board["milestones"] = tb.Milestones
-		board["jobs"] = tb.Jobs
-		board["members"] = tb.Members
+	return map[string]any{
+		"session_id":      sessionID,
+		"scheduled_tasks": parsed.Runtime.ScheduledTasks,
 	}
-	board["scheduled_tasks"] = parsed.Runtime.ScheduledTasks
-	return board
 }
 
 func errDotNotFound(id string) error {
