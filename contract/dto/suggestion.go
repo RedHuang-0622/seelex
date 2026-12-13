@@ -39,13 +39,30 @@ func Sigils() []string {
 }
 
 // Parse 拆出输入的前缀 sigil 与其余候选前缀。
+// `#` 仅匹配裸 `#`（输入补全）或单个无空白插件标识 `#name`；
+// Markdown 标题（`# 标题`、`## 标题`）与多词/多行正文不视作插件激活 sigil。
 func Parse(value string) (trigger, prefix string, ok bool) {
 	for _, sigil := range sigils {
-		if strings.HasPrefix(value, sigil) {
-			return sigil, strings.TrimPrefix(value, sigil), true
+		if !strings.HasPrefix(value, sigil) {
+			continue
 		}
+		rest := strings.TrimPrefix(value, sigil)
+		if sigil == "#" && !isPluginSigilRest(rest) {
+			return "", "", false
+		}
+		return sigil, rest, true
 	}
 	return "", "", false
+}
+
+func isPluginSigilRest(rest string) bool {
+	if rest == "" {
+		return true
+	}
+	if strings.HasPrefix(rest, "#") {
+		return false
+	}
+	return !strings.ContainsAny(rest, " \t\r\n")
 }
 
 // HasSigilPrefix 报告输入是否以权威 sigil 开头。

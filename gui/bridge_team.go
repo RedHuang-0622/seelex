@@ -11,8 +11,139 @@ import (
 
 // SubagentSessionDetail 返回子代理节点详情（会话记录 + 上下文快照 +
 // 功能打点；条目详情弹窗唯一的数据面）。
-func (bridge *Bridge) SubagentSessionDetail(nodeID, _ string) (*protocol.SubagentDetail, error) {
-	return bridge.deps.Subagents.Detail(bridge.requestContext(), nodeID)
+//
+// split 形态下 Subagents 端口为未接线桩（执行域子会话改走 hub/sessiond 独立进程），
+// 此时若统一会话读面 Conversation 已接线，则回退到 conversation.view 读取目标子会话
+// 并投影为 protocol.SubagentDetail。
+func (bridge *Bridge) SubagentSessionDetail(nodeID, sessionID string) (*protocol.SubagentDetail, error) {
+	ctx := bridge.requestContext()
+	var subagentErr error
+	if bridge.deps.Subagents != nil {
+		detail, err := bridge.deps.Subagents.Detail(ctx, nodeID)
+		if err == nil {
+			return detail, nil
+		}
+		subagentErr = err
+	}
+	if bridge.deps.Conversation != nil {
+		targetID := strings.TrimSpace(nodeID)
+		if targetID == "" {
+			targetID = strings.TrimSpace(sessionID)
+		}
+		if targetID != "" {
+			page, viewErr := bridge.deps.Conversation.View(
+				ctx,
+				dto.ConversationSessionRef{
+					Kind:      dto.ConversationMain,
+					SessionID: targetID,
+				},
+				dto.ConversationViewRequest{
+					Offset: 0,
+					Limit:  200,
+				},
+			)
+			if viewErr == nil {
+				return projectSessionPageToSubagentDetail(targetID, page), nil
+			}
+			if subagentErr == nil {
+				return nil, viewErr
+			}
+		}
+	}
+	if subagentErr != nil {
+		return nil, subagentErr
+	}
+	return nil, errors.New("当前 Application 未装配子代理详情读面")
+}
+
+func projectSessionPageToSubagentDetail(targetID string, page dto.SessionRecordPage) *protocol.SubagentDetail {
+	sessionID := strings.TrimSpace(page.SessionID)
+	if sessionID == "" {
+		sessionID = targetID
+	}
+	status, running := subagentStatusFromSessionStatus(page.Status)
+	messages := make([]protocol.Message, 0, len(page.Records))
+	for _, rec := range page.Records {
+		messages = append(messages, conversationRecordToMessage(rec))
+	}
+	return &protocol.SubagentDetail{
+		SessionID:    sessionID,
+		Running:      running,
+		Status:       status,
+		Conversation: messages,
+	}
+}
+
+func subagentStatusFromSessionStatus(raw string) (protocol.NodeStatus, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "running", "progressing", "active":
+		return protocol.NodeRunning, true
+	case "pending":
+		return protocol.NodePending, false
+	case "queued":
+		return protocol.NodeQueued, false
+	case "completed", "done", "idle", "archived":
+		return protocol.NodeCompleted, false
+	case "failed", "error":
+		return protocol.NodeFailed, false
+	case "aborted", "interrupted":
+		return protocol.NodeAborted, false
+	case "canceled", "cancelled":
+		return protocol.NodeCanceled, false
+	default:
+		if parsed, ok := dto.NodeStatusFromFramework(raw); ok {
+			return parsed, parsed == protocol.NodeRunning
+		}
+		return protocol.NodeUnknown, false
+	}
+}
+
+func conversationRecordToMessage(rec dto.ConversationRecord) protocol.Message {
+	role := strings.TrimSpace(rec.Role)
+	msg := protocol.Message{
+		ID:               rec.ID,
+		Role:             role,
+		Content:          rec.Content,
+		Kind:             string(rec.Kind),
+		ReasoningContent: rec.Reasoning,
+		CreatedAt:        rec.At,
+	}
+	switch rec.Kind {
+	case dto.ConversationRecordUser:
+		if msg.Role == "" {
+			msg.Role = "user"
+		}
+	case dto.ConversationRecordSystem:
+		if msg.Role == "" {
+			msg.Role = "system"
+		}
+	case dto.ConversationRecordAssistant, dto.ConversationRecordReasoning:
+		if msg.Role == "" {
+			msg.Role = "assistant"
+		}
+	case dto.ConversationRecordToolCall:
+		if msg.Role == "" {
+			msg.Role = "assistant"
+		}
+		msg.Tool = &protocol.ToolCall{
+			ID:        rec.ToolCallID,
+			Name:      rec.ToolName,
+			Arguments: rec.Content,
+			Status:    protocol.ToolCallStatusOfRecord(rec.Status),
+		}
+	case dto.ConversationRecordToolResult:
+		if msg.Role == "" {
+			msg.Role = "tool"
+		}
+		msg.Tool = &protocol.ToolCall{
+			ID:     rec.ToolCallID,
+			Name:   rec.ToolName,
+			Result: rec.Content,
+			Error:  rec.Error,
+			Status: protocol.ToolCallStatusOfRecord(rec.Status),
+		}
+	}
+	return msg
 }
 
 // ClearSubagentTree 清空子代理树（工作区「子代理」分区清空按钮）。

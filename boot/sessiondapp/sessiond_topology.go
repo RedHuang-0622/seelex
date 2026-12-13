@@ -32,11 +32,9 @@ func (a *SessiondApp) recordChildPointer(childSessionID string) {
 		a.assembly.Store.Stores.Layout == nil {
 		return
 	}
-	projectID := sessionProjectID(a.assembly)
-	if strings.TrimSpace(projectID) == "" {
-		a.warnLine("[sessiond] 拓扑表未追加指针：项目作用域解析为空（child=" + childSessionID + "）\n")
-		return
-	}
+	// projectID == "" 是未绑定项目的合法作用域（store/layout 固定哈希到
+	// project-e3b0c44298fc1c14，Reindex 扫描全部 project-* 目录）。
+	projectID := strings.TrimSpace(sessionProjectID(a.assembly))
 	store := sessiontopology.New(a.assembly.Store.Stores.Layout, nil)
 	if err := store.AppendPointerIn(projectID, a.opts.SessionID, childSessionID, ""); err != nil {
 		a.warnLine("[sessiond] 拓扑表追加指针失败（parent=" + a.opts.SessionID + " child=" + childSessionID + "）：" + err.Error() + "\n")

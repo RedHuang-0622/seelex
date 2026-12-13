@@ -28,13 +28,9 @@ func (a *SessiondApp) writeLaunchProvenance() {
 		a.assembly.Store.Stores.Layout == nil {
 		return
 	}
-	projectID := sessionProjectID(a.assembly)
-	if strings.TrimSpace(projectID) == "" {
-		// 归属解析不出来时宁可不写：写到空项目里会让 hub 的图索引读出一份
-		// "有溯源但找不到会话"的假事实。
-		a.warnLine("[sessiond] 溯源未落盘：本会话的项目作用域解析为空（parents=" + strings.Join(parents, ",") + "）\n")
-		return
-	}
+	// projectID == "" 是未绑定项目的合法作用域（store/layout 固定哈希到
+	// project-e3b0c44298fc1c14，Reindex 扫描全部 project-* 目录）。
+	projectID := strings.TrimSpace(sessionProjectID(a.assembly))
 	sessionID := strings.TrimSpace(a.opts.SessionID)
 	store := sessiontopology.New(a.assembly.Store.Stores.Layout, func(id string) (string, bool) {
 		if strings.TrimSpace(id) != sessionID {

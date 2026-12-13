@@ -3,6 +3,8 @@ package input_router
 import (
 	"context"
 	"strings"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // Dispatcher 把规范化输入分派到具体用例（command/plugin/skill/conversation）。
@@ -77,7 +79,10 @@ type pluginRoute struct {
 	dispatch func(context.Context, string) error
 }
 
-func (route pluginRoute) Matches(input string) bool { return strings.HasPrefix(input, "#") }
+func (route pluginRoute) Matches(input string) bool {
+	trigger, _, ok := dto.Parse(input)
+	return ok && trigger == "#"
+}
 func (route pluginRoute) Dispatch(ctx context.Context, input string) error {
 	name := strings.TrimSpace(strings.TrimPrefix(input, "#"))
 	if name == "" {

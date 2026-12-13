@@ -119,7 +119,9 @@ func (c *childSessionHub) topologySession() (*sessiontopology.Store, string, str
 	projectID := c.projectID
 	sessionID := c.sessionID
 	c.mu.RUnlock()
-	if store == nil || projectID == "" || sessionID == "" {
+	// projectID == "" 是未绑定项目的合法作用域（store/layout 固定哈希到
+	// project-e3b0c44298fc1c14），因此这里只要求 store 与 sessionID 非空。
+	if store == nil || sessionID == "" {
 		return nil, "", "", errors.New("下级会话端口尚未绑定本会话的拓扑表（会话作用域不可用）")
 	}
 	return store, projectID, sessionID, nil
