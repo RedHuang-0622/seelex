@@ -21,6 +21,7 @@
 
 import { invokeBridge } from "./bridge-api.js";
 import { prefersReducedMotion } from "./motion.js";
+import { animateSpring } from "./spring-motion.js";
 import { createConversationSurface, DEFAULT_SURFACE_SKIN } from "./conversation-surface.js";
 import {
   agentConversationMessages,
@@ -44,6 +45,8 @@ import { requestPage } from "./right-pages.js";
 export const SUBAGENT_DETAIL_POLL_MS = 1500;
 // 会话详情按轮分页，一页最多几轮。
 export const TURNS_PER_PAGE = 3;
+// 「查看会话」通知宿主直接把主对话区重定向到该子会话（不套叠层）。
+export const SUBAGENT_OPEN_SESSION_EVENT = "seelex:subagent-open-session";
 
 function clean(value) {
   return String(value ?? "").trim();
@@ -416,18 +419,39 @@ export function mount(host, ports = {}) {
     const raw = payload?.node || payload || {};
     const id = clean(raw.rawID || String(raw.id ?? "").replace(/^subagent:/, "")) || clean(raw.detailID);
     if (!id) return;
+    const changed = state.selectedID !== id;
     state.selectedID = id;
     state.selectedNode = state.nodes.get(id) || findSubagentNode(state.tree, id) || raw;
     state.detail = null;
     state.detailNodeID = "";
     state.detailError = "";
     renderCard();
+    if (changed && !prefersReducedMotion()) {
+      animateSpring(card, "settle", [
+        { opacity: 0.72, transform: "translateY(4px)" },
+        { opacity: 1, transform: "translateY(0)" }
+      ], { fill: "none" });
+    }
     void loadDetail(id);
   }
 
   on(openButton, "click", () => {
     const target = nodeForChat();
     if (!target?.subID || !target.nodeID) return;
+    if (typeof CustomEvent === "function" && typeof host?.dispatchEvent === "function") {
+      const event = new CustomEvent(SUBAGENT_OPEN_SESSION_EVENT, {
+        bubbles: true,
+        cancelable: true,
+        detail: {
+          sessionID: target.subID,
+          nodeID: target.nodeID,
+          name: target.name,
+          node: state.selectedNode
+        }
+      });
+      host.dispatchEvent(event);
+      if (event.defaultPrevented) return;
+    }
     requestPage(`chat:${target.subID}`, {
       title: `${target.name} · 会话`,
       icon: "subagents",

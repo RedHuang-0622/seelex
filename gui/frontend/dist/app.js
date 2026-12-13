@@ -1,6 +1,5 @@
 import { escapeHtml, hydrateIcons, icon } from "./components.js";
 import {
-  agentTreeHasSwarm,
   agentTreeSignature,
   buildAgentTree,
   findAgentNode,
@@ -8,9 +7,9 @@ import {
   renderAgentBreadcrumbHTML,
   renderAgentTreeHTML
 } from "./agent-tree.js";
-import { buildSubagentGraphDSL, layoutSubagentGraph, mountSubagentGraphCanvas } from "./subagent-graph.js";
+import { buildSubagentGraphDSL } from "./subagent-graph.js";
 import { agentTreeSourceOf, findAgentTreeSourceNode } from "./agent-tree-source.js";
-import { mountSubagentConversation } from "./page-subagent.js";
+import { SUBAGENT_OPEN_SESSION_EVENT } from "./page-subagent.js";
 import {
   createRightPages,
   pageIdForShortcut,
@@ -269,11 +268,9 @@ const elements = Object.fromEntries([
   "plugin-list", "plugin-count", "plugin-refresh", "role-list", "role-count", "new-role", "role-management-pane", "plugin-management-pane", "mgmt-tab-roles", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-subtab-plugin-md", "plugin-subtab-readme", "plugin-subtab-skills", "plugin-doc-pane", "plugin-skill-section", "plugin-skill-note", "plugin-skill-doc-pane", "plugin-skill-count", "conversation", "conversation-tabs", "conversation-shell", "trajectory",
   "empty-state", "composer", "prompt", "composer-status", "composer-project-chip", "stop-button", "send-button", "branch-origin",
   "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "skill-list", "history-bar",
-  "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins", "left-page-contacts", "left-page-dots", "left-page-swarm", "left-swarm-host", "left-swarm-count", "dot-section", "dot-view", "dot-count", "new-dot", "dot-task-strip",
-  // 代理树索引 / swarm 拓扑画布宿主 / 主区子代理会话（M2）：
-  // 树与画布共用 snapshot；会话内容由 page-subagent.js 的 mountSubagentConversation 渲染。
+  "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins", "left-page-contacts", "left-page-dots", "dot-section", "dot-view", "dot-count", "new-dot", "dot-task-strip",
+  // 代理树索引：点击节点直接重定向主对话区到对应会话（父/子切换，不套叠层）。
   "agent-tree-host", "agent-tree-breadcrumb", "agent-tree-body", "agent-tree-toggle",
-  "agent-conversation-host", "agent-conversation-body", "agent-conversation-host-label", "agent-conversation-detail", "agent-conversation-back",
   "composer-compact-status",  "role-session-page", "role-session-close", "role-session-title", "role-session-view",
   "goal-detail-page", "goal-detail-close", "goal-detail-title", "goal-detail-view",
   "file-preview-pane", "file-preview-view", "file-preview-tabs", "file-preview-hide-panes", "file-preview-close", "file-preview-divider", "file-preview-collapse", "file-preview-rail", "code-split",
@@ -320,8 +317,8 @@ const elements = Object.fromEntries([
 // ── 左侧主导航 ───────────────────────────────────────────────
 // 一级导航与任务列表是两个独立纵列：导航只决定第二列显示哪种列表；
 // 页面切换与导航收缩只属于视图，不写快照。
-const LEFT_PAGE_IDS = { tasks: "left-page-tasks", scheduled: "left-page-scheduled", plugins: "left-page-plugins", contacts: "left-page-contacts", dots: "left-page-dots", swarm: "left-page-swarm" };
-const LEFT_PAGE_LABELS = { tasks: "聊天", scheduled: "定时任务", plugins: "插件 Skill", contacts: "联系人", dots: "Agent 工作台", swarm: "子代理拓扑" };
+const LEFT_PAGE_IDS = { tasks: "left-page-tasks", scheduled: "left-page-scheduled", plugins: "left-page-plugins", contacts: "left-page-contacts", dots: "left-page-dots" };
+const LEFT_PAGE_LABELS = { tasks: "聊天", scheduled: "定时任务", plugins: "插件 Skill", contacts: "联系人", dots: "Agent 工作台" };
 const LEFT_PAGE_STORAGE_KEY = "seelex.left-page";
 
 function normalizeLeftPage(page) {
@@ -470,8 +467,6 @@ function showLeftPage(page, persist = true) {
       void resumeSessionFromList(fallbackID, { keepLeftPage: true });
     }
   }
-  // swarm 页的拓扑画布：切到该页时按最近一帧快照挂载（画布实现只在 subagent-graph.js）。
-  if (active === "swarm") mountSwarmGraph(agentTreeDSL);
 }
 
 elements["left-nav"]?.addEventListener("click", event => {
@@ -503,9 +498,24 @@ document.addEventListener("click", event => {
   if (!host || host.classList.contains("is-collapsed")) return;
   if (!host.contains(event.target)) setAgentTreeExpanded(false);
 });
-// 主区子代理会话：返回主会话（销毁挂载）/ 详细对话查看（右栏可 × 副页）。
-elements["agent-conversation-back"]?.addEventListener("click", () => closeAgentConversation());
-elements["agent-conversation-detail"]?.addEventListener("click", () => openAgentConversationDetailPage());
+// 右栏「子代理」页点「查看会话」→ 直接重定向主对话区到该子会话（不套叠层）。
+document.addEventListener(SUBAGENT_OPEN_SESSION_EVENT, event => {
+  const detail = event?.detail || {};
+  const sessionID = String(detail.sessionID || "").trim();
+  const nodeID = String(detail.nodeID || "").trim();
+  if (!sessionID && !nodeID) return;
+  event.preventDefault();
+  const matched = (nodeID && findAgentNode(lastAgentTree, `subagent:${nodeID}`))
+    || (sessionID && findAgentNodeBySessionID(lastAgentTree, sessionID));
+  if (matched) {
+    openAgentConversation(matched.key);
+    return;
+  }
+  if (sessionID) {
+    cacheParentAgentTreeBeforeChildSwitch();
+    void resumeSessionFromList(sessionID);
+  }
+});
 // 顶栏 SeelexAgent ↔ Dots 形态切换 + URL 重定向（#mode=dots / ?mode=dots）。
 document.getElementById("workspace-mode-switch")?.addEventListener("click", () => {
   const next = document.documentElement.dataset.workspaceMode === "dots" ? "tasks" : "dots";
@@ -537,16 +547,12 @@ let optimizerStreamTimer = null; // 提示词优化流式 50ms 节流定时器
 let optimizerStreamPendingText = ""; // 提示词优化流式待刷正文
 let workerJumpOrigin = null; // K→Worker 跳转来路 { keySessionID, summary }
 
-// ── 代理树 / swarm / 主区子代理会话（M2）状态 ────────────────────────────
-// 与上面的声明同理：showLeftPage 在模块顶层被调用，切到 swarm 页会读 agentTreeDSL；
-// 这些 let 必须在调用点之前初始化，否则落进 TDZ 直接中断 app.js。
-let lastAgentTree = null; // buildAgentTree 的最近一帧结果（快照纯投影）
-let agentTreeDSL = null; // 与代理树同帧的 buildSubagentGraphDSL 结果（树与画布共用）
-let agentConversationHandle = null; // mountSubagentConversation 返回的 { update, destroy }
-let agentMainConversationKey = ""; // 主区当前打开的子代理节点 key
-let swarmAutoActivated = false; // swarm 首次出现只自动激活一次（用户手动切走后不再抢）
-let swarmGraphHandle = null;
-let swarmGraphKey = "";
+// ── 代理树与主区父/子会话重定向状态 ────────────────────────────
+let lastAgentTree = null; // 当前展示的代理树（切入子会话时保留父树以展示完整面包屑）
+let agentTreeDSL = null; // 与代理树同帧的 buildSubagentGraphDSL 结果
+let cachedParentAgentTree = null; // 跳入子会话前缓存的根/父代理树
+let cachedParentSessionID = ""; // cachedParentAgentTree 对应的父会话 ID
+let agentMainConversationKey = ""; // 当前激活节点在代理树中的 key
 
 showLeftPage(resolveInitialLeftPage(), false);
 
@@ -3571,11 +3577,12 @@ function renderSkillList(skills, emptyText = "当前插件没有可召回的 Ski
     renderPluginSkillRows(skills, emptyText));
 }
 
-// ── 代理树 / swarm 左页 / 主区子代理会话（M2）──────────────────────────
-//
-// 拓扑投影只有一份：subagent-graph.js 的 buildSubagentGraphDSL。代理树与左栏
-// swarm 画布消费同一帧 dsl；画布挂载也复用 mountSubagentGraphCanvas（右栏子代理页
-// 与左栏 swarm 页只是两个宿主，不是两套实现）。
+// ── 代理树与主区父/子会话重定向 ──────────────────────────
+// 代理树投影只有一份：subagent-graph.js 的 buildSubagentGraphDSL。
+// 点击子代理节点或右栏「查看会话」时，直接复用主会话的 resumeSessionFromList
+// 重定向刷新主对话区（不套第二层 overlay）；切换前缓存父树血缘，使面包屑在
+// 子会话中仍展示「项目 / 父会话 / (里程碑) / 当前子会话」，点父节点即可切回。
+// 子代理拓扑只归右栏「子代理」页，不在左栏出现，也不自动抢切左右侧栏标签。
 
 function agentProjection(snapshot) {
   return {
@@ -3587,24 +3594,55 @@ function agentProjection(snapshot) {
   };
 }
 
-// agentConversationNodeOption 只是把树节点压成 page-subagent 需要的身份形状；
-// 会话内容/轮询/输入仍全归 mountSubagentConversation（不存在第二份渲染）。
-function agentConversationNodeOption(node) {
-  return {
-    id: node.nodeID,
-    label: node.label,
-    session_id: node.sessionID,
-    status: node.status
-  };
+function findAgentNodeBySessionID(tree, sessionID) {
+  const target = String(sessionID || "").trim();
+  if (!tree || !target) return null;
+  for (const row of flattenAgentTree(tree)) {
+    if (row.node.sessionID === target) return row.node;
+  }
+  return null;
 }
 
-// syncAgentTree 是一次快照推进的唯一代理树入口：投影 → 幂等写树行 → 同步 swarm 页。
+function findMainSessionID(tree) {
+  if (!tree) return "";
+  for (const row of flattenAgentTree(tree)) {
+    if (row.node.kind === "mainagent" && row.node.sessionID) return row.node.sessionID;
+  }
+  return "";
+}
+
+function cacheParentAgentTreeBeforeChildSwitch() {
+  const activeSessionID = String(client?.current?.()?.session?.id || "").trim();
+  if (!lastAgentTree) return;
+  if (!cachedParentAgentTree || activeSessionID === cachedParentSessionID) {
+    cachedParentAgentTree = lastAgentTree;
+    cachedParentSessionID = findMainSessionID(lastAgentTree) || activeSessionID;
+  }
+}
+
+// syncAgentTree 是一次快照推进的唯一代理树入口：投影 → 保留父子血缘 → 幂等写树行。
 function syncAgentTree(snapshot) {
   const input = agentProjection(snapshot);
   agentTreeDSL = buildSubagentGraphDSL({
     agentTree: input.agentTree
   });
-  lastAgentTree = buildAgentTree({ ...input, dsl: agentTreeDSL });
+  const freshTree = buildAgentTree({ ...input, dsl: agentTreeDSL });
+  const activeSessionID = String(snapshot?.session?.id || "").trim();
+  const cachedChild = cachedParentAgentTree && activeSessionID && activeSessionID !== cachedParentSessionID
+    ? findAgentNodeBySessionID(cachedParentAgentTree, activeSessionID)
+    : null;
+  if (cachedChild && cachedChild.kind === "subagent") {
+    lastAgentTree = cachedParentAgentTree;
+    agentMainConversationKey = cachedChild.key;
+  } else {
+    if (!activeSessionID || activeSessionID === cachedParentSessionID || !cachedChild) {
+      cachedParentAgentTree = null;
+      cachedParentSessionID = "";
+    }
+    lastAgentTree = freshTree;
+    const activeNode = findAgentNodeBySessionID(freshTree, activeSessionID);
+    agentMainConversationKey = activeNode?.key || freshTree?.children?.[0]?.key || "";
+  }
   const host = elements["agent-tree-host"];
   const breadcrumb = elements["agent-tree-breadcrumb"];
   const body = elements["agent-tree-body"];
@@ -3618,138 +3656,50 @@ function syncAgentTree(snapshot) {
     const html = renderAgentTreeHTML(lastAgentTree, { activeKey: agentMainConversationKey });
     if (writePanelHTML(body, signature, html)) hydrateIcons(body);
   }
-  if (snapshot) agentConversationHandle?.update?.({ snapshot });
-  syncSwarmChrome(lastAgentTree);
 }
 
-// syncSwarmChrome 是 swarm 左页显隐与自动激活的唯一判据：
-//   · 判据 = 代理树里出现里程碑或 subagent（agentTreeHasSwarm）；
-//   · swarm 首次出现自动切到该页；用户手动切走后 swarmAutoActivated 保持 true，不再抢；
-//   · swarm 消失时复位（下一次 swarm 仍可自动激活）并退回聊天页。
-function syncSwarmChrome(tree) {
-  const active = agentTreeHasSwarm(tree);
-  const navButton = document.getElementById("left-nav-swarm");
-  navButton?.classList.toggle("hidden", !active);
-  const current = document.documentElement.dataset.leftPage || "tasks";
-  if (!active) {
-    swarmAutoActivated = false;
-    if (current === "swarm") showLeftPage("tasks");
-    return;
-  }
-  if (!swarmAutoActivated) {
-    swarmAutoActivated = true;
-    if (current !== "dots" && current !== "contacts" && current !== "swarm") showLeftPage("swarm");
-  }
-  const count = elements["left-swarm-count"];
-  if (count) {
-    count.textContent = String(flattenAgentTree(tree).filter(row => row.node.kind === "subagent").length);
-  }
-  if ((document.documentElement.dataset.leftPage || "") === "swarm") mountSwarmGraph(agentTreeDSL);
-}
-
-// mountSwarmGraph 把同一份 DSL 画进左栏宿主；画布实现只在 subagent-graph.js。
-function mountSwarmGraph(dsl) {
-  const host = elements["left-swarm-host"];
-  if (!host) return null;
-  if (!dsl || dsl.mode === "empty") {
-    swarmGraphHandle?.destroy?.();
-    swarmGraphHandle = null;
-    swarmGraphKey = "";
-    host.replaceChildren?.();
-    host.textContent = "当前没有子代理拓扑";
-    return null;
-  }
-  const layout = layoutSubagentGraph(dsl);
-  const width = Number(host.clientWidth) || 0;
-  const zoom = width > 0 && layout.width > width ? Math.max(0.6, Math.min(1, width / layout.width)) : 1;
-  const key = `${JSON.stringify(dsl)}|${Math.round(width)}|${zoom.toFixed(3)}`;
-  if (key === swarmGraphKey) return swarmGraphHandle;
-  swarmGraphKey = key;
-  swarmGraphHandle?.destroy?.();
-  swarmGraphHandle = null;
-  host.replaceChildren?.();
-  try {
-    swarmGraphHandle = mountSubagentGraphCanvas(host, dsl, {
-      zoom,
-      reducedMotion: prefersReducedMotion(),
-      playbackRate: 1,
-      onSelectNode: node => openAgentConversation(String(node?.id || ""))
-    });
-  } catch (error) {
-    swarmGraphHandle = null;
-    host.textContent = `拓扑不可用：${error?.message || error}`;
-  }
-  return swarmGraphHandle;
-}
-
-// openAgentConversation 是「树/画布节点 → 主区会话」的唯一路由口。
+// openAgentConversation 是「代理树节点 → 主对话区会话重定向」的唯一路由口。
+// 直接通过 resumeSessionFromList 切换主会话视图（#conversation / #composer / 轨迹 / 状态栏），
 // 无会话号的节点（没启动的 work item / 纯里程碑）走既有 node 详情页，不报错。
 function openAgentConversation(key) {
   const node = findAgentNode(lastAgentTree, key);
   if (!node) return false;
-  // project / mainagent 是"回到主会话"的锚点（中间本来就是主会话），不冒充子代理会话。
+  if (node.kind === "project" || node.kind === "mainagent") {
+    return closeAgentConversation(node.sessionID || "");
+  }
   if (node.kind !== "subagent") {
-    closeAgentConversation();
+    if (node.nodeID) void openNodeDetail(node.nodeID);
     return false;
   }
   if (!node.sessionID) {
     if (node.nodeID) void openNodeDetail(node.nodeID);
     return false;
   }
-  const host = elements["agent-conversation-host"];
-  const body = elements["agent-conversation-body"];
-  if (!host || !body) return false;
-  if (agentMainConversationKey === node.key && !host.classList.contains("hidden")) return true;
-  agentConversationHandle?.destroy?.();
-  agentConversationHandle = null;
+  const activeSessionID = String(client?.current?.()?.session?.id || "").trim();
+  if (node.sessionID === activeSessionID) {
+    agentMainConversationKey = node.key;
+    syncAgentTree(client?.current?.() || null);
+    return true;
+  }
+  cacheParentAgentTreeBeforeChildSwitch();
   agentMainConversationKey = node.key;
-  body.replaceChildren?.();
-  const snapshot = client?.current?.() || null;
-  const projectName = String(snapshot?.current_workspace?.name || "");
-  const label = elements["agent-conversation-host-label"];
-  if (label) label.textContent = node.label;
-  agentConversationHandle = mountSubagentConversation(elements["agent-conversation-body"], {
-    doc: document,
-    invoke: invokeBridge,
-    nodeID: node.nodeID,
-    sessionID: String(snapshot?.session?.id || ""),
-    node: agentConversationNodeOption(node),
-    projectName
-  });
-  host.classList.remove("hidden");
-  syncAgentTree(snapshot);
+  void resumeSessionFromList(node.sessionID);
   return true;
 }
 
-// 「详细对话查看」= 右栏可 × 副页（页面体系归 right-pages.js，content 复用同一渲染件）。
-function openAgentConversationDetailPage() {
-  const node = findAgentNode(lastAgentTree, agentMainConversationKey);
-  if (!node?.sessionID) return;
-  const snapshot = client?.current?.() || null;
-  const mainSessionID = String(snapshot?.session?.id || "");
-  const projectName = String(snapshot?.current_workspace?.name || "");
-  requestPage(`chat:${node.sessionID || node.nodeID}`, {
-    title: `${node.label} · 详细对话`,
-    icon: "subagents",
-    mount: pageHost => mountSubagentConversation(pageHost, {
-      doc: document,
-      invoke: invokeBridge,
-      nodeID: node.nodeID,
-      sessionID: mainSessionID,
-      node: agentConversationNodeOption(node),
-      projectName
-    })
-  });
-}
-
-// 「返回主会话」：销毁挂载 handle、清空宿主并收起面板（轮询定时器由 destroy 清理）。
-function closeAgentConversation() {
-  agentConversationHandle?.destroy?.();
-  agentConversationHandle = null;
+// 「返回父/主会话」：直接重定向主对话区回父会话。
+function closeAgentConversation(targetSessionID = "") {
+  const parentID = String(targetSessionID || cachedParentSessionID || findMainSessionID(lastAgentTree) || "").trim();
+  const activeSessionID = String(client?.current?.()?.session?.id || "").trim();
+  if (parentID && parentID !== activeSessionID) {
+    void resumeSessionFromList(parentID);
+    return true;
+  }
+  cachedParentAgentTree = null;
+  cachedParentSessionID = "";
   agentMainConversationKey = "";
-  elements["agent-conversation-body"]?.replaceChildren?.();
-  elements["agent-conversation-host"]?.classList.add("hidden");
   syncAgentTree(client?.current?.() || null);
+  return false;
 }
 
 const agentConversationStates = new Map();

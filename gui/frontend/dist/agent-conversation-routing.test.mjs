@@ -1,16 +1,13 @@
-// agent-conversation-routing.test.mjs — swarm 左页与「节点 → 主区子代理会话」路由契约（M2）。
+// agent-conversation-routing.test.mjs — 代理树父/子会话重定向与右栏子代理拓扑边界契约。
 //
-// 判据（docs/2026-12-11-main-agent-tree-and-region-pages/plan.md §1.4 / §3 D2）：
-//   1. swarm 左页只在存在 subagent/里程碑时出现，首次出现只自动激活一次；
-//   2. 左栏拓扑复用 subagent-graph.js 的 mountSubagentGraphCanvas，
-//      canvas 的 onSelectNode 落到 openAgentConversation（不另写拓扑/画布）；
-//   3. 主区会话宿主用 page-subagent.js 的 mountSubagentConversation 挂载
-//      （没有第二份对话渲染）；
-//   4. 「详细对话查看」经 requestPage 打开 chat:<id> 副页；
-//   5. 「返回主会话」销毁挂载 handle 并收起宿主。
-//
-// app.js 是 DOM 装配文件，node:test 不启动整页；这里用源码契约 + agent-tree 纯模型
-// 验证路由判据（与 page-subagent.test.mjs 的源码断言同一手法）。
+// 判据：
+//   1. 子代理拓扑只属于右侧栏「子代理」页，左栏严禁出现 left-nav-swarm / left-page-swarm，
+//      且 LEFT_PAGE_IDS 不含 swarm，不自动抢切左/右栏标签；
+//   2. 点击代理树子节点或右栏「查看会话」直接通过 resumeSessionFromList 重定向主会话区
+//      （#conversation / #composer / 轨迹 / 状态栏），不再挂载 #agent-conversation-host 叠层；
+//   3. 切入子会话前缓存父树血缘，使面包屑仍展示「项目 / 父会话 / (里程碑) / 当前子会话」，
+//      点击父节点即可切回父会话；
+//   4. 路由纯模型（buildAgentTree / findAgentNode）仍能准确解析有会话/无会话节点。
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -21,99 +18,57 @@ import { buildAgentTreeSource } from "./agent-tree-source.js";
 
 const read = name => readFile(new URL(`./${name}`, import.meta.url), "utf8");
 
-test("canvas onSelectNode 落到 openAgentConversation，且只 import mountSubagentGraphCanvas", async () => {
-  const app = await read("app.js");
-  const graphImport = /import\s*\{([^}]*)\}\s*from\s*"\.\/subagent-graph\.js"/.exec(app);
-  assert.ok(graphImport, "app.js 必须从 subagent-graph.js 导入拓扑件");
-  assert.match(graphImport[1], /mountSubagentGraphCanvas/, "swarm 画布必须复用 mountSubagentGraphCanvas");
-  assert.match(graphImport[1], /buildSubagentGraphDSL/, "投影必须复用 buildSubagentGraphDSL");
-  assert.match(
-    app,
-    /mountSubagentGraphCanvas\([\s\S]*?onSelectNode\s*:\s*(?:payload|node)\s*=>\s*openAgentConversation\(/,
-    "canvas 选中节点必须打开主区子代理会话"
-  );
-  assert.doesNotMatch(app, /createElement\(\s*["']canvas["']\s*\)/, "不得自建第二个 canvas");
-  assert.doesNotMatch(app, /getContext\(\s*["']2d["']\s*\)/, "不得自写 Canvas 2D 绘制");
-
-  const tree = await read("agent-tree.js");
-  assert.doesNotMatch(tree, /createElement\(\s*["']canvas["']\s*\)/, "代理树模块不得持有拓扑画布");
-  assert.doesNotMatch(tree, /getContext\(\s*["']2d["']\s*\)/);
-});
-
-test("主区会话宿主复用 mountSubagentConversation，没有第二份对话渲染", async () => {
-  const app = await read("app.js");
-  const pageImport = /import\s*\{([^}]*)\}\s*from\s*"\.\/page-subagent\.js"/.exec(app);
-  assert.ok(pageImport, "app.js 必须从 page-subagent.js 导入会话详情渲染件");
-  assert.match(pageImport[1], /mountSubagentConversation/);
-  assert.match(
-    app,
-    /mountSubagentConversation\(\s*elements\["agent-conversation-body"\]/,
-    "主区会话必须挂到 #agent-conversation-body"
-  );
-  assert.match(app, /agentConversationHandle\s*=\s*mountSubagentConversation\(/, "挂载必须保存 handle 供销毁");
-  assert.doesNotMatch(
-    app,
-    /function\s+\w*(?:render|mount)\w*Subagent\w*Conversation\s*\(/,
-    "不得在 app.js 里写第二份子代理对话渲染"
-  );
-  const pageSource = await read("page-subagent.js");
-  assert.match(pageSource, /export function mountSubagentConversation\(/, "唯一实现在 page-subagent.js");
-});
-
-test("「详细对话查看」经 requestPage 打开 chat:<id> 副页", async () => {
-  const app = await read("app.js");
-  assert.match(
-    app,
-    /requestPage\(\s*`chat:\$\{[^}]+\}`/,
-    "详细对话必须走右栏页面体系（chat:<id> 可 × 副页）"
-  );
-  assert.match(
-    app,
-    /mount\s*:\s*\w*[Hh]ost\w*\s*=>\s*mountSubagentConversation\(/,
-    "副页 mount 必须复用同一会话渲染件"
-  );
-  assert.match(app, /agent-conversation-detail/, "主区宿主必须有「详细对话查看」入口");
-});
-
-test("「返回主会话」销毁挂载 handle 并收起宿主", async () => {
-  const app = await read("app.js");
-  assert.match(app, /function closeAgentConversation\(/, "必须有唯一的关闭/返回实现");
-  assert.match(app, /agentConversationHandle\?\.destroy\?\.\(\)/, "返回主会话必须销毁挂载 handle");
-  assert.match(app, /agent-conversation-host[^\n]*classList\.add\("hidden"\)/, "返回主会话必须收起宿主");
-  assert.match(app, /agent-conversation-back/, "必须有「返回主会话」按钮接线");
-});
-
-test("swarm 左页：注册、可见性、唯一自动激活判据", async () => {
+test("子代理拓扑只属于右栏：左栏不含 left-nav-swarm / left-page-swarm，且无自动抢切", async () => {
   const html = await read("index.html");
-  assert.match(html, /data-left-page="swarm"/, "左栏导航必须注册 swarm 页");
-  assert.match(html, /id="left-page-swarm"/);
-  assert.match(html, /id="left-swarm-host"/);
-  assert.match(html, /data-icon="subagents"[^>]*><\/span>\s*<span class="left-nav-copy">子代理拓扑/, "swarm 导航图标与文案");
-  assert.match(html, /id="agent-tree-host"/, "主区左上角必须有代理树宿主");
+  assert.doesNotMatch(html, /id="left-nav-swarm"/, "左栏不得有 left-nav-swarm 按钮");
+  assert.doesNotMatch(html, /data-left-page="swarm"/, "左栏导航不得注册 swarm 页");
+  assert.doesNotMatch(html, /id="left-page-swarm"/, "左栏不得有 left-page-swarm 面板");
+  assert.doesNotMatch(html, /id="left-swarm-host"/, "左栏不得有 left-swarm-host 宿主");
+  assert.match(html, /id="agent-tree-host"/, "主区顶部必须保留代理树面包屑宿主");
   assert.match(html, /id="agent-tree-toggle"/);
-  assert.match(html, /id="agent-conversation-host"/);
-  assert.match(html, /id="agent-conversation-body"/);
 
   const app = await read("app.js");
-  assert.match(app, /LEFT_PAGE_IDS\s*=\s*\{[^}]*swarm:\s*"left-page-swarm"/, "swarm 必须是左栏页面之一");
-  assert.match(app, /agentTreeHasSwarm\(/, "swarm 判据必须复用代理树的唯一判定");
-  assert.equal(
-    (app.match(/swarmAutoActivated\s*=\s*true/g) || []).length,
-    1,
-    "自动激活只允许一个判据/一个写点"
-  );
-  assert.match(app, /showLeftPage\("swarm"\)/, "swarm 首次出现必须自动激活该页");
-  assert.match(app, /if\s*\(active\s*===\s*"swarm"\)[\s\S]{0,180}mountSwarmGraph\(/, "手动切到 swarm 页必须挂载拓扑");
+  assert.doesNotMatch(app, /LEFT_PAGE_IDS\s*=\s*\{[^}]*swarm\s*:/, "LEFT_PAGE_IDS 不得包含 swarm");
+  assert.doesNotMatch(app, /LEFT_PAGE_LABELS\s*=\s*\{[^}]*swarm\s*:/, "LEFT_PAGE_LABELS 不得包含 swarm");
+  assert.doesNotMatch(app, /swarmAutoActivated/, "不得存在自动抢切 swarm 页的状态");
+  assert.doesNotMatch(app, /function\s+syncSwarmChrome\(/, "不得存在左栏 swarm 自动激活函数");
+  assert.doesNotMatch(app, /showLeftPage\(\s*["']swarm["']\s*\)/, "不得自动切换到左栏 swarm 页");
+  assert.doesNotMatch(app, /createElement\(\s*["']canvas["']\s*\)/, "app.js 不得自建拓扑 canvas");
 
-  const tree = await read("agent-tree.js");
-  assert.equal(
-    (tree.match(/export function agentTreeHasSwarm\(/g) || []).length,
-    1,
-    "swarm 判据只允许一份实现"
+  const pageSubagent = await read("page-subagent.js");
+  assert.match(pageSubagent, /mountSubagentGraphCanvas/, "拓扑画布归右栏 page-subagent.js 唯一挂载");
+});
+
+test("主区子代理切换直接重定向主对话区，不再挂载 #agent-conversation-host 叠层", async () => {
+  const html = await read("index.html");
+  assert.doesNotMatch(html, /id="agent-conversation-host"/, "主区不得再挂覆盖式 #agent-conversation-host 叠层");
+  assert.doesNotMatch(html, /id="agent-conversation-body"/, "主区不得再有第二份叠层会话宿主");
+
+  const app = await read("app.js");
+  assert.doesNotMatch(app, /mountSubagentConversation\(/, "app.js 不得再把子代理会话叠挂在主区上方");
+  assert.match(
+    app,
+    /function openAgentConversation\([\s\S]*?resumeSessionFromList\(node\.sessionID\)/,
+    "点击子代理节点必须直接经 resumeSessionFromList 重定向主会话"
+  );
+  assert.match(
+    app,
+    /function closeAgentConversation\([\s\S]*?resumeSessionFromList\(parentID\)/,
+    "点击父节点必须直接经 resumeSessionFromList 切回父会话"
+  );
+  assert.match(
+    app,
+    /cachedParentAgentTree/,
+    "切入子会话前必须缓存父代理树血缘以维持面包屑路径"
+  );
+  assert.match(
+    app,
+    /document\.addEventListener\(\s*SUBAGENT_OPEN_SESSION_EVENT/,
+    "右栏「子代理」页点「查看会话」必须经事件通知 app.js 重定向主会话"
   );
 });
 
-test("路由模型：canvas 节点 key 能解析出会话，无会话节点不报错走详情", () => {
+test("路由模型：节点 key 能解析出会话，无会话节点不报错走详情", () => {
   const tree = buildAgentTree({
     workspace: { id: "ws", name: "seelex" },
     session: { id: "main-1", name: "主会话" },

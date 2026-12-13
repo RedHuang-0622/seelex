@@ -81,12 +81,6 @@
           <span class="left-nav-icon" data-icon="team" data-icon-size="16"></span>
           <span class="left-nav-copy">Agent 工作台</span>
         </button>
-        <!-- swarm 页只在存在 subagent/里程碑时出现（app.js 用代理树的唯一判据切 hidden）；
-             拓扑画布复用 subagent-graph.js，不在这里写第二份布局。 -->
-        <button id="left-nav-swarm" class="left-nav-item hidden" type="button" data-left-page="swarm" title="子代理拓扑">
-          <span class="left-nav-icon" data-icon="subagents" data-icon-size="16"></span>
-          <span class="left-nav-copy">子代理拓扑</span>
-        </button>
       </nav>
     </aside>
 
@@ -209,16 +203,6 @@
           <div id="plugin-list" class="stack-list"></div>
         </section>
       </div>
-
-      <!-- swarm 左页：子代理拓扑。画布由 subagent-graph.js 的 mountSubagentGraphCanvas
-           挂载（含 zoom / onSelectNode / reducedMotion / playbackRate），本页只提供宿主。 -->
-      <div id="left-page-swarm" class="left-page hidden" role="tabpanel" data-left-page-panel="swarm">
-        <section class="left-page-section swarm-panel" data-swarm-panel>
-          <div class="section-title"><span>子代理拓扑</span><span class="section-actions"><span id="left-swarm-count" class="badge">0</span></span></div>
-          <p class="left-page-note">点节点在中间主区打开该子代理会话；拖动/缩放画布查看全貌。</p>
-          <div id="left-swarm-host" class="left-swarm-host"></div>
-        </section>
-      </div>
     </aside>
 
     <main class="workspace">
@@ -268,21 +252,6 @@
         </div>
         <div id="worker-jump-host" class="worker-jump-host hidden"></div>
       <div id="trajectory" class="trajectory hidden" aria-live="polite"></div>
-      </div>
-      <!-- 中间主区的子代理会话面板：覆盖会话页、让出 composer。内容由 page-subagent.js
-           的 mountSubagentConversation 挂载（唯一对话渲染），这里只提供抬头与宿主。 -->
-      <div id="agent-conversation-host" class="agent-conversation-host hidden" role="region" aria-label="子代理会话">
-        <div class="agent-conversation-host-bar">
-          <div class="agent-conversation-host-title">
-            <span class="agent-conversation-kind">子代理会话</span>
-            <strong id="agent-conversation-host-label">—</strong>
-          </div>
-          <div class="agent-conversation-host-actions">
-            <button id="agent-conversation-detail" class="chip" type="button">详细对话查看</button>
-            <button id="agent-conversation-back" class="chip" type="button">返回主会话</button>
-          </div>
-        </div>
-        <div id="agent-conversation-body" class="agent-conversation-body"></div>
       </div>
       <section id="scheduled-editor" class="scheduled-editor hidden" aria-labelledby="scheduled-task-modal-title" role="region">
         <header class="scheduled-editor-head">

@@ -104,14 +104,38 @@ test("sigil 输入不夹带图片（后端路由器不吃图，chip 必须留在
 });
 
 test("sigil 输入仍走后端路由器（Submit），不把命令当对话发出去", () => {
-  for (const text of ["/compact", "#default", "$code", "#"]) {
+  for (const text of ["/compact", "#default", "#software-engineering", "$code"]) {
     assert.equal(isSigilInput(text), true, `${text} 应判为 sigil`);
     assert.deepEqual(composerSubmitPlan({ text, viewedSessionID: "sess-4" }), { rpc: "Submit", args: [text] });
   }
   assert.equal(isSigilInput("   /compact"), true, "前导空白不影响前缀判定");
+  assert.equal(isSigilInput("  #software-engineering  "), true, "前后空白不影响单 token 插件切换");
   assert.equal(isSigilInput("先看 /compact"), false, "前缀只在开头才拥有输入");
   assert.equal(isSigilInput(""), false);
   assert.equal(isSigilInput(null), false);
+});
+
+test("Markdown 标题（# / ## 开头）不是插件激活 sigil，按普通对话走 SubmitToSession", () => {
+  for (const text of [
+    "# 标题\n内容",
+    "# 编码评测任务（盲测模式）\n请修复问题",
+    "# Heading",
+    "## Heading",
+    "### Subheading",
+    "#",
+    "#   ",
+    "#1234 fix this issue"
+  ]) {
+    assert.equal(isSigilInput(text), false, `${JSON.stringify(text)} 不该判为插件激活 sigil`);
+    assert.deepEqual(
+      composerSubmitPlan({ text, viewedSessionID: "sess-4" }),
+      { rpc: "SubmitToSession", args: ["sess-4", text, []] }
+    );
+  }
+  for (const text of ["#software-engineering", "#default"]) {
+    assert.equal(isSigilInput(text), true, `${text} 仍应作为插件激活 sigil`);
+    assert.deepEqual(composerSubmitPlan({ text, viewedSessionID: "sess-4" }), { rpc: "Submit", args: [text] });
+  }
 });
 
 test("文件引用输入不是 sigil：`@路径` 与普通对话走同一条 SubmitToSession", () => {

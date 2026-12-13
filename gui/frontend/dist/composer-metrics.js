@@ -43,7 +43,7 @@ export function createComposerMetrics({
     // 写回去——哪怕 target === lastHeight（例如删了一个字但仍在同一行或仍超过上限），
     // 否则 `<textarea rows="1">` 会留在 `height: auto` 并瞬间塌缩成单行。
     let resetToAuto = false;
-    if (lastValueLength >= 0 && valueLength < lastValueLength) {
+    if ((lastValueLength >= 0 && valueLength < lastValueLength) || (valueLength === 0 && prompt.style.height && prompt.style.height !== "auto")) {
       prompt.style.height = "auto";
       resetToAuto = true;
       writes += 1;

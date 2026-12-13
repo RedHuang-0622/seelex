@@ -475,7 +475,7 @@ test("wheel guide: the host sits on the left, vertically centered and position-l
   assert.ok(host, "要找得到刻度宿主基础规则");
   // 宿主：相对工作区（.conversation-shell）左侧固定、垂直居中。
   assert.match(host[0], /position:\s*absolute/);
-  assert.match(host[0], /left:\s*12px/);
+  assert.match(host[0], /left:\s*6px/);
   assert.match(host[0], /top:\s*50%/);
   assert.match(host[0], /translateY\(calc\(-50%\s*-\s*28px\)\)/);
   // 浮岛（island）与右栏规则不得覆盖刻度定位：任何 .conversation-wheel 选择器

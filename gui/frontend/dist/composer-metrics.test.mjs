@@ -80,6 +80,24 @@ test("高度封顶在 COMPOSER_MAX_HEIGHT，超过就内部滚动", () => {
   assert.equal(prompt.style.height, `${COMPOSER_MAX_HEIGHT}px`);
 });
 
+test("reset 后空草稿同步必须把残留高输入框缩回单行，不能卡在 240px", () => {
+  const prompt = makePrompt();
+  const root = { style: { setProperty() {} } };
+  const metrics = createComposerMetrics({ prompt, composer: { offsetHeight: 300 }, root });
+  prompt.value = "字".repeat(4000);
+  metrics.sync();
+  assert.equal(prompt.style.height, `${COMPOSER_MAX_HEIGHT}px`);
+
+  // 模拟切会话/新建会话：清空内容并 reset() 后再 sync()
+  prompt.value = "";
+  metrics.reset();
+  metrics.sync();
+  assert.ok(
+    Number.parseFloat(prompt.style.height) < COMPOSER_MAX_HEIGHT,
+    `空输入框在 reset 后应缩回单行，实际=${prompt.style.height}`
+  );
+});
+
 test("composer 高度变化才写 --composer-h；没有 composer 时一次都不写", () => {
   const prompt = makePrompt();
   const writes = [];

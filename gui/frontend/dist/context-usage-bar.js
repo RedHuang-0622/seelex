@@ -47,18 +47,32 @@ export const CONTEXT_USAGE_CSS = `
 .context-usage-head strong { color: var(--text, inherit); font-weight: 500; }
 .context-usage-barwrap { position: relative; padding-top: 16px; }
 .context-usage-bar { display: flex; height: 22px; border-radius: var(--r-sm); overflow: hidden; background: var(--surface-2); position: relative; }
-.context-usage-seg { min-width: 1px; position: relative; }
+/* seelex-motion:
+   purpose=feedback
+   trigger=hover
+   cast=context-usage-seg, context-usage-legend-row; static=context-usage-bar
+   choreography=simultaneous
+   reduced-motion=instant-state
+*/
+.context-usage-seg { min-width: 1px; position: relative; transition: opacity var(--duration-fast) var(--ease-out); }
+.context-usage-bar:hover .context-usage-seg:not(:hover) { opacity: .78; }
 .context-usage-seg.is-hatched { background-image: repeating-linear-gradient(45deg, transparent 0 3px, rgba(128,128,128,.28) 3px 5px); }
 .context-usage-seg-label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.35); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
 .context-usage-hardline { position: absolute; top: 16px; bottom: 0; width: 2px; background: ${HARD_COLOR}; }
 .context-usage-hardlabel { position: absolute; top: 0; transform: translateX(-50%); font-size: 12px; color: ${HARD_COLOR}; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .context-usage-lines { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .context-usage-legend { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
-.context-usage-legend th { text-align: left; font-weight: 400; color: var(--muted); font-size: 12px; padding: 2px 6px; border-bottom: 1px solid var(--border); }
-.context-usage-legend td { padding: 2px 6px; border-bottom: 1px solid var(--border); }
-.context-usage-legend .num { text-align: right; }
+.context-usage-legend th { text-align: left; font-weight: 400; color: var(--muted); font-size: 12px; padding: 2px 4px; border-bottom: 1px solid var(--border); }
+.context-usage-legend td { padding: 2px 4px; border-bottom: 1px solid var(--border); }
+.context-usage-legend tbody tr { transition: background-color var(--duration-fast) var(--ease-out); }
+.context-usage-legend tbody tr:hover { background: var(--surface-2); }
+.context-usage-legend .num { text-align: right; white-space: nowrap; }
 .context-usage-swatch { display: inline-block; width: 12px; height: 9px; border-radius: 2px; vertical-align: -1px; }
 .context-usage-swatch.is-hatched { background-image: repeating-linear-gradient(45deg, transparent 0 3px, rgba(128,128,128,.4) 3px 5px); }
+@media (prefers-reduced-motion: reduce) {
+  .context-usage-seg,
+  .context-usage-legend tbody tr { transition: none; }
+}
 `;
 
 const percent = (tokens, window) => (tokens / window * 100).toFixed(1) + "%";
@@ -198,7 +212,7 @@ export function renderContextUsageBar(usage, stats) {
       ).join("，"))}，剩余 ${percent(remaining, window)}，幻觉缓冲 ${percent(safety, window)}">${segments}${hatch}
         ${hardLine > 0 ? `<div class="context-usage-hardline" style="left:${(hardLine / window * 100).toFixed(3)}%"></div>` : ""}
       </div>
-      ${hardLine > 0 ? `<div class="context-usage-hardlabel" style="left:${(hardLine / window * 100).toFixed(3)}%">压缩触发线 ${percent(hardLine, window)}</div>` : ""}
+      ${hardLine > 0 ? `<div class="context-usage-hardlabel" style="${(hardLine / window) >= 0.65 ? "right:0;left:auto;transform:none" : `left:${(hardLine / window * 100).toFixed(3)}%`}">压缩触发线 ${percent(hardLine, window)}</div>` : ""}
     </div>
     <div class="context-usage-lines">
       <span>已用占比按已注入分段合计（board 粗估未计入）</span>

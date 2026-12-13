@@ -51,6 +51,13 @@ const RIGHT_PAGES_GUIDE_CSS = `
   overflow-y: auto;
 }
 .right-pages-guide[hidden] { display: none; }
+/* seelex-motion:
+   purpose=feedback
+   trigger=focus
+   cast=right-pages-guide-search, right-pages-guide-search-icon; static=right-pages-guide
+   choreography=simultaneous
+   reduced-motion=instant-state
+*/
 .right-pages-guide-search {
   display: flex;
   align-items: center;
@@ -62,11 +69,14 @@ const RIGHT_PAGES_GUIDE_CSS = `
   border-radius: var(--r-md);
   border: 1px solid var(--border);
   background: var(--surface);
-  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
 }
 .right-pages-guide-search:focus-within {
   border-color: var(--accent);
   background: var(--surface-2);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .right-pages-guide-search-icon,
 .right-pages-guide-search-icon svg {
@@ -78,10 +88,17 @@ const RIGHT_PAGES_GUIDE_CSS = `
   align-items: center;
   justify-content: center;
 }
-.right-pages-guide-input {
+.right-pages-guide-search-icon {
+  transition: color var(--duration-fast) var(--ease-out);
+}
+.right-pages-guide-search:focus-within .right-pages-guide-search-icon {
+  color: var(--accent);
+}
+.right-pages-guide-search .right-pages-guide-input[type="text"] {
   flex: 1 1 auto;
   min-width: 0;
   width: 100%;
+  height: auto;
   border: 0;
   margin: 0;
   padding: 0;
@@ -93,7 +110,13 @@ const RIGHT_PAGES_GUIDE_CSS = `
   outline: none;
   box-shadow: none;
 }
-.right-pages-guide-input::placeholder { color: var(--faint); }
+.right-pages-guide-search .right-pages-guide-input[type="text"]:focus {
+  border: 0;
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+}
+.right-pages-guide-search .right-pages-guide-input[type="text"]::placeholder { color: var(--faint); }
 .right-pages-guide-clear {
   flex: none;
   border: 0;
@@ -106,9 +129,17 @@ const RIGHT_PAGES_GUIDE_CSS = `
   line-height: 1;
   cursor: pointer;
   box-shadow: none;
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
 }
 .right-pages-guide-clear[hidden] { display: none; }
 .right-pages-guide-clear:hover { color: var(--text); background: var(--surface-3); }
+.right-pages-guide-clear:active {
+  transform: scale(.94);
+  transition-duration: var(--duration-micro);
+}
 .right-pages-guide-section {
   display: flex;
   flex-direction: column;
@@ -146,6 +177,13 @@ const RIGHT_PAGES_GUIDE_CSS = `
   width: 100%;
   min-width: 0;
 }
+/* seelex-motion:
+   purpose=feedback
+   trigger=hover
+   cast=right-pages-guide-row, right-pages-guide-icon; static=right-pages-guide-list
+   choreography=simultaneous
+   reduced-motion=instant-state
+*/
 .right-pages-guide-row {
   display: flex;
   align-items: center;
@@ -165,18 +203,30 @@ const RIGHT_PAGES_GUIDE_CSS = `
   line-height: 1.35;
   text-align: left;
   cursor: pointer;
-  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
 }
 .right-pages-guide-row[hidden] { display: none; }
-.right-pages-guide-row:hover,
-.right-pages-guide-row:focus-visible {
+.right-pages-guide-row:hover {
   background: var(--surface-2);
   color: var(--text);
   border: 0;
   box-shadow: none;
+}
+.right-pages-guide-row:focus-visible {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--focus-ring);
   outline: none;
 }
-.right-pages-guide-row:active { background: var(--surface-3); }
+.right-pages-guide-row:active {
+  background: var(--surface-3);
+  transform: translateY(1px) scale(.985);
+  transition-duration: var(--duration-micro);
+}
 .right-pages-guide-icon,
 .right-pages-guide-icon svg {
   width: 16px;
@@ -187,7 +237,15 @@ const RIGHT_PAGES_GUIDE_CSS = `
   align-items: center;
   justify-content: center;
 }
-.right-pages-guide-row:hover .right-pages-guide-icon { color: var(--text); }
+.right-pages-guide-icon {
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+.right-pages-guide-row:hover .right-pages-guide-icon {
+  color: var(--text);
+  transform: translateX(1px);
+}
 .right-pages-guide-name {
   flex: 1 1 auto;
   min-width: 0;
@@ -223,9 +281,16 @@ const RIGHT_PAGES_GUIDE_CSS = `
   border-radius: var(--r-sm);
   cursor: pointer;
   box-shadow: none;
-  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
 }
 .right-pages-guide-more:hover { color: var(--text); background: var(--surface-2); }
+.right-pages-guide-more:active {
+  transform: translateY(1px) scale(.98);
+  transition-duration: var(--duration-micro);
+}
 .right-pages-guide-more[hidden] { display: none; }
 .right-pages-guide-empty {
   padding: 10px;
@@ -233,6 +298,18 @@ const RIGHT_PAGES_GUIDE_CSS = `
   color: var(--faint);
 }
 .right-pages-guide-empty[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .right-pages-guide-search,
+  .right-pages-guide-search-icon,
+  .right-pages-guide-clear,
+  .right-pages-guide-row,
+  .right-pages-guide-icon,
+  .right-pages-guide-more { transition: none; }
+  .right-pages-guide-clear:active,
+  .right-pages-guide-row:active,
+  .right-pages-guide-more:active,
+  .right-pages-guide-row:hover .right-pages-guide-icon { transform: none; }
+}
 `;
 
 // BUILTIN_PAGES 是页面体系的**唯一内置清单**。mount 直接挂在这里，避免再写一份
@@ -814,7 +891,17 @@ export function createRightPages(options = {}) {
       entry.body.hidden = !on;
     }
     const guideNode = ensureGuide();
-    if (guideNode) guideNode.hidden = Boolean(active);
+    if (guideNode) {
+      const wasHidden = Boolean(guideNode.hidden);
+      const nextHidden = Boolean(active);
+      guideNode.hidden = nextHidden;
+      if (wasHidden && !nextHidden && !prefersReducedMotion()) {
+        animateSpring(guideNode, "settle", [
+          { opacity: 0, transform: `translateY(${ENTER_TRANSLATE_PX}px)` },
+          { opacity: 1, transform: "translateY(0)" }
+        ], { fill: "none" });
+      }
+    }
     notify();
   }
 

@@ -46,13 +46,20 @@ export function clearSubmittedText(current, sent) {
 // 一条路（`SubmitToSession` + 显式视图会话 ID），引用也就干净地留在正文里。
 // 前端侧的引用规则与 chip 在 file-reference.js。
 const SIGIL_PREFIXES = ["/", "#", "$"];
+// PLUGIN_SIGIL_PATTERN 区分「切换插件（#<plugin-id>）」与 Markdown 标题（`# 标题` /
+// `## 标题`）：插件名是单一非空、无空白且不以 `#` 开头的标识符，紧跟空白或更多 `#`
+// （以及多词/多行正文）一律属于普通对话，不得被误判为插件激活。
+const PLUGIN_SIGIL_PATTERN = /^#[^\s#]+$/;
 
-// isSigilInput 判定输入是否交给后端路由器（前缀与 router 的 `HasPrefix` 同一
-// 判据：只看首字符，不管后面有没有内容——`#` 空名在 router 里是 no-op，空 `@`
-// 只是引用标记（前面/@ 后面没路径就没有引用），都不该被特殊对待）。
+// isSigilInput 判定输入是否交给后端路由器：
+//   - `/` 与 `$` 按首字符匹配（命令与 Skill 可带空格参数）；
+//   - `#` 只接受 `#<non-whitespace-plugin-id>`（如 `#software-engineering`、`#default`），
+//     绝不把 Markdown 标题（`# 标题`、`## 标题`）或空 `#` 误判为插件切换。
 export function isSigilInput(text) {
-  const value = String(text ?? "").trimStart();
-  return value !== "" && SIGIL_PREFIXES.includes(value[0]);
+  const value = String(text ?? "").trim();
+  if (value === "" || !SIGIL_PREFIXES.includes(value[0])) return false;
+  if (value[0] === "#") return PLUGIN_SIGIL_PATTERN.test(value);
+  return true;
 }
 
 // composerSubmitPlan 决定一次 composer 提交走哪条 RPC：

@@ -124,11 +124,11 @@ test("F-1 对话轴刻度宽度不被 app-shell 按钮归零规则覆盖", async
 
   const base = rules.find(rule => rule.selector === ".conversation-shell .conversation-wheel .wheel-dash[type=\"button\"]");
   assert.ok(base, "wheel-dash 必须有高于基础按钮归零规则的特异性宽度");
-  assert.match(base.body, /width\s*:\s*22px/);
+  assert.match(base.body, /width\s*:\s*10px/);
 
   const active = rules.find(rule => rule.selector === ".conversation-shell .conversation-wheel .wheel-dash.is-active[type=\"button\"]");
   assert.ok(active, "当前刻度必须有同等级的特异性宽度覆盖");
-  assert.match(active.body, /width\s*:\s*30px/);
+  assert.match(active.body, /width\s*:\s*14px/);
 });
 // ── F-3「资源管理器」子页：页签同族 / 行密度口径 / 唯一滚动源 ──────────────
 // 三页的行壳必须走 --row-min-h（B0 规则 3「行密度走 --row-min-h」），`.code-pane-body`
