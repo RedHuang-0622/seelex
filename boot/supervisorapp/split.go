@@ -66,17 +66,26 @@ func SplitServe(ctx context.Context, flags *startup.Flags, version string, out i
 		PluginsPaths: flags.PluginsPaths,
 		Out:          out,
 	}
-	supervisor, err := EnsureSplitBoard(ctx, opts)
+	opts, err = prepareSplitBoard(ctx, opts)
 	if err != nil {
 		return err
+	}
+	return entry.StartSplit(ctx, frontend, opts)
+}
+
+// prepareSplitBoard 复用 EnsureSplitBoard 确保板子就绪，并填充 StateDir / PipePath / InstanceID。
+func prepareSplitBoard(ctx context.Context, opts SplitOptions) (SplitOptions, error) {
+	supervisor, err := EnsureSplitBoard(ctx, opts)
+	if err != nil {
+		return SplitOptions{}, err
 	}
 	opts.StateDir = supervisor.opts.StateDir
 	opts.PipePath = supervisor.HubPipe()
 	opts.InstanceID = guiInstanceID(opts.StateDir)
 	if opts.PipePath == "" {
-		return fmt.Errorf("split 形态没有可用的 hub pipe")
+		return SplitOptions{}, fmt.Errorf("split 形态没有可用的 hub pipe")
 	}
-	return entry.StartSplit(ctx, frontend, opts)
+	return opts, nil
 }
 
 // guiInstanceID 把 GUI 单实例锁绑到安装状态目录。同一安装仍只允许一个 GUI；

@@ -81,11 +81,11 @@ parse_parts() {
       all)
         # P3：launcher 进 all —— seelex.exe 是 supervisor 入口，缺了它"逐产物
         # 逐字同版"这条判据就永远只看得到四个。
-        PARTS=(launcher tui hub sessiond dot-sessiond gui startup)
+        PARTS=(launcher tui hub sessiond dot-sessiond gui gui-web startup)
         return 0
         ;;
-      launcher | tui | hub | sessiond | dot-sessiond | gui | startup) ;;
-      *) die "未知产物组：$p（可用：all|launcher|tui|hub|sessiond|dot-sessiond|services|gui|startup）" ;;
+      launcher | tui | hub | sessiond | dot-sessiond | gui | gui-web | startup) ;;
+      *) die "未知产物组：$p（可用：all|launcher|tui|hub|sessiond|dot-sessiond|services|gui|gui-web|startup）" ;;
     esac
     seen=0
     if ((${#PARTS[@]})); then
@@ -408,6 +408,11 @@ if want gui; then
   build_stage "seelex_gui" "$BIN_DIR/seelex_gui.exe" "$LDFLAGS_GUI" -tags "gui,desktop,production" "${SEELEX_GUI_BUILD_PACKAGE:-./infra/gui}"
   stage_launcher seelex_gui
   BUILT+=("seelex_gui")
+fi
+
+if want gui-web; then
+  build_stage "seelex_gui_web" "$BIN_DIR/seelex_gui_web.exe" "$LDFLAGS_BASE" ./infra/gui-web
+  BUILT+=("seelex_gui_web")
 fi
 
 if want startup; then

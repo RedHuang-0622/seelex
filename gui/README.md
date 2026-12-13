@@ -118,6 +118,7 @@ sequenceDiagram
 | `bridge_prompt.go` | v30 M4/D11：提示词优化桥（`OptimizePrompt` 转发到 `port.PromptOptimizer`，经板 `prompt.optimize` 隧道到活宿主；三处对比预览卡共用一个方法）。 |
 | `bridge_dots.go`（M4 增量） | dots 面板两条只读数据面：`DotTaskBoard`（板 dot.dispatch.list，K→Workers 看板）与 `DotChatSessions`（板 dot.chat.list，群头栏驻群成员）；`DotUpdate`（dot.edit update，自定义提示词 + 多项目路由说明）。 |
 | `run_wails.go` / `run_stub.go` | build tags 下的真实 GUI 与不可用 stub。 |
+| `webhost.go` / `webhost_rpc.go` | 纯 Go Web Dev Build 宿主（零 Wails/CGO）：复用 `*Bridge`、`EventEmitter` 与静态资源（`FrontendDir` 无缓存直读或回落内嵌），提供 `POST /api/bridge/{Method}`、SSE `/api/events`、环回安全校验与可选文件热重载 `seelex:reload`。 |
 | `icon_preferences.go` | 图标客制化偏好（图标集 + 逐项覆盖）的宿主读写面与用户自定义 SVG 安全校验/降级出声。 |
 | `frontend/dist/icon-registry.js` / `icon-settings.js` | 前端唯一图标语义名注册表（内置默认 + 离线 Google Material Symbols + 三档优先级降级）与设置面控制器。 |
 | `dialogs_gui.go` / `dialogs_stub.go` | 平台目录选择适配。 |

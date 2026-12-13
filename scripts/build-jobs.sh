@@ -14,6 +14,7 @@
 #   sessiond  → dist/bin/seelex-sessiond.exe  ./infra/sessiond
 #   dot-sessiond → dist/bin/seelex-dot-sessiond.exe  ./infra/dot-sessiond（v30 D8）
 #   gui       → dist/bin/seelex_gui.exe       ./infra/gui（回滚：SEELEX_GUI_BUILD_PACKAGE=.），tags=gui,desktop,production
+#   gui-web   → dist/bin/seelex_gui_web.exe   ./infra/gui-web（纯 Go Web Dev Host，零 CGO）
 #   startup   → dist/bin/seelex_{gui,tui}_split.exe
 #                                            ./infra/startup-launcher（同一源码两种模式）
 #
@@ -136,6 +137,7 @@ declare -A JOB_PKG=(
   [sessiond]="./infra/sessiond"
   [dot-sessiond]="./infra/dot-sessiond"
   [gui]="./infra/gui"
+  [gui-web]="./infra/gui-web"
   [startup]="./infra/startup-launcher"
 )
 declare -A JOB_TAGS=(
@@ -145,6 +147,7 @@ declare -A JOB_TAGS=(
   [sessiond]=""
   [dot-sessiond]=""
   [gui]="gui,desktop,production"
+  [gui-web]=""
   [startup]=""
 )
 
@@ -157,25 +160,25 @@ fallback_jobs() {
     case "$f" in
       infra/hub/*) has_hub=1 ;;
       infra/sessiond/*) has_sessiond=1 ;;
-      gui/*) has_gui=1 ;;
+      gui/* | infra/gui-web/*) has_gui=1 ;;
       *) has_other=1 ;;
     esac
   done <<<"$changed"
   if ((has_other)); then
-    printf "launcher tui hub sessiond dot-sessiond gui startup"
+    printf "launcher tui hub sessiond dot-sessiond gui gui-web startup"
     return
   fi
   local out=""
   ((has_hub)) && out="${out} hub"
   ((has_sessiond)) && out="${out} sessiond dot-sessiond"
-  ((has_gui)) && out="${out} gui"
+  ((has_gui)) && out="${out} gui gui-web"
   printf "%s" "${out# }"
 }
 
 affected=""
 
 if ((need_all)); then
-  affected="launcher tui hub sessiond dot-sessiond gui startup"
+  affected="launcher tui hub sessiond dot-sessiond gui gui-web startup"
 elif [[ -z "$GO_BIN" ]]; then
   echo "[build-jobs] 没有 go，退化为按路径判定（判不准就判全部）" >&2
   affected="$(fallback_jobs)"
@@ -222,10 +225,10 @@ elif [[ -n "$go_files" ]]; then
 
   if ((unmapped)); then
     echo "[build-jobs] 有改动文件落在非 Go 包目录，按全部产物处理" >&2
-    affected="launcher tui hub sessiond dot-sessiond gui startup"
+    affected="launcher tui hub sessiond dot-sessiond gui gui-web startup"
   else
     # 每个 job 的依赖集合 ∩ 改动包
-    for job in launcher tui hub sessiond dot-sessiond gui startup; do
+    for job in launcher tui hub sessiond dot-sessiond gui gui-web startup; do
       pkg="${JOB_PKG[$job]}"
       tags="${JOB_TAGS[$job]}"
       deps="$("$GO_BIN" list -deps -e -tags "$tags" -f '{{.ImportPath}}' "$pkg" 2>/dev/null || true)"
@@ -244,9 +247,10 @@ if [[ " $affected " == *" startup "* ]] &&
   affected="$affected tui gui"
 fi
 
-# gui 的前端资源改动也算 gui 受影响
-if ((jobs_gui)) && [[ " $affected " != *" gui "* ]]; then
-  affected="${affected:+$affected }gui"
+# gui 的前端资源改动也算 gui / gui-web 受影响
+if ((jobs_gui)); then
+  [[ " $affected " == *" gui "* ]] || affected="${affected:+$affected }gui"
+  [[ " $affected " == *" gui-web "* ]] || affected="${affected:+$affected }gui-web"
 fi
 
 affected="$(printf '%s' "$affected" | tr ' ' '\n' | grep -vE '^$' | sort -u | tr '\n' ' ' | sed 's/ $//' || true)"
@@ -294,7 +298,7 @@ sync_guidev() {
   fi
   mkdir -p "$dest/bin"
   local name src target
-  for name in seelex_tui seelex-hub seelex-sessiond seelex-dot-sessiond seelex_gui; do
+  for name in seelex_tui seelex-hub seelex-sessiond seelex-dot-sessiond seelex_gui seelex_gui_web; do
     src="$ROOT/dist/bin/$name.exe"
     [[ -f "$src" ]] || continue
     target="$dest/bin/$name.exe"

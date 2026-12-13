@@ -43,9 +43,11 @@
 - `split_tui_dependencies.go`（`tui`）：DriverPorts 到 TUI 形状（唯一驱动装配表）。
 - `split_headless.go`（`!gui && !tui`）：headless 装配与 tui/gui 拒绝；
   `splitWiredFrontends = []string{"headless"}`。
-- `split_frontend_gui.go`（`gui`）：GUI 装配；
+- `split_frontend_gui.go`（`gui`）：GUI 桌面分发；
   `splitWiredFrontends = []string{"gui"}`，TUI/headless/backend 各有
   "说清缺什么"的拒绝文案。
+- `split_gui_attach.go`（`!tui && !im`）：GUI 桌面与 Web 共用的唯一驱动装配辅助（`SplitAttachGUI`、`splitGUIDependencies`、`guiOptionsFromSplit`）。
+- `split_gui_web.go`（`!tui && !im`）：纯 Go Web Dev Build 入口 `RunSplitGUIWeb`，复用 `SplitAttachGUI` 启动 `gui.RunWeb`。
 
 构建标签纪律：`gui` 产物的闭包不得出现 `tui`/`headless`；`tui` 产物的闭包不得出现
 `gui`/`headless`；无标签产物不得编入 TUI 形态专属文件
@@ -84,5 +86,5 @@ go list -tags "gui,desktop,production" -deps ./boot/frontendapp/entry | grep -E 
 
 ## 文件与函数索引
 
-入口：`StartSplit`、`SplitAttachTUI`（tui）、`SplitAttachGUI`（gui）、
+入口：`StartSplit`、`SplitAttachTUI`（tui）、`SplitAttachGUI`（!tui && !im）、`RunSplitGUIWeb`（!tui && !im）、
 `SplitAttachHeadless`（!gui && !tui）、`StartTUI`（tui）。

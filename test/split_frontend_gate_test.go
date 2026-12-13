@@ -31,6 +31,8 @@ var splitEntryFiles = []string{
 	"boot/frontendapp/entry/split_frontend.go",
 	"boot/frontendapp/entry/split_frontend_tui.go",
 	"boot/frontendapp/entry/split_frontend_gui.go",
+	"boot/frontendapp/entry/split_gui_attach.go",
+	"boot/frontendapp/entry/split_gui_web.go",
 	"boot/frontendapp/entry/split_headless.go",
 	"boot/frontendapp/entry/split_tui_dependencies.go",
 	"boot/frontendapp/driver_ports.go",
