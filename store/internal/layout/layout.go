@@ -19,14 +19,21 @@ import (
 )
 
 const (
-	LayoutVersion            = 1
-	SchemaVersion            = 1
-	defaultHeadCacheCapacity = 256
+	LayoutVersion                  = 1
+	SchemaVersion                  = 1
+	defaultHeadCacheCapacity       = 256
+	defaultSessionDirCacheCapacity = 1024
 	// headCacheRacyWindow mirrors Git's racy-clean guard: a head file whose
 	// mtime is within the OS filesystem timestamp tick window is never served
 	// from cache so an external same-size overwrite within the same tick is
 	// always observed immediately.
 	headCacheRacyWindow = 20 * time.Millisecond
+)
+
+var (
+	sessionDirCacheMu    sync.RWMutex
+	sessionDirCache      = make(map[string]struct{}, 64)
+	sessionDirCacheOrder = make([]string, 0, 64)
 )
 
 // Scope is the physical project/session partition key.
@@ -84,6 +91,10 @@ type headCacheEntry struct {
 	size        int64
 	modTimeNano int64
 	head        Head
+	// selfWrite marks entries populated write-through by this Layout's own
+	// Publish call so immediate same-process reads skip the racy-window miss
+	// while still validating size+mtime via os.Stat for external mutations.
+	selfWrite bool
 }
 
 // Layout is the composition-root-owned mechanism instance.
@@ -150,9 +161,52 @@ func (l *Layout) GuidePath(scope Scope) string {
 }
 
 // IsSessionDir reports whether a directory contains the JSON v8 guide.
+// Positive hits are cached in a bounded process-local cache to avoid repeated
+// Windows NTFS os.Stat calls on hot session directories; negative results are
+// never cached so newly created sessions are observed immediately. Callers that
+// delete a session directory must call InvalidateSessionDir.
 func IsSessionDir(sessionRoot string) bool {
-	_, err := os.Stat(filepath.Join(sessionRoot, "metadata", "guide.json"))
-	return err == nil
+	cleaned := filepath.Clean(sessionRoot)
+	sessionDirCacheMu.RLock()
+	_, cached := sessionDirCache[cleaned]
+	sessionDirCacheMu.RUnlock()
+	if cached {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(cleaned, "metadata", "guide.json")); err != nil {
+		return false
+	}
+	rememberSessionDir(cleaned)
+	return true
+}
+
+// InvalidateSessionDir evicts sessionRoot from the positive IsSessionDir cache.
+func InvalidateSessionDir(sessionRoot string) {
+	cleaned := filepath.Clean(sessionRoot)
+	sessionDirCacheMu.Lock()
+	delete(sessionDirCache, cleaned)
+	sessionDirCacheMu.Unlock()
+}
+
+func rememberSessionDir(cleaned string) {
+	sessionDirCacheMu.Lock()
+	defer sessionDirCacheMu.Unlock()
+	if _, exists := sessionDirCache[cleaned]; exists {
+		return
+	}
+	if len(sessionDirCache) >= defaultSessionDirCacheCapacity {
+		for len(sessionDirCacheOrder) > 0 {
+			evict := sessionDirCacheOrder[0]
+			sessionDirCacheOrder[0] = ""
+			sessionDirCacheOrder = sessionDirCacheOrder[1:]
+			if _, ok := sessionDirCache[evict]; ok {
+				delete(sessionDirCache, evict)
+				break
+			}
+		}
+	}
+	sessionDirCache[cleaned] = struct{}{}
+	sessionDirCacheOrder = append(sessionDirCacheOrder, cleaned)
 }
 
 // Lock returns one stable mutex for a session/module pair. Distinct module IDs
@@ -233,6 +287,7 @@ func (l *Layout) UpdateGuide(scope Scope, apply func(*Guide) (bool, error)) (Gui
 					}
 				}
 			}
+			rememberSessionDir(filepath.Clean(l.SessionRoot(scope)))
 			return guide, nil
 		}
 	}
@@ -264,6 +319,7 @@ func (l *Layout) UpdateGuide(scope Scope, apply func(*Guide) (bool, error)) (Gui
 	if err := storeroot.WriteAtomic(path, data, 0o600); err != nil {
 		return Guide{}, err
 	}
+	rememberSessionDir(filepath.Clean(l.SessionRoot(scope)))
 	return guide, nil
 }
 
@@ -303,24 +359,50 @@ func (l *Layout) Commit(scope Scope, module ModuleID, commitID string, payload a
 	return err
 }
 
-// Publish atomically writes a module head.
+// Publish atomically writes a module head and write-through populates the
+// per-Layout head cache so immediate same-process reads avoid double-stat and
+// full re-read/re-hash misses while external mutations remain stat-detected.
 func (l *Layout) Publish(scope Scope, module ModuleID, commitID string, payload any, updatedAt time.Time) (string, error) {
-	defer l.invalidateHeadCache(scope, module)
-	return publishHeadAt(l.ModulePath(scope, module), scope.SessionID, module, commitID, payload, updatedAt)
+	path := l.ModulePath(scope, module)
+	commitID, data, err := publishHeadAt(path, scope.SessionID, module, commitID, payload, updatedAt)
+	if err != nil {
+		l.invalidateHeadCache(scope, module)
+		return "", err
+	}
+	var cachedHead Head
+	if info, statErr := os.Stat(path); statErr == nil && json.Unmarshal(data, &cachedHead) == nil {
+		l.storeHeadCache(headCacheKey{
+			projectID: scope.ProjectID,
+			sessionID: scope.SessionID,
+			module:    module,
+		}, headCacheEntry{
+			path:        path,
+			size:        info.Size(),
+			modTimeNano: info.ModTime().UnixNano(),
+			head:        cachedHead,
+			selfWrite:   true,
+		})
+	} else {
+		l.invalidateHeadCache(scope, module)
+	}
+	return commitID, nil
 }
 
 // PublishAt 在**显式会话根**下原子发布模块 head。启动扫描按目录枚举会话，
 // 手里没有 project_id（哈希不可逆），只能按会话根寻址；写入格式与 Publish
 // 共用 publishHeadAt（信封/校验和/原子替换只有一份实现）。
 func (l *Layout) PublishAt(sessionRoot, sessionID string, module ModuleID, commitID string, payload any, updatedAt time.Time) (string, error) {
-	return publishHeadAt(ModulePathAt(sessionRoot, module), sessionID, module, commitID, payload, updatedAt)
+	path := ModulePathAt(sessionRoot, module)
+	defer l.invalidateHeadCacheByPath(path)
+	commitID, _, err := publishHeadAt(path, sessionID, module, commitID, payload, updatedAt)
+	return commitID, err
 }
 
 // publishHeadAt 是模块 head 发布的唯一实现。
-func publishHeadAt(path, sessionID string, module ModuleID, commitID string, payload any, updatedAt time.Time) (string, error) {
+func publishHeadAt(path, sessionID string, module ModuleID, commitID string, payload any, updatedAt time.Time) (string, []byte, error) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return "", fmt.Errorf("session storage: encode %s head payload: %w", module, err)
+		return "", nil, fmt.Errorf("session storage: encode %s head payload: %w", module, err)
 	}
 	head := Head{
 		SchemaVersion: SchemaVersion,
@@ -332,20 +414,20 @@ func publishHeadAt(path, sessionID string, module ModuleID, commitID string, pay
 	}
 	checksum, err := Checksum(head)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	head.Checksum = checksum
 	data, err := json.MarshalIndent(head, "", "  ")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := storeroot.WriteAtomic(path, data, 0o600); err != nil {
-		return "", fmt.Errorf("session storage: publish %s head: %w", module, err)
+		return "", nil, fmt.Errorf("session storage: publish %s head: %w", module, err)
 	}
-	return commitID, nil
+	return commitID, data, nil
 }
 
 func (l *Layout) invalidateHeadCache(scope Scope, module ModuleID) {
@@ -357,6 +439,17 @@ func (l *Layout) invalidateHeadCache(scope Scope, module ModuleID) {
 	l.headCacheMu.Lock()
 	if _, exists := l.headCache[key]; exists {
 		delete(l.headCache, key)
+	}
+	l.headCacheMu.Unlock()
+}
+
+func (l *Layout) invalidateHeadCacheByPath(path string) {
+	cleaned := filepath.Clean(path)
+	l.headCacheMu.Lock()
+	for key, entry := range l.headCache {
+		if filepath.Clean(entry.path) == cleaned {
+			delete(l.headCache, key)
+		}
 	}
 	l.headCacheMu.Unlock()
 }
@@ -399,26 +492,31 @@ func (l *Layout) ReadHead(scope Scope, module ModuleID) (Head, error) {
 	l.headCacheMu.RLock()
 	cached, ok := l.headCache[key]
 	l.headCacheMu.RUnlock()
+	var before os.FileInfo
+	var path string
 	if ok {
 		info, err := os.Stat(cached.path)
 		if err != nil {
 			l.invalidateHeadCache(scope, module)
+			if IsNotExist(err) {
+				InvalidateSessionDir(l.SessionRoot(scope))
+			}
 			return Head{}, err
 		}
 		if info.Size() == cached.size &&
 			info.ModTime().UnixNano() == cached.modTimeNano &&
-			time.Since(info.ModTime()) >= headCacheRacyWindow {
+			(cached.selfWrite || time.Since(info.ModTime()) >= headCacheRacyWindow) {
 			return cached.head, nil
 		}
-	}
-
-	path := l.ModulePath(scope, module)
-	before, statErr := os.Stat(path)
-	if statErr != nil {
-		if ok {
-			l.invalidateHeadCache(scope, module)
+		path = cached.path
+		before = info
+	} else {
+		path = l.ModulePath(scope, module)
+		var statErr error
+		before, statErr = os.Stat(path)
+		if statErr != nil {
+			return Head{}, statErr
 		}
-		return Head{}, statErr
 	}
 	head, err := readHeadFile(path, scope.SessionID, module)
 	if err != nil {

@@ -7,7 +7,9 @@ import (
 	"sync"
 	"time"
 
+	frameworkStorage "github.com/RedHuang-0622/Seele/seelectx/storage"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	storelayout "github.com/RedHuang-0622/seelex/store/internal/layout"
 )
 
 // 会话粒度持久化（thin-wrapper-session-design.md §2）：原子单位 = session，
@@ -62,12 +64,77 @@ type SessionGranularStore struct {
 	// projectSource 返回应用已知的项目 ID 列表（生产装配 = workspace.Repo.List）：
 	// 绑定丢失/旧布局时按"数据实际所在"定位，取代按活跃写作用域猜。
 	projectSource func() []string
+	// locateCache 缓存 sessionID -> projectID 的已知归属（有界 FIFO），避免
+	// ResolveProjectForSession 在无绑定时反复扫描全部项目。
+	locateCache *sessionProjectCache
+}
+
+const defaultSessionProjectCacheCapacity = 2048
+
+type sessionProjectCache struct {
+	mu      sync.RWMutex
+	entries map[string]string
+	order   []string
+}
+
+func newSessionProjectCache() *sessionProjectCache {
+	return &sessionProjectCache{
+		entries: make(map[string]string, 64),
+		order:   make([]string, 0, 64),
+	}
+}
+
+func (c *sessionProjectCache) get(sessionID string) (string, bool) {
+	if c == nil || sessionID == "" {
+		return "", false
+	}
+	c.mu.RLock()
+	projectID, ok := c.entries[sessionID]
+	c.mu.RUnlock()
+	return projectID, ok
+}
+
+func (c *sessionProjectCache) set(sessionID, projectID string) {
+	if c == nil || sessionID == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.entries[sessionID]; exists {
+		c.entries[sessionID] = projectID
+		return
+	}
+	if len(c.entries) >= defaultSessionProjectCacheCapacity {
+		for len(c.order) > 0 {
+			evict := c.order[0]
+			c.order[0] = ""
+			c.order = c.order[1:]
+			if _, ok := c.entries[evict]; ok {
+				delete(c.entries, evict)
+				break
+			}
+		}
+	}
+	c.entries[sessionID] = projectID
+	c.order = append(c.order, sessionID)
+}
+
+func (c *sessionProjectCache) delete(sessionID string) {
+	if c == nil || sessionID == "" {
+		return
+	}
+	c.mu.Lock()
+	delete(c.entries, sessionID)
+	c.mu.Unlock()
 }
 
 // NewSessionGranularStore 构造会话粒度存储；router 为 nil 时所有方法
 // 退化为空操作/空结果（测试桩兼容）。
 func NewSessionGranularStore(router *Router) *SessionGranularStore {
-	return &SessionGranularStore{router: router}
+	return &SessionGranularStore{
+		router:      router,
+		locateCache: newSessionProjectCache(),
+	}
 }
 
 // SetWorkspaceResolver 注入会话绑定项目解析器（boot 装配点：从
@@ -169,9 +236,16 @@ func (store *SessionGranularStore) SaveRecordRaw(projectID, sessionID string, pa
 			}
 		}
 		_, err := store.router.SetSessionArchivedWorkspace(projectID, sessionID, archived)
+		if err == nil {
+			store.locateCache.set(sessionID, projectID)
+		}
 		return err
 	}
-	return store.router.SaveStateWorkspace(projectID, sessionID, payload)
+	err := store.router.SaveStateWorkspace(projectID, sessionID, payload)
+	if err == nil {
+		store.locateCache.set(sessionID, projectID)
+	}
+	return err
 }
 
 // SaveSessionTitle 写会话标题（v8：message head 的目录枚举面
@@ -226,9 +300,13 @@ func (store *SessionGranularStore) LoadRecordRaw(projectID, sessionID string) ([
 	return store.router.LoadStateWorkspace(store.projectID(projectID), sessionID)
 }
 
-// sessionIndexed 报告会话是否已出现在项目索引（物理实现 = Router
-// workspace 列表，即 manifest/meta 存在性）。
+// sessionIndexed 报告会话是否已出现在项目索引（v8 走 O(1) 单目录
+// SessionMetaWorkspace 点查，避免 ListWorkspace 全目录扫描；非 jsonRepository
+// 后端回退 ListWorkspace）。
 func (store *SessionGranularStore) sessionIndexed(projectID, sessionID string) bool {
+	if meta, handled, err := store.router.SessionMetaWorkspace(projectID, sessionID); handled {
+		return err == nil && meta.SessionID == sessionID
+	}
 	for _, meta := range store.router.ListWorkspace(projectID) {
 		if meta.SessionID == sessionID {
 			return true
@@ -311,17 +389,27 @@ func (store *SessionGranularStore) ResolveProjectForSession(sessionID string) st
 		if projectID := resolver(sessionID); projectID != "" {
 			// 绑定项目缺数据而默认项目有：按数据实际所在回退（迁移中/旧布局）。
 			if !store.sessionIndexed(projectID, sessionID) && store.sessionIndexed("", sessionID) {
+				store.locateCache.set(sessionID, "")
 				return ""
 			}
+			store.locateCache.set(sessionID, projectID)
 			return projectID
 		}
 	}
 	if record, ok, err := store.LoadSession("", sessionID); err == nil && ok && record.Binding.WorkspaceID != "" {
+		store.locateCache.set(sessionID, record.Binding.WorkspaceID)
 		return record.Binding.WorkspaceID
+	}
+	if cachedProjectID, ok := store.locateCache.get(sessionID); ok && cachedProjectID != "" {
+		if store.sessionIndexed(cachedProjectID, sessionID) {
+			return cachedProjectID
+		}
+		store.locateCache.delete(sessionID)
 	}
 	if source := store.projectList(); source != nil {
 		for _, projectID := range source() {
 			if projectID != "" && store.sessionIndexed(projectID, sessionID) {
+				store.locateCache.set(sessionID, projectID)
 				return projectID
 			}
 		}
@@ -384,7 +472,12 @@ func (store *SessionGranularStore) SaveCommit(projectID, sessionID string, commi
 	if store == nil || store.router == nil {
 		return nil
 	}
-	return store.router.SaveCommitWorkspace(store.projectID(projectID), sessionID, commit)
+	projectID = store.projectID(projectID)
+	err := store.router.SaveCommitWorkspace(projectID, sessionID, commit)
+	if err == nil {
+		store.locateCache.set(sessionID, projectID)
+	}
+	return err
 }
 
 // Delete 以会话粒度删除会话（record/history/transcript/toolresults/context
@@ -393,7 +486,17 @@ func (store *SessionGranularStore) Delete(projectID, sessionID string) error {
 	if store == nil || store.router == nil {
 		return nil
 	}
-	return store.router.DeleteWorkspace(store.projectID(projectID), sessionID)
+	projectID = store.projectID(projectID)
+	store.locateCache.delete(sessionID)
+	var sessionDir string
+	if jsonRepo, ok := store.router.jsonRepository(); ok {
+		sessionDir = jsonRepo.sessionDir(Key{ProjectID: projectID, SessionID: sessionID})
+	}
+	err := store.router.DeleteWorkspace(projectID, sessionID)
+	if sessionDir != "" {
+		storelayout.InvalidateSessionDir(sessionDir)
+	}
+	return err
 }
 
 // SessionsOf 按项目索引枚举会话（project = 会话集合；物理实现 = Router
@@ -408,7 +511,18 @@ func (store *SessionGranularStore) SessionsOf(projectID string) ([]SessionInfo, 
 	// workspaceID。
 	metas := store.router.ListWorkspace(projectID)
 	infos := make([]SessionInfo, 0, len(metas))
+	layoutV8 := store.router.LayoutV8()
+	var jsonRepo *jsonRepository
+	if layoutV8 {
+		jsonRepo, _ = store.router.jsonRepository()
+	}
 	for _, meta := range metas {
+		if layoutV8 {
+			// v8 下 ListWorkspace 已经读过每个会话的 metadata/message.json，
+			// 直接复用 meta 并只查归档/草稿状态，避免每个会话二次 readMetaFromDir。
+			infos = append(infos, sessionInfoFromMetaV8(store.router, jsonRepo, projectID, meta))
+			continue
+		}
 		// 目录枚举用字面项目读取 record（不做 "" → active scope 替换），
 		// 保证标题补全不随视图切换读错项目。
 		record, ok := store.loadSessionLiteral(projectID, meta.SessionID)
@@ -436,6 +550,23 @@ func (store *SessionGranularStore) SessionsOf(projectID string) ([]SessionInfo, 
 		infos = append(infos, info)
 	}
 	return infos, nil
+}
+
+func sessionInfoFromMetaV8(router *Router, jsonRepo *jsonRepository, projectID string, meta frameworkStorage.SessionMeta) SessionInfo {
+	status := StatusActive
+	if archivedAt, _, err := router.SessionArchivedWorkspace(projectID, meta.SessionID); err == nil && !archivedAt.IsZero() {
+		status = StatusArchived
+	} else if jsonRepo != nil && jsonRepo.hasDraft(Key{ProjectID: projectID, SessionID: meta.SessionID}) {
+		status = StatusDraft
+	}
+	return SessionInfo{
+		ID:         meta.SessionID,
+		Title:      meta.Summary,
+		Kind:       KindMain,
+		Status:     status,
+		UpdatedAt:  meta.UpdatedAt,
+		TokenCount: meta.TokenCount,
+	}
 }
 
 // loadSessionLiteral 以字面项目 ID 读取会话记录（不替换 "" 为活跃作用域；

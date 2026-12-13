@@ -43,6 +43,22 @@ type Manager struct {
 	// curated 是本次启动从插件根读到的精选目录（来源读数的判定源）。零值 = 没读到
 	// （自建根/用户树可以不带这份文件）⇒ 来源面一律留空，不编默认值。
 	curated CuratedCatalog
+
+	// activePrompt caches the hydrated Markdown body for at most the single active
+	// plugin so idle sessiond processes do not retain inactive plugin bodies.
+	activePromptName    string
+	activePromptSize    int64
+	activePromptModNano int64
+	activePrompt        string
+	activePromptLoaded  bool
+}
+
+func (m *Manager) clearActivePromptLocked() {
+	m.activePromptName = ""
+	m.activePromptSize = 0
+	m.activePromptModNano = 0
+	m.activePrompt = ""
+	m.activePromptLoaded = false
 }
 
 func NewManager(loader *Loader, tools ToolBackend, mcp MCPBackend, skills SkillBackend) *Manager {
@@ -71,7 +87,7 @@ func (m *Manager) SourceReading(name string) (SourceReading, bool) {
 }
 
 func (m *Manager) Load() error {
-	plugins, err := m.loader.LoadAll()
+	plugins, err := m.loader.LoadMetadataAll()
 	if err != nil {
 		return err
 	}
@@ -151,6 +167,7 @@ func (m *Manager) Activate(ctx context.Context, name string) error {
 		return errors.Join(err, cleanupErr)
 	}
 	m.current = name
+	m.clearActivePromptLocked()
 	return nil
 }
 
@@ -181,14 +198,54 @@ func (m *Manager) Deactivate(ctx context.Context) error {
 		return errors.Join(err, restoreErr)
 	}
 	m.current = ""
+	m.clearActivePromptLocked()
 	return nil
 }
 
 func (m *Manager) Current() (Plugin, bool) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	p, ok := m.plugins[m.current]
-	return p, ok
+	if !ok {
+		m.mu.Unlock()
+		return Plugin{}, false
+	}
+	if !p.promptLazy || p.Prompt != "" || p.FilePath == "" {
+		m.mu.Unlock()
+		return p, true
+	}
+	if m.activePromptLoaded &&
+		m.activePromptName == p.Name &&
+		m.activePromptSize == p.contentSize &&
+		m.activePromptModNano == p.contentModTimeNano {
+		p.Prompt = m.activePrompt
+		p.promptLazy = false
+		m.mu.Unlock()
+		return p, true
+	}
+	name := p.Name
+	filePath := p.FilePath
+	size := p.contentSize
+	modNano := p.contentModTimeNano
+	m.mu.Unlock()
+
+	prompt, err := readPluginPrompt(filePath)
+	if err == nil {
+		p.Prompt = prompt
+		m.mu.Lock()
+		if cur, exists := m.plugins[name]; exists &&
+			m.current == name &&
+			cur.contentSize == size &&
+			cur.contentModTimeNano == modNano {
+			m.activePromptName = name
+			m.activePromptSize = size
+			m.activePromptModNano = modNano
+			m.activePrompt = prompt
+			m.activePromptLoaded = true
+		}
+		m.mu.Unlock()
+	}
+	p.promptLazy = false
+	return p, true
 }
 
 func (m *Manager) All() []Plugin {
@@ -253,12 +310,13 @@ func (m *Manager) Reload(ctx context.Context) (ReloadReport, error) {
 	if m == nil || m.loader == nil {
 		return ReloadReport{}, fmt.Errorf("plugins_reload: loader is not configured")
 	}
-	next, err := m.loader.LoadAll()
+	next, err := m.loader.LoadMetadataAll()
 	if err != nil {
 		return ReloadReport{}, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.clearActivePromptLocked()
 
 	previous := make(map[string]Plugin, len(m.plugins))
 	for name, p := range m.plugins {

@@ -246,6 +246,123 @@ func TestDomainUnitAndActive(t *testing.T) {
 	}
 }
 
+func TestDomainLockFreeUnitAndActiveConsistency(t *testing.T) {
+	domain := NewDomain()
+	defer domain.Close()
+
+	if u, active := domain.UnitAndActive("a"); u != nil || active != "" {
+		t.Fatalf("initial UnitAndActive = (%v, %q), want (nil, \"\")", u, active)
+	}
+
+	a, err := NewSessionUnit("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewSessionUnit("b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	domain.Register(a)
+	if u, active := domain.UnitAndActive("a"); u != a || active != "" {
+		t.Fatalf("after Register(a): (%v, %q), want (%v, \"\")", u, active, a)
+	}
+
+	domain.SetActive("a")
+	if u, active := domain.UnitAndActive("a"); u != a || active != "a" {
+		t.Fatalf("after SetActive(a): (%v, %q), want (%v, a)", u, active, a)
+	}
+
+	domain.Register(b)
+	if u, active := domain.UnitAndActive("b"); u != b || active != "a" {
+		t.Fatalf("after Register(b): (%v, %q), want (%v, a)", u, active, b)
+	}
+	if domain.Live() != 2 {
+		t.Fatalf("Live() = %d, want 2", domain.Live())
+	}
+
+	domain.SetActive("b")
+	if u, active := domain.UnitAndActive("b"); u != b || active != "b" {
+		t.Fatalf("after SetActive(b): (%v, %q), want (%v, b)", u, active, b)
+	}
+	if u, active := domain.UnitAndActive("a"); u != a || active != "b" {
+		t.Fatalf("background UnitAndActive(a): (%v, %q), want (%v, b)", u, active, a)
+	}
+
+	// Removing the currently active session clears activeUnit while preserving activeID.
+	domain.Remove("b")
+	if u, active := domain.UnitAndActive("b"); u != nil || active != "b" {
+		t.Fatalf("after Remove(b): (%v, %q), want (nil, b)", u, active)
+	}
+	if domain.Unit("b") != nil || domain.Live() != 1 {
+		t.Fatalf("after Remove(b): Unit(b)=%v Live=%d", domain.Unit("b"), domain.Live())
+	}
+
+	// Re-registering the active session ID must immediately refresh activeUnit.
+	b2, err := NewSessionUnit("b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	domain.Register(b2)
+	if u, active := domain.UnitAndActive("b"); u != b2 || active != "b" {
+		t.Fatalf("after re-Register(b2): (%v, %q), want (%v, b)", u, active, b2)
+	}
+
+	// Verify zero allocations on the lock-free hot path.
+	allocs := testing.AllocsPerRun(100, func() {
+		u, active := domain.UnitAndActive("b")
+		if u != b2 || active != "b" {
+			t.Fatalf("unexpected (%v, %q)", u, active)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("UnitAndActive allocs = %v, want 0", allocs)
+	}
+
+	// Concurrent readers + writers: no torn unit IDs or races.
+	stop := make(chan struct{})
+	var readers sync.WaitGroup
+	for r := 0; r < 4; r++ {
+		readers.Add(1)
+		go func(id int) {
+			defer readers.Done()
+			target := fmt.Sprintf("conc-%d", id%2)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					if u, _ := domain.UnitAndActive(target); u != nil && u.ID != target {
+						t.Errorf("torn unit read: got %q for %q", u.ID, target)
+						return
+					}
+					_ = domain.ActiveID()
+					_ = domain.Live()
+				}
+			}
+		}(r)
+	}
+	c0, _ := NewSessionUnit("conc-0")
+	c1, _ := NewSessionUnit("conc-1")
+	for i := 0; i < 100; i++ {
+		domain.Register(c0)
+		domain.SetActive("conc-0")
+		domain.Register(c1)
+		domain.SetActive("conc-1")
+		domain.Remove("conc-0")
+		domain.Remove("conc-1")
+	}
+	close(stop)
+	readers.Wait()
+
+	domain.Close()
+	if u, active := domain.UnitAndActive("a"); u != nil || active != "" {
+		t.Fatalf("after Close: (%v, %q), want (nil, \"\")", u, active)
+	}
+	if domain.Live() != 0 || domain.ActiveID() != "" || domain.UnitIDs() != nil {
+		t.Fatalf("after Close: Live=%d ActiveID=%q UnitIDs=%v", domain.Live(), domain.ActiveID(), domain.UnitIDs())
+	}
+}
+
 func TestViewDurableCountCacheAndAppendAssistantDelta(t *testing.T) {
 	view := &View{
 		Conversation: []model.Message{

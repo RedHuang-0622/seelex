@@ -10,6 +10,7 @@ package sessionstate
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 )
 
 var domainReplyPool = sync.Pool{
@@ -23,12 +24,7 @@ type domainCmdKind int
 const (
 	domainCmdRegister domainCmdKind = iota
 	domainCmdRemove
-	domainCmdUnit
-	domainCmdUnitAndActive
-	domainCmdUnitIDs
-	domainCmdLive
 	domainCmdSetActive
-	domainCmdActiveID
 	// 进程内 role/teammate 回合的活登记表（见 role_turn_cancel.go）。它不是
 	// SessionUnit：role 回合是派生执行面，登记成单元会让 UnitIDs/Live 与
 	// "任意会话在跑"的判据把空闲角色误读成在跑聊天回合。
@@ -42,10 +38,7 @@ const (
 )
 
 type domainReply struct {
-	unit   *SessionUnit
-	ids    []string
-	live   int
-	active string
+	ids []string
 	// token 是 roleTurn 登记的世代号（release 只清自己那一项）。
 	token uint64
 	// roleTurnCancel 是 takeRoleTurn 交回的取消函数（无登记 = nil）。
@@ -63,12 +56,23 @@ type domainCmd struct {
 	token   uint64
 }
 
+// domainSnapshot 是由单一 actor goroutine 发布的不可变只读快照。
+// 任何读路径（Unit / UnitAndActive / ActiveID / Live / UnitIDs）经 atomic.Pointer
+// 无锁读取，消除流式热路径上每 token 一次的 channel 往返开销；写路径仍完全串行在
+// actor loop 内，并在回复调用方之前发布新快照，保证线性一致性。
+type domainSnapshot struct {
+	units      map[string]*SessionUnit
+	activeID   string
+	activeUnit *SessionUnit
+}
+
 // Domain 是会话域：actor 持有 units 注册表与 activeID（V 指针）。
-// 方法经 channel 命令与单 goroutine 交互，无互斥锁。
+// 写操作经 channel 命令与单 goroutine 交互；读操作消费 actor 发布的不可变快照，无互斥锁。
 type Domain struct {
 	cmds   chan domainCmd
 	stopCh chan struct{}
 	done   chan struct{}
+	snap   atomic.Pointer[domainSnapshot]
 }
 
 // NewDomain 启动会话域 actor（单 goroutine 持有注册表与 V）。
@@ -78,19 +82,43 @@ func NewDomain() *Domain {
 		stopCh: make(chan struct{}),
 		done:   make(chan struct{}),
 	}
+	domain.snap.Store(&domainSnapshot{})
 	go domain.loop()
 	return domain
 }
 
 // loop 是注册表与 V 的唯一所有者。
 func (domain *Domain) loop() {
-	defer close(domain.done)
+	defer func() {
+		domain.snap.Store(nil)
+		close(domain.done)
+	}()
 	units := make(map[string]*SessionUnit)
+	var publishedUnits map[string]*SessionUnit
 	// roleTurns 是进程内 role/teammate 回合的活登记表（键 = 角色会话 ID）；
 	// 与 units 分开持有，不参与 Live()/UnitIDs()（它们问的是"聊天会话"）。
 	roleTurns := make(map[string]roleTurnRegistration)
 	var roleTurnSeq uint64
 	activeID := ""
+	publishUnits := func() {
+		cloned := make(map[string]*SessionUnit, len(units))
+		for k, v := range units {
+			cloned[k] = v
+		}
+		publishedUnits = cloned
+		domain.snap.Store(&domainSnapshot{
+			units:      publishedUnits,
+			activeID:   activeID,
+			activeUnit: publishedUnits[activeID],
+		})
+	}
+	publishActive := func() {
+		domain.snap.Store(&domainSnapshot{
+			units:      publishedUnits,
+			activeID:   activeID,
+			activeUnit: publishedUnits[activeID],
+		})
+	}
 	for {
 		select {
 		case cmd := <-domain.cmds:
@@ -98,28 +126,21 @@ func (domain *Domain) loop() {
 			case domainCmdRegister:
 				if cmd.unit != nil {
 					units[cmd.unit.ID] = cmd.unit
+					publishUnits()
 				}
 				domain.reply(cmd, domainReply{})
 			case domainCmdRemove:
-				delete(units, cmd.sid)
-				domain.reply(cmd, domainReply{})
-			case domainCmdUnit:
-				domain.reply(cmd, domainReply{unit: units[cmd.sid]})
-			case domainCmdUnitAndActive:
-				domain.reply(cmd, domainReply{unit: units[cmd.sid], active: activeID})
-			case domainCmdUnitIDs:
-				ids := make([]string, 0, len(units))
-				for sid := range units {
-					ids = append(ids, sid)
+				if _, existed := units[cmd.sid]; existed {
+					delete(units, cmd.sid)
+					publishUnits()
 				}
-				domain.reply(cmd, domainReply{ids: ids})
-			case domainCmdLive:
-				domain.reply(cmd, domainReply{live: len(units)})
-			case domainCmdSetActive:
-				activeID = cmd.sid
 				domain.reply(cmd, domainReply{})
-			case domainCmdActiveID:
-				domain.reply(cmd, domainReply{active: activeID})
+			case domainCmdSetActive:
+				if activeID != cmd.sid {
+					activeID = cmd.sid
+					publishActive()
+				}
+				domain.reply(cmd, domainReply{})
 			case domainCmdRegisterRoleTurn:
 				roleTurnSeq++
 				roleTurns[cmd.sid] = roleTurnRegistration{
@@ -149,6 +170,7 @@ func (domain *Domain) loop() {
 				}
 				domain.reply(cmd, domainReply{ids: ids})
 			case domainCmdClose:
+				domain.snap.Store(nil)
 				close(domain.stopCh)
 				return
 			}
@@ -207,25 +229,62 @@ func (domain *Domain) Remove(sid string) {
 	domain.call(domainCmd{kind: domainCmdRemove, sid: sid})
 }
 
-// Unit 返回指定会话单元；不存在时返回 nil。
+// Unit 返回指定会话单元；不存在时返回 nil（无锁读取不可变快照）。
 func (domain *Domain) Unit(sid string) *SessionUnit {
-	return domain.call(domainCmd{kind: domainCmdUnit, sid: sid}).unit
+	if domain == nil {
+		return nil
+	}
+	snap := domain.snap.Load()
+	if snap == nil {
+		return nil
+	}
+	if sid == snap.activeID {
+		return snap.activeUnit
+	}
+	return snap.units[sid]
 }
 
-// UnitAndActive 在单次 actor 往返中同时返回指定会话单元与当前活跃会话 ID。
+// UnitAndActive 无锁读取指定会话单元与当前活跃会话 ID（流式热路径零 channel 往返）。
 func (domain *Domain) UnitAndActive(sid string) (*SessionUnit, string) {
-	reply := domain.call(domainCmd{kind: domainCmdUnitAndActive, sid: sid})
-	return reply.unit, reply.active
+	if domain == nil {
+		return nil, ""
+	}
+	snap := domain.snap.Load()
+	if snap == nil {
+		return nil, ""
+	}
+	if sid == snap.activeID {
+		return snap.activeUnit, snap.activeID
+	}
+	return snap.units[sid], snap.activeID
 }
 
 // UnitIDs 返回全部驻留会话 ID（排序由调用方负责）。
 func (domain *Domain) UnitIDs() []string {
-	return domain.call(domainCmd{kind: domainCmdUnitIDs}).ids
+	if domain == nil {
+		return nil
+	}
+	snap := domain.snap.Load()
+	if snap == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(snap.units))
+	for sid := range snap.units {
+		ids = append(ids, sid)
+	}
+	return ids
 }
 
 // Live 返回当前驻留会话数（测试与监控用）。
 func (domain *Domain) Live() int {
-	return domain.call(domainCmd{kind: domainCmdLive}).live
+	if domain == nil {
+		return 0
+	}
+	snap := domain.snap.Load()
+	if snap == nil {
+		return 0
+	}
+	return len(snap.units)
 }
 
 // SetActive 移动当前视图指针 V（hot_attach / cold_load 发布后调用）。
@@ -238,9 +297,16 @@ func (domain *Domain) SetActive(sid string) {
 	domain.call(domainCmd{kind: domainCmdSetActive, sid: sid})
 }
 
-// ActiveID 返回当前视图指针指向的会话 ID。
+// ActiveID 返回当前视图指针指向的会话 ID（无锁读取不可变快照）。
 func (domain *Domain) ActiveID() string {
-	return domain.call(domainCmd{kind: domainCmdActiveID}).active
+	if domain == nil {
+		return ""
+	}
+	snap := domain.snap.Load()
+	if snap == nil {
+		return ""
+	}
+	return snap.activeID
 }
 
 // Close 停止会话域 actor（幂等；Shutdown/测试 teardown 使用）。关闭是 actor

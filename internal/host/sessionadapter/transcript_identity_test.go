@@ -45,3 +45,47 @@ func TestAdaptTranscriptEventsCarriesClientMsgIDs(t *testing.T) {
 		t.Fatalf("读回行丢掉了 client_msg_ids：%v（冷恢复/快照按身份认领，不许在转换处丢失）", back[0].ClientMsgIDs)
 	}
 }
+
+func TestAdaptAndStoreTranscriptEventsZeroCopy(t *testing.T) {
+	source := []store.Event{
+		{
+			Seq: 1, TaskID: "t-1", MessageID: "m-1",
+			Role: "user", Kind: "user_input", Content: "hello",
+			ClientMsgIDs: []string{"cmid-1"},
+			CommitID:     "commit-1",
+		},
+		{
+			Seq: 2, TaskID: "t-1", MessageID: "m-2",
+			Role: "assistant", Kind: "tool_call",
+			ToolCalls: []store.EventToolCall{{ID: "c1", Name: "read", Arguments: "{}"}},
+			CommitID:  "commit-1",
+		},
+	}
+
+	if got := adaptTranscriptEvents(nil); got == nil || len(got) != 0 {
+		t.Fatalf("adaptTranscriptEvents(nil) = %#v, want non-nil empty slice", got)
+	}
+	if got := storeTranscriptEvents(nil); got == nil || len(got) != 0 {
+		t.Fatalf("storeTranscriptEvents(nil) = %#v, want non-nil empty slice", got)
+	}
+
+	adaptAllocs := testing.AllocsPerRun(50, func() {
+		got := adaptTranscriptEvents(source)
+		if len(got) != len(source) || got[0].CommitID != "commit-1" {
+			t.Fatalf("unexpected adapted result: %#v", got)
+		}
+	})
+	if adaptAllocs != 0 {
+		t.Fatalf("adaptTranscriptEvents allocs = %.1f, want 0 (store.Event and model.TranscriptEvent are identical aliases)", adaptAllocs)
+	}
+
+	storeAllocs := testing.AllocsPerRun(50, func() {
+		got := storeTranscriptEvents(source)
+		if len(got) != len(source) || got[0].CommitID != "commit-1" {
+			t.Fatalf("unexpected stored result: %#v", got)
+		}
+	})
+	if storeAllocs != 0 {
+		t.Fatalf("storeTranscriptEvents allocs = %.1f, want 0 (store.Event and model.TranscriptEvent are identical aliases)", storeAllocs)
+	}
+}

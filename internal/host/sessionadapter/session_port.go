@@ -948,53 +948,25 @@ func (port SessionPort) LoadToolResultWorkspace(workspaceID, id, resultRef strin
 	}, nil
 }
 
+// storeTranscriptEvents converts model.TranscriptEvent slices to store.Event.
+// Both types are aliases of protocol.TranscriptEvent, so non-empty slices pass
+// through without intermediate copying while preserving all identity fields
+// (including ClientMsgIDs, Images, Documents, CommitID, and InOutJSON).
 func storeTranscriptEvents(events []model.TranscriptEvent) []store.Event {
-	stored := make([]store.Event, len(events))
-	for index, event := range events {
-		calls := make([]store.EventToolCall, len(event.ToolCalls))
-		for callIndex, call := range event.ToolCalls {
-			calls[callIndex] = store.EventToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments}
-		}
-		stored[index] = store.Event{
-			Seq: event.Seq, TaskID: event.TaskID, MessageID: event.MessageID, Role: event.Role,
-			Kind: event.Kind, ReasoningContent: event.ReasoningContent, Content: event.Content,
-			ProviderContent: event.ProviderContent,
-			ToolCallID:      event.ToolCallID, Name: event.Name, ToolCalls: calls,
-			ResultRef: event.ResultRef, TokenCount: event.TokenCount,
-			WireMaterial: event.WireMaterial, CreatedAt: event.CreatedAt,
-			RoleName: event.RoleName, RoleSessionID: event.RoleSessionID,
-			RoundID: event.RoundID, UnitSeq: event.UnitSeq,
-			ConfigRole: event.ConfigRole, ConfigModel: event.ConfigModel, ConfigProvider: event.ConfigProvider,
-			// ClientMsgIDs 随行落盘：它是前端乐观行认领的唯一身份键，快照/冷恢复
-			// 的权威用户行没有它，认领就退化为正文猜测（M1）。
-			ClientMsgIDs: append([]string(nil), event.ClientMsgIDs...),
-		}
+	if len(events) == 0 {
+		return []store.Event{}
 	}
-	return stored
+	return events
 }
 
+// adaptTranscriptEvents converts store.Event slices to model.TranscriptEvent.
+// Both types are aliases of protocol.TranscriptEvent, so non-empty slices pass
+// through without intermediate copying while preserving all identity fields.
 func adaptTranscriptEvents(events []store.Event) []model.TranscriptEvent {
-	adapted := make([]model.TranscriptEvent, len(events))
-	for index, event := range events {
-		calls := make([]model.TranscriptToolCall, len(event.ToolCalls))
-		for callIndex, call := range event.ToolCalls {
-			calls[callIndex] = model.TranscriptToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments}
-		}
-		adapted[index] = model.TranscriptEvent{
-			Seq: event.Seq, TaskID: event.TaskID, MessageID: event.MessageID, Role: event.Role,
-			Kind: event.Kind, ReasoningContent: event.ReasoningContent, Content: event.Content,
-			ProviderContent: event.ProviderContent,
-			ToolCallID:      event.ToolCallID, Name: event.Name, ToolCalls: calls,
-			ResultRef: event.ResultRef, TokenCount: event.TokenCount,
-			WireMaterial: event.WireMaterial, CreatedAt: event.CreatedAt,
-			RoleName: event.RoleName, RoleSessionID: event.RoleSessionID,
-			RoundID: event.RoundID, UnitSeq: event.UnitSeq,
-			ConfigRole: event.ConfigRole, ConfigModel: event.ConfigModel, ConfigProvider: event.ConfigProvider,
-			// ClientMsgIDs 读回：冷恢复/快照投影据此把身份带给前端（M1）。
-			ClientMsgIDs: append([]string(nil), event.ClientMsgIDs...),
-		}
+	if len(events) == 0 {
+		return []model.TranscriptEvent{}
 	}
-	return adapted
+	return events
 }
 
 // adaptCompactionRecords 把压缩记录通道的原始行还原成应用侧记录。解析不了的行

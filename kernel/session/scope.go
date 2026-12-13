@@ -2,11 +2,81 @@ package session_runtime
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
 	switching "github.com/RedHuang-0622/seelex/kernel/sessionpolicy"
 )
+
+const defaultLocateCacheCapacity = 2048
+
+type locateCacheKey struct {
+	coord     *Coordinator
+	sessionID string
+}
+
+type locateCacheEntry struct {
+	projectID string
+	meta      model.SessionInfo
+}
+
+type locateCache struct {
+	mu      sync.RWMutex
+	entries map[locateCacheKey]locateCacheEntry
+	order   []locateCacheKey
+}
+
+var sessionLocateCache = locateCache{
+	entries: make(map[locateCacheKey]locateCacheEntry, 64),
+	order:   make([]locateCacheKey, 0, 64),
+}
+
+func (lc *locateCache) get(coord *Coordinator, sessionID string) (locateCacheEntry, bool) {
+	if coord == nil || sessionID == "" {
+		return locateCacheEntry{}, false
+	}
+	lc.mu.RLock()
+	entry, ok := lc.entries[locateCacheKey{coord: coord, sessionID: sessionID}]
+	lc.mu.RUnlock()
+	return entry, ok
+}
+
+func (lc *locateCache) set(coord *Coordinator, sessionID, projectID string, meta model.SessionInfo) {
+	if coord == nil || sessionID == "" {
+		return
+	}
+	key := locateCacheKey{coord: coord, sessionID: sessionID}
+	entry := locateCacheEntry{projectID: projectID, meta: meta}
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	if _, exists := lc.entries[key]; exists {
+		lc.entries[key] = entry
+		return
+	}
+	if len(lc.entries) >= defaultLocateCacheCapacity {
+		for len(lc.order) > 0 {
+			evict := lc.order[0]
+			lc.order[0] = locateCacheKey{}
+			lc.order = lc.order[1:]
+			if _, ok := lc.entries[evict]; ok {
+				delete(lc.entries, evict)
+				break
+			}
+		}
+	}
+	lc.entries[key] = entry
+	lc.order = append(lc.order, key)
+}
+
+func (lc *locateCache) delete(coord *Coordinator, sessionID string) {
+	if coord == nil || sessionID == "" {
+		return
+	}
+	lc.mu.Lock()
+	delete(lc.entries, locateCacheKey{coord: coord, sessionID: sessionID})
+	lc.mu.Unlock()
+}
 
 // FirstUserInputProbeRows 是标题回填一次取几条候选用户输入（首个分片内的
 // 前若干条 user_input 行；首条用户输入通常就是第一行，预算内足够跳过注入行）。
@@ -299,34 +369,173 @@ func (c *Coordinator) LocateSessionResolved(sessionID string) (Location, bool) {
 		return location, false
 	}
 
+	boundID := WorkspaceID(boundWorkspace)
+	titlePort, hasTitlePort := c.Core.Deps.Sessions.(SessionTitlePort)
+
+	// 快路径 1：已绑定工作区时，preferSessionLocation 保证 boundID 内的命中严格
+	// 优于其它项目；优先只查 boundID（有 SessionTitlePort 时走 O(1) 单文件头校验，
+	// 避免 O(P×S) 全盘扫描）。
+	boundScanned := false
+	if boundID != "" {
+		if hasTitlePort {
+			if title, exists, err := titlePort.SessionTitle(boundID, sessionID); err == nil && exists {
+				info := c.locatedSessionInfo(boundID, sessionID, title)
+				sessionLocateCache.set(c, sessionID, boundID, info)
+				return c.buildSessionLocation(boundID, info, boundWorkspace), true
+			}
+		} else {
+			boundScanned = true
+			if loc, found := c.locateInProject(granular, boundID, sessionID, boundWorkspace); found {
+				sessionLocateCache.set(c, sessionID, boundID, loc.Meta)
+				return loc, true
+			}
+		}
+	}
+
+	// 快路径 2：有 SessionTitlePort 时，先 O(1) 校验上次定位缓存的 projectID，
+	// 未命中再对各已知项目做 O(P) 单文件头探测；仅在跨项目重名（>1 命中）时
+	// 才对命中的少量项目调 SessionsOf 比较 UpdatedAt。
+	if hasTitlePort {
+		if cached, hit := sessionLocateCache.get(c, sessionID); hit && (boundID == "" || cached.projectID != boundID) {
+			if title, exists, err := titlePort.SessionTitle(cached.projectID, sessionID); err == nil && exists {
+				info := cached.meta
+				if info.ID == "" {
+					info.ID = sessionID
+				}
+				if title != "" {
+					info.Name = title
+				}
+				sessionLocateCache.set(c, sessionID, cached.projectID, info)
+				return c.buildSessionLocation(cached.projectID, info, boundWorkspace), true
+			}
+			sessionLocateCache.delete(c, sessionID)
+		}
+
+		type titleMatch struct {
+			projectID string
+			title     string
+		}
+		var matches []titleMatch
+		for _, projectID := range c.allProjectIDs() {
+			if boundID != "" && projectID == boundID {
+				continue
+			}
+			if title, exists, err := titlePort.SessionTitle(projectID, sessionID); err == nil && exists {
+				matches = append(matches, titleMatch{projectID: projectID, title: title})
+			}
+		}
+		if len(matches) == 1 {
+			m := matches[0]
+			info := c.locatedSessionInfo(m.projectID, sessionID, m.title)
+			sessionLocateCache.set(c, sessionID, m.projectID, info)
+			return c.buildSessionLocation(m.projectID, info, boundWorkspace), true
+		}
+		if len(matches) > 1 {
+			var selected Location
+			found := false
+			for _, m := range matches {
+				if loc, ok := c.locateInProject(granular, m.projectID, sessionID, boundWorkspace); ok {
+					if !found || preferSessionLocation(loc, selected, boundID) {
+						selected = loc
+						found = true
+					}
+				}
+			}
+			if found {
+				sessionLocateCache.set(c, sessionID, selected.WorkspaceID, selected.Meta)
+				return selected, true
+			}
+		}
+	}
+
 	var selected Location
 	found := false
 	for _, projectID := range c.allProjectIDs() {
-		for _, info := range granular.SessionsOf(projectID) {
-			if info.ID != sessionID {
-				continue
-			}
-			// 键取自"数据实际所在的项目"（projectID 可能是 "" = 默认项目），
-			// 与能不能取到该项目的展示元数据无关。
-			location := Location{Meta: info, WorkspaceID: projectID}
-			if projectID != "" && c.Core.Deps.Workspace != nil {
-				if workspace, err := c.Core.Deps.Workspace.Get(projectID); err == nil {
-					location.Workspace = &workspace
-				}
-			}
-			if !found || preferSessionLocation(location, selected, WorkspaceID(boundWorkspace)) {
-				selected = location
+		if boundScanned && projectID == boundID {
+			continue
+		}
+		if loc, ok := c.locateInProject(granular, projectID, sessionID, boundWorkspace); ok {
+			if !found || preferSessionLocation(loc, selected, boundID) {
+				selected = loc
 				found = true
 			}
 		}
 	}
 	if found {
+		sessionLocateCache.set(c, sessionID, selected.WorkspaceID, selected.Meta)
 		return selected, true
 	}
+	sessionLocateCache.delete(c, sessionID)
 	if boundWorkspace != nil {
 		return Location{WorkspaceID: boundWorkspace.ID, Workspace: boundWorkspace, Meta: model.SessionInfo{ID: sessionID}}, true
 	}
 	return Location{Meta: model.SessionInfo{ID: sessionID}}, false
+}
+
+func (c *Coordinator) buildSessionLocation(projectID string, info model.SessionInfo, boundWorkspace *model.WorkspaceInfo) Location {
+	// 键取自"数据实际所在的项目"（projectID 可能是 "" = 默认项目），
+	// 与能不能取到该项目的展示元数据无关。
+	location := Location{Meta: info, WorkspaceID: projectID}
+	if boundWorkspace != nil && boundWorkspace.ID == projectID {
+		location.Workspace = boundWorkspace
+		return location
+	}
+	if projectID != "" && c.Core.Deps.Workspace != nil {
+		if workspace, err := c.Core.Deps.Workspace.Get(projectID); err == nil {
+			location.Workspace = &workspace
+		}
+	}
+	return location
+}
+
+func (c *Coordinator) locatedSessionInfo(projectID, sessionID, title string) model.SessionInfo {
+	if cached, ok := sessionLocateCache.get(c, sessionID); ok && cached.projectID == projectID {
+		info := cached.meta
+		if info.ID == "" {
+			info.ID = sessionID
+		}
+		if title != "" {
+			info.Name = title
+		}
+		return info
+	}
+	if info, ok := c.catalogSessionInfo(projectID, sessionID); ok {
+		if title != "" {
+			info.Name = title
+		}
+		return info
+	}
+	return model.SessionInfo{ID: sessionID, Name: title}
+}
+
+func (c *Coordinator) catalogSessionInfo(projectID, sessionID string) (model.SessionInfo, bool) {
+	c.catalogMu.Lock()
+	rows := c.catalogGrid[projectID]
+	for _, info := range rows {
+		if info.ID == sessionID {
+			c.catalogMu.Unlock()
+			return info, true
+		}
+	}
+	c.catalogMu.Unlock()
+	return model.SessionInfo{}, false
+}
+
+func (c *Coordinator) locateInProject(granular SessionGranularPort, projectID, sessionID string, boundWorkspace *model.WorkspaceInfo) (Location, bool) {
+	boundID := WorkspaceID(boundWorkspace)
+	var selected Location
+	found := false
+	for _, info := range granular.SessionsOf(projectID) {
+		if info.ID != sessionID {
+			continue
+		}
+		location := c.buildSessionLocation(projectID, info, boundWorkspace)
+		if !found || preferSessionLocation(location, selected, boundID) {
+			selected = location
+			found = true
+		}
+	}
+	return selected, found
 }
 
 func preferSessionLocation(candidate, current Location, boundWorkspaceID string) bool {

@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -57,6 +58,17 @@ func (l *Loader) PrimaryRoot() string {
 }
 
 func (l *Loader) LoadAll() ([]Plugin, error) {
+	return l.loadAllMode(true)
+}
+
+// LoadMetadataAll discovers plugins and their private skills across roots without
+// retaining Markdown prompt bodies in memory. Callers can hydrate the active
+// plugin's prompt on demand via Plugin.LoadPrompt or Manager.Current.
+func (l *Loader) LoadMetadataAll() ([]Plugin, error) {
+	return l.loadAllMode(false)
+}
+
+func (l *Loader) loadAllMode(includePrompt bool) ([]Plugin, error) {
 	seen := make(map[string]Plugin)
 	for _, root := range l.roots {
 		entries, err := os.ReadDir(root)
@@ -73,7 +85,7 @@ func (l *Loader) LoadAll() ([]Plugin, error) {
 			if _, exists := seen[entry.Name()]; exists {
 				continue
 			}
-			loaded, err := loadPlugin(root, entry.Name())
+			loaded, err := loadPluginMode(root, entry.Name(), includePrompt)
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
@@ -121,10 +133,11 @@ type cachedPluginManifest struct {
 	include       []string
 	exclude       []string
 	prompt        string
+	promptLoaded  bool
 	mcpServers    []MCPServer
 }
 
-func (m cachedPluginManifest) toPlugin(path string, skills []skill.Skill) Plugin {
+func (m cachedPluginManifest) toPlugin(path string, skills []skill.Skill, includePrompt bool) Plugin {
 	var include []string
 	if len(m.include) > 0 {
 		include = append([]string(nil), m.include...)
@@ -133,17 +146,24 @@ func (m cachedPluginManifest) toPlugin(path string, skills []skill.Skill) Plugin
 	if len(m.exclude) > 0 {
 		exclude = append([]string(nil), m.exclude...)
 	}
+	prompt := ""
+	if includePrompt {
+		prompt = m.prompt
+	}
 	return Plugin{
-		SchemaVersion: m.schemaVersion,
-		Name:          m.name,
-		Description:   m.description,
-		Include:       include,
-		Exclude:       exclude,
-		Prompt:        m.prompt,
-		RootDir:       m.pluginRoot,
-		FilePath:      path,
-		MCPServers:    cloneMCPServers(m.mcpServers),
-		Skills:        skills,
+		SchemaVersion:      m.schemaVersion,
+		Name:               m.name,
+		Description:        m.description,
+		Include:            include,
+		Exclude:            exclude,
+		Prompt:             prompt,
+		RootDir:            m.pluginRoot,
+		FilePath:           path,
+		MCPServers:         cloneMCPServers(m.mcpServers),
+		Skills:             skills,
+		promptLazy:         !includePrompt,
+		contentSize:        m.size,
+		contentModTimeNano: m.modTimeNano,
 	}
 }
 
@@ -173,7 +193,7 @@ var globalPluginManifestCache = &pluginManifestCache{
 	entries: make(map[string]cachedPluginManifest),
 }
 
-func (c *pluginManifestCache) get(path string, size, modTimeNano int64, directoryName, pluginRoot string) (cachedPluginManifest, bool) {
+func (c *pluginManifestCache) get(path string, size, modTimeNano int64, directoryName, pluginRoot string, needPrompt bool) (cachedPluginManifest, bool) {
 	c.mu.RLock()
 	entry, ok := c.entries[path]
 	c.mu.RUnlock()
@@ -184,6 +204,9 @@ func (c *pluginManifestCache) get(path string, size, modTimeNano int64, director
 		entry.pluginRoot != pluginRoot {
 		return cachedPluginManifest{}, false
 	}
+	if needPrompt && !entry.promptLoaded {
+		return cachedPluginManifest{}, false
+	}
 	return entry, true
 }
 
@@ -191,6 +214,13 @@ func (c *pluginManifestCache) put(path string, entry cachedPluginManifest) {
 	c.mu.Lock()
 	if len(c.entries) >= maxPluginManifestCacheEntries {
 		c.entries = make(map[string]cachedPluginManifest)
+	}
+	if existing, ok := c.entries[path]; ok &&
+		existing.size == entry.size &&
+		existing.modTimeNano == entry.modTimeNano &&
+		existing.promptLoaded && !entry.promptLoaded {
+		c.mu.Unlock()
+		return
 	}
 	c.entries[path] = entry
 	c.mu.Unlock()
@@ -203,16 +233,22 @@ func (c *pluginManifestCache) delete(path string) {
 }
 
 func loadPlugin(root, directoryName string) (Plugin, error) {
+	return loadPluginMode(root, directoryName, true)
+}
+
+func loadPluginMode(root, directoryName string, includePrompt bool) (Plugin, error) {
 	pluginRoot := filepath.Join(root, directoryName)
 	path := filepath.Join(pluginRoot, manifestFile)
 	info, err := os.Stat(path)
 	if err != nil {
 		return Plugin{}, err
 	}
+	size := info.Size()
+	modNano := info.ModTime().UnixNano()
 	var parsed cachedPluginManifest
 	var hit bool
 	if !info.IsDir() {
-		parsed, hit = globalPluginManifestCache.get(path, info.Size(), info.ModTime().UnixNano(), directoryName, pluginRoot)
+		parsed, hit = globalPluginManifestCache.get(path, size, modNano, directoryName, pluginRoot, includePrompt)
 	}
 	if !hit {
 		data, err := os.ReadFile(path)
@@ -220,7 +256,7 @@ func loadPlugin(root, directoryName string) (Plugin, error) {
 			return Plugin{}, err
 		}
 		var meta manifest
-		body, err := frontmatter.Parse(data, &meta)
+		bodyBytes, err := frontmatter.ParseBytes(data, &meta)
 		if err != nil {
 			globalPluginManifestCache.delete(path)
 			return Plugin{}, fmt.Errorf("plugin %q: %w", directoryName, err)
@@ -246,11 +282,20 @@ func loadPlugin(root, directoryName string) (Plugin, error) {
 		}
 		description := strings.TrimSpace(meta.Description)
 		if description == "" {
-			description = firstHeading(body, directoryName)
+			description = firstHeadingBytes(bodyBytes, directoryName)
+		} else {
+			description = strings.Clone(description)
+		}
+		var prompt string
+		if includePrompt {
+			trimmed := bytes.TrimSpace(bodyBytes)
+			if len(trimmed) > 0 {
+				prompt = string(trimmed)
+			}
 		}
 		parsed = cachedPluginManifest{
-			size:          info.Size(),
-			modTimeNano:   info.ModTime().UnixNano(),
+			size:          size,
+			modTimeNano:   modNano,
 			directoryName: directoryName,
 			pluginRoot:    pluginRoot,
 			schemaVersion: meta.SchemaVersion,
@@ -258,18 +303,40 @@ func loadPlugin(root, directoryName string) (Plugin, error) {
 			description:   description,
 			include:       append([]string(nil), meta.Include...),
 			exclude:       append([]string(nil), meta.Exclude...),
-			prompt:        strings.TrimSpace(body),
+			prompt:        prompt,
+			promptLoaded:  includePrompt,
 			mcpServers:    servers,
 		}
-		if !info.IsDir() && int64(len(data)) == info.Size() {
+		if !info.IsDir() && int64(len(data)) == size {
 			globalPluginManifestCache.put(path, parsed)
 		}
 	}
-	skills, err := skill.LoadPluginDir(pluginRoot)
+	var skills []skill.Skill
+	if includePrompt {
+		skills, err = skill.LoadPluginDir(pluginRoot)
+	} else {
+		skills, err = skill.LoadPluginDirMetadata(pluginRoot)
+	}
 	if err != nil {
 		return Plugin{}, fmt.Errorf("plugin %q skills: %w", directoryName, err)
 	}
-	return parsed.toPlugin(path, skills), nil
+	return parsed.toPlugin(path, skills, includePrompt), nil
+}
+
+func readPluginPrompt(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	bodyBytes, err := frontmatter.ParseBytes(data, nil)
+	if err != nil {
+		return "", err
+	}
+	trimmed := bytes.TrimSpace(bodyBytes)
+	if len(trimmed) == 0 {
+		return "", nil
+	}
+	return string(trimmed), nil
 }
 
 func resolveMCPServers(root string, servers []MCPServer) ([]MCPServer, error) {
@@ -323,11 +390,20 @@ func resolveManifestPath(root, value string) (string, error) {
 	return target, nil
 }
 
-func firstHeading(body, fallback string) string {
-	for _, raw := range strings.Split(body, "\n") {
-		line := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(raw), "#"))
-		if line != "" {
-			return line
+func firstHeadingBytes(body []byte, fallback string) string {
+	rest := body
+	for len(rest) > 0 {
+		var raw []byte
+		if idx := bytes.IndexByte(rest, '\n'); idx >= 0 {
+			raw = rest[:idx]
+			rest = rest[idx+1:]
+		} else {
+			raw = rest
+			rest = nil
+		}
+		line := bytes.TrimSpace(bytes.TrimLeft(bytes.TrimSpace(raw), "#"))
+		if len(line) > 0 {
+			return string(line)
 		}
 	}
 	return fallback

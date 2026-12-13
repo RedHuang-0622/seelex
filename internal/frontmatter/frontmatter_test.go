@@ -1,6 +1,11 @@
 package frontmatter
 
-import "testing"
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"unsafe"
+)
 
 func TestParseWithAndWithoutFrontmatter(t *testing.T) {
 	var meta struct {
@@ -23,5 +28,45 @@ func TestParseRejectsInvalidFrontmatter(t *testing.T) {
 	}
 	if _, err := Parse([]byte("---\nname: test\n"), &meta); err == nil {
 		t.Fatal("missing delimiter should fail")
+	}
+}
+
+func TestParseDoesNotPinInputBufferAndMatchesParseBytes(t *testing.T) {
+	largeHeader := "---\nname: big\npadding: " + strings.Repeat("a", 64*1024) + "\n---\n"
+	wantBody := "small body"
+	raw := []byte(largeHeader + wantBody)
+
+	var meta struct {
+		Name string `yaml:"name"`
+	}
+	body, err := Parse(raw, &meta)
+	if err != nil {
+		t.Fatalf("Parse error: %v", err)
+	}
+	if meta.Name != "big" || body != wantBody {
+		t.Fatalf("meta=%#v body=%q", meta, body)
+	}
+
+	rawStart := uintptr(unsafe.Pointer(unsafe.SliceData(raw)))
+	rawEnd := rawStart + uintptr(len(raw))
+	bodyPtr := uintptr(unsafe.Pointer(unsafe.StringData(body)))
+	if bodyPtr >= rawStart && bodyPtr < rawEnd {
+		t.Fatalf("Parse body pins input buffer (raw=[%#x,%#x), body=%#x)", rawStart, rawEnd, bodyPtr)
+	}
+
+	var meta2 struct {
+		Name string `yaml:"name"`
+	}
+	bodyBytes, err := ParseBytes(raw, &meta2)
+	if err != nil {
+		t.Fatalf("ParseBytes error: %v", err)
+	}
+	if meta2.Name != "big" || !bytes.Equal(bodyBytes, []byte(wantBody)) {
+		t.Fatalf("ParseBytes meta=%#v body=%q", meta2, string(bodyBytes))
+	}
+
+	emptyBody, err := Parse([]byte("---\nname: empty\n---\n"), nil)
+	if err != nil || emptyBody != "" {
+		t.Fatalf("empty body=%q err=%v", emptyBody, err)
 	}
 }

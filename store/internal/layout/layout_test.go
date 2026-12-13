@@ -204,3 +204,99 @@ func TestGuideCarriesOptionalLineageBlocks(t *testing.T) {
 		t.Fatalf("拓扑表路径 = %s", ModulePathAt("root", ModuleSessionTopology))
 	}
 }
+
+func TestReadHeadSelfWriteCacheHitsWithinRacyWindowAndDetectsExternalMutation(t *testing.T) {
+	root := t.TempDir()
+	reader := New(root)
+	externalWriter := New(root)
+	scope := Scope{ProjectID: "project", SessionID: "self-write-session"}
+
+	if _, err := reader.Publish(scope, "message", "c1", map[string]int{"last_seq": 1}, time.Unix(1, 0).UTC()); err != nil {
+		t.Fatal(err)
+	}
+	key := headCacheKey{projectID: scope.ProjectID, sessionID: scope.SessionID, module: "message"}
+	reader.headCacheMu.RLock()
+	entry, cached := reader.headCache[key]
+	reader.headCacheMu.RUnlock()
+	if !cached || !entry.selfWrite {
+		t.Fatalf("expected write-through selfWrite cache entry immediately after Publish: cached=%v entry=%+v", cached, entry)
+	}
+
+	// Immediate read within headCacheRacyWindow must hit the selfWrite cache
+	// and preserve the selfWrite flag.
+	head1, err := reader.ReadHead(scope, "message")
+	if err != nil || head1.CommitID != "c1" {
+		t.Fatalf("immediate ReadHead: head=%+v err=%v", head1, err)
+	}
+	reader.headCacheMu.RLock()
+	entryAfter, stillCached := reader.headCache[key]
+	reader.headCacheMu.RUnlock()
+	if !stillCached || !entryAfter.selfWrite {
+		t.Fatalf("expected selfWrite cache hit to remain cached: cached=%v entry=%+v", stillCached, entryAfter)
+	}
+
+	// External process mutation must still be observed immediately via stat.
+	if _, err := externalWriter.Publish(scope, "message", "c2", map[string]int{"last_seq": 222}, time.Unix(2, 0).UTC()); err != nil {
+		t.Fatal(err)
+	}
+	head2, err := reader.ReadHead(scope, "message")
+	if err != nil || head2.CommitID != "c2" {
+		t.Fatalf("after external publish: head=%+v err=%v", head2, err)
+	}
+
+	// PublishAt on the same Layout must invalidate cached entry for that path.
+	if _, err := reader.Publish(scope, "message", "c3", map[string]int{"last_seq": 3}, time.Unix(3, 0).UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.PublishAt(reader.SessionRoot(scope), scope.SessionID, "message", "c4", map[string]int{"last_seq": 444}, time.Unix(4, 0).UTC()); err != nil {
+		t.Fatal(err)
+	}
+	head4, err := reader.ReadHead(scope, "message")
+	if err != nil || head4.CommitID != "c4" {
+		t.Fatalf("after PublishAt: head=%+v err=%v", head4, err)
+	}
+
+	// External deletion must be observed immediately and evict cache.
+	if err := os.Remove(reader.ModulePath(scope, "message")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.ReadHead(scope, "message"); !IsNotExist(err) {
+		t.Fatalf("after remove: err=%v want ErrNotExist", err)
+	}
+}
+
+func TestIsSessionDirPositiveCacheAndInvalidation(t *testing.T) {
+	l := New(t.TempDir())
+	scope := Scope{ProjectID: "proj-dir-cache", SessionID: "sess-1"}
+	sessionRoot := l.SessionRoot(scope)
+	t.Cleanup(func() { InvalidateSessionDir(sessionRoot) })
+
+	// Negative results must never be cached.
+	if IsSessionDir(sessionRoot) {
+		t.Fatal("expected non-existent session dir to return false")
+	}
+	if _, err := l.EnsureGuide(scope); err != nil {
+		t.Fatal(err)
+	}
+	if !IsSessionDir(sessionRoot) {
+		t.Fatal("expected newly created session dir to return true immediately")
+	}
+
+	// Positive hit must be cached.
+	cleaned := filepath.Clean(sessionRoot)
+	sessionDirCacheMu.RLock()
+	_, cached := sessionDirCache[cleaned]
+	sessionDirCacheMu.RUnlock()
+	if !cached {
+		t.Fatal("expected positive IsSessionDir result to be cached")
+	}
+
+	// Removing directory + invalidating must immediately report false.
+	if err := os.RemoveAll(sessionRoot); err != nil {
+		t.Fatal(err)
+	}
+	InvalidateSessionDir(sessionRoot)
+	if IsSessionDir(sessionRoot) {
+		t.Fatal("expected IsSessionDir to return false after removal and invalidation")
+	}
+}

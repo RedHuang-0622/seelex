@@ -660,9 +660,11 @@ func (c *Coordinator) SetSessionChatLockedFor(sessionID string, chat model.ChatS
 func (c *Coordinator) SetReadFilesFor(sessionID string, readFiles []model.ReadFileRef) {
 	view := c.sessionViewLocked(sessionID)
 	view.Mutate(func(v *session.View) {
-		v.ReadFiles = append([]model.ReadFileRef(nil), readFiles...)
+		v.ReadFiles = copySliceReuse(v.ReadFiles, readFiles)
 	})
-	c.mirrorActiveViewLocked(sessionID, view)
+	if sessionID == c.Snapshot.Session.ID {
+		c.Snapshot.ReadFiles = copySliceReuse(c.Snapshot.ReadFiles, readFiles)
+	}
 }
 
 // SetReviewRequestForLocked 把一次「请 GUI 打开这些待审阅文件」的批处理请求写进
@@ -677,7 +679,9 @@ func (c *Coordinator) SetReviewRequestForLocked(sessionID string, request *dto.R
 	view.Mutate(func(v *session.View) {
 		v.ReviewRequest = dto.CloneReviewRequest(request)
 	})
-	c.mirrorActiveViewLocked(sessionID, view)
+	if sessionID == c.Snapshot.Session.ID {
+		c.Snapshot.ReviewRequest = dto.CloneReviewRequest(request)
+	}
 }
 
 // ClearReviewRequestForLocked 清空指定会话的待审阅请求（工作区切换/解绑时用：
@@ -697,6 +701,36 @@ func (c *Coordinator) ReviewRequestForLocked(sessionID string) *dto.ReviewReques
 	return request
 }
 
+// copySliceReuse 将 src 拷贝进 dst，在容量足够且未严重冗余时复用 dst 的底层数组，
+// 避免每次镜像活跃视图都分配整份 Conversation / ReadFiles 切片；缩容时清零尾部
+// 槽位防指针滞留，过度冗余时释放旧数组。dst 与 src 始终保持独立底层数组，确保
+// Core.ViewMu 下的快照读与 View.mu 下的后台增量写零数据竞争。
+func copySliceReuse[T any](dst, src []T) []T {
+	if len(src) == 0 {
+		if len(dst) > 0 {
+			clear(dst)
+		}
+		return nil
+	}
+	if cap(dst) < len(src) {
+		newCap := cap(dst) * 2
+		if newCap < len(src) {
+			newCap = len(src)
+		}
+		dst = make([]T, len(src), newCap)
+	} else if cap(dst) > 64 && cap(dst) > len(src)*4 {
+		dst = make([]T, len(src))
+	} else {
+		oldLen := len(dst)
+		dst = dst[:len(src)]
+		if oldLen > len(src) {
+			clear(dst[len(src):oldLen])
+		}
+	}
+	copy(dst, src)
+	return dst
+}
+
 // mirrorActiveViewLocked 把指定会话的 scope 镜像到 Snapshot（仅当目标为
 // 当前活跃会话；调用方持有 Core.ViewMu）。
 func (c *Coordinator) mirrorActiveViewLocked(sessionID string, view *session.View) {
@@ -704,8 +738,8 @@ func (c *Coordinator) mirrorActiveViewLocked(sessionID string, view *session.Vie
 		return
 	}
 	view.Read(func(v *session.View) {
-		c.Snapshot.Conversation = append([]model.Message(nil), v.Conversation...)
-		c.Snapshot.ReadFiles = append([]model.ReadFileRef(nil), v.ReadFiles...)
+		c.Snapshot.Conversation = copySliceReuse(c.Snapshot.Conversation, v.Conversation)
+		c.Snapshot.ReadFiles = copySliceReuse(c.Snapshot.ReadFiles, v.ReadFiles)
 		c.Snapshot.ReviewRequest = dto.CloneReviewRequest(v.ReviewRequest)
 		c.Snapshot.TotalMessages = v.TotalMessages
 		c.Snapshot.HistoryOffset = v.HistoryOffset

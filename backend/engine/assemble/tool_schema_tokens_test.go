@@ -55,3 +55,68 @@ func TestSummarizeToolsCarriesSchemaTokens(t *testing.T) {
 		t.Fatal("read_file 不在可见工具目录里")
 	}
 }
+
+func TestVisibleToolsReusesCachedToolSummaryAndInvalidatesOnChange(t *testing.T) {
+	runtime := newTestRuntime(t)
+	defer runtime.Shutdown()
+	runtime.RegisterBuiltins()
+
+	ctx := context.Background()
+	first := runtime.VisibleTools(ctx)
+	if len(first) == 0 {
+		t.Fatal("expected visible tools after RegisterBuiltins")
+	}
+	if runs := runtime.toolSummarizeRuns.Load(); runs != 1 {
+		t.Fatalf("after first VisibleTools, toolSummarizeRuns = %d, want 1", runs)
+	}
+
+	// Repeated VisibleTools and AllTools calls under the same catalog version must hit cache.
+	second := runtime.VisibleTools(ctx)
+	all := runtime.AllTools()
+	if len(second) != len(first) || len(all) == 0 {
+		t.Fatalf("unexpected tool counts: first=%d second=%d all=%d", len(first), len(second), len(all))
+	}
+	if runs := runtime.toolSummarizeRuns.Load(); runs != 1 {
+		t.Fatalf("cached calls should not re-run summarizeTools: got %d runs, want 1", runs)
+	}
+	for i := range first {
+		if first[i] != second[i] {
+			t.Fatalf("cached VisibleTools[%d] mismatch: first=%+v second=%+v", i, first[i], second[i])
+		}
+	}
+
+	// Registering a new tool bumps toolCatalogVersion and invalidates the cache.
+	schema := map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"query": map[string]interface{}{"type": "string", "description": "search query string"},
+		},
+		"required": []interface{}{"query"},
+	}
+	runtime.RegisterTool("custom_cache_probe", "probe tool", schema, func(context.Context, string) (string, error) {
+		return "ok", nil
+	})
+	third := runtime.VisibleTools(ctx)
+	if runs := runtime.toolSummarizeRuns.Load(); runs != 2 {
+		t.Fatalf("after RegisterTool, toolSummarizeRuns = %d, want 2", runs)
+	}
+	var found bool
+	for _, item := range third {
+		if item.Name == "custom_cache_probe" {
+			found = true
+			if item.SchemaTokens <= 0 {
+				t.Fatalf("custom_cache_probe SchemaTokens = %d, want > 0", item.SchemaTokens)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("custom_cache_probe missing after cache invalidation")
+	}
+
+	// InvalidateToolEpochs must also bump catalog version and re-summarize on next read.
+	runtime.InvalidateToolEpochs()
+	_ = runtime.VisibleTools(ctx)
+	if runs := runtime.toolSummarizeRuns.Load(); runs != 3 {
+		t.Fatalf("after InvalidateToolEpochs, toolSummarizeRuns = %d, want 3", runs)
+	}
+}

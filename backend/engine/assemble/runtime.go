@@ -114,12 +114,14 @@ type Runtime struct {
 
 	// allToolsCache 缓存 AllTools / summarizeTools 的结果，按 toolCatalogVersion
 	// 在工具注册表发生变更时精确失效，避免高频快照路径（如 TeamworkBoardSnapshot ->
-	// assemblyViews）每次重跑 Registry.Snapshot 深拷贝 + json.Marshal + tokens.Count。
+	// assemblyViews）以及 VisibleTools 每次重跑 Registry.Snapshot 深拷贝 + json.Marshal + tokens.Count。
 	toolCatalogVersion atomic.Uint64
 	allToolsCacheMu    sync.RWMutex
 	allToolsCacheVer   uint64
 	allToolsCacheReady bool
 	allToolsCache      []Tool
+	allToolsByName     map[string]Tool
+	toolSummarizeRuns  atomic.Uint64
 
 	// 遥测（slice 8）：内存追踪器 + 生命周期钩子。会话级 llm/tool
 	// intent-effect 事件经 hook 写入 tracer；GUI/TUI 的 trace 视图经

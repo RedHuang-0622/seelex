@@ -20,6 +20,23 @@ type Skill struct {
 	FilePath       string `json:"file_path"`
 	RootDir        string `json:"root_dir"`
 	LegacyFlatFile bool   `json:"legacy_flat_file,omitempty"`
+
+	// promptLazy marks a metadata-only catalog entry whose Markdown body should
+	// be read on demand from FilePath when activated or fetched via Get.
+	promptLazy bool
+	// contentSize and contentModTimeNano capture the file stat seen at load time
+	// so reflect.DeepEqual (e.g. plugin.DiffState on reload) detects body-only edits.
+	contentSize        int64
+	contentModTimeNano int64
+}
+
+// LoadPrompt returns the skill's Markdown prompt, loading it on demand from
+// FilePath when the Skill was populated via metadata-only catalog loading.
+func (s Skill) LoadPrompt() (string, error) {
+	if !s.promptLazy || s.Prompt != "" || s.FilePath == "" {
+		return s.Prompt, nil
+	}
+	return readSkillPrompt(s.FilePath)
 }
 
 // ResourcePath resolves a skill-relative resource without allowing root escape.
@@ -104,19 +121,26 @@ func (r *Registry) Remove(name string) {
 
 func (r *Registry) Get(name string) (Skill, bool) {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
+	var s Skill
+	var ok bool
 	if r.activePlugin != "" {
-		skills := r.pluginSkills[r.activePlugin]
-		if s, ok := skills[name]; ok {
-			return s, true
-		}
+		s, ok = r.pluginSkills[r.activePlugin][name]
+	} else if m, exists := r.manual[name]; exists {
+		s, ok = m, true
+	} else {
+		s, ok = r.loaded[name]
+	}
+	r.mu.RUnlock()
+	if !ok {
 		return Skill{}, false
 	}
-	if s, ok := r.manual[name]; ok {
-		return s, true
+	if s.promptLazy && s.Prompt == "" && s.FilePath != "" {
+		if prompt, err := readSkillPrompt(s.FilePath); err == nil {
+			s.Prompt = prompt
+		}
+		s.promptLazy = false
 	}
-	s, ok := r.loaded[name]
-	return s, ok
+	return s, true
 }
 
 // All returns a pre-sorted, read-only snapshot of all currently visible skills.
@@ -129,7 +153,7 @@ func (r *Registry) All() []Skill {
 }
 
 func (r *Registry) AddLoader(loader *Loader) error {
-	skills, err := loader.LoadAll()
+	skills, err := loader.LoadMetadataAll()
 	if err != nil {
 		return err
 	}
@@ -150,7 +174,7 @@ func (r *Registry) Reload() error {
 
 	loaded := make(map[string]Skill)
 	for _, loader := range loaders {
-		skills, err := loader.LoadAll()
+		skills, err := loader.LoadMetadataAll()
 		if err != nil {
 			return err
 		}

@@ -844,6 +844,36 @@ func (store *storeEngine) readRowsLocked(key Key, fromSeq, toSeq uint64) ([]Even
 	return store.decodePublishedRows(key, head, fromSeq, toSeq)
 }
 
+// shardFilePath joins dir and a plain shard filename without filepath.Join's
+// slice allocation and Clean pass on the hot shard-cache lookup path.
+func shardFilePath(dir, name string) string {
+	if dir != "" && name != "" && !strings.ContainsAny(name, `/\`) && name != "." && name != ".." {
+		if dir[len(dir)-1] == os.PathSeparator {
+			return dir + name
+		}
+		return dir + string(os.PathSeparator) + name
+	}
+	return filepath.Join(dir, name)
+}
+
+// orderedShardSeqBounds returns the [lo, hi) slice bounds of rows whose Seq is
+// within [fromSeq, toSeq], assuming rows is non-decreasing by Seq.
+func orderedShardSeqBounds(rows []Event, fromSeq, toSeq uint64) (int, int) {
+	n := len(rows)
+	if n == 0 || rows[n-1].Seq < fromSeq || rows[0].Seq > toSeq {
+		return 0, 0
+	}
+	lo := 0
+	if rows[0].Seq < fromSeq {
+		lo = sort.Search(n, func(i int) bool { return rows[i].Seq >= fromSeq })
+	}
+	hi := n
+	if rows[n-1].Seq > toSeq {
+		hi = lo + sort.Search(n-lo, func(i int) bool { return rows[lo+i].Seq > toSeq })
+	}
+	return lo, hi
+}
+
 // readPublishedShardRows 读取已发布分片行：优先命中内容寻址缓存（path+bytes+sha256），
 // 未命中时回落磁盘解码并回填缓存。返回的切片只读，调用方不得就地修改底层数组。
 func readPublishedShardRows(cache *storesession.ShardCache, dir string, shard shardInfo) ([]Event, error) {
@@ -854,7 +884,7 @@ func readPublishedShardRows(cache *storesession.ShardCache, dir string, shard sh
 // readPublishedShardWithSummary 读取已发布分片行及其预计算的 provider 消息摘要。
 // 返回的切片只读，调用方不得就地修改底层数组。
 func readPublishedShardWithSummary(cache *storesession.ShardCache, dir string, shard shardInfo) ([]Event, storesession.ShardProviderSummary, error) {
-	path := filepath.Join(dir, shard.Path)
+	path := shardFilePath(dir, shard.Path)
 	if cached, summary, ok := cache.GetWithSummary(path, shard.Bytes, shard.SHA256); ok {
 		return cached, summary, nil
 	}
@@ -867,6 +897,80 @@ func readPublishedShardWithSummary(cache *storesession.ShardCache, dir string, s
 		return rows, summary, nil
 	}
 	return rows, storesession.SummarizeShardProviderRows(rows), nil
+}
+
+// visitPublishedRows streams published rows in [fromSeq, toSeq] directly from
+// shardCache without copying []Event into a flattened slice. Each Event is
+// passed by value so callers cannot mutate shardCache's backing array.
+// Returning false from visit stops iteration early.
+func visitPublishedRows(store *storeEngine, key Key, head messageHead, fromSeq, toSeq uint64, visit func(Event) bool) error {
+	if toSeq != 0 && fromSeq > toSeq {
+		return errors.New("session storage: invalid event range")
+	}
+	if toSeq == 0 || toSeq > head.LastSeq {
+		toSeq = head.LastSeq
+	}
+	if fromSeq == 0 {
+		fromSeq = 1
+	}
+	if toSeq == 0 || fromSeq > toSeq || visit == nil {
+		return nil
+	}
+	dir := store.messageDir(key)
+	var lastSeq uint64
+	hasLast := false
+	for _, shard := range head.Shards {
+		if shard.ToSeq < fromSeq || shard.FromSeq > toSeq {
+			continue
+		}
+		rows, summary, err := readPublishedShardWithSummary(store.shardCache, dir, shard)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		if !summary.Ordered {
+			// Rare unordered shard: fall back to sorted decode.
+			sortedRows, err := store.decodePublishedRows(key, head, fromSeq, toSeq)
+			if err != nil {
+				return err
+			}
+			for _, row := range sortedRows {
+				if hasLast && row.Seq < lastSeq {
+					continue
+				}
+				if !visit(row) {
+					return nil
+				}
+			}
+			return nil
+		}
+		lo, hi := orderedShardSeqBounds(rows, fromSeq, toSeq)
+		if lo >= hi {
+			continue
+		}
+		if hasLast && rows[lo].Seq < lastSeq {
+			sortedRows, err := store.decodePublishedRows(key, head, fromSeq, toSeq)
+			if err != nil {
+				return err
+			}
+			for _, row := range sortedRows {
+				if !visit(row) {
+					return nil
+				}
+			}
+			return nil
+		}
+		for i := lo; i < hi; i++ {
+			if !visit(rows[i]) {
+				return nil
+			}
+		}
+		lastSeq = rows[hi-1].Seq
+		hasLast = true
+	}
+	return nil
 }
 
 // decodePublishedRows 按给定 head 快照解码 [from, to] 区间（不取任何锁）：只读
@@ -891,9 +995,18 @@ func (store *storeEngine) decodePublishedRows(key Key, head messageHead, fromSeq
 		if shard.ToSeq < fromSeq || shard.FromSeq > toSeq {
 			continue
 		}
-		if shard.Count > 0 {
-			capHint += shard.Count
+		loSeq := max(shard.FromSeq, fromSeq)
+		hiSeq := min(shard.ToSeq, toSeq)
+		span := int(hiSeq - loSeq + 1)
+		if shard.Count > 0 && shard.Count < span {
+			span = shard.Count
 		}
+		if span > 0 {
+			capHint += span
+		}
+	}
+	if capHint == 0 {
+		return []Event{}, nil
 	}
 	out := make([]Event, 0, capHint)
 	sorted := true
@@ -910,12 +1023,16 @@ func (store *storeEngine) decodePublishedRows(key Key, head messageHead, fromSeq
 		if len(rows) == 0 {
 			continue
 		}
-		if summary.Ordered && rows[0].Seq >= fromSeq && rows[len(rows)-1].Seq <= toSeq {
-			if hasLast && rows[0].Seq < lastSeq {
+		if summary.Ordered {
+			lo, hi := orderedShardSeqBounds(rows, fromSeq, toSeq)
+			if lo >= hi {
+				continue
+			}
+			if hasLast && rows[lo].Seq < lastSeq {
 				sorted = false
 			}
-			out = append(out, rows...)
-			lastSeq = rows[len(rows)-1].Seq
+			out = append(out, rows[lo:hi]...)
+			lastSeq = rows[hi-1].Seq
 			hasLast = true
 			continue
 		}
@@ -971,17 +1088,44 @@ func (store *storeEngine) decodeTailRows(key Key, head messageHead, tokenBudget,
 	// 整个历史读进来；超长单单元（极端工具链）会退化为读更多分片。
 	rowCap := (maxUnits + 1) * 128
 	dir := store.messageDir(key)
-	var chunks [][]Event
+	var stackChunks [8][]Event
+	chunks := stackChunks[:0]
 	totalRows := 0
 	collectedTokens := 0
+	userUnits := 0
 	for index := len(head.Shards) - 1; index >= 0; index-- {
 		shard := head.Shards[index]
-		shardRows, readErr := readPublishedShardRows(store.shardCache, dir, shard)
+		shardRows, summary, readErr := readPublishedShardWithSummary(store.shardCache, dir, shard)
 		if readErr != nil {
 			return nil, readErr
 		}
-		for _, row := range shardRows {
-			collectedTokens += row.TokenCount
+		if summary.Ordered && len(shardRows) > 0 {
+			// Every role=="user" row starts an independent unit in
+			// protocol.CompleteEventUnits (never merges with earlier rows).
+			// Once we see maxUnits user rows scanning backward, slicing from
+			// that user row guarantees >= maxUnits complete units on a clean
+			// unit boundary without copying earlier rows or reading prior shards.
+			cutIdx := -1
+			for i := len(shardRows) - 1; i >= 0; i-- {
+				collectedTokens += shardRows[i].TokenCount
+				if shardRows[i].Role == "user" {
+					userUnits++
+					if userUnits >= maxUnits {
+						cutIdx = i
+						break
+					}
+				}
+			}
+			if cutIdx >= 0 {
+				trimmed := shardRows[cutIdx:]
+				chunks = append(chunks, trimmed)
+				totalRows += len(trimmed)
+				break
+			}
+		} else {
+			for _, row := range shardRows {
+				collectedTokens += row.TokenCount
+			}
 		}
 		chunks = append(chunks, shardRows)
 		totalRows += len(shardRows)

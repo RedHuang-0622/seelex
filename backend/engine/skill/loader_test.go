@@ -187,6 +187,52 @@ func TestLoaderParseCacheInvalidatesOnModification(t *testing.T) {
 	}
 }
 
+func TestRegistryLazyLoadsPromptOnGetAndLeavesAllLean(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "lazy-skill")
+	mustMkdir(t, skillDir)
+	wantPrompt := "# Lazy Skill\n\n" + strings.Repeat("Detailed instruction line.\n", 100)
+	mustWrite(t, filepath.Join(skillDir, instructionFile), "---\ndescription: Lazy desc\n---\n\n"+wantPrompt)
+
+	loader := NewLoader(root)
+	reg := NewRegistry()
+	if err := reg.AddLoader(loader); err != nil {
+		t.Fatal(err)
+	}
+
+	all := reg.All()
+	if len(all) != 1 || all[0].Name != "lazy-skill" || all[0].Description != "Lazy desc" {
+		t.Fatalf("unexpected All(): %#v", all)
+	}
+	if all[0].Prompt != "" {
+		t.Fatalf("Registry.All() should not eagerly retain prompt body, got %d bytes", len(all[0].Prompt))
+	}
+
+	loadedPrompt, err := all[0].LoadPrompt()
+	if err != nil {
+		t.Fatalf("LoadPrompt() error: %v", err)
+	}
+	if loadedPrompt != strings.TrimSpace(wantPrompt) {
+		t.Fatalf("LoadPrompt() mismatch: got len=%d want len=%d", len(loadedPrompt), len(strings.TrimSpace(wantPrompt)))
+	}
+
+	got, ok := reg.Get("lazy-skill")
+	if !ok {
+		t.Fatal("Registry.Get(lazy-skill) returned false")
+	}
+	full, err := loader.Load("lazy-skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Prompt != full.Prompt || got.Prompt != strings.TrimSpace(wantPrompt) {
+		t.Fatalf("Registry.Get prompt mismatch: got len=%d full len=%d", len(got.Prompt), len(full.Prompt))
+	}
+	// Registry snapshot must stay lean after Get.
+	if reg.All()[0].Prompt != "" {
+		t.Fatalf("Registry.All() became bloated after Get: %d bytes", len(reg.All()[0].Prompt))
+	}
+}
+
 func mustMkdir(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(path, 0o755); err != nil {

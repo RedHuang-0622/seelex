@@ -270,32 +270,45 @@ func (r *Runtime) bumpToolCatalogVersion() {
 	r.toolCatalogVersion.Add(1)
 }
 
-// allToolsReadOnly 返回缓存的已排序工具摘要切片（只读，调用方不得修改切片内容）。
-// 写路径始终在修改注册表之后递增 toolCatalogVersion，读路径通过双检版本号保证
-// 并发更新不会把旧快照写进缓存。
-func (r *Runtime) allToolsReadOnly() []Tool {
+// allToolsSnapshotReadOnly 返回缓存的已排序工具摘要切片及其按名索引（均只读，
+// 调用方不得修改）。写路径始终在修改注册表之后递增 toolCatalogVersion，读路径
+// 通过双检版本号保证并发更新不会把旧快照写进缓存。
+func (r *Runtime) allToolsSnapshotReadOnly() ([]Tool, map[string]Tool) {
 	if r == nil || r.registry == nil || r.registry.Registry == nil {
-		return nil
+		return nil, nil
 	}
 	ver := r.toolCatalogVersion.Load()
 	r.allToolsCacheMu.RLock()
 	if r.allToolsCacheReady && r.allToolsCacheVer == ver {
 		cached := r.allToolsCache
+		byName := r.allToolsByName
 		r.allToolsCacheMu.RUnlock()
-		return cached
+		return cached, byName
 	}
 	r.allToolsCacheMu.RUnlock()
 
 	summarized := summarizeTools(r.registry.Registry.Tools())
+	r.toolSummarizeRuns.Add(1)
+	byName := make(map[string]Tool, len(summarized))
+	for _, item := range summarized {
+		byName[item.Name] = item
+	}
 
 	r.allToolsCacheMu.Lock()
 	if r.toolCatalogVersion.Load() == ver && (!r.allToolsCacheReady || r.allToolsCacheVer != ver) {
 		r.allToolsCache = summarized
+		r.allToolsByName = byName
 		r.allToolsCacheVer = ver
 		r.allToolsCacheReady = true
 	}
 	r.allToolsCacheMu.Unlock()
-	return summarized
+	return summarized, byName
+}
+
+// allToolsReadOnly 返回缓存的已排序工具摘要切片（只读，调用方不得修改切片内容）。
+func (r *Runtime) allToolsReadOnly() []Tool {
+	cached, _ := r.allToolsSnapshotReadOnly()
+	return cached
 }
 
 func (r *Runtime) AllTools() []Tool {
@@ -386,7 +399,7 @@ func (r *Runtime) VisibleTools(ctx context.Context) []Tool {
 			return frozen
 		}
 	}
-	return summarizeTools(r.agt.VisibleTools(ctx))
+	return r.summarizeVisibleTools(r.agt.VisibleTools(ctx))
 }
 
 // InvalidateToolEpochs drops every session's frozen tool view and bumps its epoch.
@@ -471,20 +484,45 @@ type Tool struct {
 	SchemaTokens int
 }
 
+// summarizeVisibleTools 复用按 toolCatalogVersion 缓存的全量工具摘要（含 SchemaTokens），
+// 避免高频 VisibleTools 路径对同一工具目录重复 json.Marshal + tokens.Count；未命中缓存
+// （如动态注入或描述变化）时回退单条目现算。
+func (r *Runtime) summarizeVisibleTools(tools []types.Tool) []Tool {
+	if len(tools) == 0 {
+		return []Tool{}
+	}
+	_, byName := r.allToolsSnapshotReadOnly()
+	result := make([]Tool, 0, len(tools))
+	for _, tool := range tools {
+		if cached, ok := byName[tool.Function.Name]; ok && cached.Description == tool.Function.Description {
+			result = append(result, cached)
+			continue
+		}
+		result = append(result, summarizeSingleTool(tool))
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
+	return result
+}
+
+func summarizeSingleTool(tool types.Tool) Tool {
+	encoded, err := json.Marshal(tool.Function.Parameters)
+	if err != nil {
+		encoded = nil
+	}
+	return Tool{
+		Name:         tool.Function.Name,
+		Description:  tool.Function.Description,
+		SchemaTokens: seelectxtokens.Count(string(encoded)),
+	}
+}
+
 // summarizeTools 把引擎可见工具折成目录条目：参数 schema 在折叠处一次序列化
 // （M2/P2）——wire 上的 schema 字节就是这份 Parameters 的 JSON，token 估算随
 // 目录缓存，不再被丢弃。
 func summarizeTools(tools []types.Tool) []Tool {
 	result := make([]Tool, 0, len(tools))
 	for _, tool := range tools {
-		encoded, err := json.Marshal(tool.Function.Parameters)
-		if err != nil {
-			encoded = nil
-		}
-		result = append(result, Tool{
-			Name: tool.Function.Name, Description: tool.Function.Description,
-			SchemaTokens: seelectxtokens.Count(string(encoded)),
-		})
+		result = append(result, summarizeSingleTool(tool))
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result
