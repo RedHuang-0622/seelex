@@ -540,7 +540,7 @@ func validateMasterWiring(wiring *TeammateWiring) error {
 
 // validateTeammateWiring 是装配面的全部语义校验（错误文案指出"哪一项、为什么不许"）。
 func validateTeammateWiring(wiring *TeammateWiring) error {
-	if wiring.RoleName == "" {
+	if wiring.RoleName == "" && strings.TrimSpace(wiring.Execution.Surface) != "hub" {
 		return fmt.Errorf("boot: teammate 缺少角色名（--spec 的 role_name / 宿主默认角色名）：权限与提示词都按角色名落地")
 	}
 	if wiring.ToolsPolicy == "" {

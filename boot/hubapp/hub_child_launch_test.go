@@ -106,3 +106,34 @@ func TestChildLaunchWithUnknownProfileFails(t *testing.T) {
 		t.Fatal("档案里的 profile 不存在时必须显式失败")
 	}
 }
+
+func TestChildLaunchDefaultsPersistenceToBound(t *testing.T) {
+	launcher := newChildLauncher(t)
+	_, args, err := launcher.buildLaunchCommand(context.Background(), apphub.LaunchRequest{
+		SessionID:    "child-1",
+		IsSubsession: true,
+		Parents:      []string{"parent-1"},
+		ParentUPID:   "parent-1|e2|p42|2026-12-12T00:00:00Z",
+		ChildLaunch:  &dto.SessionLaunch{Kind: shared.SessiondKindSubagent},
+	})
+	if err != nil {
+		t.Fatalf("buildLaunchCommand: %v", err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--persistence=bound") {
+		t.Fatalf("hub 下级会话必须默认以 --persistence=bound 拉起以便重启与恢复，实得 %v", args)
+	}
+	_, explicitArgs, err := launcher.buildLaunchCommand(context.Background(), apphub.LaunchRequest{
+		SessionID:    "child-2",
+		IsSubsession: true,
+		Parents:      []string{"parent-1"},
+		ParentUPID:   "parent-1|e2|p42|2026-12-12T00:00:00Z",
+		ChildLaunch:  &dto.SessionLaunch{Kind: shared.SessiondKindSubagent, Persistence: dto.SubagentPersistenceEphemeral},
+	})
+	if err != nil {
+		t.Fatalf("buildLaunchCommand(explicit): %v", err)
+	}
+	if !strings.Contains(strings.Join(explicitArgs, " "), "--persistence=ephemeral") {
+		t.Fatalf("显式指定 persistence 时必须透传，实得 %v", explicitArgs)
+	}
+}

@@ -776,3 +776,157 @@ func TestSubsessionAliveSurvivesReindex(t *testing.T) {
 		t.Fatalf("Reindex 后显式淘汰 pending 父会话必须被拒（SESSION_BUSY），实得 %+v", evictReply.Error)
 	}
 }
+
+type blockingWakeLauncher struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingWakeLauncher) Launch(ctx context.Context, _ apphub.LaunchRequest) error {
+	close(b.started)
+	select {
+	case <-b.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestHostConnectionTurnOnWakeDoesNotStarveOtherHostFrames(t *testing.T) {
+	graph := apphub.NewSessionGraph(nil, nil)
+	launcher := &blockingWakeLauncher{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(launcher.release) }) }
+	t.Cleanup(release)
+
+	opts := Options{
+		Index:       apphub.NewMemoryIndex(),
+		Leases:      apphub.NewMemoryLeases(),
+		Push:        apphub.NewFanout(apphub.FanoutOptions{}),
+		Now:         func() time.Time { return fixedNow },
+		Graph:       graph,
+		Launcher:    launcher,
+		WakeTimeout: 3 * time.Second,
+	}
+	h := newHarnessWithOptions(t, opts)
+	parent := registerLineageHost(t, h, "parent-1", 1)
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID: "child-dormant", State: contracthub.SessionStateDormant,
+		UpdatedAt: fixedNow, LastActiveAt: fixedNow, IsSubsession: true,
+	})
+	graph.PutEdge(dto.SessionPointerEdge{ParentID: "parent-1", ChildID: "child-dormant", Active: true})
+	graph.PutProvenance("child-dormant", dto.SessionProvenance{Parents: []string{"parent-1"}})
+
+	turnFrame, err := contracthub.NewRequestFrame("turn-wake-1", contracthub.MethodTurnOn, map[string]any{
+		"session_id": "child-dormant",
+		"input":      map[string]any{"text": "wake"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := parent.writer.WriteFrame(turnFrame); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-launcher.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Wake did not invoke launcher in time")
+	}
+
+	// While turn.on's Wake is blocked, send host.event.publish on the SAME parent connection.
+	// It must receive its reply quickly without waiting for Wake/waitBind to finish.
+	pubReplyCh := make(chan contracthub.Frame, 1)
+	go func() {
+		pubReplyCh <- parent.request(contracthub.MethodHostEventPublish, contracthub.HostEventPublishParams{
+			UPID: hostRun("parent-1", 1, fixedNow.Add(-time.Minute)),
+			Events: []contracthub.HostLiveEvent{{
+				Kind: contracthub.HostEventNotice,
+				At:   fixedNow,
+			}},
+		})
+	}()
+	select {
+	case pubReply := <-pubReplyCh:
+		if pubReply.Error != nil {
+			t.Fatalf("host.event.publish failed while turn.on waking child: %+v", pubReply.Error)
+		}
+	case <-time.After(800 * time.Millisecond):
+		release()
+		t.Fatal("host.event.publish starved on parent connection while turn.on was waking child")
+	}
+	release()
+	// Drain turn-wake-1 reply so connection closes cleanly.
+	_, _ = parent.reader.ReadFrame()
+}
+
+// TestSessionArchiveRemovesSubsessionProjectionRow 防止归档/job_close 后父会话的
+// entry.Subsessions 残留空壳幽灵行（会继续出现在 execution.subagent_list）。
+func TestSessionArchiveRemovesSubsessionProjectionRow(t *testing.T) {
+	h, graph := lineageHarness(t)
+	parent := registerLineageHost(t, h, "parent-1", 1)
+
+	created := parent.request(contracthub.MethodSessionCreate, map[string]any{
+		"session_id": "child-1",
+		"child":      map[string]any{"kind": "subagent", "title": "子1"},
+	})
+	if created.Error != nil {
+		t.Fatalf("建档失败：%+v", created.Error)
+	}
+
+	// 模拟子宿主注册时带 parent block：这会向 parent-1 写入 entry.Subsessions 投影行。
+	child := h.dialAndHello()
+	child.mustRequest(contracthub.MethodHostRegister, map[string]any{
+		"upid": hostRun("child-1", 1, fixedNow.Add(-time.Minute)),
+		"parent": map[string]any{
+			"sub_id":      "child-1",
+			"parent_upid": hostRun("parent-1", 1, fixedNow.Add(-time.Minute)).Key(),
+		},
+	})
+	// 响应 hub 转发给 child-1 的 session.archive 请求，模拟真实下级宿主在线归档回执。
+	doneServe := make(chan struct{})
+	defer close(doneServe)
+	go func() {
+		for {
+			select {
+			case <-doneServe:
+				return
+			default:
+			}
+			f, err := child.next(3 * time.Second)
+			if err != nil {
+				return
+			}
+			if f.IsRequest() {
+				reply, _ := contracthub.NewResultFrame(f.ID, map[string]any{"archived": true})
+				_ = child.writer.WriteFrame(reply)
+			}
+		}
+	}()
+
+	// 归档 child-1（模拟 job_close）。
+	archived := parent.request(contracthub.MethodSessionArchive, map[string]any{
+		"session_id": "child-1",
+	})
+	if archived.Error != nil {
+		t.Fatalf("归档下级失败：%+v", archived.Error)
+	}
+	if got := graph.ChildrenOf("parent-1"); len(got) != 0 {
+		t.Fatalf("归档后图边应为空，实得 %+v", got)
+	}
+
+	// 前端读取 execution.subagent_list，不得残留 child-1 的幽灵行。
+	front := h.dialAndHello()
+	listReply := front.mustRequest(contracthub.MethodExecutionSubagentList, map[string]any{
+		"session_id": "parent-1",
+	})
+	var listed contracthub.SubagentListResult
+	if err := json.Unmarshal(listReply.Result, &listed); err != nil {
+		t.Fatalf("decode SubagentListResult: %v", err)
+	}
+	if len(listed.Subsessions) != 0 {
+		t.Fatalf("归档后 execution.subagent_list 不得残留幽灵行，实得 %+v", listed.Subsessions)
+	}
+}

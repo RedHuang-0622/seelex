@@ -174,6 +174,7 @@ func handleSessionArchive(ctx context.Context, s *Server, conn *connState, frame
 					"解除父子边失败: "+detachErr.Error(),
 					"稍后重试归档（已解除的边不会回滚）")
 			}
+			s.clearDetachedSubsession(ctx, requester, sessionID)
 			if remaining > 0 {
 				// 多父场景：仍有其它上级引用，只解除本上级边、不归档下级本身。
 				return map[string]any{"archived": false, "detached": true}, nil
@@ -185,13 +186,18 @@ func handleSessionArchive(ctx context.Context, s *Server, conn *connState, frame
 						"解除父子边失败: "+detachErr.Error(),
 						"稍后重试归档（已解除的边不会回滚）")
 				}
+				s.clearDetachedSubsession(ctx, parentID, sessionID)
 			}
 		}
-		if _, closeErr := s.opts.Graph.Close(ctx, sessionID, apphub.CloseHooks{
+		closeRes, closeErr := s.opts.Graph.Close(ctx, sessionID, apphub.CloseHooks{
 			Archive: func(ctx context.Context, id string) error {
 				return s.archiveOneSession(ctx, id)
 			},
-		}); closeErr != nil {
+		})
+		for _, edge := range closeRes.EndedEdges {
+			s.clearDetachedSubsession(ctx, edge.ParentID, edge.ChildID)
+		}
+		if closeErr != nil {
 			var protoErr *contracthub.ProtocolError
 			if errors.As(closeErr, &protoErr) {
 				return nil, protoErr
@@ -225,6 +231,18 @@ func (s *Server) archiveOneSession(ctx context.Context, sessionID string) error 
 	}
 	s.markDormant(ctx, sessionID)
 	return nil
+}
+
+// clearDetachedSubsession 在父子边解除后同步清除上级节点上的残留子会话投影行与活跃标记，
+// 避免 execution.subagent_list 在 job_close / session.archive 后继续吐出已关闭下级的空壳幽灵行。
+func (s *Server) clearDetachedSubsession(ctx context.Context, parentID, childID string) {
+	if parentID == "" || childID == "" {
+		return
+	}
+	s.removeSubsession(ctx, parentID, childID)
+	if s.residency != nil {
+		s.residency.NoteSubsessionIdentified(parentID, childID, false)
+	}
 }
 
 func handleSessionMeta(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {

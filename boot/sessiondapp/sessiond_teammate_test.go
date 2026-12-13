@@ -385,3 +385,28 @@ func TestTeammatePluginsRejectDuplicatesAndOverflow(t *testing.T) {
 		t.Fatalf("超限插件应显式拒绝，err = %v", err)
 	}
 }
+
+func TestResolveTeammateWiringAllowsHubChildWithoutProfile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "child-spec.json")
+	raw := `{"tools_policy":"readonly","execution":{"surface":"hub","session_id":"child-1","parent_upid":"parent-1|e1|p1|2026-12-13T00:00:00Z"}}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+	wiring, err := resolveTeammateWiring(SessiondOptions{
+		Role:       SessiondRoleSubsession,
+		Kind:       SessiondKindSubagent,
+		ParentUPID: "parent-1|e1|p1|2026-12-13T00:00:00Z",
+		SessionID:  "child-1",
+		SpecPath:   path,
+	})
+	if err != nil {
+		t.Fatalf("hub child spec without profile should succeed, got: %v", err)
+	}
+	if wiring.ToolsPolicy != ToolsPolicyReadOnly {
+		t.Fatalf("ToolsPolicy = %q, want %q", wiring.ToolsPolicy, ToolsPolicyReadOnly)
+	}
+	if wiring.IsZero() {
+		t.Fatal("hub child wiring should not be zero")
+	}
+}

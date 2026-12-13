@@ -775,13 +775,13 @@ func (h *SessiondHost) turnContext(ctx context.Context, params contracthub.HostD
 // 板子据此把会话钉成 awaiting_approval：淘汰会让这个决策点从界面上消失，
 // 而人根本不知道自己错过了一个要拍板的事。
 func (h *SessiondHost) ReportApprovalOpen(decisionID string) error {
-	if err := h.emit(contracthub.HostEventApprovalOpened, contracthub.ApprovalEventPayload{
-		DecisionID: decisionID, Epoch: h.Upid().Epoch, HostUPID: &h.upid,
-	}); err != nil {
+	if err := h.client.Call(contracthub.MethodHostApprovalOpen,
+		map[string]any{"upid": h.upid, "decision_id": decisionID, "durable": true}, nil); err != nil {
 		return err
 	}
-	return h.client.Call(contracthub.MethodHostApprovalOpen,
-		map[string]any{"upid": h.upid, "decision_id": decisionID, "durable": true}, nil)
+	return h.emit(contracthub.HostEventApprovalOpened, contracthub.ApprovalEventPayload{
+		DecisionID: decisionID, Epoch: h.Upid().Epoch, HostUPID: &h.upid,
+	})
 }
 
 // ReportApprovalOpenWithPrompt 上报决策点**并带上它的可读投影**
@@ -791,18 +791,21 @@ func (h *SessiondHost) ReportApprovalOpen(decisionID string) error {
 // 人要么盲批要么去翻日志——这两种都不是"最小成本掌控最全面信息"。
 // 带投影后 `session.snapshot` 就能直接渲染成一张可拍板的卡，
 // `interaction.answer` 也有了合法选项表可校验。
+//
+// 顺序要求：先注册板侧待决投影（host.approval.open），再推实时事件（approval.opened），
+// 防止前端收到推送后立即发起 interaction.answer 时被板判 SESSION_NOT_FOUND。
 func (h *SessiondHost) ReportApprovalOpenWithPrompt(decisionID string, prompt *contracthub.InteractionView) error {
-	if err := h.emit(contracthub.HostEventApprovalOpened, contracthub.ApprovalEventPayload{
-		DecisionID: decisionID, Epoch: h.Upid().Epoch, Interaction: prompt, HostUPID: &h.upid,
-	}); err != nil {
-		return err
-	}
 	params := map[string]any{"upid": h.upid, "decision_id": decisionID}
 	if prompt != nil {
 		params["interaction"] = prompt
 	}
 	params["durable"] = true
-	return h.client.Call(contracthub.MethodHostApprovalOpen, params, nil)
+	if err := h.client.Call(contracthub.MethodHostApprovalOpen, params, nil); err != nil {
+		return err
+	}
+	return h.emit(contracthub.HostEventApprovalOpened, contracthub.ApprovalEventPayload{
+		DecisionID: decisionID, Epoch: h.Upid().Epoch, Interaction: prompt, HostUPID: &h.upid,
+	})
 }
 
 // ReportApprovalClosed 上报决策点结案（host.approval.closed）。

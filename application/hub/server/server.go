@@ -578,6 +578,10 @@ func (s *Server) serveConn(conn io.ReadWriteCloser) {
 	// 连接结束（EOF / 写错 / 被 Shutdown 打断）必须关掉订阅：残留观察者会让板
 	// 一直往一个没人读的队列里丢事件，而且观察者表会永远不归零。
 	defer s.signalPushStop(state)
+	connCtx, cancelConn := context.WithCancel(context.Background())
+	var asyncWG sync.WaitGroup
+	defer asyncWG.Wait()
+	defer cancelConn()
 	for {
 		frame, err := reader.ReadFrame()
 		if err != nil {
@@ -619,46 +623,69 @@ func (s *Server) serveConn(conn io.ReadWriteCloser) {
 			}
 			continue
 		}
-		result, protocol, fatal := s.dispatch(state, frame)
-		if protocol != nil {
-			errFrame := contracthub.NewErrorFrame(frame.ID, protocol)
-			if err := writer.WriteFrame(errFrame); err != nil {
-				s.logWriteFailure("reply", frame.Method, errFrame, err)
-				return
-			}
-			if fatal {
-				return
-			}
+		// 含 Wake（拉起宿主并等注册）的方法放到独立协程中执行，防止阻塞同一连接上的
+		// host.event.publish / host.heartbeat / host.append 读帧循环。
+		if isAsyncWakeMethod(frame.Method) && state.hello != nil {
+			f := frame
+			asyncWG.Add(1)
+			go func() {
+				defer asyncWG.Done()
+				_ = s.dispatchAndReply(connCtx, state, writer, f)
+			}()
 			continue
 		}
-		reply, err := contracthub.NewResultFrame(frame.ID, result)
-		if err != nil {
-			errFrame := contracthub.NewErrorFrame(frame.ID,
-				protocolError(LocalCodeBadFrame, err.Error(), "回执编码失败是本进程 bug，请上报"))
-			if writeErr := writer.WriteFrame(errFrame); writeErr != nil {
-				s.logWriteFailure("reply", frame.Method, errFrame, writeErr)
-			}
+		if shouldClose := s.dispatchAndReply(connCtx, state, writer, frame); shouldClose {
 			return
 		}
-		if err := writer.WriteFrame(reply); err != nil {
-			// 分类 + method + 字节数：帧超限（回执太大）与对端断开是两种现场事实，
-			// 混成一句会让"该改契约"看起来像"连接坏了"（见 write_failure.go）。
-			s.logWriteFailure("reply", frame.Method, reply, err)
-			return
-		}
-		if closeAfterReply, _ := s.takeCloseAfterReply(state); closeAfterReply {
-			s.closeFrontendConn(state, "frontend.close")
-			return
-		}
-		// 回执已经出线，才轮到推送循环开工（observer.register 的挂起订阅在这里起）。
-		// 顺序反了就会让 synced 抢在 register 回执前面到达驱动。
-		s.startPendingPush(state)
 	}
+}
+
+func isAsyncWakeMethod(method string) bool {
+	return method == contracthub.MethodTurnOn || method == contracthub.MethodSessionResume
+}
+
+func (s *Server) dispatchAndReply(ctx context.Context, state *connState, writer *contracthub.FrameWriter, frame contracthub.Frame) bool {
+	result, protocol, fatal := s.dispatchWithContext(ctx, state, frame)
+	if protocol != nil {
+		errFrame := contracthub.NewErrorFrame(frame.ID, protocol)
+		if err := writer.WriteFrame(errFrame); err != nil {
+			s.logWriteFailure("reply", frame.Method, errFrame, err)
+			return true
+		}
+		return fatal
+	}
+	reply, err := contracthub.NewResultFrame(frame.ID, result)
+	if err != nil {
+		errFrame := contracthub.NewErrorFrame(frame.ID,
+			protocolError(LocalCodeBadFrame, err.Error(), "回执编码失败是本进程 bug，请上报"))
+		if writeErr := writer.WriteFrame(errFrame); writeErr != nil {
+			s.logWriteFailure("reply", frame.Method, errFrame, writeErr)
+		}
+		return true
+	}
+	if err := writer.WriteFrame(reply); err != nil {
+		// 分类 + method + 字节数：帧超限（回执太大）与对端断开是两种现场事实，
+		// 混成一句会让"该改契约"看起来像"连接坏了"（见 write_failure.go）。
+		s.logWriteFailure("reply", frame.Method, reply, err)
+		return true
+	}
+	if closeAfterReply, _ := s.takeCloseAfterReply(state); closeAfterReply {
+		s.closeFrontendConn(state, "frontend.close")
+		return true
+	}
+	// 回执已经出线，才轮到推送循环开工（observer.register 的挂起订阅在这里起）。
+	// 顺序反了就会让 synced 抢在 register 回执前面到达驱动。
+	s.startPendingPush(state)
+	return false
 }
 
 // dispatch 是「方法名 → 处理器」的唯一入口。三个出口互斥：
 // result 成功、protocol 显式拒绝、fatal 要求关连接。
 func (s *Server) dispatch(state *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError, bool) {
+	return s.dispatchWithContext(context.Background(), state, frame)
+}
+
+func (s *Server) dispatchWithContext(ctx context.Context, state *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError, bool) {
 	if frame.Method == contracthub.MethodHello {
 		result, err := s.handleHello(state, frame)
 		if err != nil {
@@ -683,9 +710,9 @@ func (s *Server) dispatch(state *connState, frame contracthub.Frame) (any, *cont
 	// 最久未活动的非 busy 宿主收掉。运行中会话不占 LRU 容量；这里只读
 	// LastActiveAt 做判定、不写它，所以"每秒轮询 session.list"不算活动。
 	if sweepTrigger(frame.Method) {
-		s.sweep(context.Background())
+		s.sweep(ctx)
 	}
-	result, err := handler(context.Background(), s, hostConnState(state), frame)
+	result, err := handler(ctx, s, hostConnState(state), frame)
 	if err != nil {
 		return nil, err, false
 	}

@@ -163,6 +163,7 @@ func (c *childSessionHub) Spawn(ctx context.Context, req toolreg.SpawnRequest) (
 			Profile:     strings.TrimSpace(req.Profile),
 			ToolsPolicy: strings.TrimSpace(req.ToolsPolicy),
 			MilestoneID: strings.TrimSpace(req.MilestoneID),
+			Persistence: dto.SubagentPersistenceBound,
 		},
 	}
 	var created contracthub.SessionCreateResult

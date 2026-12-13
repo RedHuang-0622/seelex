@@ -225,9 +225,14 @@ func (l *SessiondLauncher) buildChildLaunchCommand(request apphub.LaunchRequest,
 	if request.ChildLaunch != nil && strings.TrimSpace(request.ChildLaunch.Kind) != "" {
 		kind = strings.TrimSpace(request.ChildLaunch.Kind)
 	}
+	persistence := string(dto.SubagentPersistenceBound)
+	if request.ChildLaunch != nil && strings.TrimSpace(string(request.ChildLaunch.Persistence)) != "" {
+		persistence = strings.TrimSpace(string(request.ChildLaunch.Persistence))
+	}
 	args := []string{
 		"--role=" + shared.SessiondRoleSubsession,
 		"--kind=" + kind,
+		"--persistence=" + persistence,
 		"--session-id=" + sessionID,
 		"--parent-upid=" + parentUPID,
 	}

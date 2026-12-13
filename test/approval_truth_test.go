@@ -414,3 +414,91 @@ func readBusyRestore(t *testing.T, pipePath, stateDir string) busyRestoreView {
 	}
 	return *result.BusyRestore
 }
+
+// TestSessiondHostReportApprovalOpenRegistersBeforeLiveEvent 钉住上报顺序：
+// 真实 SessiondHost.ReportApprovalOpenWithPrompt 必须先落 hub 待决投影（host.approval.open），
+// 再发布 approval.opened 实时推送；否则前端收到推送后立即调 interaction.answer 会撞上 SESSION_NOT_FOUND。
+func TestSessiondHostReportApprovalOpenRegistersBeforeLiveEvent(t *testing.T) {
+	const sessionID = "sess-approval-order"
+	stateDir := t.TempDir()
+	dataRoot := t.TempDir()
+	storePath := filepath.Join(dataRoot, "sessions")
+	seedStoreRows(t, dataRoot, sessionID, "审批顺序", 1)
+	pipePath := driverPipePath(t)
+
+	app, served := startApprovalHub(t, stateDir, pipePath, storePath, "boot-approval-order")
+	t.Cleanup(func() {
+		if err := app.Shutdown(); err != nil {
+			t.Errorf("Shutdown: %v", err)
+		}
+		if err := <-served; err != nil {
+			t.Errorf("Serve: %v", err)
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	driver := dialApprovalDriver(t, pipePath, stateDir, "seelex-gui", "gui")
+	pushes, err := driver.Observe(ctx, port.ObservationOptions{
+		ObserverID: "obs-order", DriverID: "seelex-gui", Kind: "gui",
+		SessionIDs: []string{sessionID}, QueueCap: 32,
+	})
+	if err != nil {
+		t.Fatalf("Observe: %v", err)
+	}
+
+	resolved := make(chan string, 1)
+	host, err := boot.RunHost(boot.HostOptions{
+		PipePath: pipePath, StateDir: stateDir, SessionID: sessionID,
+		DataRoot: dataRoot, Turn: &scriptedTurn{},
+		Inflight: boot.FileInflightStore{DataRoot: dataRoot},
+		ResolveApproval: func(decisionID, optionID string) error {
+			resolved <- decisionID + ":" + optionID
+			return nil
+		},
+		Out: io.Discard, ErrOut: io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("RunHost: %v", err)
+	}
+	go func() { _ = host.Serve() }()
+	t.Cleanup(func() { _ = host.Shutdown("test done") })
+
+	// Wait for host.register by waiting for session to appear in session.list or small wait via host.Upid().
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if host.Upid().Epoch > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if host.Upid().Epoch == 0 {
+		t.Fatal("host did not register in time")
+	}
+
+	prompt := &contracthub.InteractionView{
+		ID: "dec-order-1", Question: "允许派发？", Risk: "high", ToolName: "session_spawn",
+		Options: []contracthub.InteractionOption{{ID: "allow", Label: "允许"}, {ID: "deny", Label: "拒绝"}},
+	}
+	go func() {
+		if err := host.ReportApprovalOpenWithPrompt("dec-order-1", prompt); err != nil {
+			t.Errorf("ReportApprovalOpenWithPrompt: %v", err)
+		}
+	}()
+
+	event := waitApprovalPush(t, pushes, contracthub.HostEventApprovalOpened, 5*time.Second)
+	payload := approvalViewFromPayload(t, event.Payload)
+	if _, err := driver.AnswerInteraction(ctx, port.AnswerRequest{
+		SessionID: sessionID, InteractionID: payload.DecisionID, OptionID: "allow", ClientMsgID: "ans-1",
+	}); err != nil {
+		t.Fatalf("AnswerInteraction immediately on approval.opened failed (race: host.approval.open arrived after approval.opened): %v", err)
+	}
+	select {
+	case got := <-resolved:
+		if got != "dec-order-1:allow" {
+			t.Fatalf("resolved=%q, want dec-order-1:allow", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("host ResolveApproval did not receive decision")
+	}
+}
