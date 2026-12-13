@@ -179,14 +179,13 @@ Application Snapshot 与已登记端口（`SnapshotOf` / `PerfStats` / `PromptLa
 draft 文件删除）。所以「本轮完成」= 草稿变成已发布行、「本轮取消」= 草稿按未同步
 原样留着——前端只渲染这份权威投影，不做回写。
 
-## 主视图停靠与页面体系的分工
+## 主视图与右栏页面体系的分工
 
-- 主视图（`对话 / 轨迹`）仍由 `dock-layout.js` 管理停靠布局（`seelex.dock.v1`）；
-  右栏的状态 / 工作台 / 资源 / 终端读面已迁入页面体系，旧停靠视图 id 经
-  `pageIdForLegacyView` 单向适配，不再维护第二份右栏页签表。
-- `terminal` 也是页面体系的第七页（`page-terminal.js`，Ctrl+7）：dock 布局的
-  `VIEW_META` / 默认布局已移除 terminal，页面模块只搬 `#terminal-panel` 节点；
-  浮岛「终端」入口与 `Ctrl+7` 都经 `showRightPage("terminal")` 打开页面。
+- 主视图（`对话 / 轨迹`）为会话页内分段（原 `dock-layout.js`、`seelex.dock.v1` 与
+  `pageIdForLegacyView` 已随 F4 删除）；右栏全部七页由 `right-pages.js`
+  的 `BUILTIN_PAGES` 统一注册与切换，不再维护第二份右栏页签表。
+- `terminal` 是页面体系的第七页（`page-terminal.js`，Ctrl+7）：页面模块只搬
+  `#terminal-panel` 节点；浮岛「终端」入口与 `Ctrl+7` 都经 `showRightPage("terminal")` 打开页面。
 - 页面切换不写 localStorage；打开哪一页由 `rightPages.activeId()` 唯一持有。
 
 ## 工作台页
@@ -368,9 +367,7 @@ app.js（装配 + 快照推进 + 浮岛/快捷键接线）
   │     ├── page-subagent.js ──► SubagentSessionDetail ──► requestPage("chat:<subID>")
   │     ├── page-settings.js（搬运既有设置面，不新增端口）
   │     └── page-terminal.js（搬 #terminal-panel 节点；终端逻辑在 terminal-panel.js）
-  ├── bridge-api.js（Bridge 的唯一出口）
-  ├── dock-layout.js（主视图 对话/轨迹 的停靠分区/排序/置换）
-  └── history-search.js ──► Bridge.SearchHistory
+  └── bridge-api.js（Bridge 的唯一出口）
 ```
 
 页面模块不反向 import app.js，也不互相 import；跨页打开只经 `requestPage`，
@@ -383,8 +380,8 @@ app.js（装配 + 快照推进 + 浮岛/快捷键接线）
   是否都解析同一注册表，未知 id 是否回落 `status`。
 - 新页面是否遵守 `mount(host, ports)` → `{update(model), destroy()}`；有没有订阅
   `seelex:event`、自建快照或轮询 `Snapshot`；`destroy` 是否取消定时器 / 订阅。
-- 终端页是否只搬 `#terminal-panel` 节点、不重建 xterm 或复制会话状态；terminal
-  是否仍不在 `dock-layout.js` 的视图表里（复活的停靠子页即回归）。
+- 终端页是否只搬 `#terminal-panel` 节点、不重建 xterm 或复制会话状态；
+  `legacy-terminal-page-zero-reference.test.mjs` 钉住"终端已不是旧停靠视图"。
 - 跨页打开是否只走 `requestPage`；页面是否 import 了 app.js 或别的页面模块。
 - 让位是否仍是类切换 + 几何即时更新；页面/页面段样式是否写了 `width` / `height` /
   `margin` 过渡（必须为零，弹簧只动 `opacity` / `transform`）。

@@ -31,6 +31,7 @@
 | [`absent-state-reads.md`](arch/absent-state-reads.md) | 模块 head 的读面口径：**"还没有这份数据"是状态，"读不出来"才是错误**——三档合法表达（空值档 / 哨兵档 / 退役档）、消费方义务、不适用边界，以及逐条登记的 contract test |
 | [`dots-storage-jurisdiction.md`](arch/dots-storage-jurisdiction.md) | Dots 存储域与管辖权 v1（**已实施**，单会话假设由 v2 演进取代）：`dots/<id>/` 子树、指针所有权与 `ScopeDot` 记忆隔离 |
 | [`dots-v2-session-centric-im.md`](arch/dots-v2-session-centric-im.md) | Dots v2 会话中心架构详细设计（**已裁决；M0–M4 全部实施**）：纯管家 Dot（物理剥离代码工具）+ 单份共享 `ChatSession`（群聊未 `@` 静默不揽活）+ 个人主观 `DreamDigest`（含 `LRU+TTL` 热脏池）三阶白盒检索 + `K→[]Workers` 任务 KV 账本 + 可编辑对比预览提示词优化卡与外部 IM 外联方案备忘 |
+| [`session-lineage.md`](arch/session-lineage.md) | 会话指针、双向无环图与 hub 服务发现（**已实现，B1–B11 已落地**）：下级溯源与上级拓扑表双向落盘、hub 图索引、`pending` 状态推导与深度优先启动/关闭级联 |
 
 ## 🧭 product/ — 产品规划
 
@@ -139,4 +140,4 @@
 | [`2026-12-11-queue-lifecycle-and-subagent-observability/plan.md`](2026-12-11-queue-lifecycle-and-subagent-observability/plan.md) | 队列两段生命周期（编辑队列 queued 本地可排序 / 就绪队列 pending 服务端 append-only）与子代理可观测性如实反馈（live / unobserved / dead）设计稿（**实施中**）；前端重构所需端口见 [`gui/api/frontend-ports.md`](gui/api/frontend-ports.md) |
 | [`2026-12-11-right-pages-refactor/plan.md`](2026-12-11-right-pages-refactor/plan.md) | 右栏页面体系重构（状态 / 工作台 / 资源 / Git / 子代理 / 设置 六页、浮岛直达新页面、旧页面删除、刻度导航左置、composer 显示项目名）设计稿（**未实施**）；子代理任务包见同目录 [`prompts.md`](2026-12-11-right-pages-refactor/prompts.md)，预览稿 `gui/frontend/preview/right-pages-preview.html` |
 | [`2026-12-11-a2a-agent-actions/plan.md`](2026-12-11-a2a-agent-actions/plan.md) | A2A = hub 会话系统复用（父子从属关系，v33 `parent_session_id`）设计稿（**已被取代**：现行口径见 [`2026-12-12-child-session-management/plan.md`](2026-12-12-child-session-management/plan.md)） |
-| [`2026-12-12-child-session-management/plan.md`](2026-12-12-child-session-management/plan.md) | 会话指针、双向无环图与 hub 服务发现：迁移与修复计划（**方案已接受，未实施**）：契约 v34、会话指针与图索引、hub 按档案拉起下级、作业契约统一、删除执行面与 teamwork；长期模型见 [`arch/session-lineage.md`](arch/session-lineage.md) |
+| [`2026-12-12-child-session-management/plan.md`](2026-12-12-child-session-management/plan.md) | 会话指针、双向无环图与 hub 服务发现：迁移与修复计划（**已实施，B1–B11 已完成，待 B12 真机验收**）：契约 v34–v35、会话指针与图索引、hub 按档案拉起下级、作业契约统一、删除执行面与 teamwork、文档同步；长期模型见 [`arch/session-lineage.md`](arch/session-lineage.md) |

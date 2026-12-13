@@ -19,18 +19,18 @@
 | `host.go` | `host.register` / `host.heartbeat` 的请求与回执唯一线上形状，带 Validate。 |
 | `eventchannel.go` | `host.event.publish` 与 `session.events` 的实时/持久事件边界形状。 |
 | `attach.go` | `session.attach`（v23；v24 增可选 `no_wake`）：驱动回会话的一次原子挂接——回执 = 基线一屏 + 宿主视图现场 + source_seq 水位 + 书签后持久补读页 + 宿主期号；缓存期号不匹配显式 `resync=full`。`no_wake=true`（后台书签轮询）时宿主未绑定不拉起宿主进程，直接回 `HOST_UNREACHABLE`。 |
-| `reclaim.go` | `host.subsession.reclaim`：team owner 请求 hub 校验并回收一个成员/工作项会话。 |
+| `subsession.go` | 子进程状态词表与 `SubsessionSummary`（自 v34 起带 board 读数 `session_id` / `title` / `status` / `last_turn_status` / `milestone_id`，全部可省略，缺 = 没有上报）；v35 删除了旧的 `host.subsession.*` 与 `execution.subagent_detail` 五个方法 |
 | `frontend.go` | `frontend.close`：frontend 请求 hub 吊销自身连接并终止对应 PID。 |
 | `lease.go` | 宿主租约时长与续租节奏的唯一常量：`LeaseTTL`、`HeartbeatInterval`。 |
 | `tool_record_reads.go` | P1 分组读面的请求/回执形状：tool record、tool reference、role session。 |
 | `account_reads.go` | 账户非秘密读/选择形状与 `workspace.read{op}` 聚合形状。 |
 | `board.go` | `SessionState` 六态、`BusyReason` / `PinReason` 五条不可淘汰理由（D14）、`ObservationFilter`、`Observation`、`SessionEntry`（含 2026-12-11 F4 的可选读时投影格 `status` / `approval_count` / `unread` / `failure_kind`；缺字段 = 没有事实，不是"空闲/未读=false"）。v33 的 `parent_session_id` 已在 v34 删除，旧键解码时忽略 |
 | `session.go` | `session.create/resume/evict/pin/unpin` 的参数与回执；`SessionCreateParams.Child`（`ChildLaunchParams`，v34）：出现即「作为调用方的下级建档」，上级由板子从连接身份取，不从参数取 |
-| `subsession.go` | 子进程三条线的形状与 kind / state 词表；`SubsessionSummary` 自 v34 起带 board 读数 `session_id` / `title` / `status` / `last_turn_status` / `milestone_id`（全部可省略，缺 = 没有上报） |
+| `subsession.go` | 子会话与 `execution.subagent_list` 读面形状；`SubsessionSummary` 自 v34 起带 board 读数 `session_id` / `title` / `status` / `last_turn_status` / `milestone_id`（全部可省略，缺 = 没有上报） |
 | `dot_dispatch.go` | `dot.dispatch.{create,list,cancel,resume}` 的参数与回执；Worker 与 Dot master 的关系在派工账本，参数里没有父会话（v33 的 `owner_session_id` 已删） |
 | `hostevents.go` | 宿主事件词表与 `HostEvent` 形状；F4 增三种**板消费型**观察：`session.status`（`SessionStatusObservation`）、`session.status.viewed`、`session.status.forget`——它们进状态账本，不进会话时间线 |
 | `errors.go` | 13 个协议错误码 + `ProtocolError{code,message,remedy,data}`；本地拒绝码 `UNKNOWN_METHOD` 不在 13 个之内 |
-| `methods.go` | §3 四张表的方法常量与方向查询（驱动↔板、宿主↔板），未知方法一律拒绝 |
+| `methods.go` | §3 四张表的方法常量与方向查询（驱动↔板、宿主↔板，v35 起方法总数为 107），未知方法一律拒绝 |
 | `frame.go` | 一行一条 JSON：`v/id/method/params/result/error`；未知字段忽略、未知方法显式拒绝、`MaxFrameBytes = 4MiB` |
 
 ## 判据（`go test ./contract/hub/...`）
@@ -43,7 +43,7 @@
 - `TestFrameJSONLRoundTrip`：中文与 64KB 长字段往返一致；
 - `TestMethodTablesMatchSpec` / `TestSessionEntryVocabularyAndValidation` / `TestLeaseValidation`：词表与自身一致性。
 - `TestProtoVersionRejectsOldClientsWithVersionUnsupported`：当前帧可用、**上一档也必须被拒**（按常量推导历史版本，不写死列表）；
-- `TestV33LineageFieldsAreRetired` / `TestSessionCreateParamsCarryChildLaunch` / `TestSubagentListEntriesCarryBoardFields` / `TestProtoVersionIs34` / `TestFramesWithRetiredKeysStillDecode` / `TestSessionStatusPendingExists`（v34，`lineage_retired_test.go`）：v33 四字段已删、`child` 建档段七格齐全、`SubsessionSummary` 的 board 读数、版本为 34、带旧键的帧仍能解码、`pending` 在唯一的会话状态词表里；
+- `TestV33LineageFieldsAreRetired` / `TestSessionCreateParamsCarryChildLaunch` / `TestSubagentListEntriesCarryBoardFields` / `TestProtoVersionIs35` / `TestFramesWithRetiredKeysStillDecode` / `TestSessionStatusPendingExists`（v34–v35，`lineage_retired_test.go`）：v33 四字段已删、`child` 建档段七格齐全、`SubsessionSummary` 的 board 读数、版本为 35、带旧键的帧仍能解码、`pending` 在唯一的会话状态词表里；
 - `TestSubsessionSummaryUpdatedAtOmitsNilKey`：`SubsessionSummary.UpdatedAt`（`*time.Time`）nil 时不落键——零值时刻不许出现在回执里；
 - `TestSessionEntryCloneCopiesSubsessionUpdatedAt`：`SessionEntry.Clone` 连指针字段一起深拷贝（锁外返回的副本不许与索引共用时刻）。
 - `TestHostRegisterContractRoundTripAndValidation` / `TestHostHeartbeatContractRoundTripAndValidation`：
@@ -53,8 +53,7 @@
 - `TestUPIDParseKey`：`UPID.Key()` 的严格四段解析；空段、错误 epoch/PID/时间和前后空白全部覆盖。
 - v19 新增 `host.event.publish` / `session.events`；实时事件只进 lane，持久补读由
   sessiond 的 message store 回答，并携带独立 `source_seq`。
-- v21 新增 `host.subsession.reclaim`：sessiond 只提交目标会话 ID，hub 按持久团队
-  计划与绑定账本校验归属后执行幂等回收。
+- v21 曾新增 `host.subsession.reclaim`，已于 v35（B10c）连同 `host.subsession.{spawn,spawned,progress}` 与 `execution.subagent_detail` 一起退役删除。
 - v22 新增 `frontend.close`；hub 以 hello 上报的 frontend 身份与 PID 作为唯一关闭目标，
   单个关闭不影响其他 frontend/sessiond。
 - v34（下级会话建档段，`docs/2026-12-12-child-session-management/plan.md` §4.3）：
@@ -62,8 +61,11 @@
   `SessionCreateParams.parent_session_id` / `TurnOnParams.requester_session_id` /
   `DotDispatchCreateParams.owner_session_id`）；加 `SessionCreateParams.child`、
   `SubsessionSummary` 的 board 读数、会话可见状态 `pending`（词表在 `contract/dto`）。
-  方法名零新增。**规划**：板子按 `child` 建档、按连接身份过图的判据尚未实现，
-  在那之前带 `child` 的 `session.create` 按普通建档处理。
+  方法名零新增。
+- v35（退役旧子会话派发与详情协议方法，`docs/2026-12-12-child-session-management/plan.md` §4.11 B10c）：
+  删 5 个旧协议方法（`host.subsession.spawn`、`host.subsession.spawned`、
+  `host.subsession.progress`、`host.subsession.reclaim`、`execution.subagent_detail`），
+  方法总数由 112 收敛至 **107**。子会话改由 hub 统一建档、拉起与投递，旧进程内派生/上报/详情隧道整体退场。
 - v24 `session.attach` 参数新增可选 `no_wake`（bool，缺省 false）：true = 后台书签
   轮询，宿主未绑定时板子直接回 `HOST_UNREACHABLE`、**不得**拉起宿主进程——被 LRU
   淘汰的会话若被轮询唤醒复活，板上会出现"唤醒↔淘汰"死循环。可选字段新增、向后
@@ -280,12 +282,8 @@
 - `func TestMethodTablesMatchSpec(t *testing.T)` — 判据 6 的契约侧：方法表逐字对应 §3 的四张表。
 - `func TestSessionEntryVocabularyAndValidation(t *testing.T)` — 词表：状态机六态 + 决策 D14 五条 busy 理由。
 - `func TestLeaseValidation(t *testing.T)` — 判据 6 的契约侧：Lease 自身一致（同源、epoch 对齐、到期判定）。
-- `func TestSubsessionSpawnCommandDistinctFromSpawned(t *testing.T)` — 判据 A：`host.subsession.spawn`（板→宿主命令）与 `host.subsession.spawned`
-- `func TestSubsessionProgressAndSubagentListDirections(t *testing.T)` — 判据 B：另外两个新方法的字符串逐字 + 方向（progress 宿主→板，list 驱动→板）。
 - `func TestSubsessionIdentityValidate(t *testing.T)` — 判据 C：身份段**全空合法**（老宿主只发 sub_id），非法形状显式报错。
 - `func TestHostSubsessionParamsValidate(t *testing.T)` — 判据 D：`host.subsession.spawned/exited` 的载荷——upid 必填，sub 可整段缺席。
-- `func TestHostSubsessionSpawnShapes(t *testing.T)` — 判据 E：spawn 参数/回执（板→宿主命令）的非法形状必须显式报错。
-- `func TestSubsessionProgressValidateAndKey(t *testing.T)` — 判据 F：progress 的幂等键是 (sub_id, seq)；载荷原样重放，hub 不解释。
 - `func TestSubagentListShapes(t *testing.T)` — 判据 G：`execution.subagent_list` 参数/回执——空列表合法，坏摘要显式报错。
 - `func TestSessionEntrySubsessionProjection(t *testing.T)` — 判据 H：索引行的 `subsessions` 是可选投影——空 = 老数据必须合法，
 - `func TestSubsessionSummaryUpdatedAtOmitsNilKey(t *testing.T)` — 判据 I（v6，`wi-m5-version`）：`SubsessionSummary.UpdatedAt` 是 `*time.Time`——
@@ -329,7 +327,7 @@
 - `func TestV33LineageFieldsAreRetired(t *testing.T)`
 - `func TestSessionCreateParamsCarryChildLaunch(t *testing.T)`
 - `func TestSubagentListEntriesCarryBoardFields(t *testing.T)` — TestSubagentListEntriesCarryBoardFields —— `execution.subagent_list` 的条目要喂得上 board：
-- `func TestProtoVersionIs34(t *testing.T)`
+- `func TestProtoVersionIs35(t *testing.T)`
 - `func TestFramesWithRetiredKeysStillDecode(t *testing.T)` — TestFramesWithRetiredKeysStillDecode —— 旧键在解码时被**忽略**而不是报错：v33 的帧
 - `func TestSessionStatusPendingExists(t *testing.T)` — TestSessionStatusPendingExists —— 「等待下级的上级是 pending」这句事实要有词可落；
 - `func jsonInt(value int) string`
@@ -410,10 +408,6 @@
 - `func TestReadParamsValidateRejectsEmptyCoordinates(t *testing.T)` — 参数校验：空会话号 / 空交互号 / 空选项一律显式拒绝（不得"默认同意"）。
 - `func TestReadFramesRoundTrip(t *testing.T)` — 帧往返：三个方法的请求/回执都能过 JSONL（含待决项与行身份）。
 
-### reclaim.go
-
-- `func (p HostSubsessionReclaimParams) Validate() error` — Validate checks the request identity only. Ownership is a hub-side fact and
-
 ### resolve.go
 
 - `func (p HostResolveParams) Validate() error` — Validate 校验下行参数（缺 upid / decision_id / option_id 一律拒绝）。
@@ -443,13 +437,8 @@
 - `func (i SubsessionIdentity) IsZero() bool` — IsZero 判断身份是否整段缺席（hub 见它为空只跳过"登记子进程"，计数照旧，§3.2）。
 - `func (i SubsessionIdentity) Validate() error` — Validate 校验身份段：**全空合法**；给了哪个字段就校验哪个字段的形状。
 - `func (p HostSubsessionParams) Validate() error` — Validate 校验：父宿主身份必填且四段齐全；身份段可整段缺席（老宿主）。
-- `func (p HostSubsessionSpawnParams) Validate() error` — Validate 校验 spawn 参数：会话/子会话 ID 必填，spec 必填且有上限，
-- `func (r HostSubsessionSpawnResult) Validate() error` — Validate 校验 spawn 回执：两个 ID 必填（缺了就无法与请求对齐），pid 不得为负。
-- `func (p SubsessionProgress) Validate() error` — Validate 校验 progress：sub_id 必填、seq 必须为正（0 与"未赋值"无法区分，
-- `func (p SubsessionProgress) Key() string` — Key 是去重键 (sub_id, seq) 的规范化字符串（日志与观察者去重共用一处口径）。
 - `func (p SubagentListParams) Validate() error` — Validate 校验列表参数：会话 ID 必填（空 = 让板子猜"全部会话"，这条读面没有那个语义）。
 - `func (r SubagentListResult) Validate() error` — Validate 校验列表回执：会话 ID 必填，每一条摘要自身必须合法。
-- `func (p SubagentDetailParams) Validate() error` — Validate 校验详情参数：会话 ID 与节点 ID 都必填（空会让板替驱动猜归属，
 - `func (s SubsessionSummary) Validate() error` — Validate 校验摘要：`sub_id` 必填（没有它就无法去重、无法按 id 移除），
 
 ### timeline.go

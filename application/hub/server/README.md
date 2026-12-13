@@ -54,8 +54,9 @@
 `observer.register` · `observer.ack` ·
 `observer.unregister`（`ImplementedMethods()` 是对外声明，hello 回执逐字给出）。
 `host.append` 保留为 v19 兼容方法名，但 v20 起只返回显式迁移错误，既不落盘也不发布。
-`host.subsession.reclaim` 只委托给注入的 `SubsessionReclaimer`：目标必须属于主会话的
-持久团队计划或绑定账本，删除与解绑由 hub 的无写权作用域完成。
+v35（B10c）退役了旧子会话派发与详情协议方法（`host.subsession.spawn`、
+`host.subsession.spawned`、`host.subsession.progress`、`host.subsession.reclaim`、
+`execution.subagent_detail`），下级会话统一由 hub 建档、拉起与投递。
 `session.delete` 先过索引准入，再按活宿主/静态数据两条路径删除。休眠会话的
 `ErrSessionDataNotFound` 只表示“索引存在但尚未物化持久数据”，它通过数据门禁并继续
 `Index.Remove`；未知会话仍回 `SESSION_NOT_FOUND`，读盘/身份/删除失败回 `READ_FAILED`。
@@ -188,11 +189,12 @@ v9 / v10 / v11 的 goal、P1 只读与账户/工作区读面沿用 `host.invoke`
 宿主连接发起的 `turn.on` / `turn.off` 过归属判据（B4/E7，`lineage_sources.go`）：
 一条宿主连接只能驱动自己**直接下属**的会话，不是就回 `SESSION_NOT_FOUND`（调用方身份取
 连接身份，不从参数自报）；下级会话的连接不能驱动任何会话；驱动/前端连接行为不变。
+`lineage_sources.go` 统一收口两个拓扑源：普通会话查 `application/hub.SessionGraph`，
+Dot master 会话查 Dot 派工账本（`DotSessionTargets`）。
 `session.create` 带 `child` 时由上级宿主发起，判据顺序是嵌套闸门 → 每父在册配额
-（`ChildSpawnMaxPerParent`，出厂 8）→ 图无环，成功后写索引行并把边记进内存图（hub
+（`Options.ChildSpawnMaxPerParent`，出厂默认值 `DefaultChildSpawnMaxPerParent = 8`）→ 图无环，成功后写索引行并把边记进内存图（hub
 不写会话目录）。`session.list` 不再剔除下级会话（E11）：subagent 对 hub 是需要管理的
-会话，显示由客户端按 `is_subsession` 过滤。名下有在跑下级的会话状态为 `pending` 且
-不进 LRU 候选；删除父会话先按图深度优先收掉后代。
+会话，显示由客户端按 `is_subsession` 过滤。名下有在跑下级的会话在 `session_status_facts.go` 中推导为 `pending`，且 `lru.go`（`appendSubsessionAliveReason`）从图索引合并 `subsession_alive` 理由，使其不进 LRU 候选；删除父会话先按图深度优先收掉后代。
 
 `execution.subagent_list`（B6-2）的回执是**索引投影与图索引的并集**：`session.create{child}`
 建档的下级只记在内存图里，索引投影的 `subsessions` 不会因此有行。两边同一条时按会话
@@ -317,7 +319,7 @@ epoch 的真相**只在 store**（`<dataRoot>/sessions-json/lease/session-<hash>
 | 判据5 `observer.*` 不再是 `METHOD_NOT_IMPLEMENTED`（含未装配的对照） | `server.TestObserverPushMethodsAreImplemented` |
 | ack 只前进 / 不许推进别人的观察者 / 注销幂等 | `server.TestObserverAckOnlyMovesForwardAndStaysOwned` |
 | 真装配下"驱动拿到第一条推送" | `boot.TestHubPushesEventsOverPipe` |
-| 跨会话回收参数/端口/失败语义 | `server.TestHostSubsessionReclaimRPC*`、`boot.TestHubSubsessionReclaimer*` |
+| 归属判据、配额、图遍历与 `pending` / `subsession_alive` | `server/lineage_rpc_test.go`、`application/hub/session_graph_test.go` |
 | live 事件诊断探针：解出身份、损坏不炸、关闭零输出 | `server.TestLiveEventProbeDecodesMessageDelta`、`TestLiveEventProbeCorruptPayloadDoesNotPanic`、`TestLiveEventProbeDisabledPrintsNothing` |
 
 ## 背压硬化：连接写超时（`wi-p3-backpressure`）

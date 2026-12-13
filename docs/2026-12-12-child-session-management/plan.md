@@ -1,6 +1,6 @@
 # 会话指针、双向无环图与 hub 服务发现：迁移与修复计划（2026-12-12）
 
-状态：**方案已接受，未实施**。按第 4 章的顺序分批进行；每一批先红后绿，验收门不通过不进入下一批。
+状态：**已实施（B1–B11 已完成，待 B12 真机验收，2026-12-13）**。按第 4 章的顺序分批进行；每一批先红后绿，验收门不通过不进入下一批。
 长期模型部分（第 1、2 章）另有一份独立文档 [`../arch/session-lineage.md`](../arch/session-lineage.md)，内容与本文件这两章相同；本文件保留完整的七章，使每章的必备项都能在本文件内被找到并判定。
 本计划取代 [`../2026-12-11-a2a-agent-actions/plan.md`](../2026-12-11-a2a-agent-actions/plan.md)。
 来源：2026-12-12 对 `d57a7a77`（v33）与 `15aea832`（右栏页面体系）的评审，以及当天的裁决（第 6.5 节）。
@@ -682,6 +682,12 @@ flowchart TD
 
 **落地记录（2026-12-13，B10a）**：删除 `backend/tool/fork`（1226 行）、`application/workstream`（355 行）、`internal/host/workstream_ports.go`、`runtime_subagents_tools.go`、`runtime_subagent_manage.go`、`job_subagent.go` 与旧执行面测试；`InstallDispatchPort` 字段删除；权限/路由/委派名单/提示词/README 同步；新门禁 `e2e/deleted_subagent_surface_gate_test.go` 钉住零引用。闭包上限收紧到 182 / 177 / 175。**B9 遗留缺口（B10c 必须收口）**：子侧旧记录写者停挂后，父补写的失败原因只有 `子进程退出(exit=N)`，预算等原因留在子 stderr——`boot/sessiondapp/integration` 的预算用例已改为记录该缺口；B10c 的父侧回读要把子 stderr 的失败原因带上来。`application/goal.InFlightDispatches` 暂时无生产者，B10b 接新作业端口或同批删除。`Runtime.runForkSubagent` 仅剩测试消费者，随 B10b 执行面一起删。
 
+**落地记录（2026-12-13，B10b–B10e）**：
+- **B10b（旧 agent-team 整体下线）**：删除 `backend/multiagent/{subagent,teamwork,agentsession,resume}`、`backend/tool/node` 及 `backend/engine/assemble` 的 teamwork/subagent 执行面胶水；`contract.RuntimePort` 与 `internal/host` 对应成员退役。
+- **B10c（wire 协议升 v35 与 sessiond 子会话文件清理）**：删除 `host.subsession.{spawn,spawned,progress,reclaim}` 与 `execution.subagent_detail` 五个协议方法（协议升 v35，方法总数 107），删除 `boot/sessiondapp` 的 `subsession_*`、`teamwork_assembly.go` 与 `hub_session_resetter.go`。
+- **B10d（store/teamwork 与剩余读面清理）**：删除 `store/teamwork` 整包、`kernel/board/teamwork_plan.go`、`application/execution/{subagent.go,subagentview/,board/teamworkboard/}` 与 `contract/protocol` 的 `TeamworkBoard` 字段及 `runtime.subagent_tree`。
+- **B10e（共用包执行面收口）**：精简 `store/workunit` 为最小 worktree 恢复投影（删除 `store/workunit_roots.go` 与 `subagents/` 单元记录存储），清理 `backend/workunit` 的旧生命周期/派发接口，`storeEngine` 方法数收紧至 140，`facadeClosureAllowListMax` 收紧至 88，双二进制闭包收紧至 169 / 164 / 162。
+
 - 顺序有硬约束：b 之前里程碑必须已经在拓扑表上可用（B6 完成）；d 之前 `hub_reclaim.go` 必须已经改读图索引（B4 完成）。
 - **批次重排（2026-12-13，实施中发现）**：`backend/multiagent/subagent` 被**进程内契约**钉住（`contract.RuntimePort` 的树/恢复/fork 成员 + `internal/host` 的编译期断言），只删实现只能造空壳（§8 红线）。因此 b/c/d 的边界调整为：**b 合并为「旧 agent-team 整体下线」**——契约成员退役与实现删除同批完成，一次删 `backend/multiagent/{subagent,teamwork,agentsession,resume}`、`backend/tool/node` 与 assemble 执行面；**c** 只做 wire 协议（`host.subsession.*`、`execution.subagent_detail`）与 sessiond 子会话文件，升 v35；**d** 只做 `store/teamwork`、看板投影与剩余读面。契约退役是进程内 API 删除，无数据迁移；wire 兼容口径仍在 c。
 - 每批先写会红的零引用门禁再删；台账条目同步移除；被删的测试随实现同批删。
@@ -690,14 +696,10 @@ flowchart TD
 
 ### 4.12 B11、B12
 
-**B11 文档同步**
+**B11 文档同步（已完成，2026-12-13）**
 
-- 后端 README：`application/hub/README.md`、`application/hub/server/README.md`（图索引、判据、列表口径、`pending`）、`contract/hub/README.md`（v34、v35）、`store/sessiontopology/README.md`（新）、`store/pointer/README.md`（新）、`store/dot/README.md`、`backend/tool/registry/README.md`（四类执行体）、`boot/sessiondapp/README.md`、`boot/dotsessiondapp/README.md`、`backend/multiagent/README.md`（teamwork 一节改为"已删除"）。
-- 前端 README：`gui/frontend/README.md` 补新模块条目与列表过滤规则。
-- 仍把已删的 `dock-layout.js` 当现存的文档：`docs/gui/modules/{right-sidebar.md,trajectory-view.md,conversation-rendering.md,terminal-panel.md}`、`docs/gui/design/qoder-skin/MOTION-LANGUAGE.md`。
-- `docs/arch/frontend-page-model.md`：`createAgentTree` 在代码里是 `buildAgentTree`。
-- plan 文档：`docs/2026-12-11-a2a-agent-actions/plan.md` 标"已被取代"；`docs/2026-12-11-main-agent-tree-and-region-pages/plan.md` 的状态与红测名改成现状；`docs/README.md` 的状态行改正。
-- 桌面模型文档 `seelex-agent-system-model.md`：按本模型重写会话管理一节。
+- 后端 README：`application/hub/README.md`、`application/hub/server/README.md`（图索引、判据、列表口径、`pending`、`subsession_alive`、`ChildSpawnMaxPerParent`、v35 退场方法）、`contract/hub/README.md`（v34、v35、方法总数 107）、`store/sessiontopology/README.md`、`store/pointer/README.md`、`store/dot/README.md`、`store/workunit/README.md`（最小 worktree 恢复投影）、`store/role/README.md`、`store/README.md`、`backend/tool/registry/README.md`、`backend/workunit/README.md`、`backend/tool/worktree/README.md`、`backend/engine/assemble/README.md`、`application/assembly/README-*.md`、`application/execution/README.md`、`boot/sessiondapp/README.md`、`boot/dotsessiondapp/README.md`、`kernel/{goal,limit/loop,prompt/assets}/README.md`、`internal/stablehash/README.md`。
+- 前端与架构文档：`gui/frontend/README.md`、`docs/arch/frontend-page-model.md`（`buildAgentTree`）、`docs/arch/session-lineage.md`、`docs/gui/modules/{right-sidebar,trajectory-view,conversation-rendering,terminal-panel}.md` 与 `docs/gui/design/qoder-skin/MOTION-LANGUAGE.md`（清理已退场 `dock-layout.js` 现存引用）、`docs/2026-12-11-a2a-agent-actions/plan.md`、`docs/2026-12-11-main-agent-tree-and-region-pages/plan.md`、`docs/README.md`。
 
 **B12 真机验收**
 

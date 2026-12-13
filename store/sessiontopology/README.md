@@ -123,6 +123,12 @@ go test ./e2e/ -run 'PointerJudgment|StoreBoundary|EveryGoPackageDirectoryHasRea
 > 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。
 > 刷新方式：`python scripts/gen_core_readme_index.py`。
 
+### milestones_test.go
+
+- `func TestUpsertMilestoneInCreatesMatchesAndDedupes(t *testing.T)`
+- `func TestUpsertMilestoneInRequiresIDOrTitle(t *testing.T)`
+- `func TestListMilestonesReturnsDefensiveCopy(t *testing.T)`
+
 ### topology.go
 
 - `func New(layout *layout.Layout, locate Locator) *Store` — New 构造拓扑表持久化面。locate 为 nil 时所有按会话 ID 寻址的读法都报「目录不存在」。
@@ -146,6 +152,7 @@ go test ./e2e/ -run 'PointerJudgment|StoreBoundary|EveryGoPackageDirectoryHasRea
 - `func provenanceOf(guide layout.Guide) dto.SessionProvenance`
 - `func (s *Store) scope(sessionID string) (layout.Scope, error)`
 - `func (s *Store) ListTopo(_ context.Context, sessionID string) ([]dto.SessionPointerEdge, error)` — ListTopo 实现 apphub.SessionTopology：读上级会话的拓扑表并投影成边。会话目录不存在
+- `func (s *Store) ListMilestones(_ context.Context, sessionID string) ([]dto.SessionMilestone, error)` — ListMilestones 实现 apphub.SessionMilestoneReader：返回上级会话拓扑表里登记的里程碑切片。
 - `func (s *Store) ReadProvenance(_ context.Context, sessionID string) (dto.SessionProvenance, error)` — ReadProvenance 实现 apphub.SessionTopology。
 - `func (s *Store) WriteTopo(ctx context.Context, sessionID string, change dto.SessionTopologyChange) error` — WriteTopo 实现 apphub.SessionTopology：按整批变更回写拓扑表。读改写在模块锁内完成，
 - `func (s *Store) RemoveParent(_ context.Context, childID string, parentID string) error` — RemoveParent 实现 apphub.SessionTopology：从下级的溯源里去掉一个上级。整份溯源的
@@ -160,8 +167,3 @@ go test ./e2e/ -run 'PointerJudgment|StoreBoundary|EveryGoPackageDirectoryHasRea
 - `func TestWriteTopoEndsOnlyActiveRowsIdempotently(t *testing.T)`
 - `func TestProvenanceRoundTripAndRemoveParent(t *testing.T)`
 - `func TestAppendPointerInIsIdempotent(t *testing.T)` — TestAppendPointerInIsIdempotent —— B5 步骤 4：上级派发成功后追加指针行；
-
-### milestones_test.go
-
-- `func TestUpsertMilestoneInCreatesMatchesAndDedupes(t *testing.T)` — 里程碑增改：按标题派生 ID、按 ID/标题匹配、依赖去重、悬空依赖。
-- `func TestUpsertMilestoneInRequiresIDOrTitle(t *testing.T)` — ID 与标题都为空时显式拒绝且不留半条记录。

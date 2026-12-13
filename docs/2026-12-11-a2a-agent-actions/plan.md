@@ -2,7 +2,7 @@
 
 > 状态：**已被取代**（2026-12-12）。现行方案见 [`../2026-12-12-child-session-management/plan.md`](../2026-12-12-child-session-management/plan.md)，长期模型见 [`../arch/session-lineage.md`](../arch/session-lineage.md)。本文件保留作历史记录，不再作为实施依据。
 
-> 状态：**设计（一次实现，不拆里程碑）**。用户 2026-12-11 更正：
+> 历史背景（原 2026-12-11 设计，已被上文替代方案取代）：以下内容仅作历史参考。
 > **不要新增 agent.* 平行系统**。复用一个系统——就是 hub 管理 session 的那一套；
 > 区别只是「Dot session 管理 worker agent」与「worker agent 管理 subagent」，
 > 同一个系统复用，**处理好从属（父子）关系**即可。

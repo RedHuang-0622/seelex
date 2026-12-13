@@ -86,12 +86,12 @@ Open ──► 读泵 goroutine（pty.Read → base64 → output 事件）
 `terminalTabItems` 给同名 shell 编号（`powershell` / `powershell 2`），
 `nextActiveTerminal` 定义关标签后的落点（右邻 → 左邻 → 空态）。
 
-dock 布局（`dock-layout.js` 的 `VIEW_META` / 默认布局）**不再包含 terminal**：
+原 dock 布局（`dock-layout.js` 已随 F4 删除）已由右栏页面体系取代：
 terminal 由 `right-pages.js` 的 `BUILTIN_PAGES` 注册为第七个内置页（Ctrl+7）。
 顶栏按钮 / `` Ctrl+` `` / 浮岛「终端」入口都经 `terminalPanel` 打开页面；收起态
 （`.is-collapsed`）只留 30px 头带。`terminal-right-dock.test.mjs` 与
 `legacy-terminal-page-zero-reference.test.mjs` 钉住既有 DOM 归属、不占主栏高度
-以及"终端已不是 dock 视图"。
+以及"终端已不是旧停靠视图"。
 
 **终端是右栏页面（2026-12-11 用户要求，原"停靠子页"口径作废）**：
 

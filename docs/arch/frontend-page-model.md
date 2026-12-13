@@ -26,7 +26,7 @@
 |---|---|---|---|
 | 会话/对话 | 后端 hub/sessiond | `snapshot.session/conversation/chat`；会话页（对话/轨迹分段） | `ConversationChat`、`Snapshot`、事件增量 |
 | 输入队列 | 编辑队列=前端本地；就绪队列=服务端 append-only | `edit-queue.js` + `chat.input_queue_items` | `QueueCommit`、`SubmitToSessionWithReceipt` |
-| 子代理/代理树 | 后端 subagent/teamwork 投影 | `agent-tree.js`（project/mainagent/里程碑/subagent）+ 拓扑页 + 主区会话覆盖层 | `runtime.subagent_tree/teamwork_board/work_table`、`SubagentSessionDetail` |
+| 子代理/代理树 | 后端 hub/sessiond 投影 | `agent-tree.js`（`buildAgentTree`，project/mainagent/里程碑/subagent）+ `agent-tree-source.js` + 拓扑页 + 主区会话覆盖层 | `execution.subagent_list`、`work_table`、`SubagentSessionDetail` |
 | 工作台 | 快照投影 | `page-workbench.js`（目标/任务/工具/团队/打点表） | `GoalPause/Continue`、`ToolRecordBoard`、`TeammateInspection` |
 | 资源 | 工作区文件系统 | `page-files.js`（右侧导航 + 既有 `#code-split` 抽屉） | `WorkspaceTree/FileContent/WriteFile` |
 | Git | 工作区 git | `page-git.js`（提交/工作区更改 + 提交详情子页） | `WorkspaceGitLog/Changes/CommitDetail/CommitFileContent` |
@@ -52,7 +52,7 @@
 | `createAdoptedNodePage` | 把既有 DOM 节点整体搬进页面（设置/终端/详情弹窗模式） | `{sourceId,className,title,icon}` | `mount` 工厂（destroy 归还节点） |
 | `createViewerPage` | 只读查看器（技能文档/网页） | `{title,icon,render}` | `mount` 工厂 |
 | `createConversationSurface`（F2） | 主会话 / 侧会话 / 子代理会话三处同构对话面 | `{sessionRef,ports,mode}` | 对话面句柄 |
-| `createAgentTree`（F3） | 树投影（project/mainagent/里程碑/subagent） | snapshot 投影 | 树模型 + HTML |
+| `buildAgentTree`（`agent-tree.js`，F3） | 树投影（project/mainagent/里程碑/subagent） | snapshot 投影 + `agent-tree-source.js` | 树模型 + HTML |
 
 ### 3.3 不变量
 

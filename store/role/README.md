@@ -17,19 +17,16 @@ permission 与 floor/message sync 端口。主要调用方是根 `store.Router` 
 
 - 职责：team registry 整份原子替换；role draft WAL 与残尾修复；角色默认账号
   文件/锁序；角色会话路径与提交身份；sync 的“先发布后删 draft”判据。
-- 非职责：团队计划编排（归 `store/teamwork`）、主 message head/floor 的底层
+- 非职责：团队计划编排（`store/teamwork` 已随 B10d 删除）、主 message head/floor 的底层
   提交机制、worker 执行、job 调度或跨域事务。
 
-### 为什么是 `store/role` 而不是 `store/teamwork`
+### 为什么是 `store/role`（与已删除的 `store/teamwork` 的历史边界）
 
 1. **内容是角色身份与策略**：`RoleSpec` 描述"这个会话里有哪些角色、各自用哪个 system
-   prompt / 模型策略 / 工具范围 / 顺序优先级"。它不是 teamwork 计划（计划是"谁、什么
-   顺序"的硬编排），也不属于会话消息或生命周期。
+   prompt / 模型策略 / 工具范围 / 顺序优先级"。它不是原 teamwork 计划，也不属于会话消息或生命周期。
 2. **物理位置就是本领域子树**：`<sessionRoot>/team/roles.json` 与 M9 的角色会话子树、
-   role draft、permission、floor/message lifecycle 同处 `<sessionRoot>/team`。让 teamwork
-   包持有它，会把角色身份拆到两个限界上下文。
-3. **读写语义独立**：整份原子替换、无 head 水位、不写 message、不碰 sequencer——与
-   teamwork 的"head + 两条追加流水"是三套机制，不能共用一个 owner。
+   role draft、permission、floor/message lifecycle 同处 `<sessionRoot>/team`。
+3. **读写语义独立**：整份原子替换、无 head 水位、不写 message、不碰 sequencer。
 
 ## 目录结构
 

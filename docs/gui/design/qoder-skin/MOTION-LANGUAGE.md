@@ -213,7 +213,7 @@
 |---|---|---|
 | **A 书签** | `.is-dragging` / `.is-drag-over` 类已存在（页签、团队成员条目）；`motion.js` 的阈值逻辑可复用 | 会话行的拖拽源（pointer 事件，非 HTML5 DnD——避免与页签换序抢手势，沿用 `bindHorizontalDragDelegate` 里那条 `[draggable=true]` 让路规则）；中栏/右栏的 drop 目标 |
 | **B 翻页** | `.dock-host` / `.conversation-tab` / `.right-tab` | 一个方向判定 + 两个 keyframes（纯 CSS + 一行 JS） |
-| **C 滑动** | `.panel-divider.is-dragging`、`.resize-pill`、`dock-layout.js` | 吸附档位记忆（localStorage，与 `seelex.skin` / `seelex.mode` 同族命名） |
+| **C 滑动** | `.panel-divider.is-dragging`、`.resize-pill` | 吸附档位记忆（localStorage，与 `seelex.skin` / `seelex.mode` 同族命名；原 `dock-layout.js` 已随 F4 删除） |
 | **D 拉伸** | `.terminal-resize.is-dragging`、composer 自增高 | 上限与阻力系数（两个常量） |
 
 **共享件**：`motion.js` 里加三个纯函数（可 `node --test` 直测，符合该文件既有口径）：

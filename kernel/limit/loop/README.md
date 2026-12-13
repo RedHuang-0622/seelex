@@ -9,8 +9,8 @@
 主要调用方：
 
 - `application/prompt`（effort 档位表取这里的读数，`MaxLoops` / `ReActBudgetFor` 转发到此处）；
-- `internal/host`（会话级引擎端口解析"这次用多少轮"）；
-- `backend/tool/fork`（`subagents_dispatch` 的子代理 `max_loops` 入口校验）。
+- `internal/host`（会话级引擎端口解析"这次用多少轮"）。
+  （原 `backend/tool/fork` 的子代理 `max_loops` 入口校验已随 B10a 删除。）
 
 ## 职责与非职责
 
@@ -53,8 +53,7 @@ Effective(pin, fallback) → pin > 0 ? pin : fallback
 - 错误文案逐字保留（`max_loops must be >= 1` 这条是对负数说的既有口径）。
 
 `effort 档位的节点上限`（`PlanPolicy.MaxNodeLoops`）**不在这里**：那是主代理自己
-历史 Plan 节点的判据，拿来卡子代理等于"改一下 reasoning effort，子代理的次数跟着变"
-（2026-10-08 口径）。这条口径由 `backend/tool/fork` 的工具入口用例守着。
+历史 Plan 节点的判据（2026-10-08 口径）。原 `backend/tool/fork` 的子代理 `max_loops` 入口校验已随 B10a 删除。
 
 ## 数据流
 
@@ -102,7 +101,7 @@ internal/host（会话钉住值）──→ loop.Effective(pin, 进程默认) �
 ```text
 go test ./kernel/limit/loop/... -count=1
 go test ./application/prompt/... -count=1      # 跨入口一致性用例在这里
-go test ./internal/host/... ./backend/tool/fork/... -count=1
+go test ./internal/host/... -count=1
 ```
 
 关键用例：`TestTierTableExactValues`（唯一数字表）、`TestEffectiveResolution`、

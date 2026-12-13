@@ -129,10 +129,9 @@ AP-069 把 `RefreshRuntimeSnapshot` 的 projection 锁边界与发布顺序移�
 - `func (service *Service) assembleSubmitApplication()`
 - `func (service *Service) assembleTerminalHandlerApplication()`
 - `func (service *Service) assembleFaultGuardApplication()`
-- `func (service *Service) assembleGoalApplication(hostSessionForToolCall func(context.Context) string)`
+- `func (service *Service) assembleGoalApplication()`
 - `func (service *Service) assemblePolicySwitchApplication(skillActivation applicationpolicy.SkillActivationPort)`
 - `func (service *Service) assembleFrontendSnapshotApplication()`
-- `func (service *Service) assembleSubagentApplication()`
 
 ### service_assembler_capabilities.go
 
@@ -149,6 +148,7 @@ AP-069 把 `RefreshRuntimeSnapshot` 的 projection 锁边界与发布顺序移�
 - `func (service *Service) assembleConversationTurnComponents()`
 - `func (host turnStartViewHost) SessionTitleFor(sessionID string) model.SessionTitle`
 - `func (host turnStartViewHost) SetSessionTitleLocked(sessionID string, title model.SessionTitle)`
+- `func (host turnStartViewHost) SetTurnSpeakerLocked(sessionID, speaker string)`
 - `func (host turnStartViewHost) AppendMessageWithOriginLocked( role, content string, tool *model.ToolCall, origin model.MessageOrigin, ) *model.Message`
 - `func (host turnStartViewHost) AppendMessageWithOriginLockedFor( sessionID, role, content string, tool *model.ToolCall, origin model.MessageOrigin, ) *model.Message`
 - `func (host turnStartViewHost) BumpLocked() uint64`
@@ -184,11 +184,11 @@ AP-069 把 `RefreshRuntimeSnapshot` 的 projection 锁边界与发布顺序移�
 ### service_assembler_session_query.go
 
 - `func (service *Service) assembleSessionReadApplications(historyWindowAssembler applicationhistory.WindowAssembler)`
+- `func (service *Service) SessionInputIndex(sessionID string) (model.SessionInputIndex, error)` — SessionInputIndex 返回整会话的全量用户输入索引（含尚未加载的早期轮次）。
 
 ### service_input.go
 
 - `func (service *Service) discardPendingSubagentContexts()` — discardPendingSubagentContexts 排空 Runtime 持有的有界邮箱（活跃会话兼容
-- `func (service *Service) discardPendingSubagentContextsFor(_ string)` — discardPendingSubagentContextsFor 排空 Runtime 持有的有界邮箱（单一来源 =
 - `func (service *Service) chatStream(ctx context.Context, sessionID, input string, onChunk func(string)) (string, error)` — chatStream 向指定会话引擎提交流式对话（会话路由引擎用 ChatStreamFor，
 - `func (service *Service) replaceEngineHistory(sessionID string, history []contract.EngineMessage) error` — replaceEngineHistory 会话内替换指定会话引擎历史（会话路由引擎用
 - `func (service *Service) engineHistoryFor(sessionID string) []contract.EngineMessage` — engineHistoryFor 返回指定会话引擎历史（只读拷贝）。
@@ -222,6 +222,20 @@ AP-069 把 `RefreshRuntimeSnapshot` 的 projection 锁边界与发布顺序移�
 
 - `func (service *Service) resolveScheduledWorkspace(workspaceID string) (*model.WorkspaceInfo, error)`
 
-### teamwork_service.go
+### service_session_status.go
 
-- `func (port teamworkBoardViewPort) TeamworkBoardViewFor(sessionID string) *dto.TeamworkBoardView`
+- `func (service *Service) sessionStatusPorts() SessionStatusPorts`
+- `func (service *Service) sessionStatusFacts(sessionID string) (bool, string, bool)` — sessionStatusFacts 读一条账本记录（未装配则 ok=false）。
+- `func (service *Service) enrichSessionStatusFacts(rows []model.SessionInfo) []model.SessionInfo` — enrichSessionStatusFacts 把未读 / 模型原因失败投影到目录行上。
+- `func (service *Service) syncSessionStatus(sessionID string, chat model.ChatState)` — syncSessionStatus 把一次权威 ChatState 观察对齐到账本（或上报给 hub 托管的账本）。
+- `func (service *Service) markSessionStatusViewed(sessionID string)` — markSessionStatusViewed 清该会话的未读标记（用户打开会话）。
+- `func (service *Service) forgetSessionStatus(sessionID string)` — forgetSessionStatus 在会话被删除时清掉它那一格（用户裁决：删除即清红点/绿点）。
+- `func (service *Service) isViewSession(sessionID string) bool` — isViewSession 报告某会话是不是当前视图会话（读锁自持，调用点必须在锁外）。
+- `func (err visibleError) Error() string`
+
+### service_session_status_test.go
+
+- `func TestEnrichSessionStatusFactsProjectsUnreadAndFailure(t *testing.T)` — 目录行必须带上账本里的两格事实：未读与模型原因失败分类。装配没接上 EnrichRows 时
+- `func TestEnrichSessionStatusFactsWithoutPortsIsPassthrough(t *testing.T)` — 未装配（nil 函数组）= 能力缺省：目录行原样返回，不报错、不伪造。
+- `func TestSessionStatusHasSingleWritePoint(t *testing.T)` — 写入点唯一：`syncSessionStatus` 只允许从 `publishChatStateFor`（chat 状态发布）进入。
+- `func packageDir(t *testing.T) string`

@@ -41,42 +41,20 @@ Teamwork 的 `SessionResetter` 可由组合根覆盖：mono 未注入时继续�
 | R11-task-forwarder | task 台账域的薄转发面：`ledger()` 句柄 + 台账/清单/批次 20 个 `Runtime` 公开方法 + `SetSessionWorkspace`（会话绑定事实）+ `RegisterTaskTerminalTools`（改的是工具注册表） | 本包 `runtime_task.go`（判据与状态在 [`kernel/task`](../../../kernel/task/README.md) 的 `Ledger`，本层不写第二份判据） |
 | R11-ports-zero | 收口片（契约 §2.3 第 3 条）：plan 端口的 `PrepareReplan`、历史检索端口的 `SearchHistory`、actor 边界的两个投影别名 + 两个 setter、包级常量 `mainAgentNodeID` 各回其域文件；**`ports.go` 删除（文件不存在）** | 本包 `runtime_subagent.go` / `runtime_history.go` / `runtime_visibility.go` / `runtime.go`（状态由 `Runtime` 自有组件持有） |
 | P21-compaction-stack | **域方法随类型走**第一片：装配层压缩推帧接收侧（`PushCompactionFrame` / `ReadbackCompactionSummary` / `CompactionSummaryAvailable` + 两个帧降级助手 + 两个请求/回执类型）连同**判据**一起下沉 | [`backend/engine/context`](../../../kernel/context/README.md) 的 `CompactionStack`（`compaction_stack.go`）；本包只剩一行薄转发 + 同身份别名，公开方法名与签名逐字不变 |
-| P21-live-dispatch | **域方法随类型走**第二片：子代理第一视角实时流分发器（`live*` 字段组 + 广播循环 + 事件源接线 + 窗口归一化 + 分页读法 + 三个事件投影）连同**判据**一起下沉 | [`backend/multiagent/subagent`](../../multiagent/subagent/README.md) 的 `LiveDispatcher`（`live_dispatch.go`）；本包 `runtime_live.go` 只剩一行薄转发 + 同值常量别名，公开方法名与签名逐字不变 |
 | P21-served-route | **域方法随类型走**第三片：路由事实注册表（`servedRoutes` + `routingNoticeMu` + `routingNoticeSeen` 三个字段与四条判据：哪些原因覆盖、只有主链路才记、读即清、unpinned 摘要去重）下沉；顺带收敛一处**同形状两份实现**（`internal/stream.RoutingNotice` 与 `dto.RoutingNotice` 字段逐一相同，现为同身份别名） | [`backend/engine/account`](../../engine/account/README.md) 的 `ServedRouteRegistry`（`served_route.go`）；本包 `runtime_account.go` 只留 `observeRoutingNotice` / `TakeServedRoute` 两个转发，公开面逐字不变 |
 | P21-review-files / BM-005 | **域方法随类型走**第四片：`show_files` 的**工具形状**（名字 / 描述 / JSON schema / 参数校验 / 返回值回执）搬进域包；BM-005 又把唯一注册 helper 收回域包 | [`backend/tool/review`](../../tool/review/README.md) 的 `show_files.go`（`RegisterShowFilesTool` + `ToolRegistrar`）；生产注册由 `boot` 直接调用，本包 `review_files.go` 只剩 D1 一行转发 + `ReviewFilesPort` 同身份别名，计划 BM-007 删除 |
-| P21-subagent-session | **域方法随类型走**第五片：子代理**独立会话工厂**（显式 ID 建会话 + 重名拒绝 + 组件模板补齐 Hooks/SessionID/ModelName/History + 注册进 registry）搬进域包 | [`backend/multiagent/subagent`](../../multiagent/subagent/README.md) 的 `SessionFactory`（`session_factory.go`）；本包 `runtime_subagent_session.go` 只剩一行薄转发，公开方法名与签名逐字不变 |
 | P21-unified-events | **域方法随类型走**第六片：B 类脱敏摘要日志（`SummaryLog` + 摘要→框架事件转换）与统一事件查询（`UnifiedEventReader` / `UnifiedEventView` / 两个读法 / `UnifiedEventTopic` 话题映射 / `filterUnifiedEvents` 过滤）连同**判据**一起下沉 | [`backend/engine/obs`](../../engine/obs/README.md) 的 `unified_events.go`；本包 `events_unified.go` 只剩同身份别名（调用方与用例零改动）+ 两个公开读法的薄转发，宿主读数仍只有两格（`HistoryRouter` 与 tracer 的查询闭包） |
 | P21-account-windows | **域方法随类型走**第七片：每账号上下文窗口覆盖层的**状态**（互斥量 + 表）与三条判据（入口过滤、改一格/清一格、**生效窗口的优先级**）下沉；顺带删掉装配层唯一读法 `Runtime.accountWindow`（域包 `For` 是唯一一份） | [`backend/engine/account`](../../engine/account/README.md) 的 `WindowOverlay`（`window_overlay.go`）；本包 `runtime_account.go` 只剩 `SetAccountWindow` / `AccountWindows` / `ContextWindowFor` 三个薄转发（公开签名逐字不变），宿主读数以 `account.WindowDeps` 注入（`limits.context_window` + 账号档自报两条函数值） |
 | P21-event-correlation | **域方法随类型走**第八片：双轨事件的关联面（`correlateMainSessionID` 与两轨关联说明）整文件下沉；**同时把"从事件读会话归属"这条判据收敛成唯一一份**——装配层 `eventSessionID` 与 `backend/tool/plan` 的 `sessionIDFromLocations` 都是 `store.sessionIDFromEvent` 的逐字副本，现统一为 `store.SessionIDFromEvent` / `store.SessionIDFromLocations`（含 obs 话题映射里的内联循环） | [`backend/engine/obs`](../../engine/obs/README.md) 的 `event_correlation.go`（`CorrelateMainSessionID`）+ [`store`](../../../store/README.md) 的 `SessionIDFromEvent` / `SessionIDFromLocations`（唯一判据处）；本包事件关联文件已删除，`runtime_subagent.go` 的 `SetEventPersister` 改为调用域包一行 |
 | P21-jobs-domain | **域方法随类型走**第九片：异步作业域的两面整文件下沉——作业生命周期事件流（`jobsEventStream` + 状态记忆 + 状态映射 + 时间基序号）与后台执行表投影（`AsyncRunsSnapshot` 的逐列搬运）；端口取窄（事件流只吃 `Snapshot(Scope)` 一格；投影只吃 `[]registry.AsyncRunInfo`） | 新建 [`backend/tool/jobs`](../../tool/jobs/README.md)（`event_stream.go` / `projection.go`，plan §2.6 的目标落点）；本包容纳事件流的那个文件（`jobs_events`）**整份删除**、`runtime_async.go` 只剩两个薄转发，`currentEventPersister` 移到 `runtime_subagent.go`（与 `SetEventPersister` 同处），装配点 `SetTeamworkBackend` 改为 `tooljobs.NewEventStream(...)`。**顺带修掉一处停机隐患**：`Close` 在"从未 Start"时不再等一个永不关闭的 `done`（装配中途失败会让停机钉死） |
 | P21-project-board | **域方法随类型走**第十片：项目看板的两面下沉——按需读取面（`ReadProjectBoard` + 白名单归一 + 稳定排序 + 边界报错，整文件）与 `TeamworkPlanFor` 的取数判定（会话号归一 / 键完整性 / 读失败与空计划同解）；端口取两格函数值 | [`kernel/board`](../../../kernel/board/README.md) 的 `read.go` / `teamwork_plan.go`（plan §2.4 的目标落点）；本包按需读取面那个文件（`runtime_project_board_read`）**整份删除**、`runtime_project_board.go` 只剩方法转发 + `teamworkKeyFor` / `readTeamworkPlan` 两格宿主读数 + **直接**钉 `var _ board.TeamworkPlanSource = (*Runtime)(nil)`（依赖方向允许本层引用该接口名）；工具注册点 `boot/registry.go` 的 5 处引用改指域包。域级用例随实现搬进域包（`read_test.go` 断言逐字 + 5 条新的 `teamwork_plan_test.go`），宿主级用例（`runtime_project_board_test.go`，真 Runtime + 真存储）留在本包 |
-| P21-teammate-live | **域方法随类型走**第十一片：**当前 teammate 会话**的实时只读投影（默认页 + 分页读法 + 唯一一份裁剪/分页判据 + 只留 user/assistant 的投影判据 + 两个上限常量）整文件下沉 | [`backend/multiagent/teamwork`](../../multiagent/teamwork/README.md) 的 `teammate_live.go`（plan §2.7 的目标落点）；本包 `runtime_teammate_session_live.go` 只剩两个公开方法的一行转发 + 同值常量别名 + **一格宿主读数** `teammateLiveDeps`/`teammateLiveSession`（角色回合执行面句柄：角色名 / 是否在飞 / 引擎历史）。域级用例随实现搬进域包（`teammate_live_test.go`，含原纯函数用例的断言），宿主级用例（两个 `runtime_teammate_session_live*_test.go`，真 Runtime + 真角色回合）留在本包 |
 | P21-goal-tl（已随 TL 删除） | **域方法随类型走**第十二片：ADVISOR(TL) 真实评估器整文件下沉（提示词四段与输出契约追加、工具边界与实际执行面同源判定、只读权限口径、裁决解析与域校验） | [`kernel/goal`](../../../kernel/goal/README.md) 的 `advisor_evaluator.go`（plan §2.5：`seelebridge` 的 runtime_goal_tl → goal 域"搬 + 反向依赖改端口"）；本包 `runtime_goal_tl.go` 只剩 `GoalTLEvaluator` + **三格宿主读数**（`completeAdvisorOnce` 无工具兜底 / `rolePromptFor` 提示词读面 / `advisorRound` 把 `goal.AdvisorRoundRequest` 翻成 `roleRoundSpec`——**唯一**一处翻译）。两条域级用例随实现搬进域包，另补 7 条（两条执行面同源、只读口径与 FreshContext、ErrTLDisabled 与 ErrBadDirective 的区分、宽松解析、安全截断）。顺带把装配层两个零散字符串助手（`stringPtr` / `truncateRunes`）抽到新文件 `strings.go`：它们不止 goal 用，原来挂在被搬走的文件尾部 |（已删除）
-| P21-subagent-conclusion | **域方法随类型走**第十三片：子代理最终结论的**两向投影**与接管判据下沉——结论事件形状（时间基序号 / done-failed 映射 / 定位挂主会话）、从事件库读回结论记录（跳过外族与坏条目）、"记录的主人已不在本进程才按崩溃口径接管" | [`backend/multiagent/subagent`](../../multiagent/subagent/README.md) 的 `conclusion.go`（plan §2.7 的目标落点）；本包 `runtime_subagent_recovery.go` 的 `persistSubagentConclusion` / `loadSubagentConclusions` 仍持签名（下一片 `runtime_subagent_resume.go` 也在用），但正文只剩"交给谁落盘 / 从哪读"的接线。域级 4 条新用例（形状、**正反两向互为逆**的往返、跳过外族坏条目、接管判据）；宿主级用例 `runtime_subagent_recovery_test.go` 一行未改（只把 Source 常量换成域包的导出名） |
 | P21-role-prompt-optimize | **域方法随类型走**第十四片：员工提示词的**一次有界改写**（固定元指令 / 请求按标签渲染 / 输出契约宽松解析 + `optimized` 必填 + 理由去空截断到 5 条每条 ≤60 rune / 回执组装）下沉 | [`kernel/prompt`](../../../kernel/prompt/README.md) 的 `role_prompt_optimize.go`（plan §2.5 的目标落点）；本包 `runtime_role_prompt.go` 只留**读面状态**（`SetRolePromptProvider` / `rolePromptFor`——宿主注入的读面，不是提示词域的事实）与两格宿主读数（`completePromptOptimizeRound` 一次无工具回合 / `Model`）。解析用例随实现搬进域包，另补 4 条（回合编排与缺省兜底、无执行面、回合失败包一层、理由有界）；`rolePromptFor` 用例留在本包 |
 | P21-workunit-recovery | **域方法随类型走**第十五片：恢复链的**判据**下沉——记录身份 → 哪一层（写明的身份优先 / 缺身份按团队现场名单兜底 / 认不得的词按既有链归类并交回留痕）、按身份切开的分派与次序、"恢复说明"的容器 | [`backend/workunit`](../../workunit/README.md) 的 `recovery.go`（plan §2.7 把 `runtime_unit_recovery.go` 与 `seelebridge` 的 resume_notes 都指向 workunit 域）；本包 `runtime_unit_recovery.go` 只剩**两层策略本体**（宿主组件动作：详情数据面 / 子代理树 / 现场登记）与分派接线（`unitRecoveryStrategy` 是同身份别名），恢复说明容器那个文件（resume_notes）**删除**（容器改为 `workunit.ResumeNotes`，subagent 与 teammate 两个键语义留在各自调用点）。域级 5 条新用例；宿主级用例一行未改 |
 | P21-context-wiring | **域方法随类型走**第十六片：上下文面的**判据**下沉——分片重放预算（旋钮零值语义）、厚摘要器的三条 nil 出口与理由文案、读尾预算与轮数回退、真空区补压（**没有压缩基线就不补**）、相关记忆块选取与渲染 | [`backend/engine/context`](../../../kernel/context/README.md)（`context_runtime`）的 `wiring.go`（plan §2.5 把 seelebridge 的 runtime_context 列为该域目标）；本包 `runtime_context.go` 保留**组件工厂**（把宿主 limits / completer / 会话上下文存储 / 窗口策略接成 `seelectx.*` 与 `seelexctx.*` 的构造参数）与五个一行转发。域级 5 条新用例（旋钮零值 / 三条 nil 理由 / 轮数回退 / 无基线不补帧 / 记忆块选取），既有宿主级用例一行未改 |
-| P21-plugin-assembly | **域方法随类型走**第十七片：teammate 插件装配的**判据**下沉——三层口径（显式声明替换集合 / 角色自带 / 空集不覆盖）、读侧规范化（trim + 保序去重 + 空清完归一为 nil）、编排入口四条显式拒绝（语法规整写回 / 未知名 / 超限 / 重复）、装配面裁决三形态（有定义收窄 / 空定义一律可见 / **失灵一个都不给**） | [`backend/multiagent/team`](../../multiagent/team/README.md) 的 `plugin_assembly.go`（plan §2.7 把 runtime_role_plugins 列为该域目标）；本包 `runtime_role_plugins.go` 保留**宿主读数面**（插件定义目录与可见性管理器、技能注册表、limits）与装配读数（技能目录段、装配回执、黄牌），判据处改走**同身份别名**（`normalizePluginNames` / `validateMemberPlugins` 是函数值别名，`pluginFaceJudgement` 是类型别名），既有调用点与用例零改动。域级 4 条新用例 |
-| P21-subagent-resume-units | **域方法随类型走**第十八片：子代理**中断恢复的判据**下沉——残留记录 → 恢复单元的判定口径（在跑 / 判失败 / 其余终结 / **已有结论一律按终结**）、幂等键口径、两个终态谓词（认不得的词不判死也不当终结）、现场投影与摘要回退、恢复说明组合（契约正文 + 两条有界追加事实） | [`backend/multiagent/subagent`](../../multiagent/subagent/README.md) 的 `resume_units.go`（plan §2.7 把 runtime_subagent_resume 列为该域目标）；本包 `runtime_subagent_resume.go` 保留**七步模板的宿主适配器**（Locate 的账本/事件库读取、RepairParent 的宿主钩子、Reexecute 的真派发与 ctx 会话注入、Converge 的记录删除）与公开方法面，判据处改走域包（`lastSubagentStagePreview` 是函数值同身份别名）。域级 5 条新用例；宿主级链路用例（`test/` 与 `assembly_chain*`）一行未改 |
-| P21-teamwork-board-view | **域方法随类型走**第十九片：团队看板的**投影判据**下沉——五份行的搬运、人的状态两值折算、当前会话三段优先、卡点渲染（走编排面同一处判据）、句柄过期提示位、下发与存档同一条路径 | [`backend/multiagent/teamwork`](../../multiagent/teamwork/README.md) 的 `board_view.go`（plan §2.7 把 runtime_teamwork 列为该域目标）；本包 `runtime_teamwork_board.go` 只剩**宿主面**（文件读缓存 + 失效点 + 装配读数），投影处改走**同身份别名**（既有调用点与用例零改动）。域级 8 条新用例 |
-| P21-teamwork-tool-shapes | **域方法随类型走**第二十片：leader 编排工具的**形状面**（12 组名字 / 描述 / schema）整份下沉 | [`backend/multiagent/teamwork`](../../multiagent/teamwork/README.md) 的 `tool_shapes.go`（plan §2.7，与 `backend/tool/review` 的 `show_files` 同款形状）；本包 `runtime_teamwork_schema` **删除**，`registerTeamworkTools` 改成 `teamwork.Team<X>ToolName` + 描述/schema 各一行（工具名常量跨包引用，工具面门禁按声明包名解析）。既有 schema 用例随实现搬进域包，断言逐字 |
-| P21-teamwork-output-store | **域方法随类型走**第二十二片：产品自有作业输出面（`TeamworkJobOutputs` 的分配 / 写入 / 清理 / 回读与角色名安全化）整份下沉 | [`backend/multiagent/teamwork`](../../multiagent/teamwork/README.md) 的 `output_store.go`（`OutputStore`，plan §2.7）；本包 `runtime_teamwork_output` **删除**，组合根（`boot`）与 headless 端到端用例改调 `teamwork.NewOutputStore`，宿主级接线用例（`writeWorkerOutput` 经产品面 + 清目录后迟到写丢弃）留本包。域级用例随实现搬入 |
-| P21-teamwork-board-archive | **域方法随类型走**第二十三片：看板**存档生命周期与封板判据**下沉——无档新开一版 / 换版本先关旧后开新 / 同版本推进 seq / 指纹节流 / 只恢复 active / 封板幂等 | [`backend/multiagent/teamwork`](../../multiagent/teamwork/README.md) 的 `board_archive.go`（plan §2.7）；本包两个文件（`runtime_teamwork_board_archive.go` / `runtime_teamwork_board_close.go`）只剩**宿主面**（什么时候读、读哪些、失败了记一行日志、收口路径与 `BoardCloser` 接线），判据处走同身份别名（`nextTeamBoardMeta` / `boardFingerprint` / `sealTeamBoard` 是函数值别名，`readTeamBoardArchive` 是方法转发）。域级 4 条新用例 |
-| P21-teamwork-job-projection | **域方法随类型走**第二十四片：作业完成投影（逐列搬运 + 框架状态词 → 契约枚举的**唯一**折算处）下沉 | [`backend/multiagent/teamwork`](../../multiagent/teamwork/README.md) 的 `job_projection.go`（plan §2.7）；本包 `runtime_teamwork_jobs.go` 只剩宿主面（作业表读数 `teamworkJobManager`、信号口 `TeamworkJobEvents`、公开投影方法一行转发），判据处走同身份别名（`teamworkJobCompletionFrom` / `asyncStateFromJobs` 是函数值别名）。域级 3 条新用例；既有投影用例一行未改 |
-| P21-teamwork-scene-index | **域方法随类型走**第二十五片：团队现场**名单判据**与**指派名的反向换算**下沉——计划 + 账本原始行 → nodeID 名单（去重保序、未释放才认领）、`seelex/<nodeID>` 去前缀 | [`backend/multiagent/teamwork`](../../multiagent/teamwork/README.md) 的 `scene.go`（plan §2.7；P21-26 顺带把"一条命名只有一域"补齐：正向拼装本来就在域包）；本包 `runtime_teamwork_scene.go` 只剩**宿主面**（读计划与账本两份持久事实 + 逐个 `Adopt` 认领），`workItemNodeID` 改成同身份别名（`teamSceneEntry` 是类型别名）；`runtime_teamwork_items.go` 因此删掉一份去前缀实现。域级 3 条新用例 |
-| P21-plugin-reject | **域方法随类型走**第二十六片：「未装配名字」的判决（只判名字 / 已装插件不问 / 语法先于语义 / 判据函数给什么理由就说什么理由）下沉 | [`backend/multiagent/team`](../../multiagent/team/README.md) 的 `plugin_reject.go`（plan §2.7；与 P21-18 的 `ValidateMemberPlugins` 同域）；本包 `runtime_teamwork_curated.go` 只剩三格宿主读数（有没有判决面 / `Defined` / `UnassembledReason` + 每会话上限）。域级 5 条新用例；既有装配链用例一行未改 |
-| P21-worker-round | **域方法随类型走**第二十八片：teammate 回合面的三条纯判据下沉（记录槽上限"只抬不降"、回数上限口径、回合输入正文组装） | [`backend/multiagent/teamwork`](../../multiagent/teamwork/README.md) 的 `worker_round.go`（plan §2.7）；本包 `runtime_teamwork.go` 里三处改成**同值/同身份别名**（`teamworkRoundsPerMember` / `teamworkJobRecordCeiling` / `workerTurnLimit`（回退值仍是本层角色回合常量）/ `workerRoundInput`），既有调用点与用例零改动。域级 3 条新用例 |
 | P21-plan-branch-routing | **域方法随类型走**第二十九片（历史记录）：Plan **分支路由**三条判据曾下沉到 `backend/tool/plan` | 该包与内部 Plan 执行器已在 2026-10-17 随“plan_* 工具面退役”整体删除；节点会话号派生保留在 `backend/tool/node/session_id.go`，稳定哈希原语收敛到 `internal/stablehash` |
 | P21-project-scoped-names | **域方法随类型走**第三十片（**去重**）：项目作用域工具名单**两份实现并成一份**——`Router.Register` 里的六个名字字面量与装配层 `isProjectScopedTool` 的 switch 是同一份名单；现在名字与判据同处工具注册域（`scoped_names.go`），注册点用常量 | [`backend/tool/registry`](../../tool/registry/README.md) 的 `scoped_names.go`；本包 `runtime_tools.go` 的 `isProjectScopedTool` 改成**同身份别名**（调用点零改动）。新增跨实现一致性用例（桩捕获注册面名字对账） |
-| P21-role-turn-judgments | **域方法随类型走**第三十一片：员工回合三条判据下沉（身份 `WorkScope` 与 ctx 往返、工具活动稳定 ID 与上限、未登记提示词时的最小角色框架） | [`backend/multiagent/team`](../../multiagent/team/README.md) 的 `role_turn.go`（plan §2.7 明确列出 `runtime_role_turn.go`）；本包 `runtime_role_turn.go` 里 `roleWorkScope` 改类型别名、`withRoleWorkScope` / `roleWorkScopeFrom` / `roleToolActivityID` 改函数值别名、`roleTurnSystemPrompt` 只剩"读已登记提示词、否则回退域包默认"，并因此去掉 `hash/crc32`。执行面（开引擎/会话槽/权限分配/项目根绑定/回合闸门/ChatStream）仍是宿主。域级 3 条新用例 |
-| P21-teamwork-plan-query | **域方法随类型走**第三十二片（**去重**）：派发回执里的"按工作项找执行角色"另写过一次里程碑遍历（与 `items.go` 的 `findItem` 同源但口径略不同）→ 与"按角色找成员"一起收进团队域 `plan_query.go`；装配层 `dispatchItemRole` / `dispatchAssemblyReading` 只剩"取计划（host）+ 查一次（域包）" | [`backend/multiagent/teamwork`](../../multiagent/teamwork/README.md) 的 `plan_query.go`（`ItemRole` / `MemberOf`）。域级 2 条新用例；既有派发/装配读数用例一行未改 |
-| P21-team-unit-record | **域方法随类型走**第三十三片：teammate 单元记录的**写侧口径**下沉（状态词表来自契约、"收尾分类 → 终态"的折算、单元身份三形态） | [`backend/multiagent/teamwork`](../../multiagent/teamwork/README.md) 的 `unit_record.go`（plan §2.7）；本包 `workunit_team.go` 里五个符号改**同身份/同值别名**（`teamUnitStatus*` / `teamUnitStatusFor` / `teamUnitNodeID`），既有调用点（记录写侧、链用例、状态词表互锁用例）零改动，并去掉 `contract/dto` 直依赖。域级 3 条新用例 |
-| P21-team-unit-record-link | **域方法随类型走**第三十四片：teammate 单元记录的**身份写侧**下沉——`UnitRecordKey` / `UnitRecordKeyFor`（记录身份与 nodeID 口径）与 `TeammateUnitRecordLink`（写链上 teammate 那一环） | [`backend/multiagent/teamwork`](../../multiagent/teamwork/README.md) 的 `unit_record.go`（plan §2.7）；本包 `teamUnitRecordKey` 改类型别名、`teamUnitKeyFor` / `teamUnitUnitRecordLink` 改函数值别名（记录写侧与链用例零改动）。域级 2 条新用例（身份取数 + 身份环只写自己那格且拷贝集合） |
-| P21-team-unit-recovery | **域方法随类型走**第三十五片：`RecoverTeamworkUnits` 的**中断判定**下沉（记录侧与账本侧两条来源 + 一次去重 + 恢复说明生成） | [`backend/multiagent/teamwork`](../../multiagent/teamwork/README.md) 的 `unit_recovery.go`（`InterruptedUnits` / `UnitRecovery`，plan §2.7）；本包只剩**宿主编排**（认领现场 → 读记录 → 账本 Recover/AliveSceneNodes → 域包判中断 → 注入说明），执行面读数 `teamUnitSurfaceAlive` 以函数值传入。域级 3 条新用例 |
-| P21-teamwork-tool-requests | **域方法随类型走**第三十六片：十个 handler 里的**入参形状与解码**下沉（形状与 schema 同处一域） | [`backend/multiagent/teamwork`](../../multiagent/teamwork/README.md) 的 `tool_requests.go`；本包 handler 只剩"解码（域包）→ 话术包装 → Coordinator 调用 → 回执"（错误文案 `team_x: 参数解析失败` 仍在本层）。域级 6 条新用例；既有 handler 级用例（端到端/headless）一行未改 |
-| P21-worker-system-prompt | **域方法随类型走**第三十七片：worker 回合**系统提示的组成**下沉（作业纪律文案 + 三段顺序：角色提示词 → 作业纪律 → 恢复说明，段间空行） | [`backend/multiagent/team`](../../multiagent/team/README.md) 的 `role_turn.go`（`WorkerWorkItemDiscipline` / `ComposeWorkerSystemPrompt`，plan §2.7）；本包 `workerWorkItemDiscipline` 改同值常量别名、`workerRoleRoundSpec` 的提示词组装只剩"两格读数 → 域包一行"。域级 1 条新用例（顺序/空行/无恢复说明不多段） |
 | P21-teamwork-scope-key | **P21 收尾：端口接线去重**——团队面"会话号 → 后端 + 作用域键"的解析此前在九处各写一遍，且两处只看 `KeyFor` 的 ok、不看键分量（半截键可进入存储），`teamworkKeyFor` 又漏了 trim。判据随 `store.Key` 走（`Key.Complete`），本包只剩 `runtime_teamwork_scope.go` 的 `resolveTeamworkScope` 一格；看板域的取数判定问同一句。跨实现一致性用例（同一输入走宿主与看板域） | [`store.Key.Complete`](../../../store/README-session.md) + 本包 `runtime_teamwork_scope.go` |
-| P21-scene-node-single-source | **P21 收尾：端口接线去重**——团队现场名单的两处宿主用法（重启恢复的 `SceneNodes` 回调、teammate 记录的归属过滤）各写了一遍"index → nodeID"的投影/集合；现在都走域包 `SceneNodeIDs` / 新增 `SceneOwnsNode`，装配层不再建第二份名单 | [`backend/multiagent/teamwork`](../../multiagent/teamwork/README.md) 的 `scene.go` |
 
 **P21 收尾后的剩余面**（都不是判据）：`runtime_teamwork.go` 的 worker 宿主动作
 （`RunWorker` / `workerRoleRoundSpec` / `bindWorkerProjectRoot` / `writeWorkerOutput`）、
@@ -147,18 +125,7 @@ flowchart TB
 重新挂载当前节点 charter / skill blocks。历史正文仍按原记录投影，不重写用户与
 assistant 消息字节。
   limit 与权限向量的只读聚合。
-- `runtime_teamwork_items.go`：WorkItem worktree 使用 `BeginNamedStrict`，失败返回
-  `approval_required` typed error；只有显式 `workspace=main` 才走已批准主工作区。
-- `runtime_teamwork.go` / `runtime_teamwork_repository.go`：`team_plan` 持久化前调用 `worktree.EnsureRepository`。
-  已绑定项目不是 Git 仓库时自动初始化并建立基线提交；已有仓库不改 HEAD。未绑定
-  会话仍由 teamwork 作用域门禁拒绝，不开放无根 teammate/bash。基线不成立时按
-  `worktree` 的哨兵错误分三档措辞（`teamworkBaselineFailureLabel`，唯一分派点）：
-  工作区根不是仓库根（根下已有真仓库）→ 要求改绑定；基线没纳管项目文件 →
-  要求补 `.gitignore`；其余 → 原「初始化项目 Git 仓库失败」。两档都不落盘计划。
-- `runtime_role_turn.go`：teammate 的 WorkItem Session 通过共享 AgentSessionFactory
-  挂独立 DurableHistory；工具失败返回策略在 hook 上计连续显式失败并在阈值处取消本轮。
-  冷会话在下一轮前注入该 WorkItem 自己最近一次快照；工具开始/收口时增量刷新记录，
-  因此进程中断后可从同一上下文继续 Chat 或重派。
+> **B10b–e 变更（2026-12-13）**：原 teamwork 执行面（`runtime_teamwork*`、`teamwork_*`）、子进程派发（`runtime_subagent*`、`runtime_subsession_spawner.go`、`runtime_node.go`）与 `workunit` 宿主生命周期装配（`workunit_assembly.go` / `workunit_node.go` / `workunit_team.go` / `runtime_unit_recovery.go`）已整体下线删除，下级会话统一由 hub 与 `backend/tool/registry` 作业契约接管。
 
 | 文件 | 职责 |
 |---|---|
@@ -169,11 +136,8 @@ assistant 消息字节。
 | `runtime_schedule.go` | 定时/周期任务域的宿主转发面（M5-R11-schedule 从 `ports.go` 原样搬来）：7 个 DTO 别名 + 9 个 `Runtime` 公开方法，逐行委托 [`backend/engine/schedule.State`](../../engine/schedule/README.md)（`Runtime.scheduler` 即该装配点引用） |
 | `runtime_mcp.go` | MCP 域的宿主转发面（M5-R11-mcp 从 `ports.go` 原样搬来）：`MCPServer` 别名 + 11 个 `Runtime` 公开方法，逐行委托 [`backend/engine/mcp`](../../engine/mcp/README.md)（`Runtime.mcpManager`） |
 | `runtime_plugin.go` | 插件域的宿主转发面（M5-R11-plugin 从 `ports.go` 原样搬来）：7 个 `Runtime` 公开方法，前六个逐行委托 [`backend/engine/plugin`](../../engine/plugin/README.md)，`WithPluginAssembly` 走共享原语 `toolreg.WithRolePlugins` |
-| `runtime_node.go` | 子代理树与节点只读面的宿主转发面（M5-R11-node 从 `ports.go` 原样搬来，含 `NodeWorktreeInfo` 别名）：14 个 `Runtime` 公开方法，逐行读 `Runtime` 自己持有的域组件 |
 | `runtime_task.go` | task 台账域的薄转发面（M5-R11-task-forwarder 从 `ports.go` 原样搬来）：`ledger()` + 台账/清单/批次 20 个方法 + `SetSessionWorkspace` + `RegisterTaskTerminalTools` |
-| `runtime_subagent.go` | 子代理执行装配与委托（子代理策略、fork 作业面、node Deps 闭包；Plan 执行器已退役） |
-| `runtime_subagent_dispatch.go` | 跨进程子代理派发入口（`DispatchSubagentUnit`：组装 spawn 请求 → 等子进程退出 → 回读结论 → 收口树/任务面） |
-| `runtime_subsession_spawner.go` | 起子进程端口在执行面的落点（注入点、委派判定、等子退出、把子写结论原样折回父回合） |
+| `runtime_milestones.go` | 会话里程碑读面适配（读取拓扑表里程碑清单） |
 | `runtime_context.go` | 上下文**接线**（Assembler/Controller/Compressor/窗口/stack/project/memory/归档）：组件工厂 + 五个判据的一行转发（判据在域包 [`wiring.go`](../../../kernel/context/README.md)：分片预算 / 摘要器理由 / 读尾预算 / 真空区补压 / 记忆块选取） |
 | `runtime_account.go` | 账号路由委托（account.Manager：选中账号/provider/限额/选择器）；**每账号上下文窗口**的取值面：`ContextWindowFor`、`SetAccountWindow`（界面「设置 → 账号」改一格，改后立刻生效）、`AccountWindows`（拷贝，诊断/对账用）——三条判据（入口过滤 / 改一格清一格 / **优先级**：账号级覆盖 > `limits.context_window` 全局 > 账号档自报值）在 P21-8 下沉到 [`backend/engine/account.WindowOverlay`](../../engine/account/README.md)，本文件只剩三个薄转发 + `account.WindowDeps` 注入。覆盖层的落盘在数据根 `runtime-limits.json`（宿主侧 [`backend/limit/overlay`](../../limit/overlay/README.md)），**不写回** `seelex.yaml` 与账号档。**路由事实注册表**（承接路由 / unpinned 去重 / 读即清）在 P21-3 下沉到 [`backend/engine/account.ServedRouteRegistry`](../../engine/account/README.md)，本文件只留 `observeRoutingNotice` / `TakeServedRoute` 两个转发。**账号的两条界面链路**也挂在这里：`RegisterAccount`（手动添加账号的热注册：先进 P2C 池、再进 `account.Manager`——顺序不能反，池注册失败时管理器不该先认下这条账号，否则列表里会出现一条永远承不了流的假条目）与 `AccountBalance`（按账号名取 `AccountSpec` 后交给 `account.QueryBalance`；未知名字报错，**不**回退到"当前选中账号"，那会让用户看到另一个账号的钱） |
 | `request_log.go` | LLM 请求记录中间件（`SEELEX_REQUEST_LOG` 门控，默认关闭）：包装 Completer/StreamCompleter，把每次真实请求的 role + 内容 hash + 工具调用名按顺序写 JSONL（不落正文/参数原文），供 headless 冒烟做“请求顺序 ↔ 存储内容”匹配 |
@@ -186,27 +150,11 @@ assistant 消息字节。
 | `runtime_role_prompt.go` | 员工提示词的**装配读面**（P21-15：优化那一半的判据在域包 [`kernel/prompt`](../../../kernel/prompt/README.md)）：`SetRolePromptProvider`/`rolePromptFor`（ADVISOR 回合取已登记提示词，未登记回退内置；装配根在 `main.go` 注入——宿主状态，不搬）+ `OptimizeRolePrompt` 一行转发（把 completer 接成“一次无工具回合”与模型名两格读数） |
 | ~~`runtime_goal_tl.go`~~（已删除） | 已随 TL/ADVISOR 删除（2026-10-17），不再有 evaluator 装配面 |
 | `strings.go` | 装配层自己的零散字符串助手（`stringPtr` / `truncateRunes`） |
-| `runtime_role_turn.go` | **角色（员工）回合执行体**：开角色会话（独立引擎 + 角色提示）的同时把该员工的权限分配成 `emp_<角色名>` 主体，回合起手按构造把主体放进 ctx（`tools.WithEmployeeSubject`），工具面与判定因此按角色权责收窄；引擎构造可用 `SetRoleEngineFactory` 替换（测试/更严隔离面），`ReleaseRoleSessions` 在 Shutdown 释放派生执行面。**ReAct 钩子按本轮身份分流**（2026-10-03）：员工做工回合（`roleRoundSpec.WorkScope`）的每次工具调用 → `dto.RoleToolActivity` → `SetRoleToolCallback`（装配根接 `app.HandleRoleToolActivity`）→ 会话级事件 `teammate.tool.started/completed`；ADVISOR 评审回合仍走 goal 域 TLStep sink |
 | `runtime_session.go` | 主会话绑定状态（sessionBindings：ctxStore/historyRouter/mainHistory/project/turnArchiver/sessionID）+ merge-back 内部方法 |
-| `runtime_live.go` | node 第一视角实时流的**宿主转发面**（P21-2：状态/广播循环/事件源接线/窗口归一化/分页读法都在 [`backend/multiagent/subagent.LiveDispatcher`](../../multiagent/subagent/README.md)）：`SubscribeSubagentLive`（历史回放 + 实时通道）与**同一份回放窗口**的分页读法 `SubagentLiveHistoryPage` 一行转发；窗口**配置读数**留在本层（`RuntimeConfig.SubagentLiveWindow`），归一化判据在域包（0 → 默认 512，<50 → 50） |
-| `runtime_teammate_session_live.go` | **当前 teammate 会话**实时投影的宿主转发面（P21-12：判据在 [`backend/multiagent/teamwork.TeammateSessionLive`](../../multiagent/teamwork/README.md)）：`TeammateSessionLive` / `TeammateSessionLivePage` 各一行转发 + 同值常量别名，宿主读数只有一格（角色回合执行面句柄：角色名 / 是否在飞 / 引擎历史） |
-| `runtime_project_board.go` | **项目看板窄可选端口的宿主转发面**（M3；P21-11 判定下沉）：`TeamworkPlanFor(sessionID)` 实现 `board.TeamworkPlanSource`，一行转发到 [`kernel/board.TeamworkPlanFor`](../../../kernel/board/README.md)（判据：会话号归一 / 键完整性 / 读失败与空计划同解都在域包），本文件只把 teamwork 后端句柄接成两格读数 + 一条 `var _ board.TeamworkPlanSource = (*Runtime)(nil)`。`Runtime` 不判"是否已收口"：收口是投影要搬运的事实（行的 `team_state` 格） |
-| `runtime_teamwork_scope.go` | 团队面的**会话作用域解析**（P21 收尾）：`resolveTeamworkScope` 一次回答"后端 / 作业表 / 作用域键"，判据 = 会话号 trim 非空 + 后端与 `KeyFor` 已装配 + `store.Key.Complete`；协调器、现场名单、单元记录、读面、存档、看板快照、封板与项目看板都问这一格，不再各写一遍。`teamworkKeyFor` 是它的 ok 形态（只把理由折成 bool） |
 
-### workunit：一件活的生命周期（一份实现 + 三格端口）
+### workunit：工作单元收尾分类与契约
 
-契约与**唯一一份生命周期实现**已按 M4-W 下沉到 [`backend/workunit`](../../workunit/README.md)
-（`contract.go` 的 `Kind/Scene/Outcome/Unit/Lifecycle/FinishPolicy` + 作业面 `Jobs`、`classify.go` 的
-收尾分类、`session.go` 的会话记录端口 + 在跑词表、`progress.go` 的进度读面、`ports.go` 的三格端口、
-`lifecycle.go` 的 `Host`）。本包只剩"在它上面注册/装配"的五个文件：
-
-| 文件 | 职责 |
-|---|---|
-| `workunit_assembly.go` | **装配表**：三格端口（`workunit.SceneFace`/`UnitFace`/`RecordFace`）的唯一实现 `hostPorts` + 唯一的构造点 `newLifecycleHost`（把同一个适配器接成三格传进 `workunit.NewHost`）+ 子代理层的生产驱动点（`beginNodeUnit`/`finishNodeUnit`）。具体类型只允许出现在这里 |
-| `workunit_node.go` | subagent 层的**注册点**（`nodeUnitReadings` + 纯转发） |
-| `workunit_team.go` | teammate 层的**注册点**（`teamUnitReadings` + 纯转发） |
-| `workunit_team_records.go` | teammate 的会话记录面（词表 / 落盘 / 清理 / 恢复说明 / 重启回灌）——父那一侧的记录读写法都在这里 |
-| `runtime_unit_recovery.go` | 恢复链的**策略面**：一条记录按哪一层恢复（身份在记录里，不猜 nodeID 形状） |
+契约与收尾分类已下沉到 [`backend/workunit`](../../workunit/README.md)（`Persistence` / `Kind` / `ClassifyFinish` / `Jobs` / `ErrNestedSubagentForbidden` / `ClipPreview`）；原进程内执行面宿主与单元记录装配文件（`workunit_assembly.go` / `workunit_node.go` / `workunit_team.go` / `workunit_team_records.go` / `runtime_unit_recovery.go`）已随 B10b–e 删除。
 
 层与层之间唯一的差别是**读数**（身份 / 会话路径 / 策略 / 归属）与**装配**（装哪几格）；
 两条链的跨层一致性由 `workunit_chain_test.go` / `workunit_single_path_test.go` 钉住，
@@ -229,8 +177,6 @@ assistant 消息字节。
 | `security/` | `ProjectScope` 项目根 containment + `CommandSandbox` shell 隔离（见 `../backend/limit/gate/README.md`） |
 | `fs/` | `FileSystem` 文件系统 actor（写路径分片串行化，见 `../backend/tool/io/fs/README.md`） |
 | `task/` | `TaskRegistry` actor、`TaskRecord`/`TodoItem` 共享 DTO、`TaskTerminalProvider`/`Tools`（见 `../backend/tool/task/README.md`） |
-| `node/` | `kind:agent` 节点执行域：`AgentNode`/`Coordinator`/`ScopeAssembler`/预算/charter/skill 匹配/工具结果归档（见 `../backend/tool/node/README.md`） |
-| `session/` | 子代理会话注册表、fork 子代理树与父证据/merge-back actor（见 `../backend/multiagent/subagent/README.md`） |
 | `worktree/` | 子代理 worktree 生命周期管理器（见 `../backend/tool/worktree/README.md`） |
 | `account/` | 账号装配与选择：ClientFor/RegisterAccounts/ResolveForBranch/ForRole/ByName（见 `../backend/engine/account/README.md`） |
 | `mcp/` | MCP 服务器生命周期 Manager：provider 懒创建/breaker/lazy 登记/工具重挂载（见 `../backend/engine/mcp/README.md`） |
@@ -450,60 +396,6 @@ content never enters engine history, the visible conversation, or storage.
 > 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。
 > 刷新方式：`python scripts/gen_core_readme_index.py`。
 
-### agent_node_test.go
-
-- `func TestNodeBudgetPrefersNodeInput(t *testing.T)` — TestNodeBudgetPrefersNodeInput 验证节点级 budget 优先于 limits 默认值：
-- `func TestNodeSkillBlocksInjected(t *testing.T)` — TestNodeSkillBlocksInjected 验证装配 skill 目录 actor 后，节点 PromptBlocks
-- `func TestNodeCharterBlock(t *testing.T)` — TestNodeCharterBlock 验证子代理章程结构化提示词：Role/Context/Task/
-- `func TestSubAgentSeesFullToolSurface(t *testing.T)` — TestSubAgentSeesFullToolSurface 验证子代理可见完整工具面（skill/MCP 等
-
-### agent_node_uncommitted_test.go
-
-- `func (c *worktreeLeftoverCompleter) Complete(ctx context.Context, _ []types.Message, _ []types.Tool) (types.Message, error)`
-- `func TestSubagentUncommittedWorktreeKeepsResult(t *testing.T)` — TestSubagentUncommittedWorktreeKeepsResult 红灯复现：子代理 Chat 成功但
-
-### assembly_chain_real_partition_test.go
-
-- `func TestAssemblyChainRealPartitionHardwareNarrowsToolFaceAndAddsSkills(t *testing.T)`
-- `func TestAssemblyChainRealPartitionImpeccableKeepsToolFaceAddsOneSkill(t *testing.T)`
-- `func TestAssemblyChainRealPartitionEmptyMeansDefaultBaseline(t *testing.T)`
-- `func TestAssemblyChainRealPartitionReceiptMatchesShippedPartition(t *testing.T)`
-- `func newRealPartitionFixture(t testing.TB) *realPartitionFixture` — newRealPartitionFixture 把**发行根的真划分**装进一个测试 Runtime：加载器（与生产同一条
-- `func (f *realPartitionFixture) newProbe(id string) *assemblyChainProbe`
-- `func (f *realPartitionFixture) runRound(t *testing.T, probe *assemblyChainProbe, role string, plugins []string, prompt string) assemblyChainSnapshot` — runRound 跑一个真划分下的角色回合（装配集合经 roleRoundSpec 走生产透传链）。
-- `func realPartitionHostFace(t testing.TB, runtime *Runtime) []string` — realPartitionHostFace 是"不装配时 teammate 拿到的面"——宿主全局激活插件（启动基线
-- `func realRegistryFace(t testing.TB, runtime *Runtime) []string` — realRegistryFace 用生产那条收口算"真机全量工具里哪些过得了宿主面"（回执读数的对照：
-- `func realRegistryTools(runtime *Runtime) []types.Tool` — realRegistryTools 把运行期全量工具投影成可见性策略消费的 types.Tool（名字即全部输入）。
-- `func realPartitionTools() []types.Tool`
-- `func realPartitionCtx(sessionID string) context.Context` — realPartitionCtx 给 team_plan 一个带会话键的 ctx（teamPlanHandler 按它取计划作用域）。
-- `func assemblyChainContains(names []string, want string) bool`
-
-### assembly_chain_test.go
-
-- `func TestAssemblyChainTeammateSeesOwnPluginsToolsAndSkills(t *testing.T)` — TestAssemblyChainTeammateSeesOwnPluginsToolsAndSkills 是第 1 组：装配**生效**。
-- `func TestAssemblyChainConcurrentTeammatesDoNotCrossTalk(t *testing.T)` — TestAssemblyChainConcurrentTeammatesDoNotCrossTalk 是第 2 组：**不串味**。
-- `func TestAssemblyChainEmptySetIsByteIdenticalToToday(t *testing.T)` — TestAssemblyChainEmptySetIsByteIdenticalToToday 是第 3 组：**回归**（plugins 缺省/为空）。
-- `func TestAssemblyChainPendingPluginCannotBeAssembled(t *testing.T)` — TestAssemblyChainPendingPluginCannotBeAssembled 是第 4 组的第三种拒绝：**路线图上的名字**。
-- `func TestAssemblyChainRejectionsSpellOutTheReason(t *testing.T)` — TestAssemblyChainRejectionsSpellOutTheReason 是第 4 组：三条显式拒绝各自说清理由。
-- `func TestAssemblyChainReceiptCarriesCatalogReadingsAndYellow(t *testing.T)` — TestAssemblyChainReceiptCarriesCatalogReadingsAndYellow 是第 5 组：**闸门读数**。
-- `func newAssemblyChainProbe(runtime *Runtime, id string) *assemblyChainProbe`
-- `func (p *assemblyChainProbe) SessionID() string`
-- `func (p *assemblyChainProbe) SetSystemPrompt(prompt string)`
-- `func (p *assemblyChainProbe) SetMaxLoops(int)`
-- `func (p *assemblyChainProbe) ClearHistory()`
-- `func (p *assemblyChainProbe) History() []types.Message`
-- `func (p *assemblyChainProbe) ChatStream(ctx context.Context, _ string, _ func(string)) (string, error)`
-- `func (p *assemblyChainProbe) snapshot() assemblyChainSnapshot`
-- `func (s assemblyChainSnapshot) lastPrompt() string`
-- `func assemblyChainEngineFactory(engines map[string]roleEngine) func(string) (roleEngine, error)` — assemblyChainEngineFactory 按会话号发引擎；工厂会被并发调用（两个回合同时开会话）。
-- `func newAssemblyChainRuntime(t testing.TB) *Runtime` — newAssemblyChainRuntime 是装配链路的基座：宿主全局激活 cad，另有 docs / ops 两个只
-- `func assemblyChainTools() []types.Tool`
-- `func assemblyChainNames(tools []types.Tool) []string`
-- `func assemblyChainSameStrings(got, want []string) bool`
-- `func assemblyChainWantError(t *testing.T, name string, err error, want ...string)` — assemblyChainWantError 断言错误文案（不是只看 err != nil）：拒绝了什么、为什么、
-- `func assemblyChainPlanStore(t *testing.T, runtime *Runtime, sessionID, argsJSON string) assemblyChainPlanResult` — assemblyChainPlanStore 调一次 team_plan 并回报：错误，以及"这次调用是否**没有**留下计划"。
-- `func assemblyChainCuratedEntry(name string) plugin.CuratedEntry`
-
 ### attachment_live_smoke_test.go
 
 - `func TestAttachmentShapeLiveSmoke(t *testing.T)`
@@ -583,10 +475,6 @@ content never enters engine history, the visible conversation, or storage.
 - `func askThroughWrapper( t *testing.T, specs []model.AccountSpec, registry *imageattach.Registry, loader func(context.Context, string) (types.FilePart, error), question string, ) string` — askThroughWrapper 用 imageattach.Wrapper 包装真实账号客户端提问，返回首个成功回答。
 - `func (c *countingCompleter) Complete(ctx context.Context, messages []types.Message, tools []types.Tool) (types.Message, error)`
 
-### jobs_events_test.go
-
-- `func TestJobsEventStreamProjectsLifecycleIntoSessionLog(t *testing.T)` — TestJobsEventStreamProjectsLifecycleIntoSessionLog 钉住任务 0 的回退口径：
-
 ### limits_live_smoke_test.go
 
 - `func TestSeelexLimitsLiveSmoke(t *testing.T)`
@@ -610,28 +498,6 @@ content never enters engine history, the visible conversation, or storage.
 - `func TestMCPLazyRegistrationDoesNotConnect(t *testing.T)` — TestMCPLazyRegistrationDoesNotConnect 验证冷启动契约：登记配置不连接、
 - `func TestMCPProviderNameRegistered(t *testing.T)` — TestMCPProviderNameRegistered 验证 MCP provider 以固定名称 "mcp" 实现
 
-### merge_back_concurrency_test.go
-
-- `func TestMergeBackParallelSubagentsNoRace(t *testing.T)` — TestMergeBackParallelSubagentsNoRace 验证两个并行子代理完成时各自
-- `func TestMergeBackIntoParentAccumulates(t *testing.T)` — TestMergeBackIntoParentAccumulates 单测验证 B 修复：mergeBackIntoParent
-- `func TestMergeBackMailboxOverflowPreserved(t *testing.T)` — TestMergeBackMailboxOverflowPreserved 验证 A 修复：channel 满时 merge-back
-- `func TestMergeBackOverflowUnderParallelForks(t *testing.T)` — TestMergeBackOverflowUnderParallelForks 端到端验证 A+B：超过 mailbox 容量的
-- `func TestMergeBackMailboxNeverBlocksProducerRetained(t *testing.T)` — 确保 mailbox 满时生产者不会阻塞（原有保证），供并发回归基线。
-- `func TestMergeBackSkippedOnTimeout(t *testing.T)` — TestMergeBackSkippedOnTimeout 复现用户猜想：长时间静置 → 触发超时 →
-- `func (c *failingNodeCompleter) Complete(ctx context.Context, messages []types.Message, tools []types.Tool) (types.Message, error)`
-
-### node_assistant_live_test.go
-
-- `func TestSubscribeSubagentLiveReceivesAssistantDelta(t *testing.T)` — TestSubscribeSubagentLiveReceivesAssistantDelta G7：assistant 正文增量经
-
-### node_scope_test.go
-
-- `func TestSceneScopeContextRoundTrip(t *testing.T)`
-- `func TestSceneScopeVisibilityFiltersSubagentTools(t *testing.T)`
-- `func TestSceneScopeHiddenToolDispatchRejected(t *testing.T)` — TestSceneScopeHiddenToolDispatchRejected 验证 Dispatch 侧复核同一策略：
-- `func TestSeelexAgentNodeBlocksCarryEvidenceAndBudget(t *testing.T)`
-- `func TestSceneScopeAssemblerInheritsStableContextBlocks(t *testing.T)` — TestSceneScopeAssemblerInheritsStableContextBlocks 验证子代理会话继承主代理
-
 ### node_test_helpers_test.go
 
 - `func newTestRouter(t testing.TB) *store.Router` — newTestRouter 创建 JSON 后端测试 Router（事件库落盘目标）。
@@ -644,11 +510,6 @@ content never enters engine history, the visible conversation, or storage.
 - `func joinMessageContents(messages []types.Message) string`
 - `func toolNamesFromTypes(tools []types.Tool) []string`
 - `func containsName(names []string, want string) bool`
-
-### node_tool_result_test.go
-
-- `func TestNodeToolResultArchiverPrefixAndReadback(t *testing.T)` — TestNodeToolResultArchiverPrefixAndReadback 验证 P1 桥：节点会话的工具
-- `func TestNodeToolResultNilSafety(t *testing.T)`
 
 ### replay_live_broken_chain_probe_test.go
 
@@ -674,14 +535,6 @@ content never enters engine history, the visible conversation, or storage.
 - `func TestShowFilesRejectsEmptyList(t *testing.T)` — TestShowFilesRejectsEmptyList：空清单是形状错误（"一次调用 = 一次批处理召唤"）。
 - `func TestShowFilesReceiptReportsRequestedOpenedAndSkipped(t *testing.T)` — TestShowFilesReceiptReportsRequestedOpenedAndSkipped：返回值必须回契约（工具结果
 - `func TestShowFilesPropagatesPortError(t *testing.T)` — TestShowFilesPropagatesPortError：落点失败原样上抛（例如工作区未绑定），不吞成
-
-### role_host_session.go
-
-- `func HostSessionForToolCall(ctx context.Context) string` — HostSessionForToolCall 返回「这次工具调用在为哪个宿主会话干活」：员工做工回合
-
-### role_host_session_test.go
-
-- `func TestHostSessionForToolCall(t *testing.T)` — TestHostSessionForToolCall 钉住「员工做工回合里，工具 handler 能按构造拿到宿主
 
 ### runtime.go
 
@@ -771,36 +624,6 @@ content never enters engine history, the visible conversation, or storage.
 - `func TestRuntimeToleratesEmptyAccountsWithWarning(t *testing.T)`
 - `func TestRuntimeToleratesLegacyAccountsListWithWarning(t *testing.T)`
 
-### runtime_subagent_observability.go
-
-子代理**可观测性**读面：详情读数 + 活性判据的输入（2026-12-11，缺陷 D6/D7）。
-活性三态（live / unobserved / dead）的**唯一判据**在 `backend/multiagent/subagent/liveness.go`
-（`ResolveLiveness`）；本文件只算读数、只折 wire 上的恢复态词，不另写判据。
-"本进程看不到内容"与"确认已停"分成两格：跨进程派发的子代理从不注册会话，
-看不到只说 `unobserved`（在跑，内容不在本进程），只有确凿证据才说 `interrupted`。
-
-- `func (r *Runtime) subagentConversationRecords(ref dto.ConversationSessionRef) ([]dto.ConversationRecord, string, dto.SessionRecoveryState, error)` — subagentConversationRecords 读子代理会话详情（recovery 走活性三态的唯一判据）
-- `func (r *Runtime) subagentLivenessEvidence(nodeID string, sessionVisible bool, record storeworkunit.Record, hasRecord bool) subagentsession.LivenessEvidence` — subagentLivenessEvidence 采集活性判据的输入（会话可见性 / 记录在跑 / 树与任务终态 / 子进程存活）
-- `func (r *Runtime) subagentTreeTerminal(nodeID string) bool` — subagentTreeTerminal 报告子代理树节点是否已终态（读面 = 子代理树只读投影）
-- `func (r *Runtime) subagentTaskTerminal(nodeID string) bool` — subagentTaskTerminal 报告任务表里这个子代理的行是否已终态
-- `func (r *Runtime) subagentProcessAlive(nodeID string) *bool` — subagentProcessAlive 读子进程存活读数（窄端口 `workunit.SubsessionLivenessPort`；未装配 = nil = 回落 unobserved）
-- `func findSubagentTreeNodeByID(nodes []dto.SubAgentTreeNode, nodeID string) *dto.SubAgentTreeNode` — findSubagentTreeNodeByID 在子代理树投影里递归找节点
-
-### runtime_agent_conversation.go
-
-- `func (r *Runtime) ViewAgentConversation(ctx context.Context, ref dto.ConversationSessionRef, request dto.ConversationViewRequest) (dto.SessionRecordPage, error)` — ViewAgentConversation implements the execution-side half of the unified
-- `func (r *Runtime) RecoverAgentConversation(ctx context.Context, ref dto.ConversationSessionRef) (dto.SessionRecovery, error)` — RecoverAgentConversation reports the shared recovery state without changing
-- `func (r *Runtime) ChatAgentConversation(ctx context.Context, ref dto.ConversationSessionRef, request dto.ConversationChatRequest) (dto.ChatReceipt, error)` — ChatAgentConversation sends one user turn to the exact subagent/teammate
-- `func (r *Runtime) agentConversationRecords(ctx context.Context, ref dto.ConversationSessionRef) ([]dto.ConversationRecord, string, dto.SessionRecoveryState, error)`
-- `func (r *Runtime) teammateConversationRecords(ctx context.Context, ref dto.ConversationSessionRef) ([]dto.ConversationRecord, string, dto.SessionRecoveryState, error)`
-- `func (r *Runtime) teammateConversationTarget(ctx context.Context, ref dto.ConversationSessionRef) (store.TeamworkWorkItem, error)`
-- `func (r *Runtime) chatTeammateConversation(ctx context.Context, ref dto.ConversationSessionRef, message string, waitMS int) (dto.ChatReceipt, error)`
-- `func (r *Runtime) chatSubagentConversation(ctx context.Context, ref dto.ConversationSessionRef, message string) (string, error)`
-- `func (r *Runtime) loadSubagentRecord(mainSessionID, nodeID string) (store.NodeSessionRecord, bool)`
-- `func conversationRecordsFromHistory(history []types.Message) []dto.ConversationRecord`
-- `func ensureSystemRecord(records []dto.ConversationRecord, prompt string) []dto.ConversationRecord`
-- `func prependRecoveryNote(records []dto.ConversationRecord, record store.NodeSessionRecord, kind workunit.Kind) []dto.ConversationRecord`
-
 ### runtime_async.go
 
 - `func (r *Runtime) AsyncRunsSnapshot() []dto.AsyncRunRecord` — AsyncRunsSnapshot 返回后台执行表的探针读数，按派发顺序。
@@ -858,11 +681,6 @@ content never enters engine history, the visible conversation, or storage.
 
 - `func TestUnboundSessionContextStoreFailsCompactionPush(t *testing.T)` — TestUnboundSessionContextStoreFailsCompactionPush 钉住"未绑定"这一状态在装配层
 
-### runtime_computer.go
-
-- `func (r *Runtime) registerComputerTools()` — registerComputerTools 注册 computer use 工具族（见 RegisterBuiltins）。
-- `func computerUseEnabled() bool` — computerUseEnabled 解析 SEELEX_COMPUTER_USE（缺省开）。
-
 ### runtime_computer_test.go
 
 - `func TestComputerUseEnabledParsing(t *testing.T)`
@@ -904,22 +722,6 @@ content never enters engine history, the visible conversation, or storage.
 
 - `func (r *Runtime) SearchHistory(ctx context.Context, query string, limit int) (search.Result, error)` — SearchHistory 在会话压缩栈（语义索引）上检索历史聊天记录（GUI 历史检索
 
-### runtime_live.go
-
-- `func (r *Runtime) subagentLiveWindowSize() int` — subagentLiveWindowSize 归一化实时回放窗口上限（判据在域包：0 → 默认 512；< 下限 → 下限）。
-- `func (r *Runtime) startLiveDispatcher()` — startLiveDispatcher 启动实时流分发器（幂等）。
-- `func (r *Runtime) stopLiveDispatcher()` — stopLiveDispatcher 停止实时流分发（幂等；Shutdown 调用）。
-- `func (r *Runtime) SubscribeSubagentLive(nodeID string) ([]dto.SubagentLiveEvent, <-chan dto.SubagentLiveEvent, func(), error)` — SubscribeSubagentLive 订阅 node 第一视角实时流（域包 `LiveDispatcher.Subscribe`）。
-- `func (r *Runtime) SubagentLiveHistoryPage(nodeID string, offset, limit int) dto.SubagentLiveHistoryPage` — SubagentLiveHistoryPage 读回实时回放的一页（域包 `LiveDispatcher.HistoryPage`）。
-- `func (r *Runtime) broadcastLive(event dto.SubagentLiveEvent)` — broadcastLive 把一条事件写进窗口并投递（域包 `LiveDispatcher.Broadcast`）。
-- `func (r *Runtime) recordNodeAssistant(nodeID, delta string)` — recordNodeAssistant 投递子代理 assistant 正文增量（域包 `LiveDispatcher.RecordAssistant`：
-
-### runtime_live_page_test.go
-
-- `func newLiveWindowRuntime(t *testing.T, window int) *Runtime` — newLiveWindowRuntime 造一个显式配置回放窗口的 Runtime（账号用临时文件，不碰真账号）。
-- `func TestSubagentLiveWindowSizeNormalizes(t *testing.T)` — TestSubagentLiveWindowSizeNormalizes 钉住窗口上限的归一（0 → 默认 512；<50 → 50）：
-- `func TestSubagentLiveHistoryPageReadsWholeWindow(t *testing.T)` — TestSubagentLiveHistoryPageReadsWholeWindow 在**窗口=50** 的运行时下逐页读：
-
 ### runtime_mcp.go
 
 - `func (r *Runtime) BreakerEvents() <-chan frameworkmcp.BreakerEvent` — BreakerEvents returns a read-only channel of breaker events.
@@ -933,26 +735,6 @@ content never enters engine history, the visible conversation, or storage.
 - `func (r *Runtime) MCPServerNames() []string` — MCPServerNames 返回已连接 MCP 服务器名（按字典序）。
 - `func (r *Runtime) IsMCPAlive(name string) bool` — IsMCPAlive 轻量 ping 检查 MCP 服务器是否存活（2s 超时）。
 - `func (r *Runtime) MCPServerStatus(name string) (alive bool, tools int, err error)` — MCPServerStatus 返回 MCP 服务器健康状态（alive + tool count + error）。
-
-### runtime_node.go
-
-- `func (r *Runtime) ClearSubagentTree() error` — ClearSubagentTree 清空子代理树（GUI"清空"按钮入口）。
-- `func (r *Runtime) SubagentTreeEvents() <-chan struct` — SubagentTreeEvents 返回子代理树生命周期信号 channel（CSP 消费者）。
-- `func (r *Runtime) SubAgentTree() []dto.SubAgentTreeNode` — SubAgentTree 返回子代理树的只读投影（根 = 主代理）。
-- `func (r *Runtime) SetSubagentToolCallback(callback func(SubagentToolObservation))` — SetSubagentToolCallback 注入子代理工具活动观察者（委托 session.ToolEventState）。
-- `func (r *Runtime) subagentOwnerSession(nodeID string) (string, bool)` — subagentOwnerSession 返回节点归属的主会话（执行上下文绑定值；空 = 没有归属）。
-- `func (r *Runtime) noteSubagentOwner(nodeID, mainSessionID string)` — noteSubagentOwner 记住节点归属的主会话（注册时调用；空 owner 也记——"没有归属"
-- `func (r *Runtime) forgetSubagentOwner(nodeID string)` — forgetSubagentOwner 在节点注销时删掉它的归属登记（节点没了，身份也就不必留着）。
-- `func (r *Runtime) NodeSessionConversation(nodeID string) ([]types.Message, bool)` — NodeSessionConversation 返回节点子代理的会话记录：运行中 → 子会话
-- `func (r *Runtime) NodeContextSnapshot(nodeID string) (*snapshot.ContextSnapshot, bool)` — NodeContextSnapshot 返回节点子代理的结构化上下文快照（详情弹窗"上下文"标签）。
-- `func (r *Runtime) SetSkillRegistry(registry *skill.Registry)` — SetSkillRegistry 装配子代理 skill 目录 actor（skill.Registry 自带锁；
-- `func (r *Runtime) NodeToolResult(nodeID, ref string) (string, bool)` — NodeToolResult 读回节点子代理的工具结果原始内容（ref 必须带
-- `func (r *Runtime) NodeWorktreeInfoFor(nodeID string) (NodeWorktreeInfo, bool)` — NodeWorktreeInfoFor 返回节点 worktree 现场信息（无现场 → false）。
-- `func (r *Runtime) NodeStageLogs(nodeID string) []model.NodeStageLog` — NodeStageLogs 返回 node 第一视角分阶段上下文日志（同一 subagent 会话的
-- `func (r *Runtime) NodeStageEvents() <-chan model.NodeStageLog` — NodeStageEvents 返回第一视角阶段日志的实时推送通道（即时输出面）：
-- `func (r *Runtime) NodeFirstPersonView(nodeID string) *model.NodeFirstPersonView` — NodeFirstPersonView 返回 node 第一视角完整载荷：查看时间（ProbedAt）+
-- `func (r *Runtime) NodeSemanticResult(nodeID string) *model.NodeSemanticResult` — NodeSemanticResult 返回 node 的预定义语义结果（只读；对象结构由 seelex
-- `func (r *Runtime) DrainSubagentSemanticResults() []*model.NodeSemanticResult` — DrainSubagentSemanticResults 取空子代理语义结果队列（消息队列消费面：
 
 ### runtime_permission.go
 
@@ -980,72 +762,10 @@ content never enters engine history, the visible conversation, or storage.
 - `func (r *Runtime) SetPluginCapabilitiesProvider(provider func(names []string) []dto.PluginCapabilityView)` — SetPluginCapabilitiesProvider installs the safe plugin-detail projection.
 - `func (r *Runtime) pluginCapabilityViews(names []string) []dto.PluginCapabilityView`
 
-### runtime_project_board.go
-
-- `func (r *Runtime) TeamworkPlanFor(sessionID string) (store.TeamworkPlan, bool)` — TeamworkPlanFor 实现 `board.TeamworkPlanSource`：返回该会话的 teamwork 计划。
-- `func (r *Runtime) readTeamworkPlan(ctx context.Context, key store.Key) (store.TeamworkPlan, error)` — readTeamworkPlan 读当前装配的 teamwork 后端的计划读口（未装配 ⇒ 报错，与"读失败"同解）。
-
-### runtime_project_board_test.go
-
-- `func TestTeamworkPlanForRequiresBackendAndScope(t *testing.T)`
-- `func TestTeamworkPlanForReturnsStoredPlan(t *testing.T)`
-- `func TestTeamworkPlanForRejectsHalfKey(t *testing.T)` — TestTeamworkPlanForRejectsHalfKey：KeyFor 给出半截键 ⇒ false，不当"有键"用。
-- `func TestTeamworkPlanForNilRuntimeIsFalse(t *testing.T)`
-
 ### runtime_reasoning_effort_test.go
 
 - `func reasoningEffortOfAccount(t testing.TB, runtime *Runtime, name string) string` — reasoningEffortOfAccount 读回账号池里某个账号当前**实际**会发到 wire 的思考强度
 - `func TestRuntimeSetSessionReasoningEffortOnlyMovesSessionAccounts(t *testing.T)` — TestRuntimeSetSessionReasoningEffortOnlyMovesSessionAccounts 钉住 Runtime 侧下发口
-
-### runtime_role_plugins.go
-
-- `func (r *Runtime) SetRolePluginsProvider(provider func(roleName string) []string)` — SetRolePluginsProvider 注入"角色自带的插件装配"读面（RoleSpec.Plugins）；传 nil
-- `func (r *Runtime) rolePluginsFor(roleName string) []string` — rolePluginsFor 读某个角色自带的插件装配（未注入读面/未登记 = 空集）。
-- `func (r *Runtime) rolePluginAssembly(spec roleRoundSpec) []string` — rolePluginAssembly 解析"这一轮装配哪些插件"：显式声明替换集合 → 角色自带 →
-- `func (r *Runtime) maxPluginsPerTeammate() int`
-- `func (r *Runtime) pluginFaceJudgement(names []string) pluginFaceJudgement` — pluginFaceJudgement 解析"这一轮的装配集合"该按哪份定义收窄——**唯一的装配面判据**
-- `func (r *Runtime) skillRegistryFor() *skill.Registry` — skillRegistryFor 取已装配的 skill 目录 actor（未装配 = nil，降级不注入目录）。
-- `func (r *Runtime) roleSkillCatalog(plugins []string) string` — roleSkillCatalog 渲染装配集合的技能目录段（纯 name + description；正文永不进
-- `func skillInfosOf(skills []skill.Skill) []model.SkillInfo` — skillInfosOf 把 skill 包的类型投影成目录段消费的只读模型（Name/Description 是
-- `func (r *Runtime) assemblyViews(members []store.TeamworkMember) []rolePluginAssemblyView` — assemblyViews 生成逐成员的装配读数（回执用；members 为空时返回空切片）。
-- `func (r *Runtime) pluginsCatalogYellow(tokensEst int) (bool, string)` — pluginsCatalogYellow 判黄牌：目录段 token 估算超过 6k，或占当前账号上下文窗口
-- `func appendSkillCatalog(prompt, catalog string) string` — appendSkillCatalog 把目录段接到 system prompt 末尾（空目录段 = 原样返回：字节
-
-### runtime_role_plugins_fault_test.go
-
-- `func TestAssemblyReadingMatchesRuntimeFaceForInheritedMember(t *testing.T)` — TestAssemblyReadingMatchesRuntimeFaceForInheritedMember 钉住 C 的前半：**没声明装配**
-- `func TestAssemblyReadingAgreesWithRuntimeAfterPluginRevoked(t *testing.T)` — TestAssemblyReadingAgreesWithRuntimeAfterPluginRevoked 钉住 C 的后半 + ③：
-- `func TestDuplicatePluginDeclarationIsRejectedNotMerged(t *testing.T)` — TestDuplicatePluginDeclarationIsRejectedNotMerged 钉住 D：重复声明的唯一生效口径是
-- `func newPluginChainProbe(runtime *Runtime) *pluginChainProbe`
-- `func (p *pluginChainProbe) SessionID() string`
-- `func (p *pluginChainProbe) SetSystemPrompt(string)`
-- `func (p *pluginChainProbe) SetMaxLoops(int)`
-- `func (p *pluginChainProbe) ClearHistory()`
-- `func (p *pluginChainProbe) History() []types.Message`
-- `func (p *pluginChainProbe) ChatStream(ctx context.Context, _ string, _ func(string)) (string, error)`
-- `func (p *pluginChainProbe) nextRound(t *testing.T) pluginChainRound` — nextRound 等这一轮真的跑起来（作业是后台跑的：受理即返回，不等待）。
-- `func TestDispatchChainCarriesPluginsFromPlanToWorkerContext(t *testing.T)` — TestDispatchChainCarriesPluginsFromPlanToWorkerContext 是 G：从 `team_plan` 一路断到
-- `func TestDispatchReceiptReportsFaultedFaceAfterRevoke(t *testing.T)` — TestDispatchReceiptReportsFaultedFaceAfterRevoke 是 C ③ 的**端到端**版本：先把插件
-
-### runtime_role_plugins_test.go
-
-- `func pluginFaceToolsOf(names ...string) []types.Tool`
-- `func pluginFaceNamesOf(built []types.Tool) []string`
-- `func pluginFaceSameNames(got, want []string) bool`
-- `func newPluginAssemblyRuntime(t *testing.T) *Runtime` — newPluginAssemblyRuntime 是装配探针基座：两个插件定义 + 四个工具名。
-- `func TestPluginAssemblyEmptySetMatchesHostFace(t *testing.T)` — TestPluginAssemblyEmptySetMatchesHostFace 是**回归断言**（契约 4）：空集时新收口必须
-- `func TestPluginAssemblyIsolatedPerTurnContext(t *testing.T)` — TestPluginAssemblyIsolatedPerTurnContext：同一进程里两个 teammate 装不同插件不得串
-- `func TestPluginAssemblyUndefinedNameFailsClosed(t *testing.T)` — TestPluginAssemblyUndefinedNameFailsClosed：声明过的插件之后被撤销 ⇒ 显式失灵
-- `func TestRoleSkillCatalogAndAssemblyReadings(t *testing.T)` — TestRoleSkillCatalogAndAssemblyReadings：目录段按装配集合取（name+description），
-- `func TestRolePluginAssemblyPrefersExplicitOverRoleDefault(t *testing.T)` — TestRolePluginAssemblyPrefersExplicitOverRoleDefault：集合口径是"显式声明替换 →
-- `func TestValidateMemberPluginsRejectsUnknownAndOverCap(t *testing.T)` — TestValidateMemberPluginsRejectsUnknownAndOverCap：编排入口的两道显式拒绝（未知
-- `func (e *pluginRoundProbeEngine) SessionID() string`
-- `func (e *pluginRoundProbeEngine) SetSystemPrompt(prompt string)`
-- `func (e *pluginRoundProbeEngine) SetMaxLoops(int)`
-- `func (e *pluginRoundProbeEngine) ClearHistory()`
-- `func (e *pluginRoundProbeEngine) History() []types.Message`
-- `func (e *pluginRoundProbeEngine) ChatStream(ctx context.Context, _ string, _ func(string)) (string, error)`
-- `func TestRunRoleRoundAssemblesPlugins(t *testing.T)` — TestRunRoleRoundAssemblesPlugins：装配真的落到角色回合上——集合进本轮 ctx（工具面
 
 ### runtime_role_prompt.go
 
@@ -1054,106 +774,9 @@ content never enters engine history, the visible conversation, or storage.
 - `func (r *Runtime) OptimizeRolePrompt(ctx context.Context, request dto.RolePromptOptimizeRequest) (dto.RolePromptOptimizeResult, error)` — OptimizeRolePrompt 实现 contract.RolePromptPort：一次有界 LLM 回合，把员工提示词
 - `func (r *Runtime) completePromptOptimizeRound(ctx context.Context, systemPrompt, userContent string) (string, error)` — completePromptOptimizeRound 是"一次无工具回合"那一格宿主读数（未装配 completer ⇒
 
-### runtime_role_prompt_matrix_test.go
-
-- `func promptMatrixCases() []promptMatrixCase` — promptMatrixCases 是交付的那张表本体（顺序 = 空集 → 1 → 2 → 3 个插件，都在上限内）。
-- `func TestRoleRoundPromptIsResetIdempotentlyAcrossRounds(t *testing.T)` — TestRoleRoundPromptIsResetIdempotentlyAcrossRounds 是补证 E 的主用例：同一张表、
-- `func assertPromptMatrixCase(t *testing.T, runtime *Runtime, tc promptMatrixCase, base, catalog string, snap promptMatrixSnapshot)` — assertPromptMatrixCase 是这张表**唯一**的断言函数：空集与非空集都走它，差别只在
-- `func newPromptMatrixRuntime(t *testing.T) *Runtime` — newPromptMatrixRuntime：宿主全局激活 cad；docs / ops 只有按会话装配才拿得到；
-- `func newPromptMatrixProbe(runtime *Runtime, id string) *promptMatrixProbe`
-- `func (p *promptMatrixProbe) SessionID() string`
-- `func (p *promptMatrixProbe) SetSystemPrompt(prompt string)`
-- `func (p *promptMatrixProbe) SetMaxLoops(int)`
-- `func (p *promptMatrixProbe) ClearHistory()`
-- `func (p *promptMatrixProbe) History() []types.Message`
-- `func (p *promptMatrixProbe) ChatStream(ctx context.Context, _ string, _ func(string)) (string, error)`
-- `func (p *promptMatrixProbe) snapshot() promptMatrixSnapshot`
-- `func (s promptMatrixSnapshot) lastPrompt() string`
-- `func promptMatrixEngineFactory(engines map[string]roleEngine) func(string) (roleEngine, error)` — promptMatrixEngineFactory 按会话号发引擎（工厂每个用例重建一次，句柄表随之新建）。
-- `func promptMatrixSameStrings(got, want []string) bool`
-
 ### runtime_role_prompt_test.go
 
 - `func TestRolePromptProviderDefaultsToEmpty(t *testing.T)` — TestRolePromptProviderDefaultsToEmpty：未注入读面时 rolePromptFor 返回空串
-
-### runtime_role_tool_test.go
-
-- `func TestRoleLoopHooksReportTeammateToolActivity(t *testing.T)`
-- `func TestRoleLoopHooksTruncateAndReportErrors(t *testing.T)`
-- `func (e errProbe) Error() string`
-- `func TestRoleLoopHooksStaySilentWithoutWorkScope(t *testing.T)`
-- `func TestWorkerRoundCarriesWorkScopeIntoTheRound(t *testing.T)`
-- `func TestRoleWorkScopeIsPerRound(t *testing.T)` — TestRoleWorkScopeIsPerRound 钉住"身份是按轮的事实"：同一条钩子（同一个 Runtime）在
-
-### runtime_role_turn.go
-
-- `func (h *roleSessionHandle) inFlight() bool` — inFlight 报告这一轮**此刻**是否还在跑（不阻塞：闸门被占着 = 有回合在飞）。
-- `func (h *roleSessionHandle) setSystemPrompt(prompt string)`
-- `func (h *roleSessionHandle) effectiveSystemPrompt() string`
-- `func withRoleRoundInFlight(ctx context.Context, roleSessionID string) context.Context`
-- `func roleRoundInFlightFromContext(ctx context.Context) string`
-- `func withRoleToolFailureRun(ctx context.Context, run *roleToolFailureRun) context.Context`
-- `func roleToolFailureRunFrom(ctx context.Context) (*roleToolFailureRun, bool)`
-- `func (r *Runtime) SetRoleEngineFactory(factory func(sessionID string) (roleEngine, error))` — SetRoleEngineFactory 注入角色会话引擎的构造器（nil = 回退默认的框架 Session）。
-- `func (r *Runtime) roleTurnState() *roleTurnState` — roleTurnState 返回（必要时创建）角色回合状态。
-- `func (r *Runtime) runRoleRound(ctx context.Context, spec roleRoundSpec) (string, error)` — runRoleRound 是角色回合的公共执行原语：一轮角色回合的**顺序即语义**。
-- `func (r *Runtime) roleSessionFor(spec roleRoundSpec) (*roleSessionHandle, error)` — roleSessionFor 取（必要时开）角色会话的引擎，并在**开的那一刻**把这个角色的权限
-- `func (r *Runtime) newRoleEngine(sessionID string) (roleEngine, error)` — newRoleEngine 造一个角色会话的引擎：优先用注入的构造器（测试/严格隔离面），
-- `func (r *Runtime) newRoleEngineWithHistory(sessionID, systemPrompt string, resumeHistory []types.Message) (roleEngine, error)`
-- `func (r *Runtime) roleLoopHooks() *session.LoopHooks` — roleLoopHooks 返回角色回合的 ReAct 钩子集合：把工具调用与返回送到**按本轮身份选定的**
-- `func (r *Runtime) reportRoleToolStart(ctx context.Context, info session.ToolCallInfo)` — reportRoleToolStart 报告员工回合的一次工具调用开始（非员工回合 = 零成本 no-op）。
-- `func (r *Runtime) reportRoleToolComplete(ctx context.Context, info session.ToolCallInfo)` — reportRoleToolComplete 报告员工回合的一次工具调用收口（成功/出错都在这一条上）。
-- `func (r *Runtime) snapshotRoleWorkItemTranscript(ctx context.Context)` — snapshotRoleWorkItemTranscript 在显式工具边界补一次 WorkItem transcript 快照。
-- `func (r *Runtime) publishRoleToolActivity(activity dto.RoleToolActivity)` — publishRoleToolActivity 把一条员工工具活动交给观察者（未订阅 = 丢弃，不排队、不落盘）。
-- `func (r *Runtime) SetRoleToolCallback(callback func(dto.RoleToolActivity))` — SetRoleToolCallback 注入**员工回合**工具活动的观察者（nil = 取消订阅）。
-- `func (r *Runtime) SetRoleTurnEndCallback(callback func(mainSessionID, roleSessionID string))` — SetRoleTurnEndCallback 注入**员工回合收口**的观察者（nil = 取消订阅）。
-- `func (r *Runtime) publishRoleTurnEnd(mainSessionID, roleSessionID string)` — publishRoleTurnEnd 通知"这一轮员工回合收口了"（未订阅 = 丢弃，不排队、不落盘）。
-- `func (r *Runtime) roleTurnSystemPrompt(roleName string) string` — roleTurnSystemPrompt 组装员工回合的系统提示：**已登记的员工提示词优先**
-- `func (r *Runtime) bindRoleProjectRoot(mainSessionID, roleSessionID string)` — bindRoleProjectRoot 把角色会话的工具路径根对齐到主会话的项目根：角色读的
-- `func (r *Runtime) ReleaseRoleSessions()` — ReleaseRoleSessions 释放全部角色会话（进程收尾 / 会话清理）。角色会话是**派生
-- `func (r *Runtime) RoleSessionIDs() []string` — RoleSessionIDs 返回当前已打开的角色会话号（排序无关，巡检/诊断面）。
-- `func teammateToolFace(inner session.Agent) session.Agent` — teammateToolFace 把框架 Agent 包成 teammate 工具面。inner 为 nil 时原样返回 nil，
-- `func (a *teammateAgent) LLM() types.ChatCompleter`
-- `func (a *teammateAgent) VisibleTools(ctx context.Context) []types.Tool`
-- `func (a *teammateAgent) Dispatch(ctx context.Context, name, argsJSON string) (string, error)`
-
-### runtime_role_turn_maxloops_test.go
-
-- `func TestRoleSessionHonoursDeclaredMaxLoops(t *testing.T)` — TestRoleSessionHonoursDeclaredMaxLoops：一个 teammate **自己声明的**回合上限真的
-- `func TestWorkerTurnLimitPrefersDeclaredAndFallsBackToConstant(t *testing.T)` — TestWorkerTurnLimitPrefersDeclaredAndFallsBackToConstant：没声明回合上限的 teammate
-
-### runtime_role_turn_stream_test.go
-
-- `func TestRunRoleRoundForwardsOnDelta(t *testing.T)` — TestRunRoleRoundForwardsOnDelta：装上 OnDelta 时逐段转发，返回值仍是完整回答。
-- `func TestRunRoleRoundWithoutOnDelta(t *testing.T)` — TestRunRoleRoundWithoutOnDelta：没有观察面时（员工回合/未装配 GUI）回合照旧。
-
-### runtime_role_turn_test.go
-
-- `func (engine *fakeRoleEngine) SessionID() string`
-- `func (engine *fakeRoleEngine) SetSystemPrompt(prompt string)`
-- `func (engine *fakeRoleEngine) History() []types.Message` — ClearHistory 是 FreshContext 回合的隔离手段（评审回合每轮前清历史）。
-- `func (engine *fakeRoleEngine) ClearHistory()`
-- `func (engine *fakeRoleEngine) clearCount() int` — clearCount 返回被要求清历史的次数。
-- `func (engine *fakeRoleEngine) SetMaxLoops(n int)`
-- `func (engine *fakeRoleEngine) ChatStream(ctx context.Context, input string, onChunk func(string)) (string, error)`
-- `func (engine *fakeRoleEngine) snapshot() (prompt string, maxLoops, calls int, ctxs []context.Context)`
-- `func newRoleTurnRuntime(t *testing.T) (*Runtime, *fakeRoleEngine, *int)` — newRoleTurnRuntime 造一个装了假引擎工厂的 Runtime，权限面按生产默认配置装配。
-- `func (r *Runtime) employeeSpec(mainSession, role, roleSession, policy, input string) roleRoundSpec` — employeeSpec 组装一轮"员工回合"的执行面入参：系统提示按角色登记取、本轮正文
-- `func employeeRoundInput(roleName, input string) string` — employeeRoundInput 组装员工这一轮的工作正文（与 worker 的 round_input 同口径）。
-- `func TestRoleTurnRunsOnRoleSessionAndAssignsEmployeePermission(t *testing.T)` — TestRoleTurnRunsOnRoleSessionAndAssignsEmployeePermission 钉住"开角色会话的同时
-- `func TestRoleTurnContextYieldsEmployeeToolFace(t *testing.T)` — TestRoleTurnContextYieldsEmployeeToolFace 钉住"按构造授权"：角色回合的 ctx 一
-- `func TestRoleTurnReusesRoleSessionAcrossTurns(t *testing.T)` — TestRoleTurnReusesRoleSessionAcrossTurns：同一角色会话复用同一个引擎（员工有
-- `func TestRoleTurnPropagatesEngineError(t *testing.T)` — TestRoleTurnPropagatesEngineError：执行面出错必须向上抛。吞成"没产出"会让治理
-- `func TestRoleTurnRejectsMissingIdentity(t *testing.T)` — TestRoleTurnRejectsMissingIdentity：角色名与角色会话是权限落地的锚点，缺一不跑。
-- `func TestRoleTurnInheritedPolicyAssignsNothing(t *testing.T)` — TestRoleTurnInheritedPolicyAssignsNothing：空/full 口径是"继承宿主默认"，
-- `func TestReleaseRoleSessionsDropsEngines(t *testing.T)` — TestReleaseRoleSessionsDropsEngines：角色会话是派生执行面，释放后重开即正确
-- `func TestRoleRoundRejectsReentrantDriveOnSameSession(t *testing.T)` — TestRoleRoundRejectsReentrantDriveOnSameSession 钉住回合闸门**不可重入**且被拦成
-- `func TestRoleRoundAllowsSequentialRoundsOnSameSession(t *testing.T)` — TestRoleRoundAllowsSequentialRoundsOnSameSession 是上一条的**反向护栏**：在飞标记
-- `func TestRoleEngineDefaultKeepsRoleSessionIdentity(t *testing.T)` — TestRoleEngineDefaultKeepsRoleSessionIdentity：默认引擎（未注入构造器）必须用
-- `func TestTeamMemberInstancesAreSessionScoped(t *testing.T)` — TestTeamMemberInstancesAreSessionScoped（用例 2「团队会话粒度」，修前 RED）：
-
-### runtime_role_user_spaces.go
-
 
 ### runtime_routing_notice_test.go
 
@@ -1199,140 +822,11 @@ content never enters engine history, the visible conversation, or storage.
 - `func (r *Runtime) takeSessionBundle(sessionID string) bool` — takeSessionBundle 在注册表锁内做"活跃别名 / 在册"两项检查并移出本体：这两步必须原子
 - `func (r *Runtime) dropSessionResidue(sessionID string)` — dropSessionResidue 清掉同会话的 per-会话残格（调用方已把会话移出 bundles）。
 
-### runtime_session_release_test.go
-
-- `func hasBundle(runtime *Runtime, sessionID string) bool` — hasBundle 读桥侧注册表里有没有该会话本体（包内用例直读，不为此export一个
-- `func TestReleaseSessionBundleDropsBundleAndResidue(t *testing.T)` — TestReleaseSessionBundleDropsBundleAndResidue：桥侧会话本体释放面——移出
-
 ### runtime_session_test.go
 
 - `func TestRuntimeMainSessionIDTracksCurrentSession(t *testing.T)` — TestRuntimeMainSessionIDTracksCurrentSession 验证 MainSessionID 跟踪
 - `func TestRuntimeNewMainSessionWithIDKeepsDurableResumeIdentity(t *testing.T)`
 - `func TestRuntimeSessionBundlesArePerSession(t *testing.T)` — TestRuntimeSessionBundlesArePerSession 验证会话槽化（决策契约 §1/§2）：
-
-### runtime_subagent.go
-
-- `func (r *Runtime) SetEventPersister(fn func(context.Context, frameworkevent.Event) error)` — SetEventPersister 安装执行事实持久化钩子（事件库的事实轨）。
-- `func (r *Runtime) currentEventPersister() func(context.Context, frameworkevent.Event) error` — currentEventPersister 返回装配期注入的事实持久化钩子（可能为 nil = 宿主
-- `func (r *Runtime) SetSubagentPolicy(policy dto.SubagentPolicy)` — SetSubagentPolicy 写入子代理执行策略默认槽（effort 档位决定 fork 数量/并发
-- `func (r *Runtime) SetSubagentPolicyFor(sessionID string, policy dto.SubagentPolicy)` — SetSubagentPolicyFor 按会话写入子代理执行策略槽（会话 effort 同步入口；
-- `func (r *Runtime) currentSubagentPolicy(ctx context.Context) dto.SubagentPolicy` — currentSubagentPolicy 返回执行 ctx 所属会话的策略；未建槽时回退默认槽。
-- `func (r *Runtime) agentDispatch(ctx context.Context, name, argsJSON string) (string, error)` — agentDispatch 统一工具分发入口（agent.DirectDispatch 语义等价）。
-- `func (r *Runtime) beginNodeWorktree(scope dto.SceneScope, nodeID string) *worktree.NodeWorktree` — beginNodeWorktree 为节点创建 worktree（降级返回 nil；语义见
-- `func (r *Runtime) currentAgentFactory() frameworknode.AgentFactory` — currentAgentFactory 返回当前子代理工厂（AgentNode 的读取器）。
-- `func (r *Runtime) currentNodeSceneScope(sceneID string) dto.SceneScope` — currentNodeSceneScope 解析节点执行作用域。Plan 执行器退役后，节点只有
-- `func (r *Runtime) finishNodeWorktree(ctx context.Context, nodeID string, wt *worktree.NodeWorktree) error` — finishNodeWorktree 收尾：变基仓库 → 提交判定 → 合并 → 清理。
-- `func (r *Runtime) forkDeps() fork.Deps` — forkDeps 把 Runtime 能力面注入 fork 域（Deps 全部为闭包，域内不依赖根包）。
-- `func (r *Runtime) runForkSubagent(ctx context.Context, id, goal, taskID string, maxLoops int, worktree bool) (string, error)` — runForkSubagent 直接执行一条 fork 子代理：按一份 spec 起一个子代理会话并
-- `func (a subagentJobsAdapter) Add(spec fork.SubagentJobSpec, cancel context.CancelFunc) (string, error)` — Add 登记一条子代理作业并挂取消口。
-- `func (a subagentJobsAdapter) Note(handle, text string)` — Note 追加子代理的已产出内容（kill 后仍可 fetch）。
-- `func (a subagentJobsAdapter) Complete(handle string, state dto.AsyncState)` — Complete 合成终态（运行体系被动 done）。
-- `func (a subagentJobsAdapter) router() *toolreg.Router` — router 延迟解析工具路由：fork 域在 NewRuntime 构造期就拿到这个端口（那时
-- `func (r *Runtime) subagentJobs() fork.SubagentJobs` — subagentJobs 返回子代理作业端口（延迟解析）。
-- `func (r *Runtime) nodeDeps() seenode.Deps` — nodeDeps 把 Runtime 能力面注入 node 域（Deps 全部为闭包，域内不依赖根包）。
-- `func (r *Runtime) nodeSessionComponents() session.SessionComponents` — nodeSessionComponents 构造子代理会话的公共组件（bridge.WithSessionComponents
-- `func (r *Runtime) nodeSessionID(systemPrompt string) string` — nodeSessionID 派生节点会话 ID（判据在 node 域：以系统提示为种子的稳定 hash）。
-- `func (r *Runtime) releaseNodeWorktree(nodeID string)` — releaseNodeWorktree 在节点结束时从注册表移除（成功路径已清理；失败路径
-- `func (r *Runtime) SetSubagentWorktree(enabled bool, retainDays int)` — SetSubagentWorktree 注入 config/seele.yaml 的 subagents.worktree 授权段（启动期写一次，运行期只读）。
-- `func (r *Runtime) subagentWorktreeEnabled() bool` — subagentWorktreeEnabled 读 worktree 授权开关；false 时派发入参出现 worktree 一律显式拒绝（E_WORKTREE_NOT_PERMITTED）。
-- `func (r *Runtime) archiveSubagentRecord(id string) error` — archiveSubagentRecord 把已收口记录归档成只读（Record.Closed=true，不删除正文；销项与 settle 分离）。
-- `func (r *Runtime) onSubagentJobRetired(handle string)` — onSubagentJobRetired 只注销句柄→id 登记，不删除记录（修“跑完即销项”）。
-
-### runtime_subagent_dispatch.go
-
-- `func computeProfileHash(item dto.SubagentDispatchItem) string` — computeProfileHash 为派发快照计算确定性摘要（M2 D11；若调用方已给 hash 则原样透传）。
-- `func (r *Runtime) DispatchSubagentUnit(ctx context.Context, item dto.SubagentDispatchItem) (string, error)` — DispatchSubagentUnit 是 M2 统一的跨进程子代理执行入口（单一路径，强制走 SubsessionSpawner）：
-- `func (r *Runtime) ensureDispatchedSubagentNode(ctx context.Context, mainSessionID, subID, goal, role string)` — ensureDispatchedSubagentNode 确保跨进程派发的子代理已在 SubagentTree 中登记。
-- `func (r *Runtime) markDispatchedSubagentRunning(subID string)` — markDispatchedSubagentRunning 在子进程成功 Spawn 后把树与任务状态推进为 running。
-- `func (r *Runtime) completeDispatchedSubagent(subID, summary string, runErr error)` — completeDispatchedSubagent 把跨进程子代理的终态（done/failed/interrupted）收口到树与任务面。
-- `func (r *Runtime) allocateSubagentOutputPath(ctx context.Context, subID string) string` — allocateSubagentOutputPath 给一条 subagent 派发分配正文落点（空 = 产品面未装配）。
-
-### runtime_subagent_recovery.go
-
-`ScheduleSubagentAnchors` 支持**诊断开关** `SEELEX_SYNC_WORKTREE_ON_ATTACH=1`：把视图挂载的团队现场认领强制回同步路径（等价旧行为），只用于墙钟对照（串行 vs 并行，见 `test/session_switch_wallclock_bench_test.go` 与 [docs/test/2026-11-17-cold-switch-wallclock.md](../../../docs/test/2026-11-17-cold-switch-wallclock.md)）；生产默认不设。
-
-- `func (r *Runtime) AttachSubSessionStore(st *store.NodeSessionStore)` — AttachSubSessionStore 装配子代理会话记录持久化（Router 就绪后注入）：
-- `func (r *Runtime) sessionProjectIDFor(sessionID string) string` — sessionProjectIDFor 返回会话绑定的项目 ID（无绑定 = 默认项目 ""）。角色/
-- `func (r *Runtime) persistSubagentConclusion(mainSessionID string, record store.NodeSessionRecord)` — persistSubagentConclusion 把子代理最终结论写入主会话事件库
-- `func (r *Runtime) RestoreSubagentAnchors(sessionID string) error` — RestoreSubagentAnchors 从持久化重建目标会话的恢复锚点。**按记录快照里的身份分派策略**
-- `func (r *Runtime) ScheduleSubagentAnchors(sessionID string) error` — ScheduleSubagentAnchors 是**视图挂载面**的恢复入口：记录、结论与子代理树同步恢复
-- `func (r *Runtime) restoreSubagentAnchors(sessionID string, asyncScenes bool) error` — restoreSubagentAnchors 是两条恢复入口的共用本体：asyncScenes 决定团队现场认领走后台（视图挂载）还是同步（workunit 回灌）。
-- `func (r *Runtime) recordBelongsToCurrentMain(record store.NodeSessionRecord) bool` — recordBelongsToCurrentMain 判定一条持久化子代理记录是否属于**当前活着的**
-- `func loadSubagentConclusions(ctx context.Context, router *store.Router, projectID, sessionID string) ([]store.NodeSessionRecord, error)` — loadSubagentConclusions 从主会话事件库读取子代理最终结论事件。
-
-### runtime_subagent_recovery_test.go
-
-- `func (recoveryTestCompleter) Complete(context.Context, []types.Message, []types.Tool) (types.Message, error)`
-- `func (recoveryTestCompleter) CompleteStream(context.Context, []types.Message, []types.Tool, func(string)) (string, string, []types.ToolCall, error)`
-- `func (recoveryTestCompleter) CompleteStreamEvents(context.Context, []types.Message, []types.Tool, func(types.StreamEvent)) (string, string, []types.ToolCall, error)`
-- `func (a recoveryTestAgent) VisibleTools(context.Context) []types.Tool`
-- `func (a recoveryTestAgent) Dispatch(context.Context, string, string) (string, error)`
-- `func (a recoveryTestAgent) LLM() types.ChatCompleter`
-- `func TestSubagentConclusionFollowsMainAndAnchorsRebuild(t *testing.T)` — TestSubagentConclusionFollowsMainAndAnchorsRebuild 验证生命周期闭环：
-- `func findTreeNode(nodes []dto.SubAgentTreeNode, id string) *dto.SubAgentTreeNode`
-
-### runtime_subagent_resume.go
-
-- `func (r *Runtime) SetSubagentParentRepairer(fn func(sessionID string) error)` — SetSubagentParentRepairer 注入父侧历史补齐钩子（缺失的子代理结果 →
-- `func (r *Runtime) SubagentResumeNote(nodeID string) string` — SubagentResumeNote 返回节点当前的恢复说明（node 装配 PromptBlocks 时读取；
-- `func (r *Runtime) setSubagentResumeNote(nodeID, note string)`
-- `func (r *Runtime) clearSubagentResumeNote(nodeID string)`
-- `func (r *Runtime) setSubagentRedispatchHook(fn func(ctx context.Context, nodeID, goal string) (string, error))` — setSubagentRedispatchHook 覆盖同键重跑的传输实现（nil = 默认
-- `func (r *Runtime) ListSubagentRecovery(sessionID string) ([]dto.SubagentRecoveryView, error)` — ListSubagentRecovery 列出目标主会话下残留的子代理单元及其恢复态
-- `func (r *Runtime) ResumeInterruptedSubagents(ctx context.Context, sessionID string) (dto.SubagentResumeReport, error)` — ResumeInterruptedSubagents 冷恢复续跑目标会话下所有未完成子代理：
-- `func (r *Runtime) ResumeSubagent(ctx context.Context, sessionID, nodeID string) (dto.SubagentResumeResult, error)` — ResumeSubagent 定点续跑单个子代理（幂等键 = 节点 ID；失败可重试）。
-- `func (r *Runtime) ForkSubagents(ctx context.Context, sessionID string, specs []dto.SubagentForkSpec) (string, error)` — ForkSubagents 直接派发一批子代理（自动化/冒烟入口）。
-- `func resumeNoteRole(steps []resume.Step) string` — resumeNoteRole 报告实际注入过的恢复说明 role（未注入 → 空串）。
-- `func (r *Runtime) newSubagentResumePort(sessionID string) (*subagentResumePort, error)` — newSubagentResumePort 组装一次恢复所需的适配器（每次调用独立，不共享
-- `func (p *subagentResumePort) Locate(ctx context.Context) ([]resume.Unit, error)` — Locate 定位残留子代理单元：残留记录 + 父级结论事件。
-- `func nodeStateOfRecord(wire string) dto.SubAgentNodeStatus` — ── 记录那一格的终态词表（字面量只有一份，在对外契约里）────────────────────
-- `func (p *subagentResumePort) RepairParent(ctx context.Context, _ resume.Unit) error` — RepairParent 补齐父侧历史：缺失的子代理结果 → provider-only tool 占位。
-- `func (p *subagentResumePort) RestoreScene(_ context.Context, unit resume.Unit) (resume.Scene, error)` — RestoreScene 重建被执行单元自己的现场：目标/已知进展/工作树。
-- `func (p *subagentResumePort) InjectNote(_ context.Context, unit resume.Unit, scene resume.Scene) error` — InjectNote 生成并以 system 注入恢复说明：只进被执行单元自己的上下文
-- `func (p *subagentResumePort) Reexecute(ctx context.Context, unit resume.Unit, _ resume.Scene) (resume.Outcome, error)` — Reexecute 以同一幂等键（节点 ID = fork 子代理 id）重新派发：
-- `func (p *subagentResumePort) Converge(ctx context.Context, unit resume.Unit, outcome resume.Outcome) error` — Converge 收敛：清除恢复说明；已有结论的残留记录幂等删除（结论唯一）。
-- `func (p *subagentResumePort) ensureConclusion(ctx context.Context, unit resume.Unit) error` — ensureConclusion 保证残留单元的结论已跟随父级（结论唯一）。
-- `func (r *Runtime) subagentConclusionSet(ctx context.Context, projectID, sessionID string) (map[string]struct{}, error)` — subagentConclusionSet 读取父级事件库里的子代理结论（幂等键集合）。
-- `func truncateSubagentResumePreview(value string) string` — truncateSubagentResumePreview 截断摘要（报告/恢复说明用）——转调契约那**唯一一份**预览
-
-### runtime_subagent_resume_test.go
-
-- `func newResumeTestFixture(t *testing.T) *resumeTestFixture`
-- `func (fixture *resumeTestFixture) save(t *testing.T, record store.NodeSessionRecord)`
-- `func TestSubagentResumeRestartsInterruptedUnit(t *testing.T)` — TestSubagentResumeRestartsInterruptedUnit（T-A-01/T-A-04）：残留 running
-- `func TestSubagentResumeSkipsTerminalResidual(t *testing.T)` — TestSubagentResumeSkipsTerminalResidual（T-A-02）：done 记录（结论丢失的
-- `func TestSubagentResumeSingleNodeFailureKeepsRecordRetryable(t *testing.T)` — TestSubagentResumeSingleNodeFailureKeepsRecordRetryable：定点重跑失败必须
-- `func mainHistoryLen(t *testing.T, router *store.Router, sessionID string) int` — mainHistoryLen 读取主会话持久化历史长度（断言恢复链路不污染 main）。
-
-### runtime_subagent_session.go
-
-- `func (r *Runtime) NewSubagentSessionWithID(sessionID string, hooks *session.LoopHooks) (*session.Session, error)` — NewSubagentSessionWithID 创建独立子代理会话单元（域包 `SessionFactory.NewWithID`）。
-- `func (r *Runtime) SubagentSessionCount() int` — SubagentSessionCount 返回当前注册的子代理会话数（监控/测试）。
-
-### runtime_subagent_session_test.go
-
-- `func TestSubagentCreatesOwnSession(t *testing.T)` — TestSubagentCreatesOwnSession（UC7）：plan 节点 = 独立 SubagentSession——
-- `func TestSubagentReclaimAndMergeBack(t *testing.T)` — TestSubagentReclaimAndMergeBack（UC8）：子代理结束经 Unregister 回收
-- `func TestRuntimeShutdownConcurrentWithSubagentSessions(t *testing.T)` — TestRuntimeShutdownConcurrentWithSubagentSessions（R5 子代理面）：注册多个
-
-### runtime_subsession_spawner.go
-
-- `func (r *Runtime) SetSubsessionSpawner(spawner workunit.SubsessionSpawner)` — SetSubsessionSpawner 注入**起子进程端口**（nil = 撤下 = 回到父进程内执行）。
-- `func (r *Runtime) WithSubsessionSpawner(spawner workunit.SubsessionSpawner) *Runtime` — WithSubsessionSpawner 是 SetSubsessionSpawner 的链式形态（装配点读起来像一句配置）。
-- `func (r *Runtime) currentSubsessionSpawner() workunit.SubsessionSpawner` — currentSubsessionSpawner 取当前装配的端口（nil = 未装配）。
-- `func (r *Runtime) delegateWorkerRound(ctx context.Context, request teamwork.WorkerRequest, mainSessionID string, sink jobs.Sink) (bool, error)` — delegateWorkerRound 是 `RunWorker` 入口上那条**要不要委派**的判断（本文件自述的第二件事）。
-- `func (r *Runtime) writeWorkerFailureOutput(request teamwork.WorkerRequest, err error)` — writeWorkerFailureOutput 是"这一轮失败"的正文落点，进程内与委派两条路**共用一处**。
-- `func (r *Runtime) runDelegatedWorker(ctx context.Context, spawner workunit.SubsessionSpawner, request teamwork.WorkerRequest, mainSessionID string, sink jobs.Sink) error` — runDelegatedWorker 是委派分支的**执行面**：委派 → 拿到子进程写的那份结果 →
-- `func (r *Runtime) delegateWorkerSubsession(ctx context.Context, spawner workunit.SubsessionSpawner, request teamwork.WorkerRequest, mainSessionID string) (workerSubsessionResult, error)` — delegateWorkerSubsession 把这一轮 teammate 作业**委派给子进程**（spawner != nil 的那条分支）。
-- `func (f *subsessionFailure) Error() string` — Error 把这一轮的失败面写清：状态词、退出码、子写的失败原文（没有就用父侧那句判据）。
-- `func (f *subsessionFailure) SubAgentStatus() dto.SubAgentNodeStatus` — SubAgentStatus 把子进程记录的非成功状态映射到子代理树终态（interrupted 保留，其余为 failed）。
-- `func settleWorkerSubsessionResult(result workerSubsessionResult) error` — settleWorkerSubsessionResult 是"子那条记录算不算这一轮成功"的**唯一判据**。
-- `func readSubsessionResult(spawner workunit.SubsessionSpawner, subID string) (workerSubsessionResult, error)` — readSubsessionResult 从端口读回子会话的结论。
-- `func waitSubsessionExit(ctx context.Context, process workunit.SubsessionProcess) workunit.SubsessionExit` — ctx 结束时先 Kill 再等：只 Kill 不 Wait 会留一个僵尸（那正是"父退出留孤儿"的前半段），
-- `func workerSubsessionSpawnRequest(request teamwork.WorkerRequest, mainSessionID string) workunit.SubsessionSpawnRequest` — workerSubsessionSpawnRequest 把一次派活的载荷翻成"起一个子进程"的请求。
-- `func subsessionTurnID(subID string) string` — subsessionTurnID 派生子进程那一轮的回合号：一个子进程只跑一轮，所以是 `<sub>-turn-1`。
-- `func subsessionIDFor(role, itemID string) string` — subsessionIDFor 派生子会话的稳定标识：Work Item 口径 = `<role>-<itemID>`（既有约定，
-- `func readSubsessionOutput(path string) (string, bool)` — readSubsessionOutput 读回子进程写下的一份正文；空路径 / 读不到 / 空文件 = false
 
 ### runtime_task.go
 
@@ -1360,253 +854,6 @@ content never enters engine history, the visible conversation, or storage.
 - `func (r *Runtime) SetSessionWorkspace(sessionID, workspaceID string)` — SetSessionWorkspace 记录会话绑定的 workspace ID（application 在恢复/
 - `func (r *Runtime) RegisterTaskTerminalTools(handler task.TaskTerminalHandler)` — RegisterTaskTerminalTools 把终态工具 provider 注册进工具注册表（幂等）。
 
-### runtime_teammate_inspection.go
-
-- `func (r *Runtime) TeammateInspection(ctx context.Context, mainSessionID, role string) (dto.TeammateInspectionView, error)` — TeammateInspection aggregates safe read-only facts for the teammate detail
-- `func (r *Runtime) roleSessionHandleFor(sessionID string) *roleSessionHandle`
-- `func (r *Runtime) inspectPluginCapabilities(member store.TeamworkMember, role string) []dto.PluginCapabilityView`
-- `func (r *Runtime) inspectPermissionVector(role string, member store.TeamworkMember, groups map[string]uint8, plugins []dto.PluginCapabilityView) dto.PermissionVectorView`
-- `func decodePermissionAbilities(bits uint8) []string`
-
-### runtime_teammate_session_live.go
-
-- `func (r *Runtime) TeammateSessionLive(sessionID string) dto.TeammateSessionLiveView` — TeammateSessionLive 实现 contract.TeammateSessionProjection：**默认页**（域包一行转发）。
-- `func (r *Runtime) TeammateSessionLivePage(sessionID string, offset, limit int) dto.TeammateSessionLiveView` — TeammateSessionLivePage 是同一份读数的**分页读法**（域包一行转发；判据在域包）。
-- `func (r *Runtime) teammateLiveDeps() teamwork.TeammateLiveDeps` — teammateLiveDeps 把"当前角色回合执行面"接成域包要的一格读数（nil Runtime ⇒ 空端口，
-- `func (r *Runtime) teammateLiveSession(sessionID string) (teamwork.TeammateLiveSession, bool)` — teammateLiveSession 读该会话的执行面句柄（没有 / 没有引擎 ⇒ ok = false）。
-
-### runtime_teammate_session_live_page_test.go
-
-- `func TestTeammateSessionLivePageCoversSessionByPages(t *testing.T)` — TestTeammateSessionLivePageCoversSessionByPages 多轮之后逐页读：
-
-### runtime_teammate_session_live_test.go
-
-- `func TestTeammateSessionLiveReadsCurrentRound(t *testing.T)`
-- `func TestTeammateSessionLiveReportsMissingExecutionFace(t *testing.T)`
-
-### runtime_teamwork.go
-
-- `func (r *Runtime) SetTeamworkBackend(backend TeamworkBackend) error` — SetTeamworkBackend 注入 teamwork 持久面（组合根在装配期调用一次）。
-- `func (r *Runtime) teamworkEnabled() bool` — teamworkEnabled 报告 leader 编排是否已装配（工具注册的前置条件）。
-- `func (r *Runtime) coordinatorFor(ctx context.Context) (*teamwork.Coordinator, error)` — coordinatorFor 取（必要时建）当前会话的 Coordinator。
-- `func (r *Runtime) coordinatorForKey(key dto.SessionKey) (*teamwork.Coordinator, error)` — coordinatorForKey 取（必要时建）某个会话作用域键对应的 Coordinator。
-- `func (r *Runtime) ensureTeamworkRepository(coordinator *teamwork.Coordinator) error` — ensureTeamworkRepository 在 team_plan 落盘前保证已绑定项目具备 worktree 基线。
-- `func teamworkJobLimit(maxJobs int) int` — teamworkJobLimit 把"未配置"折成域内出厂值。role 数与 job 数不相乘、
-- `func (r *Runtime) registerTeamworkTools()` — registerTeamworkTools 注册 leader 编排面（RegisterBuiltins 内调用；未装配 backend
-- `func (r *Runtime) afterTeamworkMutation(ctx context.Context)` — afterTeamworkMutation 是"团队计划变过一次"之后的固定两步：失效看板缓存 + 推进存档
-- `func (r *Runtime) teamPlanHandler(ctx context.Context, argsJSON string) (string, error)`
-- `func dispatchItemRole(ctx context.Context, coordinator *teamwork.Coordinator, itemID string) string` — dispatchItemRole 在计划里按工作项 id 找它的执行角色（派发回执的读数要按**这个工作项**
-- `func (r *Runtime) teamWorkHandler(ctx context.Context, argsJSON string) (string, error)` — teamWorkHandler 给一个里程碑**排活**（分里程碑排活：依赖未完成的里程碑会被拒）。
-- `func (r *Runtime) teamItemHandler(ctx context.Context, argsJSON string) (string, error)` — teamItemHandler 调整一条**尚未开始**的工作项。
-- `func (r *Runtime) teamJoinHandler(ctx context.Context, argsJSON string) (string, error)`
-- `func (r *Runtime) teamMilestoneHandler(ctx context.Context, argsJSON string) (string, error)`
-- `func (r *Runtime) teamCloseHandler(ctx context.Context, _ string) (string, error)` — teamCloseHandler 收口整支团队（team_close）：逐在编成员走同一套收口四步（作业回收、
-- `func (r *Runtime) RunWorker(ctx context.Context, request teamwork.WorkerRequest, sink jobs.Sink) error` — RunWorker 实现 teamwork.WorkerRunner：在角色会话里跑一轮有界回合。
-- `func (r *Runtime) workerRoleRoundSpec(request teamwork.WorkerRequest, mainSessionID string, maxLoops int) roleRoundSpec` — workerRoleRoundSpec 组装一个 teammate 作业回合的执行面入参。
-- `func (r *Runtime) writeWorkerOutput(path, text string) error` — writeWorkerOutput 把本轮正文写进**产品自有**的输出文件（jobs.Spec.OutputPath 形态）。
-- `func (r *Runtime) teamworkJobOutputs() teamwork.JobOutputs` — teamworkJobOutputs 取当前装配的产品作业输出面（未装配 = nil）。
-- `func writeWorkerOutputFile(path, text string) error` — writeWorkerOutputFile 是未装配产品输出面时的直接落盘（带落点却未装配 = 组装矛盾，
-- `func (r *Runtime) bindWorkerProjectRoot(mainSessionID, roleSessionID, worktreeName string)` — bindWorkerProjectRoot 把角色会话的工具根绑到它这一轮该看到的工作区：有 worktree
-- `func (r *Runtime) ReleaseWorkspace(ctx context.Context, role string) error` — ReleaseWorkspace 实现 teamwork.WorkspaceReleaser：释放一个 teammate 的**角色级**
-- `func (r *Runtime) ResetSession(ctx context.Context, roleSessionID string) error` — ResetSession 实现 teamwork.SessionResetter：清一个角色会话的**记录内容**
-- `func jsonReceipt(value map[string]any) (string, error)`
-
-### runtime_teamwork_board.go
-
-- `func (r *Runtime) teamBoardAssemblies(plan store.TeamworkPlan) []dto.PluginAssemblyView` — teamBoardAssemblies 算一次下发/存档需要的逐成员装配读数。
-- `func (r *Runtime) TeamworkBoardSnapshot(sessionID string) *dto.TeamworkBoardView` — TeamworkBoardSnapshot 实现 contract.TeamworkBoardProjection：返回某会话的团队看板
-- `func (r *Runtime) invalidateTeamworkBoard()` — invalidateTeamworkBoard 丢弃看板缓存（team_* 工具成功返回后调用）。
-
-### runtime_teamwork_board_archive.go
-
-- `func (r *Runtime) archiveTeamBoard(ctx context.Context)` — archiveTeamBoard 在 team_* 动作成功后刷新团队看板存档（best-effort）。
-- `func (r *Runtime) readTeamBoardArchive(backend *TeamworkBackend, key store.Key) *dto.TeamworkBoardView` — readTeamBoardArchive 读存档并还原成看板投影（判据在域包）。
-
-### runtime_teamwork_board_archive_test.go
-
-- `func (m *memBoardStore) WriteGoalBoard(context.Context, store.Key, store.GoalBoardMeta) error`
-- `func (m *memBoardStore) ReadGoalBoard(context.Context, store.Key) (store.GoalBoardMeta, error)`
-- `func (m *memBoardStore) WriteTeamBoard(_ context.Context, key store.Key, meta store.TeamBoardMeta) error`
-- `func (m *memBoardStore) ReadTeamBoard(_ context.Context, key store.Key) (store.TeamBoardMeta, error)`
-- `func (m *memBoardStore) snapshot() []store.TeamBoardMeta`
-- `func (m *memBoardStore) latest(key store.Key) (store.TeamBoardMeta, bool)`
-- `func archiveBackend(plans *memPlanStore, boards *memBoardStore, sessionID string) TeamworkBackend` — archiveBackend 装配一份带存档面的 backend（计划面用内存桩）。
-- `func boardPlanArgs(teamID string, version int) string` — boardPlanArgs 造一份最小合法计划（一个里程碑 + 一个在编角色；阶段口径已退场）。
-- `func TestTeamBoardArchiveVersionProgressionClosesOld(t *testing.T)`
-- `func TestTeamBoardArchiveThrottlesIdenticalPayload(t *testing.T)`
-- `func TestTeamworkBoardSnapshotRecoversFromArchive(t *testing.T)`
-- `func TestTeamworkBoardSnapshotNilWhenArchiveClosed(t *testing.T)`
-- `func TestTeamBoardArchiveSurvivesColdRuntime(t *testing.T)`
-- `func TestEveryTeamworkMutationHandlerRefreshesBoardArchive(t *testing.T)` — TestEveryTeamworkMutationHandlerRefreshesBoardArchive 是接线守卫（设计契约 §10 第 5 条）：
-- `func teamworkHandlerBody(source, name string) (string, bool)` — teamworkHandlerBody 截出一个 handler 的函数体（到下一个顶层 func 为止）。
-
-### runtime_teamwork_board_assembly_test.go
-
-- `func boardAssemblyRuntime(t *testing.T) (*Runtime, *memPlanStore)` — boardAssemblyRuntime 是这块看板的基座：宿主全局激活 cad（`cad_*`），另有两个只能按
-- `func boardAssemblyPlan(t *testing.T, runtime *Runtime) string` — boardAssemblyPlan 立一支三成员的团队：exec 装 docs / pm 不装（空集）/ writer 装 ops。
-- `func boardToolsWithPrefix(runtime *Runtime, prefix string) int` — boardToolsWithPrefix 从**全量工具面**里数出某个插件 include 前缀下的工具数：它是本
-- `func boardMemberByRole(t *testing.T, members []dto.TeamworkMemberView, role string) dto.TeamworkMemberView`
-- `func TestTeamworkBoardCarriesMemberAssemblyReadings(t *testing.T)` — TestTeamworkBoardCarriesMemberAssemblyReadings 是主用例：三态可区分 + 与计划声明一致。
-- `func TestTeamworkBoardAssemblyFaultIsVisible(t *testing.T)` — TestTeamworkBoardAssemblyFaultIsVisible 钉"失灵 ≠ 没装配"：声明过的插件被撤掉之后，
-- `func TestTeamworkBoardAssemblySharesOneShapeWithReceipt(t *testing.T)` — TestTeamworkBoardAssemblySharesOneShapeWithReceipt 是**同一形状**的回归断言：
-- `func TestTeamBoardArchiveCarriesSameAssemblyReadings(t *testing.T)` — TestTeamBoardArchiveCarriesSameAssemblyReadings 钉**存档**那一侧也带读数：存档与下发
-- `func boardSameStrings(got, want []string) bool`
-
-### runtime_teamwork_board_close.go
-
-- `func (r *Runtime) CloseTeamBoard(ctx context.Context) error` — CloseTeamBoard 实现 teamwork.BoardCloser：把当前会话的团队看板存档封板
-- `func sealClosedTeamBoard(ctx context.Context, backend *TeamworkBackend, manager jobs.Manager, key store.Key, plan store.TeamworkPlan, now time.Time, assemblies []dto.PluginAssemblyView) error` — sealClosedTeamBoard 封板**已收口**团队的那一版存档，并把收口时的最终投影写进去。
-
-### runtime_teamwork_board_closed_test.go
-
-- `func TestTeamworkBoardSnapshotRetiresClosedPlan(t *testing.T)`
-
-### runtime_teamwork_board_test.go
-
-- `func newCountingPlanStore() *countingPlanStore`
-- `func (s *countingPlanStore) WritePlan(ctx context.Context, key store.Key, plan store.TeamworkPlan, max int) error`
-- `func (s *countingPlanStore) ReadPlan(ctx context.Context, key store.Key) (store.TeamworkPlan, error)`
-- `func (s *countingPlanStore) AppendEvent(ctx context.Context, key store.Key, event store.TeamworkEvent) error`
-- `func (s *countingPlanStore) ReadEvents(ctx context.Context, key store.Key) ([]store.TeamworkEvent, error)`
-- `func (s *countingPlanStore) reads() (int, int)`
-- `func (s *countingPlanStore) AppendBinding(ctx context.Context, key store.Key, binding store.TeamworkBinding) error`
-- `func (s *countingPlanStore) ReadBindings(ctx context.Context, key store.Key) ([]store.TeamworkBinding, error)`
-- `func countingBackend(st *countingPlanStore, sessionID string) TeamworkBackend`
-- `func boardPlanFixture() store.TeamworkPlan`
-- `func TestTeamworkBoardSnapshotNilWithoutBackend(t *testing.T)`
-- `func TestTeamworkBoardSnapshotNilWithoutPlan(t *testing.T)`
-- `func TestTeamworkBoardSnapshotProjectsPlan(t *testing.T)`
-- `func TestTeamworkBoardSnapshotMarksStaleHandleProjection(t *testing.T)`
-- `func TestTeamworkBoardSnapshotCachesFileReads(t *testing.T)`
-- `func TestSettleWorkItemInvalidatesBoardCache(t *testing.T)` — TestSettleWorkItemInvalidatesBoardCache 钉住「自动尾插」这条**非工具**写路径也让看板缓存失效。
-- `func boardWorkItemStatus(board *dto.TeamworkBoardView, id string) string` — boardWorkItemStatus 取看板里某个工作项的状态（空串 = 投影里没有这一条）。
-- `func TestTeamworkBoardCarriesWorkItemsAndTeammateQueue(t *testing.T)` — TestTeamworkBoardCarriesWorkItemsAndTeammateQueue 钉住 Work Item 口径的看板搬运
-- `func TestTeamworkBoardCarriesMemberCurrentSession(t *testing.T)` — TestTeamworkBoardCarriesMemberCurrentSession 钉住 teammate 段的**当前会话**归属
-- `func TestTeamworkBoardSnapshotCapsAuditWindow(t *testing.T)`
-- `func TestTeamworkBoardSnapshotNegativeCache(t *testing.T)`
-- `func TestTeamworkBoardSnapshotPortsRoleFromSubject(t *testing.T)`
-- `func BenchmarkTeamworkBoardSnapshot(b *testing.B)` — BenchmarkTeamworkBoardSnapshot 是采集路径的**量级证据**（契约 §4）：
-
-### runtime_teamwork_close_test.go
-
-- `func (m *memBoardRepo) WriteGoalBoard(context.Context, store.Key, store.GoalBoardMeta) error`
-- `func (m *memBoardRepo) ReadGoalBoard(context.Context, store.Key) (store.GoalBoardMeta, error)`
-- `func (m *memBoardRepo) WriteTeamBoard(_ context.Context, key store.Key, meta store.TeamBoardMeta) error`
-- `func (m *memBoardRepo) ReadTeamBoard(_ context.Context, key store.Key) (store.TeamBoardMeta, error)`
-- `func (m *memBoardRepo) board(key store.Key) (store.TeamBoardMeta, bool)`
-- `func TestTeamCloseToolRegistered(t *testing.T)`
-- `func TestTeamCloseSealsBoardAndIsIdempotent(t *testing.T)`
-
-### runtime_teamwork_curated.go
-
-- `func (r *Runtime) rejectUnassembledMemberPlugins(members []store.TeamworkMember) error` — rejectUnassembledMemberPlugins 逐成员判"未定义的插件名是什么"（判据在域包）。
-
-### runtime_teamwork_curated_test.go
-
-- `func curatedRuntimeRead(t *testing.T) plugin.CuratedRead` — curatedRuntimeRead 造一份**运行期会见到**的精选目录读数：entries 三个已装插件、
-- `func newCuratedRuntime(t *testing.T, read plugin.CuratedRead) *Runtime` — newCuratedRuntime 造装配链路的基座（cad/docs/ops 三个已定义插件）并注入真判决函数，
-- `func TestTeamPlanRejectsPendingPluginWithSource(t *testing.T)` — TestTeamPlanRejectsPendingPluginWithSource 钉住 A 的主句：pending（路线图）名字进
-- `func TestTeamPlanRejectsUnknownPluginAgainstBothLists(t *testing.T)` — TestTeamPlanRejectsUnknownPluginAgainstBothLists 钉住"谁都不认识"的那一句：
-- `func TestTeamPlanRejectsWhenCuratedCatalogIsUnreadable(t *testing.T)` — TestTeamPlanRejectsWhenCuratedCatalogIsUnreadable 钉住"读不到不得静默当空目录"：
-- `func TestTeamPlanKeepsInstalledPluginsOnTheOldPath(t *testing.T)` — TestTeamPlanKeepsInstalledPluginsOnTheOldPath 钉住回归：已装插件**不问判决函数**、
-- `func TestTeamPlanWithoutCuratedJudgeKeepsTheOldMessage(t *testing.T)` — TestTeamPlanWithoutCuratedJudgeKeepsTheOldMessage 钉住"未注入 = 原口径"：
-- `func TestTeamPlanGrammarOutranksCuratedSemantics(t *testing.T)` — TestTeamPlanGrammarOutranksCuratedSemantics 钉住分层：超上限是**语法**层的话，
-- `func errCuratedMissing() error`
-- `func (curatedMissingError) Error() string`
-
-### runtime_teamwork_items.go
-
-- `func (r *Runtime) SettleWorkItem(ctx context.Context, request teamwork.WorkerRequest, runErr error) error` — SettleWorkItem 实现 teamwork.ItemSettler：worker 一轮跑完之后**自动**做尾插
-- `func (r *Runtime) BindWorkspace(_ context.Context, binding teamwork.WorkspaceBinding) (teamwork.WorkspaceBinding, error)` — BindWorkspace 实现 teamwork.Workspaces：为这件事建（或复用）一个 git worktree。
-- `func (e *WorkspaceCreateError) Error() string`
-- `func (e *WorkspaceCreateError) Unwrap() error`
-- `func strictTeamWorkspaceError(binding teamwork.WorkspaceBinding, code string, err error) error`
-- `func (r *Runtime) MergeWorkspace(ctx context.Context, binding teamwork.WorkspaceBinding) error` — MergeWorkspace 实现 teamwork.Workspaces：把这件事的改动并回主工作区。
-- `func (r *Runtime) ReleaseWorkspaceItem(_ context.Context, binding teamwork.WorkspaceBinding) error` — ReleaseWorkspaceItem 实现 teamwork.Workspaces：释放这件事的现场（验收通过 /
-- `func (r *Runtime) EnqueueTeammateMessage(ctx context.Context, message teamwork.TeammateMessage) error` — EnqueueTeammateMessage 实现 teamwork.TeammateQueue：把尾插消息记进 teammate 的
-- `func (r *Runtime) workspaceRootFor(sessionID string) string` — workspaceRootFor 返回某宿主会话的项目根（无 = 空串）。
-- `func (r *Runtime) coordinatorForSession(sessionID string) (*teamwork.Coordinator, error)` — coordinatorForSession 按**主会话号**取（必要时建）该会话的协调器。
-
-### runtime_teamwork_items_test.go
-
-- `func teammateSceneBinding(mainSessionID, role string) teamwork.WorkspaceBinding` — teammateSceneBinding 造一份 teammate 级（角色级）现场绑定：指派名 `seelex/<role>`，
-- `func localBranchExists(t *testing.T, repo, branch string) bool` — localBranchExists 报告本地是否还有某个分支（现场释放的另一半：分支要一并删掉）。
-- `func TestReleaseWorkspaceReleasesTeammateScene(t *testing.T)` — TestReleaseWorkspaceReleasesTeammateScene —— ② 角色级现场（老口径派发建出来的
-- `func TestReleaseWorkspaceRefusesDirtyTeammateScene(t *testing.T)` — TestReleaseWorkspaceRefusesDirtyTeammateScene —— ③ 现场有未提交改动时释放必须
-
-### runtime_teamwork_jobs.go
-
-- `func (r *Runtime) TeamworkJobCompletions() []dto.TeamworkJobCompletionRecord` — TeamworkJobCompletions 实现在册 teammate 作业的只读投影。
-- `func (r *Runtime) TeamworkJobEvents() <-chan struct` — TeamworkJobEvents 返回 teammate 作业表的变化信号口（扇出后的订阅通道）。
-- `func (r *Runtime) teamworkJobManager() jobs.Manager` — teamworkJobManager 取当前装配的作业表（未装配 = nil）。
-
-### runtime_teamwork_jobs_test.go
-
-- `func TestTeamworkJobSignalsFanOutToEverySubscriber(t *testing.T)` — TestTeamworkJobSignalsFanOutToEverySubscriber：上游 jobs.Manager.Events() 是容量 1 的
-- `func TestTeamworkJobSignalsCloseIsIdempotentAndSafeBeforeStart(t *testing.T)` — TestTeamworkJobSignalsCloseIsIdempotentAndSafeBeforeStart：未 start 过就 close 不得
-- `func TestTeamworkJobCompletionsProjectsRecords(t *testing.T)`
-- `func TestTeamworkJobCompletionsNilWithoutBackend(t *testing.T)` — TestTeamworkJobCompletionsNilWithoutBackend：未装配 teamwork 时两个成员都退场——
-- `func waitTeammateRecord(t *testing.T, r *Runtime, handle string) dto.TeamworkJobCompletionRecord` — waitTeammateRecord 轮询到该句柄的 teammate 作业读数（测试里用真实时钟，只等短窗口）。
-
-### runtime_teamwork_output_test.go
-
-- `func TestWriteWorkerOutputRoutesThroughProductFaceAndDropsAfterClear(t *testing.T)` — TestWriteWorkerOutputRoutesThroughProductFaceAndDropsAfterClear 钉住 Runtime 侧的接线：
-- `func (s *outputStoreDirStub) WritePlan(dto.SessionKey, workstore.Plan, int) error`
-- `func (s *outputStoreDirStub) ReadPlan(dto.SessionKey) (workstore.Plan, error)`
-- `func (s *outputStoreDirStub) AppendEvent(dto.SessionKey, workstore.Event) error`
-- `func (s *outputStoreDirStub) ReadEvents(dto.SessionKey) ([]workstore.Event, error)`
-- `func (s *outputStoreDirStub) JobOutputDir(dto.SessionKey) (string, error)`
-- `func (s *outputStoreDirStub) AppendBinding(dto.SessionKey, workstore.Binding) error`
-- `func (s *outputStoreDirStub) ReadBindings(dto.SessionKey) ([]workstore.Binding, error)`
-
-### runtime_teamwork_scene.go
-
-- `func (r *Runtime) teamSceneIndex(sessionID string) []teamSceneEntry` — teamSceneIndex 返回本会话团队现场的名单与归属（判据在域包；这里只读两份持久事实）。
-- `func (r *Runtime) teamSceneNodeIDs(sessionID string) []string` — teamSceneNodeIDs 返回本会话团队现场的全部 nodeID（判据在域包；这里一行转发）。
-- `func (r *Runtime) adoptTeamworkScenes(sessionID string) int` — adoptTeamworkScenes 把本会话团队现场里**磁盘上还有**的那些认领回注册表，返回认领
-
-### runtime_teamwork_scene_test.go
-
-- `func sceneTestTeamPlan() store.TeamworkPlan` — sceneTestTeamPlan 造一份含两个现场的计划：teammate 级（member.Worktree）与
-- `func TestRestoreAnchorsAdoptsTeamScenesBeforePrune(t *testing.T)` — TestRestoreAnchorsAdoptsTeamScenesBeforePrune —— F4 ①（宿主级）：
-- `func TestTeamSceneNodeIDsReadsPlanAndRawLedgerRows(t *testing.T)` — TestTeamSceneNodeIDsReadsPlanAndRawLedgerRows 钉住认领名单的两个来源与两条规则：
-
-### runtime_teamwork_scope.go
-
-- `func (r *Runtime) resolveTeamworkScope(sessionID string) (*TeamworkBackend, jobs.Manager, store.Key, error)` — resolveTeamworkScope 解析当前团队面的三格读数：后端、作业表、作用域键。
-- `func (r *Runtime) teamworkKeyFor(sessionID string) (store.Key, bool)` — teamworkKeyFor 是 resolveTeamworkScope 的 ok 形态（未装配 / 认不出 / 半截键 ⇒ false）。
-
-### runtime_teamwork_scope_test.go
-
-- `func teamworkScopeFixture() *TeamworkBackend`
-- `func TestResolveTeamworkScopeJudgment(t *testing.T)`
-- `func TestTeamworkKeyJudgmentMatchesBoardDomain(t *testing.T)` — TestTeamworkKeyJudgmentMatchesBoardDomain 是跨实现一致性用例：同一份 KeyFor 输入同时走
-
-### runtime_teamwork_strict_workspace_test.go
-
-- `func TestBindWorkspaceDoesNotFallBackToMain(t *testing.T)` — TestBindWorkspaceDoesNotFallBackToMain 钉住 teammate 路径：worktree 创建失败
-
-### runtime_teamwork_test.go
-
-- `func (m *memPlanStore) WritePlan(_ context.Context, key store.Key, plan store.TeamworkPlan, _ int) error`
-- `func (m *memPlanStore) ReadPlan(_ context.Context, key store.Key) (store.TeamworkPlan, error)`
-- `func (m *memPlanStore) AppendEvent(_ context.Context, key store.Key, event store.TeamworkEvent) error`
-- `func (m *memPlanStore) ReadEvents(_ context.Context, key store.Key) ([]store.TeamworkEvent, error)`
-- `func (m *memPlanStore) AppendBinding(_ context.Context, key store.Key, binding store.TeamworkBinding) error`
-- `func (m *memPlanStore) ReadBindings(_ context.Context, key store.Key) ([]store.TeamworkBinding, error)`
-- `func teamworkTestBackend(st *memPlanStore, sessionID string) TeamworkBackend`
-- `func TestTeamworkToolsRegisteredOnlyWithBackend(t *testing.T)`
-- `func TestTeamworkPlanHandlerPersistsPlan(t *testing.T)`
-- `func TestTeamworkDispatchRefusesUnenrolledRole(t *testing.T)`
-- `func TestTeamworkToolsNeedSessionScope(t *testing.T)`
-
-### runtime_teamwork_work_item_progress_test.go
-
-- `func workItemProgressFixture() store.TeamworkPlan` — workItemProgressFixture 造一份"某件工作正在跑"的计划：工作项自带它自己的会话号与现场。
-- `func TestTeamworkBoardReadsWorkItemProgressDetail(t *testing.T)` — TestTeamworkBoardReadsWorkItemProgressDetail 钉住：teammate 某件工作的进度详情
-- `func boardWorkItemBySession(board *dto.TeamworkBoardView, sessionID string) (dto.TeamworkWorkItemView, bool)` — boardWorkItemBySession 在投影里按**会话号**找那件工作（"每 Session 进度详情"的定位口径）。
-- `func boardMilestoneName(board *dto.TeamworkBoardView, milestoneID string) string` — boardMilestoneName 把里程碑 id 解析成名字（空串 = 投影里没有这个里程碑）。
-
 ### runtime_test.go
 
 - `func TestRuntimeShutdownIdempotentAndRegistered(t *testing.T)` — TestRuntimeShutdownIdempotentAndRegistered 验证生命周期链：NewRuntime 已登记
@@ -1622,11 +869,6 @@ content never enters engine history, the visible conversation, or storage.
 ### runtime_tool_decl.go
 
 - `func (r *Runtime) ValidateToolDeclarations() error` — ValidateToolDeclarations 是权限 v2（S1）的**启动门禁**：每个已注册工具都必须
-
-### runtime_tool_failure_test.go
-
-- `func TestRoleToolHookCancelsAtWorkItemFailureThreshold(t *testing.T)`
-- `func TestWorkerRoundSpecKeepsSystemPromptAndWorkItemScope(t *testing.T)`
 
 ### runtime_tools.go
 
@@ -1660,54 +902,10 @@ content never enters engine history, the visible conversation, or storage.
 - `func TestRuntimeProjectScopedToolsUseBoundProject(t *testing.T)`
 - `func hasSuitableBash() bool` — hasSuitableBash 报告是否存在可供 bash 工具使用的 POSIX bash（固定 Git 路径
 
-### runtime_unit_record_identity_test.go
-
-- `func teamUnitRecordFixture(t *testing.T, sessionID, nodeID, roleSessionID string, write func(*Runtime, *store.NodeSessionStore)) (repo, scenePath string, router *store.Router, nodeStore *store.NodeSessionStore)` — teamUnitRecordFixture 搭出"旧进程落一条 teammate 单元记录 + 建出现场"的现场。
-- `func restartOverScene(t *testing.T, repo string) *Runtime` — restartOverScene 在同一份存储上起一个新 Runtime（现场注册表是内存态，重启即空）。
-- `func teammateSubagentTreeNodes(r *Runtime) []string` — teammateSubagentTreeNodes 返回子代理树上当前的全部节点 id（工作表格的 phantom 行就从这里长出来：
-- `func TestTeamUnitRecordRestoresAsTeamworkSceneNotSubagentNode(t *testing.T)` — TestTeamUnitRecordRestoresAsTeamworkSceneNotSubagentNode —— ① 上面那段背景的直接用例。
-- `func TestLegacyTeamUnitRecordWithoutIdentityIsClassifiedByTeamScene(t *testing.T)` — TestLegacyTeamUnitRecordWithoutIdentityIsClassifiedByTeamScene —— ② 加固前的老记录。
-
-### runtime_unit_recovery.go
-
-- `func (s subagentRecovery) Kind() workunit.Kind`
-- `func (s subagentRecovery) Restore(records []store.NodeSessionRecord)`
-- `func (t teamUnitRecovery) Kind() workunit.Kind`
-- `func (t teamUnitRecovery) Restore(records []store.NodeSessionRecord)`
-- `func (r *Runtime) unitRecoveryStrategies(sessionID string) []unitRecoveryStrategy` — unitRecoveryStrategies 返回本会话的恢复策略。顺序固定（子代理在前、teammate 在后）：
-- `func (r *Runtime) restoreUnitRecords(sessionID string, records []store.NodeSessionRecord)` — restoreUnitRecords 是恢复链的分派点（装配侧接线）：读团队现场名单 → 交契约包按身份切开 →
-
 ### runtime_visibility.go
 
 - `func (r *Runtime) SetRuntimeVisibilityProjection(projection RuntimeVisibilityProjection)` — SetRuntimeVisibilityProjection publishes a value copy from Application. It
 - `func (r *Runtime) SetParentEvidenceProjection(projection ParentEvidenceProjection)` — SetParentEvidenceProjection turns the application projection into a
-
-### runtime_workitem_execution.go
-
-- `func (r *Runtime) WorkItemExecution(ctx context.Context, mainSessionID, itemID string, page dto.ConversationViewRequest) (dto.WorkItemExecutionView, error)` — WorkItemExecution is the one backend adapter used by both WorkItem details
-- `func workItemProgressView(progress workunit.Progress) dto.WorkItemProgressView`
-
-### runtime_workitem_execution_test.go
-
-- `func (e *conversationEngine) SessionID() string`
-- `func (e *conversationEngine) SetSystemPrompt(string)`
-- `func (e *conversationEngine) SetMaxLoops(int)`
-- `func (e *conversationEngine) ClearHistory()`
-- `func (e *conversationEngine) History() []types.Message`
-- `func (e *conversationEngine) ChatStream(context.Context, string, func(string)) (string, error)`
-- `func textMessage(role, text string) types.Message`
-- `func TestWorkItemExecutionIsTheSingleProgressAndTranscriptRead(t *testing.T)` — TestWorkItemExecutionIsTheSingleProgressAndTranscriptRead 钉住 WorkItem 详情与
-- `func ptrText(value string) *string`
-
-### stage_preview_judgment_test.go
-
-- `func wantClipPreview(text string) string` — wantClipPreview 是**测试自己**的那份期望（不调用生产实现）：同一份正文按 rune 裁到契约
-- `func (c *stageCapture) RecordStage(_ string, log model.NodeStageLog)`
-- `func hookStagePreview(t *testing.T, text string) model.NodeStageLog` — hookStagePreview 用**真正的生产者**（阶段钩子，子代理写侧）产出一条打点。
-- `func TestStagePreviewBoundIsOneAcrossProducers(t *testing.T)` — TestStagePreviewBoundIsOneAcrossProducers：同一份超长预览，两条链落盘后解出的打点必须
-- `func TestResumeNotePreviewNeverSplitsARune(t *testing.T)` — TestResumeNotePreviewNeverSplitsARune：恢复说明里那条"之前做到哪"的预览，同样受**同一份**
-- `func TestSubagentStatusVocabularyAgreesWithTheWire(t *testing.T)` — TestSubagentStatusVocabularyAgreesWithTheWire：**记录里的状态词**与**对外契约的状态词**
-- `func TestResumeNoteContainerIsOneAndKeepsCallSiteSemantics(t *testing.T)` — TestResumeNoteContainerIsOneAndKeepsCallSiteSemantics：恢复说明的**容器只有一份**，而
 
 ### stream_integration_test.go
 
@@ -1717,53 +915,6 @@ content never enters engine history, the visible conversation, or storage.
 
 - `func stringPtr(value string) *string` — stringPtr 返回字符串的指针（`types.Message.Content` 是 `*string`）。
 - `func truncateRunes(value string, max int) string` — truncateRunes 把一段原文压到 max 个 rune 并加省略号（错误文案里的原文摘录用）。
-
-### subagent_audit_test.go
-
-- `func TestSubAgentMailboxOverflowPreservesMessages(t *testing.T)` — TestSubAgentMailboxOverflowPreservesMessages 验证 A 修复：merge-back 队列
-- `func TestSubAgentStartupEndToEnd(t *testing.T)` — TestSubAgentStartupEndToEnd 验证子代理完整启动路径：
-- `func TestSubAgentParallelBranches(t *testing.T)` — TestSubAgentParallelBranches 验证两个 agent 节点并行执行
-- `func mustRegisterAccount(t *testing.T, runtime *Runtime, id string, value agent.Completer) accountpool.Account[agent.Completer]`
-- `func TestSubAgentMergeBackRegistersResultWithoutMailbox(t *testing.T)` — TestSubAgentMergeBackRegistersResultWithoutMailbox 验证 2026-09-08 改造：
-
-### subagent_events_test.go
-
-- `func TestSubagentToolMiddlewareProjectsStartedAndCompleted(t *testing.T)`
-- `func TestSubagentToolMiddlewareProjectsPermissionOrHandlerFailure(t *testing.T)`
-
-### subagent_main_id_drift_repro_test.go
-
-- `func TestSubagentRecordKeyedByMainSessionIDDriftsOnResume(t *testing.T)` — 复现（用户报告）：子代理判定有问题 —— "在会话 id 还是 draft 开头的时候诞生的
-- `func newSessionKeyFixture(t *testing.T, storageDir, mainSessionID string) *sessionKeyFixture`
-- `func (fixture *sessionKeyFixture) shutdown()`
-
-### subagent_record_state_boundary_test.go
-
-- `func TestNodeStateOfRecordKeepsUnknownNonTerminal(t *testing.T)` — subagent_record_state_boundary_test.go — **落盘那一格**的未知词取舍。
-
-### subagent_tool_owner_test.go
-
-- `func TestSubagentToolObservationCarriesExecutionContextOwner(t *testing.T)` — TestSubagentToolObservationCarriesExecutionContextOwner：节点注册时随执行 ctx 绑定的
-- `func TestRoleTurnEndCallbackCarriesOwnerAndRole(t *testing.T)` — TestRoleTurnEndCallbackCarriesOwnerAndRole：员工回合收口的通知要带上
-
-### subagent_tree_test.go
-
-- `func TestSubAgentTreeRegisterForkProjection(t *testing.T)` — TestSubAgentTreeRegisterForkProjection 验证 fork 注册 parent/child 链并
-- `func TestSubAgentTreeContextProjection(t *testing.T)` — TestSubAgentTreeContextProjection 验证紧凑上下文挂在树节点上：
-- `func TestSubAgentTreeLifecycleTransitions(t *testing.T)` — TestSubAgentTreeLifecycleTransitions 验证节点终态：成功 → done 有界保留
-- `func TestRestoredCrashLeftoversMarkedInterrupted(t *testing.T)` — TestRestoredCrashLeftoversMarkedInterrupted（INV-G9/G4 stale）：进程中断
-- `func TestRegisterForkTagsOwningMainSession(t *testing.T)` — TestRegisterForkTagsOwningMainSession 钉住**归属主会话**的标注：fork 注册按
-- `func TestSubAgentTreeClearRemovesEverything(t *testing.T)` — TestSubAgentTreeClearRemovesEverything 清空入口：整树（含失败节点与
-- `func TestSubAgentTreeNestedFork(t *testing.T)` — TestSubAgentTreeNestedFork 验证嵌套 fork：子代理再 fork → 三层树，
-- `func TestSubAgentTreeEmptyAndOrphan(t *testing.T)` — TestSubAgentTreeEmptyAndOrphan 验证空树返回 nil；孤儿节点（父已不在
-- `func TestForkSubagentsRecordsTree(t *testing.T)` — TestForkSubagentsRecordsTree 验证 fork 全链路：两个并行子代理跑完后树
-- `func TestSubAgentTreeEventsChannelNotifiesOnForkLifecycle(t *testing.T)` — TestSubAgentTreeEventsChannelNotifiesOnForkLifecycle 验证被动触发（CSP）：
-- `func TestSubAgentTreeRetainsBoundedDoneNodes(t *testing.T)` — TestSubAgentTreeRetainsBoundedDoneNodes 验证 done 节点有界保留：
-- `func countSubagentTreeNodes(t *testing.T, runtime *Runtime) int`
-- `func treeNode(t *testing.T, runtime *Runtime, id string) dto.SubAgentTreeNode` — treeNode 从投影树中按 id 查找节点；未找到返回零值节点。
-- `func TestLiveRunningSubagentSurvivesSessionSwitchRestore(t *testing.T)` — TestLiveRunningSubagentSurvivesSessionSwitchRestore 复现「一切换会话子代理就
-- `func TestRestoreSkipsRecordsOfAnotherMainSession(t *testing.T)` — TestRestoreSkipsRecordsOfAnotherMainSession 钉住归属过滤：运行期
-- `func TestSubagentLiveOwnerTracksRegisteredSession(t *testing.T)` — TestSubagentLiveOwnerTracksRegisteredSession 钉住 LiveOwner 的判据：节点注册
 
 ### system_position_live_probe_test.go
 
@@ -1777,31 +928,6 @@ content never enters engine history, the visible conversation, or storage.
 ### task_partition_test.go
 
 - `func TestTaskAddForRoutesToOwningSessionPartition(t *testing.T)` — TestTaskAddForRoutesToOwningSessionPartition 验证 task 写按归属会话路由 +
-
-### teamwork_job_namer.go
-
-- `func (teamworkJobNamer) Name(spec jobs.Spec, seq int) jobs.Handle` — Name 实现 jobs.Namer。
-
-### teamwork_job_namer_test.go
-
-- `func TestTeamworkJobNamerMintsNamespaceHandle(t *testing.T)` — TestTeamworkJobNamerMintsNamespaceHandle：命名器给出的句柄必须带团队表的 token，
-- `func TestTeamworkJobNamerIsNotSharedWithTheToolTable(t *testing.T)` — TestTeamworkJobNamerIsNotSharedWithTheToolTable：团队句柄与后台工具作业的句柄必须落在
-
-### teamwork_job_signals.go
-
-- `func newTeamworkJobSignals() *teamworkJobSignals`
-- `func (h *teamworkJobSignals) subscribe() <-chan struct` — subscribe 登记一个新订阅者（容量 1；广播时通道已满就跳过这一次）。
-- `func (h *teamworkJobSignals) start(upstream <-chan struct{})` — start 起扇出协程（幂等；upstream 为 nil 时不起——没有作业面就没有信号）。
-- `func (h *teamworkJobSignals) broadcast()` — broadcast 把一次信号派给所有订阅者（非阻塞：满了就是"已经有一次待读"，够用）。
-- `func (h *teamworkJobSignals) close()` — close 停扇出协程（幂等）。未 start 过时直接返回——不能等一个不会关闭的 done。
-- `func (h *teamworkJobSignals) stopOnce()`
-
-### teamwork_release_idempotent_test.go
-
-- `func workItemBinding(mainSessionID, role, itemID string) teamwork.WorkspaceBinding` — workItemBinding 造一条 Work Item 口径的工作区绑定（与 coordinator 派发时的派生一致）。
-- `func TestReleaseWorkspaceItemNormalReleasesScene(t *testing.T)` — TestReleaseWorkspaceItemNormalReleasesScene —— ① 正常路径：工作区还在，释放步骤照常
-- `func TestReleaseWorkspaceItemIdempotentWhenBindingAlreadyReclaimed(t *testing.T)` — TestReleaseWorkspaceItemIdempotentWhenBindingAlreadyReclaimed —— ② 绑定已被上游回收
-- `func TestMergeWorkspaceReleasesRegistryAfterSuccessfulSettle(t *testing.T)` — TestMergeWorkspaceReleasesRegistryAfterSuccessfulSettle —— 钉住根因那一处配对：
 
 ### todo_tool_test.go
 
@@ -1820,23 +946,6 @@ content never enters engine history, the visible conversation, or storage.
 - `func dumpLifecycleEvents(view telemetry.ViewModel) string` — dumpLifecycleEvents 把一个 telemetry 视图压成可读的事件清单（顺序敏感：它正是
 - `func TestRuntimeTracerSurvivesSessionRecreation(t *testing.T)` — TestRuntimeTracerSurvivesSessionRecreation 验证同一 Runtime 的 tracer
 
-### visibility_test.go
-
-- `func registerNamedTool(t *testing.T, r *Runtime, name string)` — 注册一个普通产品工具，供可见性断言使用。
-- `func TestPluginSwitchFiltersVisibleTools(t *testing.T)` — TestPluginSwitchFiltersVisibleTools 验证插件切换后 VisibleTools 按当前插件的
-- `func TestPluginExcludeFiltersVisibleTools(t *testing.T)` — TestPluginExcludeFiltersVisibleTools 验证 exclude 快照：被排除的工具不可见，
-- `func TestHiddenToolDispatchRejected(t *testing.T)` — TestHiddenToolDispatchRejected 验证 Registry Dispatch 侧复核同一可见性策略：
-- `func toolNames(tools []Tool) []string`
-- `func equalNames(got []string, want ...string) bool`
-
-### wi_worktree_root_binding_test.go
-
-- `func TestWorkItemWorktreeIsBoundAsTeammateRoot(t *testing.T)`
-
-### worker_discipline_prompt_test.go
-
-- `func TestWorkerSystemPromptCarriesTheWorkItemDiscipline(t *testing.T)` — TestWorkerSystemPromptCarriesTheWorkItemDiscipline：teammate 的**收尾纪律**必须落在它自己的
-
 ### worktable_global_scope_test.go
 
 - `func TestWorkTableGlobalScopeRepro(t *testing.T)` — ── 红灯复现：工作表格的内容是「项目/全局」粒度，不是会话粒度 ──────────
@@ -1850,162 +959,3 @@ content never enters engine history, the visible conversation, or storage.
 ### worktable_session_axis_test.go
 
 - `func TestTaskSnapshotTagsOwningSession(t *testing.T)` — ── 会话筛选轴的数据面：全局台账每行必须能判定归属会话 ────────────────
-
-### worktree_chain_live_test.go
-
-- `func (f *liveSceneFrames) record(nodeID string, repo string, fileName string)`
-- `func (f *liveSceneFrames) snapshot() (registered, fileInScene, fileInMain bool, path string, samples int)`
-- `func liveSubagentAccountsPath() string`
-- `func TestLiveSubagentWorktreeChain(t *testing.T)` — TestLiveSubagentWorktreeChain 端到端验一条链：派发 → 现场 → 现场上真干活 →
-- `func firstLine(text string) string`
-
-### worktree_test.go
-
-- `func setupGitRepo(t *testing.T) string` — setupGitRepo 构造临时 git 仓库（含一个初始提交），返回仓库根。
-- `func TestWorktreeLifecycleCreateAndClean(t *testing.T)` — TestWorktreeLifecycleCreateAndClean 验证：subagent 节点开 worktree →
-- `func TestWorktreeDirtyUncommittedPreserved(t *testing.T)` — TestWorktreeDirtyUncommittedPreserved 验证设计 §风险表的承诺：子代理在
-- `func TestWorktreeCleanWithNoChanges(t *testing.T)` — TestWorktreeCleanWithNoChanges 无提交且工作区干净 → 仍走原清理路径。
-- `func TestWorktreeConflictFilesListsUnmerged(t *testing.T)` — TestWorktreeConflictFilesListsUnmerged 冲突后能列出冲突文件（诊断面）。
-- `func TestWorktreeDegradeOutsideGit(t *testing.T)` — TestWorktreeDegradeOutsideGit 验证非 git 仓库降级共享工作区。
-
-### workunit_assembly.go
-
-- `func newHostPorts(r *Runtime) *hostPorts` — newHostPorts 把宿主接成端口（构造式注入，不读全局）。
-- `func newLifecycleHost(r *Runtime) workunit.Lifecycle` — newLifecycleHost 是**装配点**：把同一个适配器接成三格传进生命周期实现（契约包的 `Host`）。
-- `func (p *hostPorts) Owned(ctx context.Context, sessionPath string, own workunit.Ownership) bool` — Owned 实现"是不是归团队托管"：归属读数里给了 TeamID 就是；只给了工作项 id 时，按它去
-- `func (p *hostPorts) Settled(ctx context.Context, sessionPath, itemID string) (bool, error)` — Settled 实现"计划里这一件事是否已经收过尾"（重入判据的编排侧一半）。
-- `func (p *hostPorts) SettleUnit(ctx context.Context, sessionPath string, own workunit.Ownership, resultErr, mergeErr error) (workunit.Outcome, error)` — SettleUnit 交回收尾结论：编排面那一份分类在 `SettleWorkItemWith` 里，本方法只转发。
-- `func (p *hostPorts) ReclaimUnit(ctx context.Context, sessionPath, role string) error` — ReclaimUnit 回收一个 teammate 单元：收口四步的前三步（作业 → 现场 → 会话内容）只有那一份实现。
-- `func (p *hostPorts) RecoverUnits(ctx context.Context, sessionPath string) (workunit.Resume, error)` — RecoverUnits 重启回灌本会话的团队单元（认领现场 → 账本读数 → 会话回灌 → 注入恢复说明）。
-- `func (p *hostPorts) BeginScene(ctx context.Context, own workunit.Ownership, nodeID, sessionPath string) (workunit.Scene, error)` — BeginScene 建（或复用）一份现场。
-- `func (p *hostPorts) MergeScene(ctx context.Context, own workunit.Ownership, nodeID, sessionPath string) error` — MergeScene 把这一份现场的改动合回主工作区一次：team 托管的走编排面的合并，其余走现场面。
-- `func (p *hostPorts) ReleaseScene(nodeID string)` — ReleaseScene 拆掉没有团队归属的那一份现场（幂等）。
-- `func (p *hostPorts) AdoptScenes(ctx context.Context, sessionPath string) error` — AdoptScenes 认领本会话在册的现场（重启回灌；**必须在 Prune 之前**，顺序是判据的一部分）。
-- `func (p *hostPorts) SceneRegistered(nodeID string) bool` — SceneRegistered 报告这一份现场是否还在册（读数，不动现场）。
-- `func (p *hostPorts) Status(ctx context.Context, own workunit.Ownership, nodeID, sessionPath string) (string, bool, error)` — Status 读回本单元那一份记录的 status（会话记录面的一格读数；折算走 `ProgressOf` 那一份）。
-- `func (p *hostPorts) Readout(ctx context.Context, own workunit.Ownership, nodeID, sessionPath string) (workunit.Resume, error)` — Readout 按会话路径读回该会话的全部单元记录，并折成回灌读数：
-- `func (p *hostPorts) SaveRecord(ctx context.Context, own workunit.Ownership, nodeID, sessionPath, status, summary, stage string)` — SaveRecord 落一条本单元的记录（**团队托管**那一层的写面；子代理的记录由节点会话面自己写）。
-- `func (p *hostPorts) SettleRecord(ctx context.Context, own workunit.Ownership, nodeID, sessionPath string, outcome workunit.Outcome)` — SettleRecord 把收尾分类落成记录终态。
-- `func (p *hostPorts) Clear(ctx context.Context, own workunit.Ownership, nodeID, sessionPath string) error` — Clear 清掉本单元的记录：
-- `func (p *hostPorts) unitReader(ctx context.Context, own workunit.Ownership, sessionPath string) (*workunit.UnitReader, store.Key, bool)` — unitReader 组装本层的记录读面：**作用域解析仍只有 `sessionScope` 一处**，而
-- `func (p *hostPorts) sessionScope(ctx context.Context, own workunit.Ownership, sessionPath string) (store.Key, bool)` — sessionScope 解析本层的会话账本作用域（**唯一一处解析**）：团队归属的单元记在团队账本
-- `func recordKeyFor(own workunit.Ownership, nodeID string) teamUnitRecordKey` — recordKeyFor 把归属读数折成记录身份（现场 nodeID + 角色会话 + 这一轮的目标）：
-- `func workerRequest(sessionPath string, own workunit.Ownership) teamwork.WorkerRequest` — workerRequest 把归属读数折成编排那条路认识的载荷（它只读 WorkItemID 与归属，因此不需要
-- `func (r *Runtime) beginNodeUnit(scope dto.SceneScope, nodeID string) *worktree.NodeWorktree` — beginNodeUnit 驱动 subagent 层工作单元的 Begin（现场的唯一建法仍在生命周期实现里）。
-- `func (r *Runtime) finishNodeUnit(ctx context.Context, nodeID string, _ *worktree.NodeWorktree) error` — finishNodeUnit 驱动 subagent 层工作单元的 Finish：合并只做一次（调用方没有合并结果）、
-- `func resolvedSceneScope(ctx context.Context, nodeID string) dto.SceneScope` — resolvedSceneScope 取当前节点作用域的读数（ctx 上有节点作用域时用它，否则按子代理角色
-- `func (r *Runtime) nodeWorktreeFor(nodeID string) *worktree.NodeWorktree` — nodeWorktreeFor 返回节点在册的现场（无管理器/无现场 → nil）。
-
-### workunit_chain_test.go
-
-- `func (u chainStubReadings) Kind() workunit.Kind`
-- `func (u chainStubReadings) ID() string`
-- `func (u chainStubReadings) SessionPath() string`
-- `func (u chainStubReadings) Policy() workunit.FinishPolicy`
-- `func (u chainStubReadings) Owns() workunit.Ownership`
-- `func (l *chainStubLifecycle) Begin(context.Context, workunit.Unit) (workunit.Scene, error)`
-- `func (l *chainStubLifecycle) Finish(context.Context, workunit.Unit, workunit.Result, error) (workunit.Outcome, error)`
-- `func (l *chainStubLifecycle) Reclaim(context.Context, workunit.Unit) error`
-- `func (l *chainStubLifecycle) Recover(context.Context, workunit.Unit) (workunit.Resume, error)`
-- `func (l *chainStubLifecycle) AlreadySettled(context.Context, workunit.Unit) (bool, error)`
-- `func (l *chainStubLifecycle) Notice(workunit.Outcome) string`
-- `func chainPolicyOf(t *testing.T, unit workunit.Unit) workunit.FinishPolicy` — chainPolicyOf 取一个 Unit 声明的收尾策略。策略是**契约的一部分**（`Unit.Policy()`），
-- `func chainClassifyRows() []chainClassifyRow`
-- `func TestChainOneFinishScriptForBothLayers(t *testing.T)` — TestChainOneFinishScriptForBothLayers 是跨层主用例：**同一份输入表**分别喂给 subagent 层
-- `func TestChainFinishPolicyIsTheOnlyLayerDifference(t *testing.T)` — TestChainFinishPolicyIsTheOnlyLayerDifference 钉住"层间差异只在策略上"：同一份 Finish 之后，
-- `func TestChainTwoRealLayersDeclareTheirPolicy(t *testing.T)` — TestChainTwoRealLayersDeclareTheirPolicy 用**两个真实读数**（零值、只读声明）核对上一条：
-- `func TestChainEveryLayerCoversEveryOutcome(t *testing.T)` — TestChainEveryLayerCoversEveryOutcome 钉住"契约加了分类，两层都得接"：teammate 层的记录
-- `func TestChainRecoveryNoteIsOneFamily(t *testing.T)` — TestChainRecoveryNoteIsOneFamily 钉住"恢复说明只有一族"：任何一层、任何 kind 的说明都以
-- `func TestChainInFlightVocabularyHasOneSource(t *testing.T)` — TestChainInFlightVocabularyHasOneSource 钉住"在跑词表只有一份"（判中断的依据）：teammate
-
-### workunit_node.go
-
-- `func (u nodeUnitReadings) Kind() workunit.Kind` — Kind 报告这一层：subagent（恒定读数：本注册点只服务这一层）。
-- `func (u nodeUnitReadings) ID() string` — ID 是本单元现场的身份：本层就是节点 id。
-- `func (u nodeUnitReadings) SessionPath() string` — SessionPath 是本层的会话路径 = 主会话号（账本键的解析在父里）。
-- `func (u nodeUnitReadings) Policy() workunit.FinishPolicy` — Policy 是本层的收尾策略：subagent 的现场是临时的（收尾即回收）。
-- `func (u nodeUnitReadings) Owns() workunit.Ownership` — Owns 是归属读数：subagent 单元没有团队归属（TeamID / ItemID 留空），只有角色。
-- `func (r *Runtime) newNodeWorkUnit(mainSessionID, nodeID string, scope dto.SceneScope) *nodeWorkUnit` — newNodeWorkUnit 组装 subagent 层的注册点：父实现 + 本层读数（依赖构造式注入）。
-- `func (u *nodeWorkUnit) FinishPolicy() workunit.FinishPolicy` — FinishPolicy 是本层声明的收尾策略读数（转发给读数；恒定的常量，因此 nil 接收者也能回答）。
-- `func (u *nodeWorkUnit) Begin(ctx context.Context) (workunit.Scene, error)` — Begin 建现场：唯一实现在父里。
-- `func (u *nodeWorkUnit) Finish(ctx context.Context, result workunit.Result, mergeErr error) (workunit.Outcome, error)` — Finish 收尾这一轮（分类 + 合并 + 回执；不拆现场）：唯一实现在父里。落定之后按策略
-- `func (u *nodeWorkUnit) Reclaim(ctx context.Context) error` — Reclaim 拆这一份（拆现场 + 清会话记录；幂等）：唯一实现在父里。
-- `func (u *nodeWorkUnit) Recover(ctx context.Context) (workunit.Resume, error)` — Recover 重启回灌（会话级读回 + 认领现场 + 中断读数）：唯一实现在父里。
-
-### workunit_node_test.go
-
-- `func (a nodeFinishFakeAgent) Chat(context.Context, string) (string, error)`
-- `func (f nodeFinishFakeFactory) NewAgent(string) frameworknode.Agent`
-- `func (e nodeFinishEffect) outcome() workunit.OutcomeKind` — outcome 从节点可见效果反推契约分类：判死看 error，落定看现场是否释放，
-- `func runNodeFinish(t *testing.T, runErr, finishErr error) nodeFinishEffect` — runNodeFinish 用假 Deps 驱动一次 AgentNode.Run：现场与收尾都走注入的回调，
-- `func TestNodeFinishClassificationIsOneTable(t *testing.T)` — TestNodeFinishClassificationIsOneTable：同一输入 → 契约 OutcomeKind 与
-- `func TestRecoveryNoteIsOneFamilyAcrossLayers(t *testing.T)` — TestRecoveryNoteIsOneFamilyAcrossLayers：subagent 的前缀/role 不是自造的第二份，
-- `func TestNodeWorkUnitSinglePath(t *testing.T)` — TestNodeWorkUnitSinglePath：subagent 层的注册点只做"注册 + 转发"——本用例让这条路
-
-### workunit_single_path_test.go
-
-- `func TestLifecycleOneImplementationAcrossLayers(t *testing.T)` — TestLifecycleOneImplementationAcrossLayers：两个注册点，一份结论（含重入）。
-
-### workunit_team.go
-
-- `func (u teamUnitReadings) Kind() workunit.Kind` — Kind 报告这一层：teammate（恒定读数：本注册点只服务这一层）。
-- `func (u teamUnitReadings) ID() string` — ID 是本单元现场的身份（`<role>-<itemID>` / `<role>`，换算只有 teamUnitNodeID 一处）。
-- `func (u teamUnitReadings) SessionPath() string` — SessionPath 是本层的会话路径 = 归属主会话号（账本键由父按团队归属解析到团队账本）。
-- `func (u teamUnitReadings) Policy() workunit.FinishPolicy` — Policy 是本层的收尾策略：teammate 归 team_close（Finish 之后不动现场与会话）。
-- `func (u teamUnitReadings) Owns() workunit.Ownership` — Owns 是归属读数：把 `teamwork.WorkerRequest` 折成契约自己的小结构——折算只有这一处，
-- `func newTeamUnit(r *Runtime, mainSessionID, role string, scene workunit.Scene, request teamwork.WorkerRequest) (*teamUnit, error)` — newTeamUnit 组装 teammate 层的注册点：父实现 + 本层读数。缺装配（runtime / 主会话 /
-- `func (u *teamUnit) FinishPolicy() workunit.FinishPolicy` — FinishPolicy 是本层声明的收尾策略读数（转发给读数；恒定的常量）。
-- `func (u *teamUnit) Begin(ctx context.Context) (workunit.Scene, error)` — Begin 建（或复用）这个单元的现场：唯一实现在父里。
-- `func (u *teamUnit) Finish(ctx context.Context, result workunit.Result, mergeErr error) (workunit.Outcome, error)` — Finish 收尾这一轮：唯一实现在父里（重入、只合一次、分类、策略都在那边）。
-- `func (u *teamUnit) Reclaim(ctx context.Context) error` — Reclaim 拆掉这个单元自己这一份：唯一实现在父里。
-- `func (u *teamUnit) Recover(ctx context.Context) (workunit.Resume, error)` — Recover 重启回灌（会话级：按会话路径读回整支团队的单元）：唯一实现在父里。
-
-### workunit_team_records.go
-
-- `func (r *Runtime) teamUnitLedger() workunit.SessionLedger` — teamUnitLedger 取契约要的会话存储端口：**结构上**就是既有的
-- `func (r *Runtime) teamUnitScope(sessionID string) (store.Key, bool)` — teamUnitScope 返回本会话的**存储作用域**（项目 + 会话）：与团队计划 / 绑定账本同一个
-- `func (r *Runtime) saveTeamUnitRecord(mainSessionID string, key teamUnitRecordKey, status, summary, stage string)` — saveTeamUnitRecord 落一条 teammate 单元的会话记录（整条写；端口只有 Save/List，
-- `func (r *Runtime) teamUnitRecordWriter(key teamUnitRecordKey) *store.NodeSessionRecordWriter` — teamUnitRecordWriter 返回 teammate 那一层的记录写入链：**子代理那条链外面再包一环**
-- `func (r *Runtime) teamUnitWorktreeRecord(nodeID string) store.NodeWorktreeRecord` — teamUnitWorktreeRecord 从 worktree 注册表取现场（**四栏全取**）。没有现场（降级共享主工作区）
-- `func (r *Runtime) markTeamUnitRunning(mainSessionID string, key teamUnitRecordKey)` — markTeamUnitRunning 落"这一轮开始了、现场在哪"（运行期落盘：崩溃/重启后回灌的依据）。
-- `func (r *Runtime) recordTeamUnitRoundOutput(mainSessionID string, key teamUnitRecordKey, output string)` — recordTeamUnitRoundOutput 把这一轮的产出预览补进记录（记录回答"跑到哪"：中断之后
-- `func (r *Runtime) saveTeamUnitTranscript(mainSessionID string, key teamUnitRecordKey)` — saveTeamUnitTranscript 把当前 WorkItem Session 的工作历史写回既有单元记录，
-- `func (r *Runtime) teamUnitResumeHistory(mainSessionID, roleSessionID string) []types.Message` — teamUnitResumeHistory 返回冷恢复要注入下一轮的历史。现场角色会话仍在本进程时
-- `func (r *Runtime) settleTeamUnitRecord(mainSessionID string, key teamUnitRecordKey, outcome workunit.Outcome)` — settleTeamUnitRecord 把尾插的收尾分类写成记录的终态。分类本身就是写进计划的那一份
-- `func (r *Runtime) clearTeamUnitRecord(mainSessionID, roleSessionID string)` — clearTeamUnitRecord 清掉一个角色会话的单元记录（这个单元被回收时随会话内容一起清：
-- `func (r *Runtime) clearTeamUnitRecords(sessionID string) int` — clearTeamUnitRecords 清掉本会话团队的**全部**单元记录（整队收口的落点：收口之后
-- `func (r *Runtime) setTeamResumeNote(roleSessionID, note string)` — setTeamResumeNote 记下该角色会话下一次装配要带的恢复说明。
-- `func (r *Runtime) consumeTeamResumeNote(roleSessionID string) string` — consumeTeamResumeNote 取走该角色会话的恢复说明并**清掉**（一次装配读完即消：恢复
-- `func (r *Runtime) clearTeamResumeNote(roleSessionID string)` — clearTeamResumeNote 丢掉该角色会话还没被读走的恢复说明（收口清会话内容时用：会话内容
-- `func (r *Runtime) RecoverTeamworkUnits(ctx context.Context, sessionID string) (TeamRecovery, error)` — RecoverTeamworkUnits 重启回灌本会话的 teammate 单元（契约 `Lifecycle.Recover` 的落点）：
-- `func (r *Runtime) teamUnitReader(sessionID string, index []teamSceneEntry) *workunit.UnitReader` — teamUnitReader 组装 teammate 侧的读面（`workunit.UnitReader`）：作用域解析仍只有
-- `func (r *Runtime) teamUnitSurfaceAlive(entry teamSceneEntry, roleSessionID string, alive map[string]bool) bool` — teamUnitSurfaceAlive 报告这个单元在本进程里还有没有**执行面**：
-- `func (r *Runtime) roleSessionLive(roleSessionID string) bool` — roleSessionLive 报告一个角色会话在本进程里是否还活着。
-
-### workunit_team_records_history_test.go
-
-- `func TestTeamUnitRecordPersistsItsOwnTranscript(t *testing.T)` — TestTeamUnitRecordPersistsItsOwnTranscript 钉住 WorkItem 冷恢复的数据源：
-
-### workunit_team_test.go
-
-- `func (f *fakeTeamSpaces) BindWorkspace(_ context.Context, binding teamwork.WorkspaceBinding) (teamwork.WorkspaceBinding, error)`
-- `func (f *fakeTeamSpaces) MergeWorkspace(_ context.Context, binding teamwork.WorkspaceBinding) error`
-- `func (f *fakeTeamSpaces) ReleaseWorkspaceItem(_ context.Context, binding teamwork.WorkspaceBinding) error`
-- `func (f *fakeTeamReleaser) ReleaseWorkspace(_ context.Context, role string) error`
-- `func (f *fakeTeamSessions) ResetSession(_ context.Context, roleSessionID string) error`
-- `func (f *fakeTeamQueue) EnqueueTeammateMessage(_ context.Context, message teamwork.TeammateMessage) error`
-- `func newSettleFixture(t *testing.T, mergeErr error) (*teamwork.Coordinator, *memPlanStore, *fakeTeamSpaces, *fakeTeamQueue)` — newSettleFixture 造一支"一件事正在跑、只等尾插"的团队（合并由 fake 决定）。
-- `func TestTeamSettleClassifiesWithTheSharedClassifier(t *testing.T)` — TestTeamSettleClassifiesWithTheSharedClassifier 钉住收尾分类的**唯一来源**与逐条映射。
-- `func TestTeamCloseGateKeepsUnmergedScenes(t *testing.T)` — TestTeamCloseGateKeepsUnmergedScenes 钉住闸门**没有反向放松**：分类改成"不判死"之后，
-- `func teamHostPlan() store.TeamworkPlan` — teamHostPlan 是本文件宿主用例的团队计划：exec 的 wi-1 在跑、test_case 的 wi-2 待验收。
-- `func newTeamHostFixture(t *testing.T, plan store.TeamworkPlan, bindings []store.TeamworkBinding) *teamHostFixture`
-- `func teamHostBindings() []store.TeamworkBinding`
-- `func saveTeamRecord(t *testing.T, st *store.NodeSessionStore, record store.NodeSessionRecord)` — saveTeamRecord 落一条 teammate 单元的会话记录（形状 = store.NodeSessionRecord）。
-- `func teamRecords(t *testing.T, st *store.NodeSessionStore) []store.NodeSessionRecord` — teamRecords 读回本会话的全部节点记录（含子代理的，调用方自己筛 NodeID）。
-- `func TestTeamUnitRecoverMarksInterruptedAndInjectsTheNoteOnce(t *testing.T)` — TestTeamUnitRecoverMarksInterruptedAndInjectsTheNoteOnce ①：
-- `func TestTeamUnitRecordsCarryTheSceneAndProgress(t *testing.T)` — TestTeamUnitRecordsCarryTheSceneAndProgress 钉住**记录里存了什么**：契约的形状
-- `func TestWorkerRoundPersistsTheUnitRecord(t *testing.T)` — TestWorkerRoundPersistsTheUnitRecord 端到端：派发（屏障 / 依赖 / 一 Work Item 一套现场都过
-- `func waitTeamUnitRecordStatus(t *testing.T, fixture *teamHostFixture, nodeID, want string)` — waitTeamUnitRecordStatus 等到某个单元的记录落到目标状态（异步作业；超时即失败）。
-- `func singleTeamRecord(t *testing.T, st *store.NodeSessionStore, nodeID string) store.NodeSessionRecord` — singleTeamRecord 取某 nodeID 的单元记录（不存在即失败）。
-- `func TestTeamCloseClearsTheUnitRecords(t *testing.T)` — TestTeamCloseClearsTheUnitRecords ②：整队收口之后，单元的会话记录被清——再回灌时
-- `func TestTeamUnitFinishPolicyKeepsTheScene(t *testing.T)` — TestTeamUnitFinishPolicyKeepsTheScene ④：AtTeamClose 的 Finish **不拆现场**——

@@ -84,7 +84,7 @@ flowchart TB
    `permission_worker_gate.go` 的 `AccessRefusal` 落成一行结构化理由。
 2. **AlwaysAsk 结构性不可绕过**：`Decl.AlwaysAsk` 由 Judge 自己返回 ask（框架
    `Gate.lift` 只是第二道保险）；被委派面同样折成 deny。委派点
-   （`goal_plan` / `session_spawn` / `job_send`）就靠它表达"任何模式都先问人"。
+   （`session_spawn` / `job_send`）就靠它表达"任何模式都先问人"。
 
 **接线点**：`registry_state.go` 的 `gate()` 设 `Policy: state.judgePolicy(...)` 并把
 `Checker` / `Enforcer` **都留 nil**——两条判据并存会让"谁说了算"取决于代码顺序

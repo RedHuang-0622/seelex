@@ -117,7 +117,7 @@ flowchart LR
 | `WorkspacePort` | 项目 CRUD、session binding、Git remote | `workspace.Repo` 适配器 |
 | `ErrorPresentationPort` | Chat/Tool 错误的稳定呈现与结构化包装 | `internal/host` 转发 `middle/view/errors` |
 | `CommandRegistryPort` / `InputDispatcher` | 命令注册与规范化输入分派 | `internal/host` 转发 `backend/engine/input` |
-| `RoleSessionsPort` | 角色会话、draft、wire 与定时插话 | `internal/host` 转发 `backend/multiagent/team` |
+| `RoleSessionsPort` | 角色会话、draft、wire 与定时插话 | `internal/host` 转发 `kernel/rolesessions` |
 
 `Dependencies` 是 `assembly.New` 的装配输入；Engine、Runtime、Plugin、Skill 与 Session 端口为必需依赖，构造器缺失时返回 error。`EngineMessage`/`EngineToolCall` 是防止 Seele types 穿透应用层的传输模型。
 

@@ -63,7 +63,7 @@ running 的假行。因此后台行的生命完全跟着登记表：派发出现
 
 ```text
 <项目根>/.seelex/board/<会话 ID>/worktable.jsonl   # 工作：todo / task 行（会话私有）
-<项目根>/.seelex/board/<会话 ID>/teamwork.jsonl    # 编排：milestone / milestone_item 行
+<项目根>/.seelex/board/<会话 ID>/milestones.jsonl  # 编排：milestone 行（来自 session_topology）
 <项目根>/.seelex/board/BOARD.md                    # 人读件（全项目汇总，看板根）
 ```
 
@@ -73,13 +73,12 @@ running 的假行。因此后台行的生命完全跟着登记表：派发出现
   因此会话删除时的回收挂在 `Router.DeleteWorkspace` 上（不在 `jsonRepository.Delete` 里）；
   落点目录由 `store.ProjectBoardDir(projectRoot)` / `ProjectBoardSessionDir(projectRoot,
   sessionID)` 一处派生（固定名 + 字面会话 ID，不再派生 hash 目录）。
-- **事实层不动**：工作表格行来自 `application/execution/table/runtime.go`，里程碑/工作项来自
-  teamwork 计划与运行态（`store/teamwork.go`）。本模块只做**字段映射**，不判定、
+- **事实层不动**：工作表格行来自 `application/execution/table/runtime.go`，里程碑清单来自
+  会话拓扑表（`store/sessiontopology`；原 `store/teamwork` 已随 B10d 删除）。本模块只做**字段映射**，不判定、
   不重算状态（`AGENTS.md §8.3` 的唯一判据纪律）。
-- **纯函数**：`BuildProjectBoardRows(scope, seq, at, workItems, teamPlan, teamState)`。
-  只搬 `kind ∈ {todo, task}` 的行——plan 节点与 subagent 行各有自己的读面（`read_plan` /
-  子代理树），搬进来就是第二份判据。里程碑状态**运行态优先、声明态兜底**；整队是否收口
-  读 `TeamworkState.State`（**不是** `TeamworkPlan.State`，那是 `TeamworkState` 结构体本身）。
+- **纯函数**：`BuildProjectBoardRows(scope, seq, at, workItems, milestones)`。
+  只搬 `kind ∈ {todo, task}` 的行与拓扑表里的里程碑行——plan 节点与 subagent 行各有自己的读面（`read_plan` /
+  子代理树），搬进来就是第二份判据。
 - **单写者同步器**：`ProjectBoardSyncer`。`OnToolComplete` **不做 IO**（判触发面 → 标脏 →
   非阻塞唤醒；信号口容量 1、latest-wins），唯一 flush goroutine 跑全部落盘：取活体 →
   `BuildProjectBoardRows` → 内容指纹去重（去掉 seq/at）→ 差集补 `payload{"removed":true}`
@@ -118,6 +117,6 @@ running 的假行。因此后台行的生命完全跟着登记表：派发出现
 - `func (service *Service) sessionIdleForAsyncTrigger(sessionID string) bool` — sessionIdleForAsyncTrigger reports whether a session can start a completion
 - `func (service *Service) goalContinuationGate() *applicationexecution.ContinuationApplication` — goalContinuationGate 返回**缓存的**续跑 gate 实例（Service 上只有一份）。
 - `func (service *Service) pauseGoalContinuation(sessionID string) error` — pauseGoalContinuation / continueGoalContinuation 是 **pull 通道**的写入口
-- `func (service *Service) continueGoalContinuation(sessionID string) error` — continueGoalContinuation 见 pauseGoalContinuation。
+- `func (service *Service) continueGoalContinuation(sessionID string) error` — continueGoalContinuation 是 ⟳：只清暂停位。
 - `func (service *Service) writeGoalContinuation(sessionID string, pause bool) error`
 - `func (service *Service) continuationGate() *applicationexecution.ContinuationApplication` — continuationGate 组装续跑 gate。

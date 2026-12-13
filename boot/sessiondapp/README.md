@@ -10,13 +10,11 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 
 职责：
 
-- 解析并校验 sessiond 角色、装配参数和 teammate spec。
+- 解析并校验 sessiond 角色与装配参数（`boot/shared` 的 `RoleAssembly`）。
 - 建立 host 到 hub 的连接、注册租约、发送心跳和事件。
-- 装配 Runtime、Store、Application、权限门、工具和插件。
-- 通过 `ConfigureTeamwork` 注入团队计划/审计、看板存档和作业输出面；backend mono 与
-  split 宿主共用这一处装配，避免 `team_*` 只在其中一种拓扑注册。
-- 执行宿主回合、维护 in-flight 标记和子会话生命周期。
-- 提供空闲休眠与父进程存活监控；这些路径不产生 sessiond 自退。
+- 装配 Runtime、Store、Application、权限门、工具、插件与下级会话作业端口（`child_sessions_hub.go`）。
+- 执行宿主回合与维护 in-flight 标记。
+- 提供空闲休眠与断连收口；下级会话常驻且由 hub 独立拉起，不再由上级进程派生或监控父 PID。
 
 非职责：
 
@@ -32,10 +30,8 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 | `sessiond.go` | `SessiondOptions`、`SessiondApp`、入口装配与 Serve/Shutdown。角色差异读 `boot/shared` 的 `RoleAssembly`（`roleTable()`），内核不导出角色常量、不按角色分支。v30 D8：`--role=dot-session`（Dot 纯管家进程角色，与 session 同一套宿主形状校验与 master spec；产物名独立为 seelex-dot-sessiond）。 |
 | `sessiond_host.go` / `hostsock.go` | 宿主注册、心跳、事件上行、命令收件箱与回执关联。 |
 | `sessiond_assembly.go` | 无窗口会话宿主的 Runtime/Store/Application 装配；内含冷启动分段探针（`probeStage`）。 |
-| `teamwork_assembly.go` | backend mono 与 split 宿主共用的 teamwork 后端装配与边界参数注入。 |
 | `sessiond_idle.go` | 空闲休眠策略；不关闭连接、不主动退出。 |
 | `sessiond_inflight.go` | 在途回合标记与恢复读数。 |
-| `subsession_*.go` | 子进程装配、身份、进度、回读与收尸。 |
 | `sessiond_topology.go` | 上级进程写自己拓扑表的那一笔（B5 步骤 4）：`SubsessionSpawnerOptions.OnChildSpawned` 在派发成功后回调 `recordChildPointer`，经 `store/sessiontopology.AppendPointerIn` 追加一行在册指针（同一 child 幂等）。单写者：上级侧只由上级进程写；缺 store 或项目作用域解析为空时不写并留一行原因。 |
 | `sessiond_provenance.go` | 下级会话首次启动时把自己的溯源（`--parents` + 启动信息）写进档案（B5/E4）。单写者：只有下级进程写这一块，hub 只读。hub 按档案拉起（带 `--parents`）的下级**不装父进程监控**——它与父宿主没有进程从属关系，父被淘汰/重启时它必须继续活着（D24）。 |
 | `child_sessions_hub.go` | 下级会话作业端口（`registry.ChildSessions` / `Milestones`）的 hub 适配器（B6-2）：`Spawn` 走 `session.create{child}` → `turn.on`，`Send`/`Stop` 走 `turn.on`/`turn.off`，`Close` 走 `session.archive`，`List` 只读 `execution.subagent_list`，`Output` 以 700ms 有界轮询（不持会话锁），`Ready` 读本会话自己的拓扑表并填入未完成依赖，`Upsert` 经 `store/sessiontopology.UpsertMilestoneIn` 落盘（`goal_milestone` 的唯一写入口）。hub 客户端在 `AfterRegister` 绑定、拓扑表在装配打开 store 后绑定；未绑定即显式回错。两个端口各有 `List`，故实现拆成 `childSessionHub` 与 `childMilestonesHub` 两个结构。 |
@@ -46,7 +42,6 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 | `sessiond_record.go` / `sessiond_reads.go` / `sessiond_rows.go` | 会话记录、只读面和行投影。 |
 | `session_status_ports.go` | 展示状态事实（未读 / 模型原因失败）的**上报面**（F4）：sessiond 只把 ChatState 观察（`session.status`）与打开/删除动作上报给板；账本判据与落盘归 hub（`boot/hubapp` 是唯一装配点）。`ModelFailureKind` 仍在这里合并 provider/账号两份失败词表（应用层不 import backend）。 |
 | `task_state.go` | 会话 TaskRecord 聚合端口：解析 project/session key，维护 revision 与幂等写入。 |
-| `hub_session_resetter.go` | split 宿主的 goal_close 会话回收适配：绑定宿主连接后调用 `host.subsession.reclaim`。 |
 | `runtime.go` / `application.go` / `tools.go` / `permission.go` | 主程序与 sessiond 共用的唯一装配实现。 |
 | `schedule_tools.go` | 定时任务运维工具面的注册入口：把进程级 Runtime 同时当作注册面与 `Port`（编译期断言），登记 `scheduled_task_board`（ro，所有主体可读）/ `scheduled_task_manage`（ctl）；主代理与 worker 任务会话共用同一份工具表。 |
 | `sock_exports.go` / `assembly_exports.go` | 根 boot 与 supervisor 所需的窄导出面。 |
@@ -59,17 +54,20 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   `subagents.worktree` 段读 `enabled`/`retain_days`，经 `SetupPermissionGate` 注入 Runtime。
   默认关闭；未开启时派发入参出现 `worktree` 一律显式拒绝（`E_WORKTREE_NOT_PERMITTED`），
   不静默退回主工作区。
-- **子代理会话记录的实时可见性（B9 起停用）**：`sessiond_record.go` 的 `noteRound` 曾把每回合
-  正文的有界预览追加进 `Record.History`，`finish` 补终态预览。B9 切换后宿主不再构造这个
-  记录写者（`subsession` 不再写旧 workunit 记录，读侧改由 hub 的子会话快照承担）；
-  实现与用例保留到 B10c 随执行面整批删除。
-- **角色装配表（M1）**：角色差异只存在于 `boot/shared/role_assembly.go` 的三张 `RoleAssembly` 表；内核按 `opts.Role` 查表（`RunSessiond` 定稿，裸构造走 `roleTable()` 懒解析），只读字段、不读角色名。裁剪掉的 host.invoke 方法返回 `ErrCapabilityNotProvided`（"本宿主角色不提供 X"），不许静默成功；表里登记但本进程没装出来的方法保持缺席（`METHOD_NOT_IMPLEMENTED`），不伪装成可用。
-  装配链（`sessiond_assembly.go`）同样按表守卫：内建工具面、默认插件激活、子会话存储挂载、
-  产品工具面、定时任务工具、Agent Profile、派发端口、teamwork 后端、进度上报器、goal 工具、
-  skill_activate、调度能力各由一个字段控制；M5/M6 按角色收窄。**B9 切换**：`session` 角色把
-  派发端口、本地子会话派生器、进度上报器、子会话记录存储与 teamwork 后端五项置 false，
-  并把 `subagents_*` 从注册表物理移除——工具面只剩作业契约（`session_spawn` / `job_*` /
-  `goal_milestone`）；`subsession` 角色暂时保留旧面，B10 整批删除实现。
+- **下级会话常驻与旧执行面退场（B5/B9/B10）**：下级会话统一由 hub 按档案拉起
+  （`--role=subsession` + `--parents`）并经 `host.deliver` 驱动；`boot/sessiondapp`
+  不再在进程内派生 `seelex-sessiond` 子进程，不再写旧 `store/workunit` 单元记录
+  （`subsession_*`、`WritesSubsessionRecord`、`noteRound` 等已随 B9/B10 删除）。
+- **角色装配表（M1/B9/B10）**：角色差异只存在于 `boot/shared/role_assembly.go` 的三张
+  `RoleAssembly` 表（`session` / `subsession` / `dot-session`）；内核按 `opts.Role`
+  查表（`RunSessiond` 定稿，裸构造走 `roleTable()` 懒解析），只读字段、不读角色名。
+  裁剪掉的 `host.invoke` 方法返回 `ErrCapabilityNotProvided`（"本宿主角色不提供 X"），
+  不许静默成功；表里登记但本进程没装出来的方法保持缺席（`METHOD_NOT_IMPLEMENTED`）。
+  装配链（`sessiond_assembly.go`）按表守卫工具面、默认插件、调度能力与
+  `RegisterChildSessionTools`；`session` 与 `dot-session` 角色装配统一作业契约
+  （`session_spawn` / `job_*` / `goal_milestone`，`dot-session` 由 `DotChildSessionPortFactory`
+  注入派工账本实现），`subsession` 角色不装下级派发工具（`NestingGate`）。
+  原 `ConfigureTeamwork` 与 `AssembleTeamwork` 已随 B10b 整体删除。
 - **Dot master 装配（v26）**：`--role=session` + `--spec`（spec.dot 必填，缺 parent/task/lease）= master 宿主：身份包走与 teammate 同一份 `applyTeammateWiring`，回合执行器是 `MasterTurnRunner`（只带能力轴——root 主体不套员工权限轴），`host.register` 自报 `pinned`（C-3，板侧复用 user_pinned 记账），装配事实落会话首事件（role=session / member_kind=dot / dot 身份 / spec_hash）。
 - **数据根装配与同源比对**：`RunSessiond` 把 `-store` 按启动根绝对化一次，启动首行回显
   `session storage root=<abs>`，并用 `internal/startup.CheckSessionRootMarker` 与 hub 写在
@@ -84,8 +82,7 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   不改阶段顺序、不改错误语义；`logs/` 属用户数据区，禁止任何清理逻辑。
 - `host.resolve` 把用户裁决交给宿主 owner 的审批 broker，审批不以板侧记账代替执行。
 - 权限 v2 声明门禁（S1）：静态工具面注册完成（`RegisterBuiltins` / `RegisterProductTools` /
-  `RegisterScheduledTaskTools`；仅当装配表声明 `AssembleTeamwork` 时还有 `ConfigureTeamwork` 的
-  `team_*` 与 `subagents_*`）后调用
+  `RegisterScheduledTaskTools`）后调用
   `runtime.ValidateToolDeclarations()`；任一已注册工具缺 `defaultpolicy.Decl`（Effect / Risk /
   AlwaysAsk / PathArgs）即装配失败并点名工具（fail-closed，不做运行期降级）。MCP 等运行时
   注册的工具在挂载适配器里登记保守声明（`Proc` / `Dangerous`）并打一条日志。
@@ -111,13 +108,8 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   域里直接创建另一个会话。
 - `turn.started` / `message.delta` 是低延迟时间线；工具、子代理、团队与结构变化经
   `application.event` 信封转发，内层 payload 必须保持原始 JSON（不能被二次 base64 编码）。
-- teammate/WorkItem 会话只由 hub 回收：sessiond 的 `SessionResetter` 提交
-  `host.subsession.reclaim`，不再尝试在自己的 D11 写权域里删除兄弟会话。
-- teammate 派工的 `site.worktree` 必须是绝对现场路径；子进程装配时用它与既有
-  `Runtime.BindProjectRoot` 绑定 bash/glob 等工具根，使 `workspace=main` 也能看到
-  主会话项目，worktree 模式则落在该 Work Item 的现场。
-- `execution.parent_workspace_id` 随 spec 传播父会话当前项目格。子进程在 Application、
-  记录与领域写入之前调用 `Router.SetWorkspace`，因此子转录、workunit 记录和父侧
+- 原 `host.subsession.reclaim` 与 `SessionResetter` 已随 B10c/v35 退役删除；跨会话关闭统一由 hub 侧 `SessionGraph.Close` 级联完成。
+- `execution.parent_workspace_id` 随 spec 传播父会话当前项目格。子进程在 Application 与领域写入之前调用 `Router.SetWorkspace`。
   `readbackPlanFor` 使用同一个 project/session 坐标，不再错误落到空项目格。
 - `conversation.chat` 是受理型 `host.invoke`：它启动的异步回合必须与单次 RPC
   的 cancel/deadline 生命周期分离。否则 handler 返回时的 `defer cancel()` 会在
@@ -152,12 +144,9 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
     `turn.failed`，绝不把附件丢掉后按纯文本继续。
 - 子进程层级只在 `childEnv` 累加；父退出先 Kill 再有界 Wait。
 - `RuntimeLimits` 是最近一次 Runtime 装配的只读快照；主程序与 sessiond 共用同一实现。
-- `ConfigureTeamwork` 在 `RegisterBuiltins` 之后注入 PlanStore/KeyFor，并注册
-  `goal_plan`、`goal_work`、`subagent_dispatch`、`subagent_context`、`subagent_accept`、
-  `goal_close` 与 `subagents_*`。B9 起它只对装配表声明 `AssembleTeamwork` 的角色
-  （`subsession`）生效；`session` 角色不装 teamwork，也不再暴露这一族工具。
-  `goal_milestone` **不在这里**：它的唯一注册点是 `backend/tool/registry`
+- `goal_milestone` 的唯一注册点是 `backend/tool/registry`
   （与 `session_spawn` 同一角色开关），本包的 `childMilestonesHub.Upsert` 只提供里程碑端口实现。
+  原 `ConfigureTeamwork`、`goal_plan`、`goal_work`、`subagents_*` 等旧面已随 B9/B10 整体删除。
 
 ## 数据流与生命周期
 
@@ -193,10 +182,8 @@ T1 的 `TestSessiondHasNoHubServerDependency` 对此做传递闭包断言。
 
 新增宿主能力时先确认状态 owner。协议方法放 `contract/hub`，平台连接放
 `internal/hubwire`，宿主执行适配放本包；根 `boot` 只保留短期单向兼容转发。
-新增子会话能力必须复用 `SubsessionSpawner` 与同一套收尸路径。
-子进程的**存活读面**也复用同一份活进程登记簿（`SubsessionSpawner.SubagentAlive`，窄端口
-`workunit.SubsessionLivenessPort`）——不许另建第二张存活表；端口未装配时判据回落
-`unobserved`（读不到 ≠ 已停）。
+下级会话与作业契约能力统一经 `child_sessions_hub.go`（或 Dot 的 `boot/dotsessiondapp`
+派工账本适配器）接入 hub 图索引，不在宿主进程内另建子进程派生器或第二张存活表。
 
 ## Review 指南
 

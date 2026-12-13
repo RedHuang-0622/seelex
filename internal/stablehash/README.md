@@ -3,9 +3,9 @@
 ## 生态位
 
 `internal/stablehash` 是仓库内的稳定哈希原语叶子包。它只回答"同一输入是否得到
-同一稳定哈希"，不做加密、不做业务映射；调用方是 `backend/tool/node`（节点会话号）、
+同一稳定哈希"，不做加密、不做业务映射；调用方是
 `backend/engine/account`（账号池定序）、`backend/tool/registry`（员工权限主体名）
-与 `backend/tool/task`（goal task key，64 位）。
+与 `backend/tool/task`（goal task key，64 位）。（原 `backend/tool/node` 已随 B10b 删除。）
 
 ## 职责与非职责
 

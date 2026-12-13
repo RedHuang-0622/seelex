@@ -51,7 +51,7 @@ flowchart LR
     INTERNAL --> TEL["telemetry：Hook 链"]
     INTERNAL --> T["testutil：测试桩"]
     INTERNAL --> W["winhide：子进程窗口隐藏"]
-    P --> PROMPT["application/prompt / backend/tool/node"]
+    P --> PROMPT["application/prompt"]
 ```
 
 ## Review 指南

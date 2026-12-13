@@ -290,15 +290,12 @@ Seq 区间读事件日志（`(0,0)` = 全量）。三者均不要求目标会话
 不推进 fetch 游标、不进模型上下文）。没有这一格时，详情弹窗只能永远停在「加载会话
 记录…」（2026-10-29 用户实测的"空文"）。
 
-**「这件事的会话」读面（团队看板的对话区）**：`Bridge.TeammateSessionLive(roleSessionID)`
-是**默认页**（最近若干条）；`Bridge.TeammateSessionLivePage(roleSessionID, offset, limit)`
-是同一份读数的**分页一页**（`offset/limit/total/has_more` 都由后端归一与计算，前端只搬、
-不自算；`limit<=0` → 后端默认页大小 40）。窗口/裁剪判据只有一份，在
-[`backend/engine/assemble/runtime_teammate_session_live.go`](../backend/engine/assemble/runtime_teammate_session_live.go)；
-会话不在本进程 → `running=false`（调用方据此如实说明，而不是假装"看到的是空的当前会话"）。
-node 第一视角实时回放的**分页**读法同形落在
-[`backend/engine/assemble/runtime_live.go`](../backend/engine/assemble/runtime_live.go) 的
-`SubagentLiveHistoryPage`（窗口上限 `RuntimeConfig.SubagentLiveWindow`）。
+**「这件事的会话」读面（团队看板的对话区）**：进程内 teammate 会话实时流与 node 第一视角
+回放已在 B10b 随旧 agent-team 执行面下线（`runtime_teammate_session_live.go`、
+`runtime_live.go` 已删除）。新模型里下级会话是 hub 管理的会话：列表读
+`execution.subagent_list`（经快照 `runtime.subagent_lists` 进入前端），正文读
+`job_output`（或会话自身的 `session.snapshot`）。这里只保留应用层可选读面
+`applicationexecution.BoardReader` 的形状，未装配时返回空视图。
 
 统一会话与 WorkItem 执行读面：`Bridge.ConversationView/ConversationChat/RecoverConversation`
 按 `ConversationSessionRef.kind` 路由 main/subagent/teammate；teammate 必须带 WorkItem。

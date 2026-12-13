@@ -8,7 +8,7 @@
 `Controller`）、`boot`（goal 工具注册）与 TUI/GUI 的目标看板。
 
 **TL/ADVISOR 评审环已删除（2026-10-17 用户裁决）**：不再有 b 回合、终态 gate、
-TL 指令队列或评审过程投影；团队编排由 `backend/multiagent/teamwork` 承担。goal
+TL 指令队列或评审过程投影；原团队编排 `backend/multiagent/teamwork` 也已随 B10b 删除。goal
 只负责"目标是什么、进展如何、何时收口"。
 
 ## 职责与非职责

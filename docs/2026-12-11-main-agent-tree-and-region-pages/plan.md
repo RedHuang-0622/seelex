@@ -1,6 +1,6 @@
 # 主区会话页、代理树与侧页技能查看
 
-> 状态：实施中（2026-12-11 用户指令与问答）。
+> 状态：**已实施**（2026-12-11 落地 M1–M4b；2026-12-12 B8 将代理树数据源切换至 `execution.subagent_list` + 拓扑表里程碑，见 [`../2026-12-12-child-session-management/plan.md`](../2026-12-12-child-session-management/plan.md) §4.9）。
 > 用户口径（已两次校正）：
 > 1) **不恢复跨区拖拽**：侧页不能拖到中间，旧 dock 拖拽逻辑作废；
 > 2) 对话/轨迹合成**一个会话页**，页内分段切换，不再两个页签；
@@ -157,7 +157,7 @@ sequenceDiagram
 
 | 里程碑 | 内容 | 验收门 |
 |---|---|---|
-| **M1 会话页 + dock 退役**（进行中） | 对话/轨迹合成一个会话页（分段控件）；移除 `dock-layout.js` 的 trajectory/右栏假视图；dock 状态机退役 | D1 转绿；全量 `node --test` 绿 |
+| **M1 会话页 + dock 退役**（已实施） | 对话/轨迹合成一个会话页（分段控件）；移除 `dock-layout.js` 的 trajectory/右栏假视图；dock 状态机退役 | D1 转绿；全量 `node --test` 绿 |
 | **M2 代理树 + swarm 联动** | 主区左上角树索引（project/mainagent/里程碑/subagent，复用 subagent_graph/team_board 投影）；swarm 时左栏拓扑；节点 → 中间会话页；"详细对话查看" → 副页可 × | D2 转绿；浏览器节点点击/详情打开 |
 | **M3 起始引导主会话** | 引导追加"本项目主会话"入口，打开与当前会话页同形的侧边会话页（可 ×） | D3 转绿 |
 | **M4 技能页 + 内置浏览器 + 链接路由** | `skill:<plugin>/<skill>` 技能页（`SKILL.md` 用 `plugin-doc-view`）；`web:<url>` 内置浏览器页（iframe 打开 skill 起的本地服务/网页，带刷新/关闭）；对话页 skill 引用 chip 与 http(s) 链接在副页打开 | D4/D5 转绿；浏览器实拍打开与关闭 |

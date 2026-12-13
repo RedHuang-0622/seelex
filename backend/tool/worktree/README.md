@@ -2,16 +2,15 @@
 
 ## 生态位
 
-承载子代理/工作项的独立 worktree **机械动作**：建现场（`Begin` / `BeginNamed` / `BeginNamedStrict`）→ 执行期间工作区隔离 → 单次收尾（`Finish`：变基 → 提交/脏判定 → 一次 merge → 清理）→ 释放（`Release`）。主要调用方：装配处 `backend/engine/assemble`（`hostPorts.MergeScene` / `BindWorkspace` / `ReleaseScene`）、`backend/tool/node/` 域 `AgentNode.Run` 的 `Deps`。
+承载子代理/工作项的独立 worktree **机械动作**：建现场（`Begin` / `BeginNamed` / `BeginNamedStrict`）→ 执行期间工作区隔离 → 单次收尾（`Finish`：变基 → 提交/脏判定 → 一次 merge → 清理）→ 释放（`Release`）。主要调用方：装配处 `backend/engine/assemble`（`hostPorts.MergeScene` / `BindWorkspace` / `ReleaseScene`）。
 
 teammate / WorkItem 路径必须使用 `BeginNamedStrict`：非 git 根、非法 HEAD、路径冲突、
 分支或创建失败都返回 `WorktreeCreateError`（稳定 Code + `ApprovalRequired=true`）。
 `BeginNamed` 仅为旧调用方保留 nil 降级语义，不得用于新的团队派发路径。
 
-**生命周期判据不在本包**：要不要重试、挡路算不算失败、未提交算不算落定、什么时候回收，
-唯一实现在 [`backend/workunit/lifecycle.go`](../../workunit/README.md) 的 `Host`。本包只把
-事实（有没有提交、工作区脏不脏、merge 是否被挡、冲突文件）交回，错误按
-`workunit.ErrUncommittedChanges` / `workunit.ErrMergeBlockedByMain` / 真实 git 失败分类。
+**收尾分类契约在本包之外**：[`backend/workunit`](../../workunit/README.md) 持有
+`workunit.ErrUncommittedChanges` / `workunit.ErrMergeBlockedByMain` 与 `ClassifyFinish`。
+本包只把事实（有没有提交、工作区脏不脏、merge 是否被挡、冲突文件）交回。
 
 ## 与其它域的关系
 
@@ -61,8 +60,8 @@ stateDiagram-v2
 
 非职责：
 
-- 不决定节点何时开/关 worktree（调用方 `backend/tool/node/` 域决定）；
-- 不决定重试预算、收尾分类与回收时机（唯一实现在 `workunit.Host`）；
+- 不决定调用方何时开/关 worktree；
+- 不决定收尾分类契约（唯一实现在 `backend/workunit.ClassifyFinish`）；
 - 不实现 git 命令本身之外的版本控制策略；没有审批门、没有 plan 专用字段；
 - 不落盘会话数据。
 

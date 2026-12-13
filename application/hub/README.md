@@ -19,6 +19,8 @@ epoch 持久化——那些分别属于 `wi-p3-lru`、`wi-p1-push`、`wi-p0-leas
 | `EditForker` | `CreateFork/DeleteFork` | 父 sessiond 只返回已校验的 fork plan；板在自身全权写作用域创建 child、绑定父工作区，并在失败路径清理 |
 | `SessionResidency` | `Reasons/ApprovalCount/NoteTurnEvent/…` | 五条不可淘汰理由的唯一持有者；`ApprovalCount` 是运行期记账 ∪ 盘上重建身份的并集（只服务读面计数） |
 | `SessionStatusLedger` | `NoteChat/MarkViewed/Forget/Flush/Facts/Running/ResetRunning` | 展示状态事实的**唯一账本**（实现 `store/sessionstatus`，由 `boot/hubapp` 装配）；hub 是唯一写者，sessiond 只上报观察（F4） |
+| `SessionTopology` | `ListTopo/ReadProvenance/WriteTopo/RemoveParent` | 会话拓扑与溯源的只读/级联端口（实现 `store/sessiontopology`），供 `SessionGraph` 冷启动重建与关闭级联 |
+| `SessionGraph` | `Rebuild/PutProvenance/PutEdge/WouldCycle/Start/Close/DetachParent` | 会话指针双向无环图的内存派生索引（`session_graph.go`）：无环校验、深度优先启动与关闭级联、引用计数解边 |
 
 端口错误与协议错误码是两套东西：端口回答"为什么失败"，`contract/hub` 的 13 个 code 回答
 "回给对端的 `error.code` 是什么"；P1 的 RPC 层负责映射（`ErrLeaseHeld → LEASE_HELD` 等）。
@@ -91,8 +93,17 @@ busy 重建与孤儿审批兼容；`host.append` 在 v20 只返回迁移错误�
 审批/作业 host facts 与 workspace 审计都由 sessiond 写入既有 message/draft
 或 execution-fact store。
 
-`host.subsession.reclaim` 的跨会话删除由 hub 的 `SubsessionReclaimer` 端口执行，
-并先以持久团队计划/绑定账本校验归属；sessiond 只提交目标会话 ID。
+## 会话指针图索引（`SessionGraph`，`session_graph.go`）
+
+`SessionGraph` 是上级拓扑表（`store/sessiontopology`）与下级档案溯源（`parents` /
+`launch`）的**内存派生索引**，由 `Reindex` 冷启动遍历重建，并在运行期随 `session.create{child}`、
+`PutEdge` 与 `Close` 同步更新。
+
+- **无环校验**：`WouldCycle(parentID, childID)` 沿溯源向上遍历，拒绝成环边。
+- **深度优先启动**：`Start(ctx, targetID, hooks)` 先唤醒未在线的上级（菱形结构只处理一次），再拉起目标会话。
+- **深度优先关闭**：`Close(ctx, nodeID, hooks)` 先解除父到子边（`WriteTopo` 置 `end`）并从子溯源摘除父（`RemoveParent`），仅当子会话再无其它父方时才递归关闭后代。
+- **状态与忙闲推导**：名下有在跑下级、自身无在飞回合的上级会话推导为 `pending`，且 `subsession_alive` 理由改从图索引推导（不再依赖进程内计数），重启后仍然成立。
+- 原 `host.subsession.reclaim` 与 `SubsessionReclaimer` 已于 v35（B10c）退役删除，跨会话关闭统一走 `SessionGraph.Close` 级联。
 
 hub 同时维护在线 frontend 的 hello 身份、PID 与连接：`frontend.close` 只吊销并终止
 调用方；全局 `board.shutdown(wait=true)` 先收完全部 sessiond，再关闭全部 frontend，

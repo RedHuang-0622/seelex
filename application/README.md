@@ -588,7 +588,7 @@ Service 的 5 个主要 Goal 方法只保留一行转发。
 ### Subagent Application 用例（AP-016 首个切片，已实现）
 
 `Subagent view application` 集中子代理恢复目录、中断恢复、定点恢复、fork 派发、
-树清理和详情读取。Runtime 与 `application/execution/subagentview` 仍是具体能力提供方；
+树清理和详情读取。旧进程内子代理树读面已随 B10b 下线，Runtime 仍是执行事实的提供方；
 Service 对应方法只保留一行转发。
 
 ### Execution Application 用例（AP-017 首个切片，已实现）
@@ -702,7 +702,6 @@ Wiring 注入 adapter，`Service.ArchiveSession` 只保留一行转发。
 
 | 目录 | 职责 |
 |---|---|
-| [`../backend/multiagent/team/`](../backend/multiagent/team/README.md) | A2A 角色团队装配（`TeamSpec`/`RoleSpec` → 角色会话 + 工作顺序 + 成员表）；原 `assembly/agentteam/`，M5-R8b 归位多代理板块（包名 `team`）。 |
 | [`../kernel/react/`](../kernel/react/README.md) | 聊天流式输出叶子域：`StreamBatcher` 与 `VisibleOutputStream`（M5-R7 迁出 `assembly/chat/`，包名不变）。 |
 | [`../kernel/contextcontrol/`](../kernel/contextcontrol/README.md) | `seele.yaml` window 配置段与窗口策略类型装载（M5-R7 迁出 `assembly/context_control/`，包名不变）。 |
 | [`../kernel/context/`](../kernel/context/README.md) | provider 上下文预算/压缩/result-ref 与历史归一化（M5-R7 迁出 `assembly/context_runtime/`，包名不变）。 |
@@ -711,9 +710,7 @@ Wiring 注入 adapter，`Service.ArchiveSession` 只保留一行转发。
 | [`../backend/engine/input/`](../backend/engine/input/README.md) | 输入分流（command/skill/plugin/conversation）与命令注册表（M5-R7 迁出 `assembly/input_router/`，包名不变）。 |
 | [`../kernel/state/`](../kernel/state/README.md) | assembly 共享状态内核：唯一共享锁、Snapshot、Deps、Events、Approval（M5-R3 迁出 `application/assembly/internal/state/`）。 |
 | [`../kernel/prompt/`](../kernel/prompt/README.md) | system prompt 层组装、资源与引擎同步（前缀缓存友好）。 |
-| [`../backend/multiagent/resume/`](../backend/multiagent/resume/README.md) | 「终止前未完成工作」的领域无关恢复模板；原 `assembly/resume/`，M5-R8b 归位多代理板块。 |
 | [`../kernel/session/`](../kernel/session/README.md) | 会话域协调器：持久化、目录与标题恢复、项目 binding、会话三读（M5-R7 迁出 `assembly/session_runtime/`，包名不变）。 |
-| [`execution/subagentview/`](execution/subagentview/README.md) | 子代理投影面：详情分类、live 流透传、树/节点事件投影（EP-073 迁入 Application）。 |
 | [`../kernel/task/`](../kernel/task/README.md) | 任务执行域协调器：打点与终态、transcript、checkpoint、token 审计（M5-R7 迁出 `assembly/task_context/`，包名不变）。 |
 | [`session/state/`](session/state/README.md) | SessionUnit、Domain actor、Chat/Queue/View 与 DeepCopy 的唯一状态所有者。 |
 | [`session/viewstate/`](session/viewstate/README.md) | 用户可见 Snapshot 读写、revision 与事件发布。 |
@@ -774,7 +771,7 @@ flowchart TB
         CONTRACT["contract and protocol DTO"]
         KERNEL["kernel state and domain policy"]
         HOST["internal/host adapters"]
-        BACKEND["backend engine tool multiagent limit"]
+        BACKEND["backend engine tool limit"]
         STORE["store data root"]
     end
 

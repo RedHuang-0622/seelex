@@ -416,21 +416,24 @@ draft 文件 I/O；流式 chunk、工具步骤等高频动作只更新内存 tra
 - `func (service *Service) pendingTailSessionRunning(sessionID string) bool` — pendingTailSessionRunning 报告目标会话是否正在跑（在飞写者）。
 - `func (service *Service) appendPendingTailNoticeLocked(sessionID, notice string)` — appendPendingTailNoticeLocked 把草稿尾恢复的结论作为一条 system 行补进目标会话的可见投影
 
-### session_permission_tier.go
+### session_permission_profile.go
 
-- `func (service *Service) tierDeps() applicationpolicy.TierDeps` — tierDeps 装配档位用例的宿主面（每次调用构造一次值语义的 Deps；无状态、无锁）。
-- `func (service *Service) tierGate() applicationpolicy.TierGate` — tierGate 返回"把档位写进执行门"的闭包；宿主没装配运行面时整步 no-op（与迁移前同口径）。
-- `func (service *Service) settingPort() session.SessionSettingPort` — settingPort 返回会话端口的可选"会话级用户设置"扩展（未装配 = 档位退回内存态）。
-- `func (units serviceTierUnits) UnitPermissionTier(sessionID string) (string, bool)`
-- `func (units serviceTierUnits) SetUnitPermissionTier(sessionID, tier string)`
-- `func (view serviceTierView) ViewSessionID() string`
-- `func (view serviceTierView) SnapshotSessionID() string`
-- `func (view serviceTierView) WriteTier(sessionID, effective string)`
-- `func (service *Service) persistPermissionTier(sessionID, tierValue string) error` — persistPermissionTier 把档位写进会话级设置（"" = 清除该会话的选择）。
-- `func (service *Service) readStoredPermissionTier(sessionID string) string` — readStoredPermissionTier 读取该会话持久化的权限档位（"" = 从未选择 / 未装配 / 读失败）。
-- `func (service *Service) applyStoredPermissionTier(sessionID, storedTier string)` — applyStoredPermissionTier 把持久化档位落到该会话的内存槽 + 执行门 + 审批自动放行，
-- `func (service *Service) restorePermissionTierFor(sessionID string)` — restorePermissionTierFor 读回并落地该会话的档位（非锁内衔接场合的便捷入口）。
-- `func (service *Service) syncViewPermissionTierLocked(sessionID string)` — syncViewPermissionTierLocked 把 sessionID 的**生效档位**重算进进程快照，保证
+- `func (service *Service) profileDeps() applicationpolicy.ProfileDeps` — profileDeps 装配模式用例的宿主面（每次调用构造一次值语义的 Deps；无状态、无锁）。
+- `func (service *Service) profileGate() applicationpolicy.ProfileGate` — profileGate 返回"把模式与桌面开关写进执行门"的闭包；宿主没装配运行面时整步 no-op
+- `func (service *Service) settingPort() session.SessionSettingPort` — settingPort 返回会话端口的可选"会话级用户设置"扩展（未装配 = 模式退回内存态）。
+- `func (units serviceProfileUnits) UnitPermissionProfile(sessionID string) (string, bool)`
+- `func (units serviceProfileUnits) SetUnitPermissionProfile(sessionID, profile string)`
+- `func (units serviceProfileUnits) UnitPermissionAllowDesktop(sessionID string) (bool, bool)`
+- `func (units serviceProfileUnits) SetUnitPermissionAllowDesktop(sessionID string, allow bool)`
+- `func (view serviceProfileView) ViewSessionID() string`
+- `func (view serviceProfileView) SnapshotSessionID() string`
+- `func (view serviceProfileView) WriteProfile(sessionID, effective string, allowDesktop bool)`
+- `func (service *Service) persistPermissionProfile(sessionID, profile string) error` — persistPermissionProfile 把模式写进会话级设置（"" = 清除该会话的选择）。
+- `func (service *Service) persistPermissionAllowDesktop(sessionID string, allow bool) error` — persistPermissionAllowDesktop 把「允许操作电脑」开关写进会话级设置。
+- `func (service *Service) readStoredPermissionProfile(sessionID string) string` — readStoredPermissionProfile 读取该会话持久化的权限模式（"" = 从未选择 / 未装配 / 读失败）。
+- `func (service *Service) applyStoredPermissionProfile(sessionID, storedProfile string)` — applyStoredPermissionProfile 把持久化模式与桌面开关落到该会话的内存槽 + 执行门 +
+- `func (service *Service) restorePermissionProfileFor(sessionID string)` — restorePermissionProfileFor 读回并落地该会话的模式与桌面开关（非锁内衔接场合的便捷入口）。
+- `func (service *Service) syncViewPermissionProfileLocked(sessionID string)` — syncViewPermissionProfileLocked 把 sessionID 的**生效模式**重算进进程快照，保证
 
 ### session_scope.go
 
@@ -443,19 +446,18 @@ draft 文件 I/O；流式 chunk、工具步骤等高频动作只更新内存 tra
 - `func (service *Service) bindGlobalProjectRoot(rootPath string) error` — bindGlobalProjectRoot 设置进程级项目根。
 - `func (service *Service) unbindGlobalProjectRoot()` — unbindGlobalProjectRoot 清空进程级项目根。
 - `func (service *Service) bindSessionProjectRoot(sessionID string)` — bindSessionProjectRoot 把指定会话自己的项目根绑到工具面。
-- `func (service *Service) restoreSubagentAnchorsForView(sessionID string)` — restoreSubagentAnchorsForView 是视图装载面的锚点恢复唯一入口：支持异步的
 - `func (service *Service) writeSessionSystemPrompt(sessionID string)` — writeSessionSystemPrompt 把当前 prompt 栈显式写入目标会话。
 - `func (service *Service) openSessionEngine(sessionID string, workspace *model.WorkspaceInfo) (string, error)` — openSessionEngine 给一个**新会话**装上它自己那一格：建引擎 bundle、挂接
 - `func (service *Service) transitionForKey(key string) sync.Locker` — transitionForKey 返回指定 key 的会话过渡锁（G5 per-session keyed）：会
 - `func (service *Service) sessionUnitLocked(sessionID string) *session.SessionUnit` — sessionUnitLocked 返回指定会话的会话单元（聊天运行态已收进 SessionUnit，
 - `func (service *Service) currentViewSessionID() string` — currentViewSessionID 返回当前视图会话 ID（读锁内快照；供解锁后发布
 - `func (service *Service) effortForSession(sessionID string) string` — effortForSession 返回指定会话生效的 effort 级别（G4：Unit 内选择优先；
-- `func (service *Service) syncSubagentPolicyFor(sessionID string)` — syncSubagentPolicyFor 按会话 effort 向引擎写入该会话的子代理策略槽：
 - `func (service *Service) syncSessionReasoningEffortFor(sessionID string)` — syncSessionReasoningEffortFor 是**回合起点**按会话下发 wire 思考强度的唯一入口
 - `func (service *Service) syncSessionReasoningEffort(level string) int` — syncSessionReasoningEffort 把档位对应的 wire 思考强度下发给**跟随会话**的账号
-- `func (service *Service) permissionTierForSession(sessionID string) string` — permissionTierForSession 返回指定会话生效的权限档位（G4：Unit 内选择优先；
-- `func (service *Service) fullAccessForSession(sessionID string) bool` — fullAccessForSession 是档位的**兼容派生读面**：full 档 ⇔ 旧的全权开启。
-- `func (service *Service) syncFullAccessFor(sessionID string)` — syncFullAccessFor 按会话档位同步执行门（G4：chat 起点调用，保证每个
+- `func (service *Service) permissionProfileForSession(sessionID string) string` — permissionProfileForSession 返回指定会话生效的权限模式（G4：Unit 内选择优先；
+- `func (service *Service) permissionAllowDesktopForSession(sessionID string) bool` — permissionAllowDesktopForSession 返回指定会话的「允许操作电脑」开关（默认 false）。
+- `func (service *Service) fullAccessForSession(sessionID string) bool` — fullAccessForSession 是模式的**兼容派生读面**：full 模式 ⇔ 旧的全权开启。
+- `func (service *Service) syncFullAccessFor(sessionID string)` — syncFullAccessFor 按会话模式同步执行门（G4：chat 起点调用，保证每个
 - `func (service *Service) anyChatRunningLocked() bool` — anyChatRunningLocked 报告是否存在任意会话的运行中聊天。M1 单飞执行
 - `func (service *Service) chatRunningForSessionLocked(sessionID string) bool` — chatRunningForSessionLocked 报告**目标会话自己**是否在跑。
 - `func (service *Service) resumeLoadsInBackgroundLocked(sessionID string) bool` — resumeLoadsInBackgroundLocked 报告目标会话的**冷加载能不能丢后台**（前端先看到

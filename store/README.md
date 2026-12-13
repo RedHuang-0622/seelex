@@ -239,14 +239,7 @@ flowchart LR
 **模块 head 缺失的读面口径（2026-10-15；通则见 `docs/arch/absent-state-reads.md`）**：
 head 文件的"缺失"要按**业务状态**读，而不是当 IO 错误上抛。本模块的统一实现是
 `readOptionalModuleHead`（模块 head 的默认档），例外两档（按显式 id 的查找读面、已退役的
-`state.json`）在那份文档里逐条登记。`ReadTeamworkPlan` 因此把缺失翻成**空计划
-（`dto.TeamworkPlanIsEmpty` / 兼容入口 `TeamworkPlanIsEmpty` 为真）+ nil**：还没
-`team_plan` 过是一个正常状态。读面
-（team_items / team_context）据此给空结果，需要计划的写面自己判空并给领域文案
-（判据在 `backend/multiagent/teamwork` 的 `requireTeam`，不在这里复制）。同文件的
-`ReadTeamworkEvents` 早已是"缺失即空集"，本次是把同一口径补到计划那一路——现场是模型
-收到 `open …\metadata\teamwork.json: The system cannot find the path specified.`，
-并把正常的"还没有团队"读成了工具故障。
+`state.json`）在那份文档里逐条登记。（注：原 `ReadTeamworkPlan` / `ReadTeamworkEvents` 与 `store/teamwork` 已随 B10d 删除，现行模块 head 读面见 `store/sessiontopology`。）
 
 **工具记录读数（`<sessionRoot>/tool-record.jsonl`，2026-10-15）**：`tool_*` 计数的
 落盘面——**会话粒度 + 批次更新**。一行 = 一次批量更新（"到目前为止的整份累计"，形状由
@@ -658,30 +651,14 @@ tmp 并显式报错。原因：Windows 上目标文件被任何句柄打开即�
 - 边界：事件库随会话单调增长，**没有轮转/压缩**（消费方按 `seq` 区间读；是否需要
   保留策略属产品项）。
 
-## 子代理会话记录（workunit.Record）
+## 子代理会话记录（workunit.Record，已于 B10e 收口）
 
-子代理（fork/plan 的 `kind:agent` 节点）会话记录按主会话索引落盘：
+原 `<sessionRoot>/subagents/<mainID>-<subID>.json` 单元记录存储与写链（`store/workunit.Store` /
+`SessionStore` / `store/workunit_roots.go`）已随 B10e 删除；下级会话的溯源与拓扑改由
+[`store/sessiontopology`](sessiontopology/README.md) 承载。
 
-```text
-sessions-json/<project>/session-<mainID>/subagents/<mainID>-<subID>.json
-```
-
-文件名为 `<mainSessionID>-<subSessionID>.json`（用户约定：从主会话索引可直接
-列举全部子会话，无需全局扫描）。内容为 opaque JSON 记录
-（`store/workunit.Record`：NodeID/SessionID/Goal/Status/History/ContextJSON/
-StagesJSON/ResultJSON/Worktree 现场 + schema 版本）。
-
-生命周期（2026-08-24 策略）：运行期由 `backend/multiagent/subagent` 的
-`SubagentSessions` actor 在注册/阶段/结果/终态时写入（进程中断可恢复）；
-节点结束（done/failed）时最终结论经 `seelex.subagent.result` 事件写入主会话
-事件库（"结论跟随 mainagent"），随后删除节点记录文件。删除后详情数据面保留
-在进程内存快照；重启后恢复锚点从主会话事件库重建。
-
-[`store/workunit.SessionStore`](workunit/README.md) 提供 `Save/Load/List/Delete`，
-显式项目作用域，不改变 Router 的 active write scope。**M3-1 起根包不再持有它**：
-根 `store` 只保留 `workunit_roots.go` 的会话根解析适配器
-（`store.NewWorkUnitSessionRoots`），记录存储由组合根按角色打开
-（`boot/sessiondapp` 的 `openWorkUnitSessionStore` → `workunit.NewSessionStore`）。
+[`store/workunit`](workunit/README.md) 仅保留供 `backend/tool/worktree` 复用的最小
+`WorktreeRecord` / `Record` 恢复投影结构。
 
 ## 配置与安全
 
@@ -949,11 +926,3 @@ plan/task/goal 三栈用例经 `forEachStackBackend` 跑 JSON 后端（head 只�
 ```text
 go test ./store/ -run TestMedia -count=1
 ```
-## 团队 WorkItem 绑定账本
-
-`teamwork/worktrees.jsonl` 按追加型 KV 记录 WorkItem 到 Session/worktree 的绑定。
-每行带 `workspace_mode`：`worktree` 是正常隔离；`main` 只表示用户在 worktree
-创建失败后逐次批准、显式重试的主工作区模式。释放行通过 `released=true` 结束绑定，
-不删除历史行；读取方必须按 `TeamworkBindings` 折叠最后一行。追加与残尾读取的
-唯一实现在 [`store/teamwork`](teamwork/README.md) 的 `Store.AppendBinding` /
-`ReadBindings`，折叠判据在同包的 `Bindings`；根包只做单层转发。

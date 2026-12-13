@@ -45,12 +45,7 @@
 
 ### 3.1 对话区子页（对话 / 轨迹）
 
-`index.html` 在 workspace 顶部有主视图页签条 `.conversation-tabs`，与右栏
-页签共享一套停靠布局（`dock-layout.js`）：对话/轨迹两页可留在主视图，也可
-拖拽与右栏子页置换后停靠到右栏。激活切换是纯本地 DOM 状态，不进入 Snapshot；
-切回对话子页时由 `chatView.renderConversation` 重新判定 empty-state 与加载
-更早入口；聊天区 chip 点击经 `app.js` 的 `revealView("trajectory")` 让轨迹页
-在它当前所在栏激活后再定位行。
+`index.html` 在 workspace 顶部有主视图页签条 `.conversation-tabs`，承载「对话 / 轨迹」两个会话页内分段（原 `dock-layout.js` 跨栏停靠已随 F4 删除，右栏改为 `right-pages.js` 页面体系）。激活切换是纯本地 DOM 状态，不进入 Snapshot；切回对话子页时由 `chatView.renderConversation` 重新判定 empty-state 与加载更早入口；聊天区 chip 点击经 `app.js` 的 `revealView("trajectory")` 让轨迹页在当前会话区激活后再定位行。
 
 ### 3.2 面板结构
 
