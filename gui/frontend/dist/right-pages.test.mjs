@@ -648,3 +648,87 @@ test("起始引导页样式无厚重边框且宽度完全自适应右栏", async
   assert.match(source, /\.right-pages-guide\s*\{[^}]*box-sizing:\s*border-box/);
   assert.match(source, /\.right-pages-guide\s*\{[^}]*overflow-x:\s*hidden/);
 });
+
+test("真实 DOM 的 HTMLCollection children（无 filter/find 方法）下起始引导页与过滤不报错", () => {
+  // 真实浏览器中 element.children 是 HTMLCollection（类数组，无 .filter / .find）。
+  // 启动时 app.js 调 showRightPage("status") 会触发 ensureGuide → syncGuide → applyGuideFilter；
+  // 若直接调 children.filter/find 会在模块顶层抛 TypeError，导致整页图标/窗口控制/分隔条全部中断。
+  function asHTMLCollection(arr) {
+    return new Proxy(arr, {
+      get(target, prop) {
+        if (prop === "filter" || prop === "find" || prop === "map" || prop === "forEach" || prop === "some" || prop === "every") {
+          return undefined;
+        }
+        if (prop === "item") return index => target[index] || null;
+        const val = Reflect.get(target, prop);
+        return typeof val === "function" ? val.bind(target) : val;
+      }
+    });
+  }
+
+  class HtmlCollectionFakeElement extends FakeElement {
+    constructor(tag = "div", doc = null) {
+      super(tag, doc);
+      this._childList = [];
+      this._htmlChildren = asHTMLCollection(this._childList);
+    }
+    get children() {
+      return this._htmlChildren;
+    }
+    set children(next) {
+      this._childList = Array.isArray(next) ? next : [];
+      this._htmlChildren = asHTMLCollection(this._childList);
+    }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this._childList.push(child);
+      return child;
+    }
+    insertBefore(child, reference) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const index = this._childList.indexOf(reference);
+      child.parentNode = this;
+      this._childList.splice(index < 0 ? this._childList.length : index, 0, child);
+      return child;
+    }
+    removeChild(child) {
+      const index = this._childList.indexOf(child);
+      if (index >= 0) this._childList.splice(index, 1);
+      child.parentNode = null;
+      return child;
+    }
+  }
+
+  const doc = { createElement: tag => new HtmlCollectionFakeElement(tag, doc) };
+  const body = new HtmlCollectionFakeElement("body", doc);
+  const tabsHost = new HtmlCollectionFakeElement("div", doc);
+  const stackHost = new HtmlCollectionFakeElement("div", doc);
+  const pages = createRightPages({ doc, body, tabsHost, stackHost });
+
+  pages.setModel({
+    snapshot: {
+      session: { id: "s1", name: "主会话" },
+      sessions: [{ id: "s1", name: "主会话" }, { id: "s2", name: "次会话" }],
+      current_workspace: { id: "w1", name: "seelex" },
+      session_workspaces: { s1: "w1", s2: "w1" },
+      runtime: {
+        plugin: "core-tools",
+        plugins: [{ name: "core-tools", skills: [{ name: "devplan" }] }],
+        active_skills: ["devplan"],
+        subagent_lists: [{ session_id: "s1", subsessions: [{ sub_id: "sub-1", session_id: "sub-1", title: "Worker", status: "running" }] }],
+        work_table: [{ id: "wt-1", title: "任务1", status: "running" }]
+      }
+    }
+  });
+  pages.openPage("status");
+  pages.showGuide();
+
+  const guide = [...stackHost.children].find(node => node.classList.contains("right-pages-guide"));
+  const input = findDescendant(guide, node => node.classList?.contains("right-pages-guide-input"));
+  assert.ok(input);
+  input.value = "https://example.com";
+  input.fire("input");
+  const webRow = [...guide.children].find(node => node.classList?.contains("is-web-action"));
+  assert.equal(webRow.hidden, false);
+});

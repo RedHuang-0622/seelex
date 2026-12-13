@@ -117,12 +117,13 @@ export function createWindowControls({ controls, min, max, close, desktop } = {}
 // 系统标题栏的老习惯。只认拖动区与品牌位上的双击：按钮上的双击不算，否则连点
 // 关闭键会把窗口放大一次再关掉。
 export function bindTitlebarDoubleClick(dragArea, toggleMaximise, brand) {
-  const targets = [dragArea, brand].filter(Boolean);
+  const raw = [dragArea, brand].filter(Boolean);
+  const targets = raw.filter(node => !raw.some(other => other !== node && other?.contains?.(node)));
   for (const target of targets) {
     target.addEventListener("dblclick", event => {
-      if (event.target?.closest?.("button, [data-window-drag-exempt]")) return;
+      if (event.target?.closest?.("button, a, input, select, textarea, .topbar-actions, [data-window-drag-exempt]")) return;
       void toggleMaximise();
     });
   }
-  return targets.length;
+  return raw.length;
 }

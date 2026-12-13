@@ -584,7 +584,7 @@ export function createRightPages(options = {}) {
     if (guideWebRow) {
       guideWebRow.hidden = !resolvedUrl;
       if (resolvedUrl) {
-        const nameNode = guideWebRow.children.find(c => c.classList?.contains("right-pages-guide-name"));
+        const nameNode = Array.from(guideWebRow.children || []).find(c => c.classList?.contains("right-pages-guide-name"));
         if (nameNode) nameNode.textContent = `打开网页：${resolvedUrl}`;
         guideWebRow.dataset.webUrl = resolvedUrl;
       }
@@ -593,7 +593,7 @@ export function createRightPages(options = {}) {
     let visibleCount = resolvedUrl ? 1 : 0;
 
     if (guideBasicSection) {
-      const rows = guideBasicSection.children.filter(c => c.classList?.contains("right-pages-guide-row"));
+      const rows = Array.from(guideBasicSection.children || []).filter(c => c.classList?.contains("right-pages-guide-row"));
       let basicVisible = 0;
       for (const row of rows) {
         const match = !q || (row.dataset.searchText || "").includes(q);
@@ -605,10 +605,11 @@ export function createRightPages(options = {}) {
     }
 
     if (guideGroupsHost) {
-      for (const section of guideGroupsHost.children) {
-        const list = section.children.find(c => c.classList?.contains("right-pages-guide-list"));
-        const more = section.children.find(c => c.classList?.contains("right-pages-guide-more"));
-        const rows = list ? list.children.filter(c => c.classList?.contains("right-pages-guide-row")) : [];
+      for (const section of Array.from(guideGroupsHost.children || [])) {
+        const sectionChildren = Array.from(section.children || []);
+        const list = sectionChildren.find(c => c.classList?.contains("right-pages-guide-list"));
+        const more = sectionChildren.find(c => c.classList?.contains("right-pages-guide-more"));
+        const rows = list ? Array.from(list.children || []).filter(c => c.classList?.contains("right-pages-guide-row")) : [];
         let groupVisible = 0;
         for (const row of rows) {
           if (!q) {

@@ -133,3 +133,25 @@ test("双击标题栏空白处切最大化，按钮上的双击不算", () => {
   dragArea.fire("dblclick", { target: { closest: selector => (selector.includes("button") ? { tagName: "BUTTON" } : null) } });
   assert.equal(calls.length, 2);
 });
+
+test("顶栏容器与品牌位同时传入时不重复绑定冒泡导致切两次还原，且忽略 topbar-actions", () => {
+  const calls = [];
+  const topbar = fakeElement();
+  const brand = fakeElement();
+  topbar.contains = node => node === topbar || node === brand;
+  brand.contains = node => node === brand;
+  const toggle = () => { calls.push("toggle"); };
+
+  bindTitlebarDoubleClick(topbar, toggle, brand);
+  // 模拟从 brand 冒泡到 topbar：只应触发一次。
+  const event = { target: { closest: () => null } };
+  brand.fire("dblclick", event);
+  topbar.fire("dblclick", event);
+  assert.equal(calls.length, 1, "祖先与后代同时传入时不得重复触发 toggle");
+
+  // 模拟双击 .topbar-actions 内部空白（非 button）：也应被忽略。
+  topbar.fire("dblclick", {
+    target: { closest: selector => (selector.includes(".topbar-actions") ? { className: "topbar-actions" } : null) }
+  });
+  assert.equal(calls.length, 1, "topbar-actions 内部空白双击不得触发最大化切换");
+});

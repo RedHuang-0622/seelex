@@ -1198,9 +1198,9 @@ function bindWindowControls() {
     desktop: window.runtime
   });
   controls.bind();
-  // 系统标题栏的老习惯：双击标题栏空白处 = 最大化 / 还原。
+  // 系统标题栏的老习惯：双击标题栏空白处 / 品牌位 = 最大化 / 还原（排除右侧动作区与按钮）。
   bindTitlebarDoubleClick(
-    document.querySelector(".titlebar-drag"),
+    document.querySelector(".topbar") || document.querySelector(".titlebar-drag"),
     controls.toggleMaximise,
     document.querySelector(".brand")
   );
