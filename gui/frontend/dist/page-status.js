@@ -1,7 +1,7 @@
 // page-status.js — 右栏「状态」页 + 「会话详情」子页。
 //
 // 生态位：right-pages.js 的唯一注册表按页面 id 找到本模块的 mount，把页面内容区
-// （一个空 section）交给它；会话行点击再经同一个注册表的 requestPage 打开
+// （一个空 section）交给它；起始引导的「本项目主会话」通过 mountSessionPage 打开
 // `session:<id>` 详情子页（与主代理对话同构的只读呈现）。
 //
 // 边界：
@@ -10,8 +10,8 @@
 //   · 数据只有一份：model = { snapshot }（protocol.Snapshot 形状），每次 app.js
 //     渲染经 setModel 推进来；页面不订阅主事件流、不建第二份快照、不轮询。
 //   · 快照里没有的读数只取 docs/gui/api/frontend-ports.md §3.1 已登记端口：
-//     SnapshotOf（非当前会话的详情）、PerfStats、PromptLayers。端口名不新增。
-//   · 复用既有渲染件：context-usage-bar.js（上下文占比）、context-cache.js（L1 读数）、
+//     SnapshotOf（非当前会话的详情）。端口名不新增。
+//   · 复用既有渲染件：context-usage-bar.js（上下文占比与样式 CONTEXT_USAGE_CSS）、
 //     components.js（icon）、session-status.js（状态词与色点）。会话详情的骨架、
 //     轮分组、分页、输入区与气泡渲染统一交给 conversation-surface.js（F2 唯一实现），
 //     本文件只做数据来源与展示词表适配，不复制对话渲染。
@@ -21,13 +21,11 @@
 //   · 动效不在本页另写：入场由 right-pages.js 统一走 animateSpring，本页只切换类与
 //     文本。reduced-motion 判据也不在这里（只认 motion.js）。
 
-import { requestPage } from "./right-pages.js";
 import { invokeBridge } from "./bridge-api.js";
 import { icon } from "./components.js";
 import { createConversationSurface, DEFAULT_SURFACE_SKIN } from "./conversation-surface.js";
-import { computeContextUsageMetrics, renderContextUsageBar } from "./context-usage-bar.js";
-import { contextCacheStatus } from "./context-cache.js";
-import { liveStatusFacts, renderSessionDot, sessionToneLabel } from "./session-status.js";
+import { CONTEXT_USAGE_CSS, computeContextUsageMetrics, renderContextUsageBar } from "./context-usage-bar.js";
+import { liveStatusFacts, sessionToneLabel } from "./session-status.js";
 import { agentTreeSourceOf, countAgentTreeSessions } from "./agent-tree-source.js";
 
 export const NO_PROJECT_LABEL = "未选择项目";
@@ -36,36 +34,37 @@ export const NO_PROJECT_LABEL = "未选择项目";
 // 本批次不得触碰，因此页面自己的网格 / 卡片排布随模块走；颜色与圆角全部使用全局
 // token，不复制主题判据，也不写任何过渡（动效唯一实现仍在 spring-motion.js）。
 const STATUS_PAGE_CSS = `
-.right-page-status { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.status-head { display: flex; align-items: center; gap: 12px; padding: 16px 18px 12px; border-bottom: 1px solid var(--border); }
-.status-head-title { font-size: 18px; font-weight: 600; color: var(--text); }
-.status-head-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.status-body { display: grid; flex: 1; min-height: 0; gap: 12px; padding: 16px 18px 24px; align-content: start; overflow: auto; }
-.status-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.status-stat { display: flex; flex-direction: column; gap: 2px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
-.status-stat b { font-size: 24px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
-.status-stat span { color: var(--muted); font-size: 12px; }
-.status-card { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
-.status-card-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
-.status-card-badge { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
-.status-session-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: var(--r-md); background: var(--surface-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.status-session-row:hover { background: var(--border); }
-.status-session-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.status-session-dot { display: inline-flex; flex: none; }
-.status-session-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.status-session-tokens { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.status-session-tag { flex: none; padding: 1px 8px; border-radius: var(--r-pill); background: var(--surface); color: var(--muted); font-size: 11px; }
-.status-note { color: var(--muted); font-size: 12px; }
-.status-cache-line { display: flex; flex-direction: column; gap: 4px; }
-.status-cache-line strong { font-size: 15px; font-weight: 600; color: var(--text); }
-.status-cache-line span { color: var(--muted); font-size: 12px; }
-.status-account-row { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 12px; }
-.status-account-name { font-weight: 600; }
-.status-account-meta { color: var(--muted); }
-.status-account-tag { margin-left: auto; padding: 1px 8px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); font-size: 11px; }
-.status-kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: 12px; }
-.status-kv dt { color: var(--muted); }
-.status-kv dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; }
+.right-page-status { display: flex; flex-direction: column; flex: 1; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; min-height: 0; overflow-x: hidden; }
+.right-page-status *, .right-page-status *::before, .right-page-status *::after { box-sizing: border-box; }
+.status-head { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; max-width: 100%; padding: 16px 18px 12px; border-bottom: 1px solid var(--border); }
+.status-head-title { font-size: 18px; font-weight: 600; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-head-count { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.status-body { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; width: 100%; min-width: 0; max-width: 100%; min-height: 0; gap: 12px; padding: 16px 18px 24px; align-content: start; overflow-x: hidden; overflow-y: auto; }
+.status-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; min-width: 0; max-width: 100%; gap: 10px; }
+.status-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 100%; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); overflow: hidden; }
+.status-stat b { font-size: 24px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-stat span { color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; width: 100%; min-width: 0; max-width: 100%; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow-x: hidden; }
+.status-card-title { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.status-card-title > span:not(.status-card-badge) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-card-badge { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.status-note { color: var(--muted); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+.status-context-usage { width: 100%; min-width: 0; max-width: 100%; overflow-x: hidden; }
+.status-context-usage .context-usage-view,
+.status-context-usage .context-usage-barwrap,
+.status-context-usage .context-usage-bar { width: 100%; min-width: 0; max-width: 100%; }
+.status-context-usage .context-usage-head,
+.status-context-usage .context-usage-lines { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.status-context-usage .context-usage-legend { width: 100%; max-width: 100%; table-layout: fixed; }
+.status-context-usage .context-usage-legend th,
+.status-context-usage .context-usage-legend td { overflow-wrap: anywhere; word-break: break-word; }
+.status-account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; width: 100%; min-width: 0; max-width: 100%; color: var(--text); font-size: 12px; }
+.status-account-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.status-account-meta { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.status-account-tag { flex: none; margin-left: auto; padding: 1px 8px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); font-size: 11px; white-space: nowrap; }
+.status-kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: 12px; min-width: 0; max-width: 100%; }
+.status-kv dt { color: var(--muted); min-width: 0; }
+.status-kv dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
 `;
 
 // CHAT_CSS 只作用于会话详情页根节点（.status-chat）。对话内容本身复用主对话的
@@ -175,31 +174,18 @@ function workspaceNameFor(snapshot, sessionID) {
   return NO_PROJECT_LABEL;
 }
 
-function statusSignature(snapshot, perf, promptLayers, portsError) {
-  const sessions = sessionList(snapshot).map(session => [
-    session.id,
-    session.name || "",
-    session.status || "",
-    session.token_count || 0,
-    session.unread ? 1 : 0,
-    session.failure_kind || "",
-    session.approval_count || 0
-  ].join(":"));
+function statusSignature(snapshot) {
   const runtime = runtimeOf(snapshot);
-  const cache = runtime.context_cache || null;
   return JSON.stringify([
     snapshot?.revision ?? "",
-    sessions,
+    sessionList(snapshot).length,
     queuedCountOfChat(snapshot?.chat),
     countAgentTreeSessions(agentTreeSourceOf(snapshot)),
-    cache ? [cache.available, cache.hits, cache.misses, cache.reused_chars].join("/") : "",
     runtime.context_usage?.updated_at || "",
     runtime.context_usage?.cache_hit_ratio ?? "",
+    runtime.context_compaction_stats?.samples ?? "",
     Array.isArray(runtime.accounts) ? runtime.accounts.length : 0,
-    runtime.account || "",
-    perf ? perf.revision ?? 1 : "",
-    Array.isArray(promptLayers) ? promptLayers.length : "",
-    portsError
+    runtime.account || ""
   ]);
 }
 
@@ -211,7 +197,7 @@ function createStatusShell(doc) {
   const count = node(doc, "span", "status-head-count", "0 会话");
   head.append(title, grow, count);
   const body = node(doc, "div", "status-body");
-  root.append(styleNode(doc, STATUS_PAGE_CSS), head, body);
+  root.append(styleNode(doc, STATUS_PAGE_CSS), styleNode(doc, CONTEXT_USAGE_CSS), head, body);
   return { root, count, body };
 }
 
@@ -244,33 +230,6 @@ function buildMetrics(doc, snapshot) {
   return grid;
 }
 
-function buildSessionsCard(doc, sessions, onOpen) {
-  const section = card(doc, "message", "会话", String(sessions.length));
-  if (!sessions.length) {
-    section.append(node(doc, "div", "status-note", "暂无会话"));
-    return section;
-  }
-  for (const session of sessions) {
-    const id = String(session.id ?? "");
-    const name = String(session.name || id || "会话");
-    const row = node(doc, "button", "status-session-row");
-    row.type = "button";
-    row.dataset.sessionId = id;
-    row.title = `打开 ${name} 的会话详情`;
-    const dot = node(doc, "span", "status-session-dot");
-    dot.innerHTML = renderSessionDot(session);
-    row.append(
-      dot,
-      node(doc, "span", "status-session-name", name),
-      node(doc, "span", "status-session-tokens", `${formatTokens(session.token_count)} tok`),
-      node(doc, "span", "status-session-tag", sessionToneLabel(session))
-    );
-    row.addEventListener("click", () => onOpen(session));
-    section.append(row);
-  }
-  return section;
-}
-
 function buildContextCard(doc, snapshot) {
   const runtime = runtimeOf(snapshot);
   const section = card(doc, "layer", "上下文用量");
@@ -278,16 +237,6 @@ function buildContextCard(doc, snapshot) {
   const html = renderContextUsageBar(runtime.context_usage, runtime.context_compaction_stats);
   host.innerHTML = html || '<span class="status-note">未装配上下文用量读数</span>';
   section.append(host);
-  return section;
-}
-
-function buildCacheCard(doc, snapshot) {
-  const info = contextCacheStatus(runtimeOf(snapshot).context_cache || null);
-  const section = card(doc, "clock", "L1 缓存");
-  const line = node(doc, "div", "status-cache-line");
-  line.title = info.title;
-  line.append(node(doc, "strong", "", info.value));
-  section.append(line);
   return section;
 }
 
@@ -311,30 +260,6 @@ function buildAccountsCard(doc, snapshot) {
     }
     section.append(row);
   }
-  return section;
-}
-
-function buildPerfCard(doc, perf, promptLayers, portsError) {
-  const section = card(doc, "runtime", "性能与提示词层");
-  const list = node(doc, "dl", "status-kv");
-  const push = (label, value) => {
-    list.append(node(doc, "dt", "", label), node(doc, "dd", "", value));
-  };
-  if (perf) {
-    push("可见消息", `${formatTokens(perf.conversation_messages)} 条`);
-    push("快照体积", `${formatTokens(perf.snapshot_bytes)} B`);
-    push("历史窗口", `${formatTokens(perf.history_window)} 条`);
-    push("归档结果", `${formatTokens(perf.tool_results)} 条 · ${formatTokens(perf.archived_bytes)} B`);
-  } else {
-    push("性能读数", portsError ? "—" : "读取中…");
-  }
-  if (Array.isArray(promptLayers)) {
-    const kinds = [...new Set(promptLayers.map(layer => String(layer?.kind || "")).filter(Boolean))];
-    push("前缀层", `${promptLayers.length} 层${kinds.length ? ` · ${kinds.join(" / ")}` : ""}`);
-  } else {
-    push("前缀层", portsError ? "—" : "读取中…");
-  }
-  section.append(list);
   return section;
 }
 
@@ -395,10 +320,13 @@ function mountSessionDetail(host, sessionID, ports, getModel) {
 
   const processSnapshot = () => getModel?.()?.snapshot || null;
   const info = () => findSession(processSnapshot(), sessionID);
-  const session = () => source?.session || null;
+  const currentSession = () => source?.session || null;
   const conversation = () => (Array.isArray(source?.conversation) ? source.conversation : []);
   const chat = () => source?.chat || {};
-  const name = () => String(info()?.name || session()?.name || sessionID);
+  const name = () => {
+    const session = info() || currentSession();
+    return String((session && session.name) || sessionID);
+  };
   const project = () => workspaceNameFor(processSnapshot(), sessionID);
 
   const initial = processSnapshot();
@@ -430,10 +358,13 @@ function mountSessionDetail(host, sessionID, ports, getModel) {
         { text: `${conversation().length} 条` },
         { text: `${queuedCountOfChat(chat())} 排队` }
       ],
-      chips: () => [{
-        text: sessionToneLabel(info() || { status: session()?.status || "idle" }),
-        className: "status-chat-pill"
-      }],
+      chips: () => {
+        const session = currentSession();
+        return [{
+          text: sessionToneLabel(info() || { status: (session && session.status) || "idle" }),
+          className: "status-chat-pill"
+        }];
+      },
       loading: () => !sourceLoaded && fetchError === "",
       loadingText: "正在读取会话记录…",
       error: () => (fetchError ? `会话快照不可用：${fetchError}` : ""),
@@ -524,18 +455,11 @@ export function mountSessionPage(host, options = {}) {
   return { update, destroy };
 }
 
-export function mount(host, ports = { invoke: invokeBridge }) {
+export function mount(host) {
   const doc = resolveDocument(host);
-  const invoke = resolveInvoke(ports);
   if (!doc) return { update() {}, destroy() {} };
   let destroyed = false;
-  let model = null;
   let snapshot = null;
-  let perf = null;
-  let promptLayers = null;
-  let portsError = "";
-  let portsLoading = false;
-  let portsAttempts = 0;
   let lastSignature = "";
 
   const shell = createStatusShell(doc);
@@ -543,73 +467,20 @@ export function mount(host, ports = { invoke: invokeBridge }) {
 
   function render() {
     if (destroyed) return;
-    const signature = statusSignature(snapshot, perf, promptLayers, portsError);
+    const signature = statusSignature(snapshot);
     if (signature === lastSignature) return;
     lastSignature = signature;
     const sessions = sessionList(snapshot);
     shell.count.textContent = `${sessions.length} 会话`;
     shell.body.replaceChildren();
     shell.body.append(buildMetrics(doc, snapshot));
-    shell.body.append(buildSessionsCard(doc, sessions, openSession));
     shell.body.append(buildContextCard(doc, snapshot));
-    shell.body.append(buildCacheCard(doc, snapshot));
     shell.body.append(buildAccountsCard(doc, snapshot));
-    shell.body.append(buildPerfCard(doc, perf, promptLayers, portsError));
   }
 
-  // openSession 是状态页唯一的跨页面口：注册表的 requestPage 打开 `session:<id>`
-  // 详情子页，详情 mount 与状态页共享同一份 model 读取器（不复制快照）。
-  function openSession(session) {
-    const id = String(session?.id ?? "");
-    if (!id) return;
-    const name = String(session.name || id);
-    requestPage(`session:${id}`, {
-      title: `${name} · 会话`,
-      icon: "message",
-      mount: detailHost => mountSessionDetail(detailHost, id, { invoke }, () => model)
-    });
-  }
-
-  async function readPerf() {
-    try {
-      return { ok: true, value: await invoke("PerfStats") };
-    } catch (error) {
-      return { ok: false, error };
-    }
-  }
-
-  async function readPromptLayers() {
-    try {
-      return { ok: true, value: await invoke("PromptLayers") };
-    } catch (error) {
-      return { ok: false, error };
-    }
-  }
-
-  async function loadPorts() {
-    if (destroyed || portsLoading) return;
-    if (portsAttempts >= 3) return;
-    portsLoading = true;
-    portsAttempts += 1;
-    const [perfResult, layersResult] = await Promise.all([readPerf(), readPromptLayers()]);
-    portsLoading = false;
-    if (destroyed) return;
-    if (perfResult.ok && perfResult.value) perf = perfResult.value;
-    if (layersResult.ok) promptLayers = Array.isArray(layersResult.value) ? layersResult.value : [];
-    if (!perfResult.ok && !layersResult.ok) {
-      portsError = String(perfResult.error?.message || perfResult.error || "端口读取失败");
-    }
-    render();
-  }
-
-  // update 只接收 app.js 推进来的同一份快照；端口读数在首次挂载读一次，
-  // 失败（桥尚未就绪）时随快照更新有限次重试，不做轮询。
+  // update 只接收 app.js 推进来的同一份快照，不做轮询。
   function update(next) {
-    model = next || null;
-    snapshot = model?.snapshot || null;
-    if ((!perf || !Array.isArray(promptLayers)) && !portsLoading && portsAttempts < 3) {
-      void loadPorts();
-    }
+    snapshot = next?.snapshot || null;
     render();
   }
 
@@ -617,7 +488,6 @@ export function mount(host, ports = { invoke: invokeBridge }) {
     destroyed = true;
   }
 
-  void loadPorts();
   render();
   return { update, destroy };
 }

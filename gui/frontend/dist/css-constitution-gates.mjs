@@ -221,7 +221,6 @@ export const VIOLATION_BASELINES = {
 // 孤儿样式绑定：导出但没有任何模块注入它（写了却没接线）。只许收缩，每条写明理由与
 // 删除里程碑，由用例断言「条目仍然成立（确实无人引用）」。
 export const ORPHAN_STYLE_BASELINE = new Map([
-  ["context-usage-bar.js:43 CONTEXT_USAGE_CSS", "组件当前全靠行内 style 上色；这份表的接线在前端重建时补回，或随迁移删除。"],
   ["telemetry-panel.js:264 TELEMETRY_PANEL_CSS", "遥测配置面尚未接样式注入；telemetry-panel.test.mjs 仍断言其 reduced-motion 口径，删除前需一并处置。"],
 ]);
 

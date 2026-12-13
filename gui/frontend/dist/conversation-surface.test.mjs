@@ -330,3 +330,61 @@ test("同一输入在不同皮肤下渲染结果一致（同类会话面同构�
     "皮肤只改词表，不改变 renderConversationModel 的正文"
   );
 });
+
+test("右栏会话副页 composer 统一主区 .composer 骨架、左右分组与防挤压样式", () => {
+  const head = new FakeElement("head");
+  const doc = {
+    head,
+    createElement: tag => new FakeElement(tag),
+    getElementById: () => null
+  };
+  const host = new FakeElement("section");
+  createConversationSurface({
+    doc,
+    host,
+    projectName: "seelex",
+    skin: {
+      ...DEFAULT_SURFACE_SKIN,
+      formClass: "status-chat-composer",
+      inputClass: "status-chat-input",
+      barClass: "status-chat-bar",
+      barGrow: true,
+      attach: { className: "status-chat-icon", icon: "plus", size: 14, title: "附件", label: "附件" },
+      chip: { className: "status-chat-project-chip", icon: "folder", iconSize: 13, labelClass: "status-chat-project-name" },
+      send: { className: "status-chat-send", label: "", icon: "send", iconSize: 14, disabled: true, title: "发送", ariaLabel: "发送" }
+    },
+    source: { recordsForPage: () => [] },
+    input: { enabled: true, onSubmit: null }
+  });
+
+  const form = allByClass(host, "status-chat-composer")[0];
+  assert.ok(form.classList.contains("composer"), "form 必须保留 .composer 语义类");
+  assert.ok(form.classList.contains("conversation-surface-composer"));
+
+  const textarea = allByClass(host, "status-chat-input")[0];
+  assert.ok(textarea.classList.contains("conversation-surface-input"));
+  assert.equal(textarea.rows, 1, "默认单行高度与主区 #prompt 对齐");
+
+  const bar = allByClass(host, "status-chat-bar")[0];
+  assert.ok(bar.classList.contains("composer-actions"), "底栏必须带 .composer-actions");
+  assert.equal(bar.children.length, 2, "底栏必须收口为左侧工具组 + 右侧发送键");
+
+  const tools = bar.children[0];
+  assert.ok(tools.classList.contains("composer-tools"));
+  assert.ok(allByClass(tools, "status-chat-icon")[0].classList.contains("icon-button"));
+  const chip = allByClass(tools, "status-chat-project-chip")[0];
+  assert.ok(chip.classList.contains("composer-project-chip"));
+  assert.equal(allByClass(chip, "status-chat-project-name")[0].getAttribute("data-project-chip-label"), "");
+
+  const send = bar.children[1];
+  assert.ok(send.classList.contains("status-chat-send"));
+  assert.ok(send.classList.contains("icon-button"));
+  assert.ok(send.classList.contains("action-button"));
+  assert.ok(send.classList.contains("primary-button"));
+
+  assert.equal(head.children.length, 1, "SURFACE_COMPOSER_CSS 应注入到 document.head 一次");
+  const css = head.children[0].textContent;
+  assert.match(css, /resize:\s*none/, "副页 textarea 必须禁用原生 resize 拖拽角");
+  assert.match(css, /flex-shrink:\s*0/, "按钮必须禁止在窄右栏下被压扁");
+  assert.match(css, /border-radius:\s*var\(--r-pill\)/, "发送按钮保持圆角胶囊/正圆尺寸");
+});

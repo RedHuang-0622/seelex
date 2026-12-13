@@ -37,7 +37,11 @@
       <div class="titlebar-drag" aria-hidden="true"></div>
       <div class="topbar-actions">
         <button id="workspace-mode-switch" class="mode-switch-btn" type="button" data-mode="agent" title="切换 SeelexAgent / Dots 形态（支持 #mode=dots 直达）" aria-pressed="false"><span data-icon="subagents" data-icon-size="14"></span><span id="workspace-mode-label">Dots</span></button>
-        <button id="right-overview-toggle" class="icon-button subtle" type="button" title="概览悬浮窗" aria-label="概览悬浮窗" aria-haspopup="true" aria-expanded="false" data-icon="board"></button>
+        <div id="right-mode-switch" class="right-mode-switch" aria-label="右栏布局模式">
+          <button id="right-mode-capsule" class="right-mode-btn" type="button" data-right-mode-btn="capsule" title="胶囊模式" aria-label="胶囊模式" aria-pressed="false"><span data-icon="minimise" data-icon-size="12"></span><span>胶囊</span></button>
+          <button id="right-overview-toggle" class="right-mode-btn" type="button" data-right-mode-btn="island" title="浮岛模式" aria-label="浮岛模式" aria-pressed="false"><span data-icon="board" data-icon-size="12"></span><span>浮岛</span></button>
+          <button id="right-mode-docked" class="right-mode-btn" type="button" data-right-mode-btn="docked" title="侧栏模式" aria-label="侧栏模式" aria-pressed="false"><span data-icon="maximise" data-icon-size="12"></span><span>侧栏</span></button>
+        </div>
         <button id="terminal-button" class="icon-button subtle" type="button" title="终端 (Ctrl+`)" aria-label="终端" aria-pressed="false" data-icon="terminal"></button>
         <button id="settings-button" class="icon-button subtle" type="button" title="设置" aria-label="设置" data-icon="settings"></button>
         <!-- 三个窗口按钮默认隐藏：只有确实有 Wails 窗口运行时（桌面 exe）时才由
@@ -218,13 +222,13 @@
     </aside>
 
     <main class="workspace">
-      <!-- 主区左上角代理树索引（project / mainagent / 里程碑 / subagent）。
-           绝对定位、默认展开、内部滚动；节点由 snapshot 投影，点击打开中间会话。 -->
-      <div id="agent-tree-host" class="agent-tree-host hidden" role="region" aria-label="代理树索引">
-        <div class="agent-tree-head">
-          <span class="agent-tree-title">代理树</span>
-          <button id="agent-tree-toggle" class="icon-button subtle agent-tree-toggle" type="button" title="收起/展开代理树" aria-label="收起/展开代理树" aria-expanded="true" data-icon="chevron-up"></button>
-        </div>
+      <!-- 主区最顶部单行代理面包屑（project / mainagent / 里程碑 / subagent）。
+           默认收起为单行无框面包屑，点击展开完整代理树下拉浮层。 -->
+      <div id="agent-tree-host" class="agent-tree-host is-collapsed hidden" role="region" aria-label="代理树索引">
+        <button id="agent-tree-toggle" class="agent-tree-breadcrumb" type="button" title="展开/收起代理树" aria-label="展开/收起代理树" aria-expanded="false">
+          <span id="agent-tree-breadcrumb" class="agent-tree-breadcrumb-path"></span>
+          <span class="agent-tree-breadcrumb-chevron" data-icon="chevron-down" data-icon-size="12" aria-hidden="true"></span>
+        </button>
         <div id="agent-tree-body" class="agent-tree-body"></div>
       </div>
       <nav class="conversation-tabs scroll-edges-x is-segmented" id="conversation-tabs" role="tablist" aria-label="会话页视图">
@@ -528,11 +532,6 @@
     </main>
 
     <aside class="right-panel panel">
-      <div class="panel-rail-head">
-        <button id="right-dock-to-island" class="icon-button subtle panel-toggle" type="button" data-right-mode-btn="island" title="切换为浮岛概览" aria-label="切换为浮岛概览"><span data-icon="board" data-icon-size="13"></span></button>
-        <button id="toggle-right-panel" class="icon-button subtle panel-toggle" type="button" title="收起/展开右栏 (Ctrl+J)" aria-label="收起/展开右栏" aria-pressed="false"><span class="panel-toggle-open" data-icon="chevron-right" data-icon-size="14"></span><span class="panel-toggle-closed" data-icon="chevron-left" data-icon-size="14"></span></button>
-      </div>
-
       <div id="right-host" class="dock-host right-host">
         <!-- 页面体系宿主：页面是路由单位，由 right-pages.js 唯一注册表渲染页签与页面堆栈。
              旧 status / workbench / code 三个 tabpanel 已随 R9 全部删除——状态读面在

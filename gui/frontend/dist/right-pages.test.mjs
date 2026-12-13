@@ -50,18 +50,44 @@ class FakeClassList {
 }
 
 class FakeElement {
-  constructor(tag = "div") {
+  constructor(tag = "div", doc = null) {
     this.tagName = String(tag).toUpperCase();
+    this.ownerDocument = doc;
+    this.nodeType = 1;
     this.classList = new FakeClassList();
     this.children = [];
     this.parentNode = null;
     this.dataset = {};
     this.attributes = {};
     this.listeners = {};
+    this.style = { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } };
     this.textContent = "";
     this.hidden = false;
     this.draggable = false;
     this.type = "";
+    this.disabled = false;
+  }
+  get childNodes() {
+    return this.children;
+  }
+  get firstChild() {
+    return this.children[0] || null;
+  }
+  append(...nodes) {
+    for (const node of nodes) {
+      if (typeof node === "string") continue;
+      this.appendChild(node);
+    }
+  }
+  replaceChildren(...nodes) {
+    for (const child of [...this.children]) this.removeChild(child);
+    this.append(...nodes);
+  }
+  querySelectorAll() {
+    return [];
+  }
+  querySelector() {
+    return null;
   }
   set className(value) {
     this.classList = new FakeClassList();
@@ -132,7 +158,8 @@ class FakeElement {
 }
 
 function fakeDocument() {
-  return { createElement: tag => new FakeElement(tag) };
+  const doc = { createElement: tag => new FakeElement(tag, doc) };
+  return doc;
 }
 
 function setup() {
@@ -251,6 +278,28 @@ test("openPage / activatePage / closePage 行为正确，页签带 ×", () => {
   assert.equal(pages.activeId(), "workbench", "关闭激活页后回落到剩余的最后一页");
 });
 
+function collectVisibleRows(node, out = []) {
+  for (const child of node?.children || []) {
+    if (child.hidden) continue;
+    if (child.classList?.contains("right-pages-guide-row")) out.push(child);
+    else collectVisibleRows(child, out);
+  }
+  return out;
+}
+
+function findDescendant(node, predicate) {
+  for (const child of node?.children || []) {
+    if (predicate(child)) return child;
+    const nested = findDescendant(child, predicate);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function guideRows(guide) {
+  return collectVisibleRows(guide);
+}
+
 test("全部关掉后显示起始引导页（七个页面 + Ctrl+1…7）", () => {
   const { tabsHost, stackHost, pages } = setup();
   pages.openPage("status");
@@ -262,7 +311,7 @@ test("全部关掉后显示起始引导页（七个页面 + Ctrl+1…7）", () =
   const guide = stackHost.children.find(node => node.classList.contains("right-pages-guide"));
   assert.ok(guide, "全关后必须显示起始引导页");
   assert.equal(guide.hidden, false);
-  const rows = guide.children.filter(node => node.classList.contains("right-pages-guide-row"));
+  const rows = guideRows(guide);
   assert.equal(rows.length, 7, "引导页列出七个内置页面");
   const text = rows.map(textOf).join(" ");
   for (const key of ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7"]) {
@@ -286,10 +335,6 @@ function sessionSnapshot(extra = {}) {
     current_workspace: { id: "w1", name: "flashMaker", root_path: "C:/private/secret-root" },
     ...extra
   };
-}
-
-function guideRows(guide) {
-  return guide.children.filter(node => node.classList.contains("right-pages-guide-row"));
 }
 
 test("有会话时起始引导在七页之后追加「本项目主会话」入口", async () => {
@@ -490,4 +535,116 @@ test("旧面归零：compat 兼容层已删除，运行时代码零消费者", a
     const source = await readFile(join(DIR, name), "utf8");
     assert.equal(source.includes("compat.js"), false, `${name} 不得再引用已删除的兼容层`);
   }
+});
+
+test("起始引导页顶部搜索过滤下方条目，输入 URL 回车直接打开网页页", () => {
+  const { stackHost, pages } = setup();
+  pages.openPage("status");
+  pages.closePage("status");
+  const guide = stackHost.children.find(node => node.classList.contains("right-pages-guide"));
+  const input = findDescendant(guide, node => node.classList?.contains("right-pages-guide-input"));
+  const clearBtn = findDescendant(guide, node => node.classList?.contains("right-pages-guide-clear"));
+  const emptyNode = findDescendant(guide, node => node.classList?.contains("right-pages-guide-empty"));
+  assert.ok(input, "引导页必须有顶部搜索/URL 输入框");
+
+  input.value = "git";
+  input.fire("input");
+  const filtered = guideRows(guide);
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].dataset.page, "git");
+  assert.equal(clearBtn.hidden, false);
+
+  clearBtn.fire("click");
+  assert.equal(input.value, "");
+  assert.equal(guideRows(guide).length, 7);
+
+  input.value = "not-existing-keyword-xyz";
+  input.fire("input");
+  assert.equal(guideRows(guide).length, 0);
+  assert.equal(emptyNode.hidden, false);
+
+  input.value = "https://example.com/docs";
+  input.fire("input");
+  const urlRows = guideRows(guide);
+  assert.equal(urlRows.length, 1);
+  assert.equal(urlRows[0].dataset.webUrl, "https://example.com/docs");
+  input.fire("keydown", { key: "Enter" });
+  assert.equal(pages.activeId(), "web:https://example.com/docs");
+});
+
+test("起始引导页下方子页拓展：子代理 / 会话与任务 / 已用 Skills 分组与查看全部跳转", () => {
+  const { stackHost, pages } = setup();
+  pages.setModel({
+    snapshot: sessionSnapshot({
+      sessions: [
+        { id: "s1", name: "整理后端端口", status: "running" },
+        { id: "s2", name: "前端排查", status: "idle" }
+      ],
+      session_workspaces: { s1: "w1", s2: "w1" },
+      runtime: {
+        plugin: "core-tools",
+        plugins: [
+          { name: "core-tools", skills: [{ name: "devplan" }, { name: "finish-review" }] }
+        ],
+        active_skills: ["devplan"],
+        subagent_lists: [
+          {
+            session_id: "s1",
+            subsessions: [
+              { sub_id: "sub-1", session_id: "sub-1", title: "Worker 1", status: "running" },
+              { sub_id: "sub-2", session_id: "sub-2", title: "Worker 2", status: "done" },
+              { sub_id: "sub-3", session_id: "sub-3", title: "Worker 3", status: "done" },
+              { sub_id: "sub-4", session_id: "sub-4", title: "Worker 4", status: "pending" },
+              { sub_id: "sub-5", session_id: "sub-5", title: "Worker 5", status: "running" }
+            ]
+          }
+        ],
+        work_table: [
+          { id: "wt-1", title: "构建产物", status: "running" }
+        ]
+      }
+    })
+  });
+  pages.openPage("status");
+  pages.closePage("status");
+
+  const guide = stackHost.children.find(node => node.classList.contains("right-pages-guide"));
+  const groupsHost = findDescendant(guide, node => node.classList?.contains("is-groups"));
+  assert.equal(groupsHost.children.length, 3, "应渲染子代理、会话/任务、Skills 三个分组");
+
+  const [subagentGroup, sessionGroup, skillGroup] = groupsHost.children;
+  assert.equal(subagentGroup.dataset.groupCount, "5");
+  const subagentVisible = collectVisibleRows(subagentGroup);
+  assert.equal(subagentVisible.length, 4, "超过阈值默认只展示 4 条");
+  assert.equal(subagentVisible[0].dataset.page, "chat:sub-1");
+
+  const moreBtn = findDescendant(subagentGroup, node => node.classList?.contains("right-pages-guide-more"));
+  assert.ok(moreBtn && !moreBtn.hidden, "超过阈值必须显示查看全部");
+  moreBtn.fire("click");
+  assert.equal(pages.activeId(), "subagent", "点击查看全部跳转到子代理总页");
+
+  pages.showGuide();
+  subagentVisible[0].fire("click");
+  assert.equal(pages.activeId(), "chat:sub-1", "点击子代理行直达 chat:<id> 副页");
+
+  pages.showGuide();
+  const skillVisible = collectVisibleRows(skillGroup);
+  assert.equal(skillVisible[0].dataset.page, "skill:core-tools/devplan");
+  skillVisible[0].fire("click");
+  assert.equal(pages.activeId(), "skill:core-tools/devplan", "点击 Skill 行直达对应 Skill 页");
+
+  pages.showGuide();
+  const sessionVisible = collectVisibleRows(sessionGroup);
+  assert.ok(sessionVisible.some(r => r.dataset.page === "session:s2"), "列出同项目会话");
+  assert.ok(sessionVisible.some(r => r.dataset.page === "workbench:wt-1"), "列出工作台任务");
+});
+
+test("起始引导页样式无厚重边框且宽度完全自适应右栏", async () => {
+  const source = await readFile(join(DIR, "right-pages.js"), "utf8");
+  assert.ok(source.includes("ensurePageStyles(doc, \"right-pages-guide-styles\", RIGHT_PAGES_GUIDE_CSS)"));
+  assert.match(source, /\.right-pages-guide-row\s*\{[^}]*border:\s*0/);
+  assert.match(source, /\.right-pages-guide\s*\{[^}]*width:\s*100%/);
+  assert.match(source, /\.right-pages-guide\s*\{[^}]*min-width:\s*0/);
+  assert.match(source, /\.right-pages-guide\s*\{[^}]*box-sizing:\s*border-box/);
+  assert.match(source, /\.right-pages-guide\s*\{[^}]*overflow-x:\s*hidden/);
 });

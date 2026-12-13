@@ -18,6 +18,7 @@ import {
   buildAgentTree,
   findAgentNode,
   flattenAgentTree,
+  renderAgentBreadcrumbHTML,
   renderAgentTreeHTML
 } from "./agent-tree.js";
 import { buildAgentTreeSource } from "./agent-tree-source.js";
@@ -176,4 +177,19 @@ test("findAgentNode / agentTreeHasSwarm 是路由与 swarm 页的唯一判据", 
   const plain = buildAgentTree({ session: { id: "main-2", name: "只有主会话" } });
   assert.equal(agentTreeHasSwarm(plain), false, "没有 subagent 与里程碑时不是 swarm");
   assert.ok(agentTreeSignature(tree).includes("subagent:wi-sess-1"));
+});
+
+test("renderAgentBreadcrumbHTML 渲染单行简洁面包屑，缺省回落主会话路径", () => {
+  assert.equal(renderAgentBreadcrumbHTML(null), "");
+  const tree = buildAgentTree(INPUT);
+  const rootCrumb = renderAgentBreadcrumbHTML(tree);
+  assert.match(rootCrumb, /seelex/);
+  assert.match(rootCrumb, /实现代理树/);
+  assert.match(rootCrumb, /agent-tree-crumb-sep/);
+
+  const subCrumb = renderAgentBreadcrumbHTML(tree, { activeKey: "subagent:wi-sess-1" });
+  assert.match(subCrumb, /seelex/);
+  assert.match(subCrumb, /核心迁移/);
+  assert.match(subCrumb, /后端拆分/);
+  assert.doesNotMatch(subCrumb, /wi-sess-1/, "面包屑不得暴露裸 session id");
 });

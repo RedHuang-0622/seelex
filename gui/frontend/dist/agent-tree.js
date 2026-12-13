@@ -169,6 +169,21 @@ export function agentTreeHasSwarm(tree) {
   return flattenAgentTree(tree).some(row => row.node.kind === "milestone" || row.node.kind === "subagent");
 }
 
+// renderAgentBreadcrumbHTML 渲染主区顶部的单行代理路径面包屑
+// （例如「当前项目 / 主会话」或「项目 / 主会话 / 里程碑 / 子代理」）。
+// 空树返回空串；不暴露裸 sessionID，只读节点 path。
+export function renderAgentBreadcrumbHTML(tree, { activeKey = "" } = {}) {
+  if (!tree) return "";
+  const activeNode = findAgentNode(tree, activeKey) || (Array.isArray(tree.children) && tree.children[0]) || tree;
+  const rawPath = Array.isArray(activeNode?.path) && activeNode.path.length
+    ? activeNode.path
+    : [clean(activeNode?.label) || clean(tree.label) || "当前项目"];
+  return rawPath.map((segment, index) => {
+    const isCurrent = index === rawPath.length - 1;
+    return `<span class="agent-tree-crumb${isCurrent ? " is-current" : ""}">${escapeHtml(segment)}</span>`;
+  }).join('<span class="agent-tree-crumb-sep" aria-hidden="true">/</span>');
+}
+
 // renderAgentTreeHTML 渲染文件系统式树行；空树返回空串（不留空壳）。
 export function renderAgentTreeHTML(tree, { activeKey = "" } = {}) {
   if (!tree) return "";

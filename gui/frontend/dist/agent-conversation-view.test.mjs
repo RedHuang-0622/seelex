@@ -213,4 +213,8 @@ test("modal composers outside .app-shell share identical .composer button sizing
   assert.match(css, /\.composer \.icon-button\.action-button\.primary-button\s*\{\s*border-radius:\s*999px;/);
   assert.match(css, /\.composer \.action-button\s*\{\s*\n\s*width:\s*var\(--control-h\);\s*\n\s*height:\s*var\(--control-h\);/);
   assert.match(css, /\.agent-conversation-composer \.composer-actions > span\s*\{[\s\S]*?font:\s*12px var\(--font-ui\);/);
+
+  const viewSrc = read("agent-conversation-view.js");
+  assert.match(viewSrc, /flex-shrink:\s*0/, "agent composer 按钮必须禁止窄栏挤压变形");
+  assert.match(viewSrc, /resize:\s*none/, "agent composer textarea 必须禁用原生 resize");
 });

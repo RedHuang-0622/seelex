@@ -28,6 +28,148 @@ import { icon, renderConversationModel } from "./components.js";
 
 export const NO_PROJECT_LABEL = "未选择项目";
 
+const STYLED_DOCS = new WeakSet();
+const SURFACE_COMPOSER_CSS = `
+.app-shell .composer.conversation-surface-composer,
+.composer.conversation-surface-composer {
+  position: static;
+  inset: auto;
+  display: block;
+  width: auto;
+  min-width: 0;
+  padding: 10px 14px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  box-shadow: none;
+}
+.app-shell .composer.conversation-surface-composer:focus-within,
+.composer.conversation-surface-composer:focus-within {
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+.app-shell .composer.conversation-surface-composer textarea.conversation-surface-input,
+.composer.conversation-surface-composer textarea.conversation-surface-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 25px;
+  max-height: 240px;
+  margin: 0;
+  padding: 2px 3px;
+  overflow-y: auto;
+  resize: none;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.app-shell .composer.conversation-surface-composer textarea.conversation-surface-input::placeholder,
+.composer.conversation-surface-composer textarea.conversation-surface-input::placeholder {
+  color: var(--faint);
+}
+.composer.conversation-surface-composer .composer-actions.conversation-surface-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-hairline);
+}
+.composer.conversation-surface-composer .composer-tools.conversation-surface-tools {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+.composer.conversation-surface-composer .icon-button {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  width: var(--control-h);
+  height: var(--control-h);
+  min-width: var(--control-h);
+  min-height: var(--control-h);
+  margin: 0;
+  padding: 0;
+  border-radius: var(--control-radius);
+}
+.composer.conversation-surface-composer .composer-project-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 14em;
+  height: var(--control-h);
+  padding: 0 8px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.composer.conversation-surface-composer .composer-project-chip [data-project-chip-label] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer.conversation-surface-composer .composer-project-chip svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.composer.conversation-surface-composer .action-button.primary-button {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  width: var(--control-h);
+  height: var(--control-h);
+  min-width: var(--control-h);
+  min-height: var(--control-h);
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.composer.conversation-surface-composer .action-button.primary-button.is-labeled {
+  width: auto;
+  padding: 0 12px;
+}
+.composer.conversation-surface-composer .action-button.primary-button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+`;
+
+function ensureSurfaceStyles(doc) {
+  if (!doc?.head || STYLED_DOCS.has(doc)) return;
+  STYLED_DOCS.add(doc);
+  if (doc.getElementById?.("seelex-conversation-surface-styles")) return;
+  const style = doc.createElement("style");
+  style.id = "seelex-conversation-surface-styles";
+  style.textContent = SURFACE_COMPOSER_CSS;
+  doc.head.appendChild(style);
+}
+
+function mergeClasses(...values) {
+  const seen = new Set();
+  for (const value of values) {
+    for (const token of String(value || "").split(/\s+/).filter(Boolean)) {
+      seen.add(token);
+    }
+  }
+  return [...seen].join(" ");
+}
+
 function noop() {}
 
 function clean(value) {
@@ -132,7 +274,7 @@ export const DEFAULT_SURFACE_SKIN = Object.freeze({
   formClass: "composer",
   formDataset: "",
   inputClass: "",
-  inputRows: 2,
+  inputRows: 1,
   barClass: "composer-actions",
   barGrow: false,
   attach: null,
@@ -211,6 +353,7 @@ export function createConversationSurface(options = {}) {
   const input = options.input && typeof options.input === "object" ? options.input : {};
   const skin = { ...DEFAULT_SURFACE_SKIN, ...(options.skin || {}) };
   if (!host || !doc) return emptySurface();
+  ensureSurfaceStyles(doc);
 
   const state = { page: 0, destroyed: false, lastSignature: "" };
 
@@ -274,40 +417,53 @@ export function createConversationSurface(options = {}) {
   let chipLabel = null;
   let sendButton = null;
   if (input.enabled) {
-    form = element(doc, "form", skin.formClass || "");
+    form = element(doc, "form", mergeClasses("composer conversation-surface-composer", skin.formClass));
     setDataset(form, skin.formDataset);
     textarea = doc.createElement("textarea");
-    if (skin.inputClass) textarea.className = skin.inputClass;
+    textarea.className = mergeClasses("conversation-surface-input", skin.inputClass);
     if (skin.inputRows) textarea.rows = skin.inputRows;
     form.appendChild(textarea);
 
-    const bar = element(doc, "div", skin.barClass || "");
+    const bar = element(doc, "div", mergeClasses("composer-actions conversation-surface-actions", skin.barClass));
+    const tools = element(doc, "div", "composer-tools conversation-surface-tools");
     if (skin.attach) {
-      const attach = element(doc, "button", skin.attach.className || "");
+      const attach = element(doc, "button", mergeClasses("icon-button composer-icon", skin.attach.className));
       attach.type = "button";
       attach.title = skin.attach.title || "";
       attach.setAttribute("aria-label", skin.attach.label || skin.attach.title || "");
       if (skin.attach.icon) attach.innerHTML = icon(skin.attach.icon, skin.attach.size ?? 14);
-      bar.appendChild(attach);
+      tools.appendChild(attach);
     }
 
     if (input.chip) {
       chipNode = input.chip;
+      chipNode.className = mergeClasses("chip composer-project-chip", chipNode.className);
     } else {
       const chipSkin = skin.chip || {};
-      chipNode = element(doc, "span", chipSkin.className || "chip");
+      chipNode = element(doc, "span", mergeClasses("chip composer-project-chip", chipSkin.className));
       if (chipSkin.icon) {
-        const glyph = element(doc, "span", "");
-        if (glyph) glyph.innerHTML = icon(chipSkin.icon, chipSkin.iconSize ?? 13);
+        const glyph = element(doc, "span", "composer-project-chip-icon");
+        if (glyph) glyph.innerHTML = icon(chipSkin.icon, chipSkin.iconSize ?? 12);
         chipNode.appendChild(glyph);
       }
       chipLabel = element(doc, "span", chipSkin.labelClass || "", NO_PROJECT_LABEL);
+      chipLabel.setAttribute("data-project-chip-label", "");
       chipNode.appendChild(chipLabel);
     }
-    bar.appendChild(chipNode);
-    if (skin.barGrow) bar.appendChild(element(doc, "span", "grow"));
+    tools.appendChild(chipNode);
+    bar.appendChild(tools);
 
-    sendButton = element(doc, "button", skin.send?.className || "", skin.send?.label || "");
+    const hasSendLabel = Boolean(clean(skin.send?.label)) && !clean(skin.send?.icon);
+    sendButton = element(
+      doc,
+      "button",
+      mergeClasses(
+        "icon-button action-button primary-button conversation-surface-send",
+        hasSendLabel ? "is-labeled" : "",
+        skin.send?.className
+      ),
+      skin.send?.label || ""
+    );
     if (skin.send?.icon) sendButton.innerHTML = icon(skin.send.icon, skin.send.iconSize ?? 14);
     bar.appendChild(sendButton);
     form.appendChild(bar);

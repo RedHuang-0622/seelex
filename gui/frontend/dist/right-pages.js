@@ -1,13 +1,18 @@
 import { animateSpring } from "./spring-motion.js";
 import { prefersReducedMotion } from "./motion.js";
+import { icon } from "./components.js";
+import { agentTreeSourceOf, flattenAgentTreeSource } from "./agent-tree-source.js";
 import { mount as mountStatus, mountSessionPage, NO_PROJECT_LABEL } from "./page-status.js";
 import { mount as mountWorkbench } from "./page-workbench.js";
 import { mount as mountFiles } from "./page-files.js";
 import { mount as mountGit } from "./page-git.js";
 import { mount as mountSubagent } from "./page-subagent.js";
+import { mountSubagentConversation } from "./page-subagent.js";
 import { mount as mountSettings } from "./page-settings.js";
 import { mount as mountTerminal } from "./page-terminal.js";
-import { definePage } from "./page-factory.js";
+import { findPluginForSkill, mount as mountSkillPage, skillPageId, skillPageTitle } from "./page-skill.js";
+import { mount as mountWebPage, webPageId, webPageTitle } from "./page-web.js";
+import { definePage, ensurePageStyles } from "./page-factory.js";
 
 // right-pages.js — 右栏「可开可关的子页体系」的**唯一注册表与路由判据**。
 //
@@ -26,10 +31,209 @@ import { definePage } from "./page-factory.js";
 
 const ENTER_TRANSLATE_PX = 6; // 页面入场位移（宪法 A06：≤ 8px）
 const WIDE_TRANSLATE_PX = 8; // 展开让位位移（宪法 A03/A06：≤ 8px）
+const MAX_GUIDE_GROUP_ITEMS = 4; // 引导页子页拓展分组默认折叠阈值
 
 // 起始引导的会话入口标题。会话 id 与项目名都从 setModel 推进来的同一份快照解析，
 // 项目显示名只取 current_workspace.name（缺省「未选择项目」），绝不读取项目根路径。
 const GUIDE_SESSION_TITLE = "本项目主会话";
+
+const RIGHT_PAGES_GUIDE_CSS = `
+.right-pages-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 14px 16px 20px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.right-pages-guide[hidden] { display: none; }
+.right-pages-guide-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.right-pages-guide-search:focus-within {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+.right-pages-guide-search-icon,
+.right-pages-guide-search-icon svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.right-pages-guide-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  outline: none;
+  box-shadow: none;
+}
+.right-pages-guide-input::placeholder { color: var(--faint); }
+.right-pages-guide-clear {
+  flex: none;
+  border: 0;
+  padding: 2px 5px;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: none;
+}
+.right-pages-guide-clear[hidden] { display: none; }
+.right-pages-guide-clear:hover { color: var(--text); background: var(--surface-3); }
+.right-pages-guide-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.right-pages-guide-section[hidden] { display: none; }
+.right-pages-guide-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 2px;
+  min-width: 0;
+}
+.right-pages-guide-group-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: .01em;
+}
+.right-pages-guide-group-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.right-pages-guide-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+.right-pages-guide-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  margin: 0;
+  border: 0;
+  box-shadow: none;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-mid, var(--text));
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.right-pages-guide-row[hidden] { display: none; }
+.right-pages-guide-row:hover,
+.right-pages-guide-row:focus-visible {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}
+.right-pages-guide-row:active { background: var(--surface-3); }
+.right-pages-guide-icon,
+.right-pages-guide-icon svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.right-pages-guide-row:hover .right-pages-guide-icon { color: var(--text); }
+.right-pages-guide-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.right-pages-guide-meta {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--faint);
+}
+.right-pages-guide-key {
+  flex: none;
+  padding: 1px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font: 11px var(--font-mono);
+}
+.right-pages-guide-more {
+  align-self: flex-start;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  box-shadow: none;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.right-pages-guide-more:hover { color: var(--text); background: var(--surface-2); }
+.right-pages-guide-more[hidden] { display: none; }
+.right-pages-guide-empty {
+  padding: 10px;
+  font-size: 12px;
+  color: var(--faint);
+}
+.right-pages-guide-empty[hidden] { display: none; }
+`;
 
 // BUILTIN_PAGES 是页面体系的**唯一内置清单**。mount 直接挂在这里，避免再写一份
 // id → 模块的对照表（两份清单会一起漂移）。definePage 只校验/冻结描述符，重复 id
@@ -87,6 +291,144 @@ export function requestPage(id, pageOptions = {}) {
   return activeController ? activeController.openPage(id, pageOptions) : null;
 }
 
+function clearNode(node) {
+  if (!node) return;
+  if (typeof node.replaceChildren === "function") {
+    node.replaceChildren();
+    return;
+  }
+  while (node.children?.length) node.removeChild(node.children[0]);
+}
+
+function resolveGuideWebUrl(raw) {
+  const text = String(raw ?? "").trim();
+  if (!text) return "";
+  const direct = webPageId(text);
+  if (direct) return direct.slice(4);
+  if (/\s/.test(text)) return "";
+  if (/^(?:localhost|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:\/.*)?$/i.test(text)) {
+    const id = webPageId(`http://${text}`);
+    return id ? id.slice(4) : "";
+  }
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:\/.*)?$/i.test(text)) {
+    const id = webPageId(`https://${text}`);
+    return id ? id.slice(4) : "";
+  }
+  return "";
+}
+
+function collectGuideSubagents(snapshot) {
+  const tree = agentTreeSourceOf(snapshot);
+  if (!tree) return [];
+  const list = [];
+  for (const node of flattenAgentTreeSource(tree)) {
+    if (node === tree || node.kind !== "session") continue;
+    const nodeID = String(node.nodeID || node.id || "").trim();
+    if (!nodeID) continue;
+    list.push({
+      node,
+      nodeID,
+      label: String(node.label || nodeID).trim(),
+      status: String(node.status || "").trim()
+    });
+  }
+  return list;
+}
+
+function collectGuideSessionsAndTasks(snapshot, currentSession) {
+  const items = [];
+  const seenSessionIDs = new Set();
+  if (currentSession) {
+    seenSessionIDs.add(currentSession.sessionID);
+    items.push({
+      kind: "current-session",
+      pageId: currentSession.id,
+      title: GUIDE_SESSION_TITLE,
+      meta: currentSession.projectName,
+      icon: "message",
+      target: currentSession
+    });
+  }
+  const workspaceID = String(snapshot?.current_workspace?.id ?? "").trim();
+  const projectName = snapshot?.current_workspace?.name ? String(snapshot.current_workspace.name) : NO_PROJECT_LABEL;
+  const sessionWorkspaces = snapshot?.session_workspaces || {};
+  const sessions = Array.isArray(snapshot?.sessions) ? snapshot.sessions : [];
+  for (const session of sessions) {
+    if (!session || typeof session !== "object" || session.is_subsession) continue;
+    const sid = String(session.id ?? "").trim();
+    if (!sid || seenSessionIDs.has(sid)) continue;
+    if (workspaceID && sessionWorkspaces[sid] && sessionWorkspaces[sid] !== workspaceID) continue;
+    seenSessionIDs.add(sid);
+    const title = String(session.meta?.alias || session.name || sid).trim();
+    items.push({
+      kind: "session",
+      pageId: `session:${sid}`,
+      title,
+      meta: String(session.status || "").trim(),
+      icon: "message",
+      sessionID: sid,
+      projectName
+    });
+  }
+  const workTable = Array.isArray(snapshot?.runtime?.work_table) ? snapshot.runtime.work_table : [];
+  for (const row of workTable) {
+    if (!row || typeof row !== "object") continue;
+    const wid = String(row.id ?? "").trim();
+    const title = String(row.title || row.goal || row.name || wid).trim();
+    if (!title) continue;
+    items.push({
+      kind: "task",
+      pageId: `workbench:${wid || title}`,
+      title,
+      meta: String(row.status || "任务").trim(),
+      icon: "board"
+    });
+  }
+  return items;
+}
+
+function collectGuideSkills(snapshot) {
+  const runtime = snapshot?.runtime || {};
+  const plugins = Array.isArray(runtime.plugins) ? runtime.plugins : [];
+  const items = [];
+  const seen = new Set();
+
+  const pushSkill = (pluginName, skillName) => {
+    const s = String(skillName ?? "").trim();
+    if (!s) return;
+    const p = String(pluginName || findPluginForSkill(runtime, s) || "").trim();
+    const id = p ? skillPageId(p, s) : `skill-local:${s}`;
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    items.push({
+      pageId: id,
+      plugin: p,
+      skill: s,
+      title: s,
+      meta: p || "已激活",
+      icon: "skill"
+    });
+  };
+
+  for (const entry of Array.isArray(runtime.active_skills) ? runtime.active_skills : []) {
+    if (typeof entry === "string") pushSkill("", entry);
+    else if (entry && typeof entry === "object") pushSkill(entry.plugin, entry.skill || entry.name);
+  }
+  for (const entry of Array.isArray(runtime.skills) ? runtime.skills : []) {
+    if (typeof entry === "string") pushSkill(runtime.plugin || "", entry);
+    else if (entry && typeof entry === "object") pushSkill(entry.plugin || runtime.plugin || "", entry.name || entry.skill);
+  }
+  const activePluginName = String(runtime.plugin ?? "").trim();
+  if (activePluginName) {
+    const activePlugin = plugins.find(p => p && String(p.name ?? "").trim() === activePluginName);
+    for (const sk of Array.isArray(activePlugin?.skills) ? activePlugin.skills : []) {
+      const sName = sk && typeof sk === "object" ? sk.name : sk;
+      pushSkill(activePluginName, sName);
+    }
+  }
+  return items;
+}
+
 // createRightPages 组装一个页面控制器：页签条、页面堆栈、起始引导页和让位开关。
 // 返回的对象是应用层唯一页面状态；调用方（app.js）只通过它开/关/激活页面。
 export function createRightPages(options = {}) {
@@ -100,10 +442,14 @@ export function createRightPages(options = {}) {
   let activeId = "";
   let wide = false;
   let guide = null;
-  // 引导里的「本项目主会话」行是唯一随快照变化的行：按 page key + 项目名的签名
-  // 增量重建，避免每次 setModel 都重排七行静态入口。
-  let guideSessionRow = null;
-  let guideSessionSignature = "";
+  let guideSearchInput = null;
+  let guideClearBtn = null;
+  let guideWebRow = null;
+  let guideBasicSection = null;
+  let guideGroupsHost = null;
+  let guideEmptyNode = null;
+  let guideFilter = "";
+  let guideLastSignature = "";
   let draggingId = "";
   // model 是 app.js 推给页面的**同一份快照读数**（不是第二份状态）：页面不订阅
   // 事件流、不维护自己的 snapshot，只按收到的 model 渲染。
@@ -129,9 +475,9 @@ export function createRightPages(options = {}) {
 
   // openGuideSession 打开与当前会话页同形的副页会话：mount 只转给 page-status.js
   // 的页面壳（唯一会话详情实现），model 由控制器在打开时立即补推同一份快照。
-  function openGuideSession(target) {
+  function openGuideSession(target, title = GUIDE_SESSION_TITLE) {
     openPage(target.id, {
-      title: GUIDE_SESSION_TITLE,
+      title,
       icon: "message",
       mount: host => mountSessionPage(host, {
         sessionID: target.sessionID,
@@ -141,68 +487,318 @@ export function createRightPages(options = {}) {
     });
   }
 
-  // syncGuideSessionRow 把引导末尾的会话入口对齐到当前快照：有会话就追加一行
-  // （icon 与详情页一致用 message，key 为 session:<id>），没有就退场。签名不变时
-  // 保留原节点，避免每次渲染重排静态入口。
-  function syncGuideSessionRow() {
-    if (!guide || !doc) return;
-    const target = guideSessionTarget();
-    const signature = target ? `${target.id}\u0000${target.projectName}` : "";
-    if (signature === guideSessionSignature) return;
-    if (guideSessionRow) guideSessionRow.remove?.();
-    guideSessionRow = null;
-    guideSessionSignature = "";
-    if (!target) return;
-    const row = createElement(doc, "button");
-    row.type = "button";
-    row.className = "right-pages-guide-row is-session";
-    row.dataset.page = target.id;
-    row.setAttribute("aria-label", `${GUIDE_SESSION_TITLE}：${target.projectName}`);
-    const iconHost = createElement(doc, "span");
-    iconHost.className = "right-pages-guide-icon";
-    iconHost.dataset.icon = "message";
-    const name = createElement(doc, "span");
-    name.className = "right-pages-guide-name";
-    name.textContent = GUIDE_SESSION_TITLE;
-    row.appendChild(iconHost);
-    row.appendChild(name);
-    row.addEventListener("click", () => openGuideSession(target));
-    guide.appendChild(row);
-    guideSessionRow = row;
-    guideSessionSignature = signature;
+  function openGuideWeb(url) {
+    const pageID = webPageId(url);
+    if (!pageID) return null;
+    return openPage(pageID, {
+      title: webPageTitle(url),
+      icon: "globe",
+      mount: host => mountWebPage(host, { url, title: webPageTitle(url) })
+    });
   }
 
-  // ensureGuide 惰性创建起始引导页：全关（或显式 +）时显示，列出七个内置页面
-  // 与各自快捷键。它是页面堆栈里的一个常驻节点，不占页签，因此不会被 × 关掉。
+  function buildGuideRow({ pageId, iconName, title, meta = "", shortcut = "", extraClass = "", onClick }) {
+    const row = createElement(doc, "button");
+    row.type = "button";
+    row.className = extraClass ? `right-pages-guide-row ${extraClass}` : "right-pages-guide-row";
+    row.dataset.page = pageId;
+    row.dataset.searchText = `${title} ${meta} ${shortcut} ${pageId}`.toLowerCase();
+    row.setAttribute("aria-label", [title, meta, shortcut].filter(Boolean).join(" "));
+
+    const iconHost = createElement(doc, "span");
+    iconHost.className = "right-pages-guide-icon";
+    iconHost.dataset.icon = iconName;
+    iconHost.innerHTML = icon(iconName, 16);
+
+    const name = createElement(doc, "span");
+    name.className = "right-pages-guide-name";
+    name.textContent = title;
+
+    row.appendChild(iconHost);
+    row.appendChild(name);
+
+    if (meta) {
+      const metaNode = createElement(doc, "span");
+      metaNode.className = "right-pages-guide-meta";
+      metaNode.textContent = meta;
+      row.appendChild(metaNode);
+    }
+    if (shortcut) {
+      const key = createElement(doc, "kbd");
+      key.className = "right-pages-guide-key";
+      key.textContent = shortcut;
+      row.appendChild(key);
+    }
+
+    row.addEventListener("click", onClick);
+    return row;
+  }
+
+  function buildGuideGroup(title, items, moreTarget, buildItemRow) {
+    if (!items.length) return null;
+    const section = createElement(doc, "div");
+    section.className = "right-pages-guide-section is-group";
+    section.dataset.groupCount = String(items.length);
+
+    const head = createElement(doc, "div");
+    head.className = "right-pages-guide-group-head";
+    const titleNode = createElement(doc, "span");
+    titleNode.className = "right-pages-guide-group-title";
+    titleNode.textContent = title;
+    const countNode = createElement(doc, "span");
+    countNode.className = "right-pages-guide-group-count";
+    countNode.textContent = String(items.length);
+    head.appendChild(titleNode);
+    head.appendChild(countNode);
+    section.appendChild(head);
+
+    const list = createElement(doc, "div");
+    list.className = "right-pages-guide-list";
+    items.forEach((item, index) => {
+      const row = buildItemRow(item);
+      if (index >= MAX_GUIDE_GROUP_ITEMS) {
+        row.dataset.overflow = "true";
+        row.hidden = true;
+      }
+      list.appendChild(row);
+    });
+    section.appendChild(list);
+
+    if (items.length > MAX_GUIDE_GROUP_ITEMS && moreTarget) {
+      const more = createElement(doc, "button");
+      more.type = "button";
+      more.className = "right-pages-guide-more";
+      more.textContent = "查看全部";
+      more.addEventListener("click", () => openPage(moreTarget));
+      section.appendChild(more);
+    }
+    return section;
+  }
+
+  function applyGuideFilter() {
+    if (!guide) return;
+    const q = guideFilter.trim().toLowerCase();
+    const resolvedUrl = resolveGuideWebUrl(guideFilter);
+    if (guideClearBtn) guideClearBtn.hidden = !guideFilter;
+
+    if (guideWebRow) {
+      guideWebRow.hidden = !resolvedUrl;
+      if (resolvedUrl) {
+        const nameNode = guideWebRow.children.find(c => c.classList?.contains("right-pages-guide-name"));
+        if (nameNode) nameNode.textContent = `打开网页：${resolvedUrl}`;
+        guideWebRow.dataset.webUrl = resolvedUrl;
+      }
+    }
+
+    let visibleCount = resolvedUrl ? 1 : 0;
+
+    if (guideBasicSection) {
+      const rows = guideBasicSection.children.filter(c => c.classList?.contains("right-pages-guide-row"));
+      let basicVisible = 0;
+      for (const row of rows) {
+        const match = !q || (row.dataset.searchText || "").includes(q);
+        row.hidden = !match;
+        if (match) basicVisible += 1;
+      }
+      guideBasicSection.hidden = basicVisible === 0;
+      visibleCount += basicVisible;
+    }
+
+    if (guideGroupsHost) {
+      for (const section of guideGroupsHost.children) {
+        const list = section.children.find(c => c.classList?.contains("right-pages-guide-list"));
+        const more = section.children.find(c => c.classList?.contains("right-pages-guide-more"));
+        const rows = list ? list.children.filter(c => c.classList?.contains("right-pages-guide-row")) : [];
+        let groupVisible = 0;
+        for (const row of rows) {
+          if (!q) {
+            const isOverflow = row.dataset.overflow === "true";
+            row.hidden = isOverflow;
+            if (!isOverflow) groupVisible += 1;
+          } else {
+            const match = (row.dataset.searchText || "").includes(q);
+            row.hidden = !match;
+            if (match) groupVisible += 1;
+          }
+        }
+        if (more) more.hidden = Boolean(q);
+        section.hidden = groupVisible === 0;
+        visibleCount += groupVisible;
+      }
+    }
+
+    if (guideEmptyNode) {
+      guideEmptyNode.hidden = !q || visibleCount > 0;
+      if (!guideEmptyNode.hidden) guideEmptyNode.textContent = `没有匹配「${guideFilter.trim()}」的页面`;
+    }
+  }
+
+  function syncGuide() {
+    if (!guide || !doc || !guideGroupsHost) return;
+    const snapshot = model?.snapshot || null;
+    const currentSession = guideSessionTarget();
+    const subagents = collectGuideSubagents(snapshot);
+    const sessionsAndTasks = collectGuideSessionsAndTasks(snapshot, currentSession);
+    const skills = collectGuideSkills(snapshot);
+
+    const signature = JSON.stringify([
+      currentSession ? [currentSession.id, currentSession.projectName] : null,
+      subagents.map(s => [s.nodeID, s.label, s.status]),
+      sessionsAndTasks.map(s => [s.kind, s.pageId, s.title, s.meta]),
+      skills.map(s => [s.pageId, s.title, s.meta])
+    ]);
+    if (signature === guideLastSignature) return;
+    guideLastSignature = signature;
+
+    clearNode(guideGroupsHost);
+
+    const subagentGroup = buildGuideGroup("子代理", subagents, "subagent", item => buildGuideRow({
+      pageId: `chat:${item.nodeID}`,
+      iconName: "subagents",
+      title: item.label,
+      meta: item.status,
+      onClick: () => openPage(`chat:${item.nodeID}`, {
+        title: `${item.label} · 会话`,
+        icon: "subagents",
+        mount: host => mountSubagentConversation(host, {
+          doc,
+          nodeID: item.nodeID,
+          sessionID: String(snapshot?.session?.id || ""),
+          node: item.node,
+          projectName: currentSession?.projectName || NO_PROJECT_LABEL
+        })
+      })
+    }));
+    if (subagentGroup) guideGroupsHost.appendChild(subagentGroup);
+
+    const sessionGroup = buildGuideGroup(
+      "当前项目会话 / 后台任务",
+      sessionsAndTasks,
+      sessionsAndTasks.some(i => i.kind === "task") ? "workbench" : "status",
+      item => buildGuideRow({
+        pageId: item.pageId,
+        iconName: item.icon,
+        title: item.title,
+        meta: item.meta,
+        extraClass: item.kind === "current-session" ? "is-session" : "",
+        onClick: () => {
+          if (item.kind === "current-session") openGuideSession(item.target, GUIDE_SESSION_TITLE);
+          else if (item.kind === "session") openGuideSession({ id: item.pageId, sessionID: item.sessionID, projectName: item.projectName }, item.title);
+          else openPage("workbench");
+        }
+      })
+    );
+    if (sessionGroup) guideGroupsHost.appendChild(sessionGroup);
+
+    const skillGroup = buildGuideGroup("已用 Skills / 插件", skills, "status", item => buildGuideRow({
+      pageId: item.pageId,
+      iconName: item.icon,
+      title: item.title,
+      meta: item.meta,
+      onClick: () => {
+        if (item.plugin) {
+          openPage(item.pageId, {
+            title: skillPageTitle(item.plugin, item.skill),
+            icon: "skill",
+            mount: host => mountSkillPage(host, { plugin: item.plugin, skill: item.skill })
+          });
+        } else {
+          openPage("status");
+        }
+      }
+    }));
+    if (skillGroup) guideGroupsHost.appendChild(skillGroup);
+
+    applyGuideFilter();
+  }
+
+  // ensureGuide 惰性创建起始引导页：全关（或显式 +）时显示，顶部搜索/URL 栏 +
+  // 上方基础功能区 + 下方子页拓展分组。它是页面堆栈里的一个常驻节点，不占页签。
   function ensureGuide() {
     if (guide || !doc || !stackHost) return guide;
+    ensurePageStyles(doc, "right-pages-guide-styles", RIGHT_PAGES_GUIDE_CSS);
     guide = createElement(doc, "div");
     guide.className = "right-pages-guide";
     guide.setAttribute("role", "region");
     guide.setAttribute("aria-label", "起始引导");
+
+    const searchBox = createElement(doc, "div");
+    searchBox.className = "right-pages-guide-search";
+    const searchIcon = createElement(doc, "span");
+    searchIcon.className = "right-pages-guide-search-icon";
+    searchIcon.dataset.icon = "search";
+    searchIcon.innerHTML = icon("search", 15);
+    guideSearchInput = createElement(doc, "input");
+    guideSearchInput.type = "text";
+    guideSearchInput.className = "right-pages-guide-input";
+    guideSearchInput.placeholder = "搜索页面、子页或输入 URL…";
+    guideSearchInput.setAttribute("aria-label", "搜索或输入 URL");
+    guideClearBtn = createElement(doc, "button");
+    guideClearBtn.type = "button";
+    guideClearBtn.className = "right-pages-guide-clear";
+    guideClearBtn.setAttribute("aria-label", "清空搜索");
+    guideClearBtn.textContent = "×";
+    guideClearBtn.hidden = true;
+    guideClearBtn.addEventListener("click", () => {
+      guideFilter = "";
+      if (guideSearchInput) guideSearchInput.value = "";
+      applyGuideFilter();
+    });
+    guideSearchInput.addEventListener("input", () => {
+      guideFilter = String(guideSearchInput.value ?? "");
+      applyGuideFilter();
+    });
+    guideSearchInput.addEventListener("keydown", event => {
+      if (event.key !== "Enter") return;
+      const url = resolveGuideWebUrl(guideSearchInput.value);
+      if (url) {
+        event.preventDefault();
+        openGuideWeb(url);
+      }
+    });
+    searchBox.appendChild(searchIcon);
+    searchBox.appendChild(guideSearchInput);
+    searchBox.appendChild(guideClearBtn);
+    guide.appendChild(searchBox);
+
+    guideWebRow = buildGuideRow({
+      pageId: "web:preview",
+      iconName: "globe",
+      title: "打开网页",
+      shortcut: "Enter",
+      extraClass: "is-web-action",
+      onClick: () => {
+        const url = guideWebRow?.dataset?.webUrl || resolveGuideWebUrl(guideFilter);
+        if (url) openGuideWeb(url);
+      }
+    });
+    guideWebRow.hidden = true;
+    guide.appendChild(guideWebRow);
+
+    guideBasicSection = createElement(doc, "div");
+    guideBasicSection.className = "right-pages-guide-section is-basic";
     for (const page of BUILTIN_PAGES) {
-      const row = createElement(doc, "button");
-      row.type = "button";
-      row.className = "right-pages-guide-row";
-      row.dataset.page = page.id;
-      row.setAttribute("aria-label", `${page.title} ${page.shortcut}`);
-      const iconHost = createElement(doc, "span");
-      iconHost.className = "right-pages-guide-icon";
-      iconHost.dataset.icon = page.icon;
-      const name = createElement(doc, "span");
-      name.className = "right-pages-guide-name";
-      name.textContent = page.title;
-      const key = createElement(doc, "kbd");
-      key.className = "right-pages-guide-key";
-      key.textContent = page.shortcut;
-      row.appendChild(iconHost);
-      row.appendChild(name);
-      row.appendChild(key);
-      row.addEventListener("click", () => openPage(page.id));
-      guide.appendChild(row);
+      guideBasicSection.appendChild(buildGuideRow({
+        pageId: page.id,
+        iconName: page.icon,
+        title: page.title,
+        shortcut: page.shortcut,
+        onClick: () => openPage(page.id)
+      }));
     }
+    guide.appendChild(guideBasicSection);
+
+    guideGroupsHost = createElement(doc, "div");
+    guideGroupsHost.className = "right-pages-guide-section is-groups";
+    guide.appendChild(guideGroupsHost);
+
+    guideEmptyNode = createElement(doc, "div");
+    guideEmptyNode.className = "right-pages-guide-empty";
+    guideEmptyNode.hidden = true;
+    guide.appendChild(guideEmptyNode);
+
     stackHost.appendChild(guide);
-    syncGuideSessionRow();
+    syncGuide();
     return guide;
   }
 
@@ -372,7 +968,7 @@ export function createRightPages(options = {}) {
   // 只有已挂载页面收到 update(model)，页面不自行订阅事件流或轮询快照。
   function setModel(next) {
     model = next || null;
-    syncGuideSessionRow();
+    syncGuide();
     for (const entry of nodes.values()) entry.handle?.update?.(model);
     return model;
   }

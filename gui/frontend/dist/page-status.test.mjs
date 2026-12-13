@@ -18,10 +18,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { createRightPages } from "./right-pages.js";
 import { mount as mountStatus, mountSessionPage } from "./page-status.js";
 
-const ALLOWED_PORTS = new Set(["SnapshotOf", "PerfStats", "PromptLayers"]);
+const ALLOWED_PORTS = new Set(["SnapshotOf"]);
 
 class FakeClassList {
   constructor() {
@@ -267,20 +266,7 @@ function portStub(overrides = {}) {
   return { invoke, calls, methods: () => calls.map(call => call.method) };
 }
 
-function setupController() {
-  const doc = fakeDocument();
-  const body = new FakeElement("body");
-  const tabsHost = new FakeElement("div");
-  const stackHost = new FakeElement("div");
-  const pages = createRightPages({ doc, body, tabsHost, stackHost });
-  return { doc, body, tabsHost, stackHost, pages };
-}
-
-function pageHostById(stackHost, id) {
-  return stackHost.children.find(node => node.dataset.pageId === id);
-}
-
-test("状态页从 model.snapshot 渲染指标网格与会话行", async () => {
+test("状态页只渲染核心指标、上下文用量（含水平柱状图与色块）与账号，不列会话/L1缓存/性能层", async () => {
   const doc = fakeDocument();
   globalThis.document = doc;
   const host = new FakeElement("section");
@@ -293,45 +279,56 @@ test("状态页从 model.snapshot 渲染指标网格与会话行", async () => {
   assert.equal(tiles.length, 4, "指标网格必须是四项（缓存命中 / 上下文 / 子代理 / 排队）");
   assert.deepEqual(tiles.map(textOf), ["94%缓存命中", "50%上下文", "2子代理", "2排队"]);
 
-  const rows = allByClass(host, "status-session-row");
-  assert.equal(rows.length, 2, "会话行数量必须等于 snapshot.sessions 条数");
-  assert.equal(rows[0].dataset.sessionId, "s1");
-  assert.equal(rows[1].dataset.sessionId, "s2");
-  assert.ok(textOf(rows[0]).includes("整理后端端口"));
-  assert.ok(textOf(rows[0]).includes("进行中"));
-  assert.ok(textOf(rows[1]).includes("总结近三日提交"));
-  assert.ok(textOf(rows[1]).includes("已完成，未读"), "未读态文案必须来自 session-status.js 的唯一词表");
+  // 1. 去掉多余的「会话」列表区块
+  assert.equal(allByClass(host, "status-session-row").length, 0, "状态页不得重复渲染会话列表");
 
-  // 账号 / L1 缓存 / 性能 / 提示词层都来自快照或 §3.1 端口。
+  // 2. 上下文用量卡包含水平分段柱状图与图例色块，且注入了 CONTEXT_USAGE_CSS
+  const contextHosts = allByClass(host, "status-context-usage");
+  assert.equal(contextHosts.length, 1, "上下文用量卡必须存在");
+  const contextHTML = contextHosts[0].innerHTML;
+  assert.ok(contextHTML.includes("context-usage-bar"), "上下文用量必须渲染水平分段柱状图");
+  assert.ok(contextHTML.includes("context-usage-seg"), "水平柱状图必须包含分段元素");
+  assert.ok(contextHTML.includes("context-usage-swatch"), "明细表必须包含颜色色块");
+
+  const styles = host.children[0].children.filter(child => child.tagName === "STYLE").map(el => el.textContent).join("\n");
+  assert.ok(styles.includes(".context-usage-bar"), "必须注入 CONTEXT_USAGE_CSS 以确保柱状图与色块可见");
+  assert.ok(styles.includes(".context-usage-swatch"), "必须注入 CONTEXT_USAGE_CSS 中的色块样式");
+
+  // 4. 宽度自适应：根容器、卡片、明细表均约束在 100% 宽度内且禁用横向溢出
+  assert.match(styles, /\.right-page-status\s*\{[^}]*box-sizing:\s*border-box/);
+  assert.match(styles, /\.right-page-status\s*\{[^}]*width:\s*100%/);
+  assert.match(styles, /\.right-page-status\s*\{[^}]*min-width:\s*0/);
+  assert.match(styles, /\.right-page-status\s*\{[^}]*max-width:\s*100%/);
+  assert.match(styles, /\.right-page-status\s*\{[^}]*overflow-x:\s*hidden/);
+  assert.match(styles, /\.status-card\s*\{[^}]*min-width:\s*0/);
+  assert.match(styles, /\.status-context-usage\s+\.context-usage-legend\s*\{[^}]*table-layout:\s*fixed/);
+
+  // 3. 删除「L1 缓存」与「性能与提示词层」两个多余卡片，保留账号信息
   const pageText = textOf(host);
+  assert.ok(!pageText.includes("L1 缓存"), "不得渲染 L1 缓存卡片");
+  assert.ok(!pageText.includes("L1 75%"), "不得渲染 L1 缓存读数");
+  assert.ok(!pageText.includes("性能与提示词层"), "不得渲染性能与提示词层卡片");
   assert.ok(pageText.includes("agent-1"), "账号卡必须渲染 runtime.accounts");
-  assert.ok(pageText.includes("L1 75%"), "L1 缓存必须复用 context-cache.js 的读数（hit=3 miss=1）");
-  assert.ok(allByClass(host, "status-context-usage").length === 1, "上下文用量卡必须存在");
-  assert.ok(stub.methods().includes("PerfStats"));
-  assert.ok(stub.methods().includes("PromptLayers"));
+  assert.equal(allByClass(host, "status-account-row").length, 1);
+  assert.deepEqual(stub.methods(), [], "状态页不再请求 PerfStats / PromptLayers");
 
   handle.destroy();
 });
 
-test("点会话行经 requestPage 打开 session:<id> 详情子页并渲染同构对话", async () => {
-  const { doc, stackHost, pages } = setupController();
+test("mountSessionPage 渲染同构会话详情（用户/助手/工具/时间/状态行/输入框/项目chip）", async () => {
+  const doc = fakeDocument();
   globalThis.document = doc;
+  const host = new FakeElement("section");
   const stub = portStub();
-  pages.setModel({ snapshot: fixtureSnapshot() });
-  pages.openPage("status", {
-    title: "状态",
-    mount: host => mountStatus(host, { invoke: stub.invoke })
+  const handle = mountSessionPage(host, {
+    sessionID: "s1",
+    projectName: "flashMaker",
+    invoke: stub.invoke,
+    model: { snapshot: fixtureSnapshot() }
   });
-  const statusHost = pageHostById(stackHost, "status");
-  const rows = allByClass(statusHost, "status-session-row");
-  rows[0].fire("click");
   await flush();
 
-  assert.deepEqual(pages.openIds(), ["status", "session:s1"], "会话行必须经注册表打开 session:<id> 子页");
-  const detail = pageHostById(stackHost, "session:s1");
-  assert.ok(detail, "详情子页必须由 right-pages 挂载");
-
-  const turns = allByClass(detail, "status-chat-turn");
+  const turns = allByClass(host, "status-chat-turn");
   assert.ok(turns.length >= 3, "详情必须渲染用户 / 助手 / 工具行");
   const userTurn = turns.find(node => node.innerHTML.includes("message user") || allByClass(node, "status-chat-message").some(child => child.innerHTML.includes("message user")));
   assert.ok(userTurn, "用户消息必须是 message.user 气泡（右对齐强调色由既有样式承载）");
@@ -343,29 +340,31 @@ test("点会话行经 requestPage 打开 session:<id> 详情子页并渲染同�
   assert.ok(toolHTML.includes("bash"), "工具行必须显示工具名");
   assert.ok(toolHTML.includes("git log --oneline -20"), "工具行必须显示命令");
 
-  const times = allByClass(detail, "status-chat-time").map(textOf);
+  const times = allByClass(host, "status-chat-time").map(textOf);
   assert.ok(times.length >= 3, "每条消息都要带时间");
   assert.ok(times.every(text => /^\d{2}:\d{2}$/.test(text)), `时间格式必须是 HH:MM，实际 ${times.join("|")}`);
 
-  const statusline = allByClass(detail, "status-chat-statusline");
+  const statusline = allByClass(host, "status-chat-statusline");
   assert.equal(statusline.length, 1, "页尾必须有一行状态");
   assert.ok(textOf(statusline[0]).includes("进行中"));
   assert.ok(textOf(statusline[0]).includes("2 排队"));
 
-  const inputs = allByClass(detail, "status-chat-input");
+  const inputs = allByClass(host, "status-chat-input");
   assert.equal(inputs.length, 1, "详情子页必须有自己的输入框");
-  const chips = allByClass(detail, "status-chat-project-chip");
+  const chips = allByClass(host, "status-chat-project-chip");
   assert.equal(chips.length, 1, "详情子页必须有项目名 chip");
   assert.ok(textOf(chips[0]).includes("flashMaker"), "chip 必须显示 workspace.name");
 
-  const detailHTML = detail.children.map(textOf).join("") + turns.map(node => node.innerHTML).join("");
+  const detailHTML = host.children.map(textOf).join("") + turns.map(node => node.innerHTML).join("");
   assert.ok(!detailHTML.includes("C:/private/secret-root"), "chip 绝不能渲染 root_path");
   assert.ok(!detailHTML.includes("secret-root"));
+  handle.destroy();
 });
 
 test("非当前会话的详情走 §3.1 的 SnapshotOf，且只调用登记端口", async () => {
-  const { doc, stackHost, pages } = setupController();
+  const doc = fakeDocument();
   globalThis.document = doc;
+  const host = new FakeElement("section");
   const fetched = {
     revision: 3,
     session: { id: "s2", name: "总结近三日提交", status: "idle" },
@@ -382,26 +381,24 @@ test("非当前会话的详情走 §3.1 的 SnapshotOf，且只调用登记端�
       return fetched;
     }
   });
-  pages.setModel({ snapshot: fixtureSnapshot() });
-  pages.openPage("status", {
-    title: "状态",
-    mount: host => mountStatus(host, { invoke: stub.invoke })
+  const handle = mountSessionPage(host, {
+    sessionID: "s2",
+    projectName: "flashMaker",
+    invoke: stub.invoke,
+    model: { snapshot: fixtureSnapshot() }
   });
-  const rows = allByClass(pageHostById(stackHost, "status"), "status-session-row");
-  rows[1].fire("click");
   await flush();
 
   assert.deepEqual(seen, ["s2"], "非当前会话必须用登记的 SnapshotOf 端口取该会话快照");
-  const detail = pageHostById(stackHost, "session:s2");
-  assert.ok(detail);
-  const pageText = allByClass(detail, "status-chat-message").map(node => node.innerHTML).join("");
+  const pageText = allByClass(host, "status-chat-message").map(node => node.innerHTML).join("");
   assert.ok(pageText.includes("昨天的提交"));
-  assert.ok(textOf(allByClass(detail, "status-chat-project-chip")[0]).includes("flashMaker"));
-  assert.ok(textOf(allByClass(detail, "status-chat-statusline")[0]).includes("空闲"));
+  assert.ok(textOf(allByClass(host, "status-chat-project-chip")[0]).includes("flashMaker"));
+  assert.ok(textOf(allByClass(host, "status-chat-statusline")[0]).includes("空闲"));
 
   for (const method of stub.methods()) {
     assert.ok(ALLOWED_PORTS.has(method), `不得调用 §3.1 清单外的端口：${method}`);
   }
+  handle.destroy();
 });
 
 test("页面不订阅事件流、不建第二份快照状态、不读 root_path", async () => {
@@ -409,9 +406,9 @@ test("页面不订阅事件流、不建第二份快照状态、不读 root_path"
   assert.ok(!source.includes("seelex:event"), "页面不得自行订阅 seelex:event");
   assert.ok(!source.includes("matchMedia"), "reduced-motion 判据只认 motion.js");
   assert.ok(!source.includes("root_path"), "页面不得读取 root_path（项目地址不在本页）");
-  assert.ok(source.includes('from "./right-pages.js"'), "跨页面打开必须复用 right-pages.js 的 requestPage");
   assert.ok(source.includes('from "./context-usage-bar.js"'), "上下文用量必须复用既有渲染件");
-  assert.ok(source.includes('from "./session-status.js"'), "会话状态词与色点必须复用 session-status.js");
+  assert.ok(source.includes("CONTEXT_USAGE_CSS"), "必须复用 context-usage-bar.js 的样式常量");
+  assert.ok(source.includes('from "./session-status.js"'), "会话状态词必须复用 session-status.js");
   const invoked = [...source.matchAll(/invoke\(\s*"([^"]+)"/g)].map(match => match[1]);
   for (const method of invoked) {
     assert.ok(ALLOWED_PORTS.has(method), `源码出现清单外端口：${method}`);

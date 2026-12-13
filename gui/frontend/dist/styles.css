@@ -506,6 +506,8 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 /* 顶栏右侧：工具按钮 + 窗口三键。整块不是拖动区，否则点击会被拖窗吃掉。
    align-self: stretch 是为了让里面的窗口三键能长到标题栏满高（贴边读起来像系统标题栏）。 */
 .topbar-actions {
+  position: relative;
+  z-index: var(--layer-local-2);
   display: flex;
   align-items: center;
   align-self: stretch;
@@ -513,6 +515,44 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   flex: none;
   padding-right: 8px;
   --wails-draggable: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+.right-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+  --wails-draggable: no-drag;
+  -webkit-app-region: no-drag;
+}
+.app-shell .right-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: calc(var(--r-md) - 2px);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.app-shell .right-mode-btn:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface-2) 85%, transparent);
+}
+.app-shell .right-mode-btn.is-active,
+.app-shell .right-mode-btn[aria-pressed="true"] {
+  color: var(--hl-ink, var(--text-strong));
+  background: var(--hl-fill, var(--surface));
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(0, 0, 0, .08));
 }
 
 .panel { min-width: 0; padding: 16px 14px; overflow-y: auto; background: var(--panel); }
@@ -1809,7 +1849,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   align-items: center;
   justify-content: flex-start;
   gap: 4px;
-  padding: 7px 10px;
+  padding: 4px 10px 6px;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
 }
@@ -7143,12 +7183,15 @@ input[type="checkbox"].ui-switch:disabled {
    transition/按下位移）特异性更高，不加前缀就会被它们改回成"普通圆角按钮"。
    形态照系统标题栏：贴住右上角、无圆角无描边、整格是命中区，关闭键只在悬停时变红。 */
 .app-shell .window-controls {
+  position: relative;
+  z-index: var(--layer-local-2);
   display: flex;
   align-items: stretch;
   align-self: stretch;
   margin-left: 2px;
   margin-right: 0;
   --wails-draggable: no-drag;
+  -webkit-app-region: no-drag;
 }
 /* `.window-controls` 的 display:flex 会盖掉 `[hidden]` 的 display:none（UA 样式特异性更低），
    所以这条不能省——桌面运行时不存在时，三个按钮必须真的不占位。 */
@@ -7165,6 +7208,13 @@ input[type="checkbox"].ui-switch:disabled {
   color: var(--muted);
   cursor: default;
   --wails-draggable: no-drag;
+  -webkit-app-region: no-drag;
+}
+.app-shell .window-control > *,
+.app-shell .window-control svg {
+  pointer-events: none;
+  --wails-draggable: no-drag;
+  -webkit-app-region: no-drag;
 }
 .app-shell .window-control:hover { color: var(--text); background: color-mix(in srgb, var(--text) 9%, transparent); }
 /* 按下不走"按钮被压下去"的位移/投影：系统标题栏的键是按上去变色，不是弹一下。 */
@@ -9343,9 +9393,11 @@ html[data-left-collapsed="true"][data-right-mode="capsule"] .app-shell,
 html[data-left-collapsed="true"][data-right-mode="island"] .app-shell {
   grid-template-columns: var(--nav-w, 112px) 26px minmax(0, 1fr) 0px;
 }
+html[data-right-mode="capsule"] .agent-tree-host,
 html[data-right-mode="capsule"] #conversation-tabs {
   padding-right: 124px;
 }
+html[data-right-mode="island"] .agent-tree-host,
 html[data-right-mode="island"] #conversation-tabs,
 html[data-right-mode="island"] #main-host {
   margin-right: 304px;
@@ -11098,44 +11150,91 @@ body.is-pane-wide .app-shell { --right-w: min(760px, max(360px, 46vw)); }
    层级轨的几何仍由 tree-fork 的 .tf-row--* 负责，这里只做行外观。
    ============================================================ */
 .agent-tree-host {
-  position: absolute;
-  top: 44px;
-  left: 10px;
-  z-index: var(--layer-nav);
-  display: flex;
-  flex-direction: column;
-  width: min(280px, 34vw);
-  max-height: 42vh;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  background: var(--panel-solid);
-  box-shadow: var(--shadow-sm);
-}
-.agent-tree-head {
+  position: relative;
+  z-index: var(--layer-inflow);
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 6px 5px 10px;
-  border-bottom: 1px solid var(--border-hairline);
-}
-.agent-tree-title {
-  flex: 1 1 auto;
   min-width: 0;
-  color: var(--faint);
-  font: 700 11px var(--font-mono);
-  letter-spacing: .08em;
-  text-transform: uppercase;
+  padding: 6px 14px 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
-.agent-tree-toggle { flex: none; }
-.agent-tree-host.is-collapsed .agent-tree-toggle { transform: rotate(180deg); }
+.agent-tree-breadcrumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 7px;
+  margin-left: -7px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  font: 500 12.5px/1.35 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.agent-tree-breadcrumb:hover,
+.agent-tree-host:not(.is-collapsed) .agent-tree-breadcrumb {
+  color: var(--text-strong);
+  background: color-mix(in srgb, var(--surface-2) 65%, transparent);
+}
+.agent-tree-breadcrumb:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 0;
+}
+.agent-tree-breadcrumb-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-tree-crumb {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-tree-crumb.is-current {
+  color: var(--text);
+  font-weight: 550;
+}
+.agent-tree-crumb-sep {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+}
+.agent-tree-breadcrumb-chevron {
+  flex: none;
+  display: inline-flex;
+  color: var(--faint);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.agent-tree-host:not(.is-collapsed) .agent-tree-breadcrumb-chevron {
+  transform: rotate(180deg);
+}
 .agent-tree-host.is-collapsed .agent-tree-body { display: none; }
 .agent-tree-body {
-  flex: 1 1 auto;
-  min-height: 0;
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 14px;
+  z-index: var(--layer-menu);
+  width: min(320px, 42vw);
+  max-height: 44vh;
   overflow-y: auto;
-  padding: 2px 3px 5px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel-solid, var(--surface));
+  box-shadow: var(--shadow-sm);
 }
 .agent-tree-row {
   display: flex;

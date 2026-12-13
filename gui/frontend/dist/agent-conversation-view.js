@@ -323,18 +323,58 @@ export function agentConversationTargetFromForm(form) {
   });
 }
 
+const AGENT_COMPOSER_STYLED_DOCS = new WeakSet();
+const AGENT_COMPOSER_CSS = `
+.composer.agent-conversation-composer .composer-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+}
+.composer.agent-conversation-composer .icon-button,
+.composer.agent-conversation-composer .action-button {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  width: var(--control-h);
+  height: var(--control-h);
+  min-width: var(--control-h);
+  min-height: var(--control-h);
+}
+.composer.agent-conversation-composer .action-button.primary-button {
+  border-radius: var(--r-pill);
+}
+.composer.agent-conversation-composer textarea {
+  resize: none;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+`;
+
+function ensureAgentComposerStyles(doc) {
+  if (!doc?.head || AGENT_COMPOSER_STYLED_DOCS.has(doc)) return;
+  AGENT_COMPOSER_STYLED_DOCS.add(doc);
+  if (doc.getElementById?.("seelex-agent-composer-styles")) return;
+  const style = doc.createElement("style");
+  style.id = "seelex-agent-composer-styles";
+  style.textContent = AGENT_COMPOSER_CSS;
+  doc.head.appendChild(style);
+}
+
 // mountAgentConversationComposer 用与主会话完全相同的模板挂载 composer。
 // 子代理不支持主会话专属的文件/图片/命令工具，模板里的 data-main-only 节点
 // 由 CSS 收起；textarea、状态、发送键仍是同一份结构。
 export function mountAgentConversationComposer(root, options = {}) {
   const form = root?.querySelector?.("[data-agent-chat-form]");
   if (!form) return null;
+  ensureAgentComposerStyles(form.ownerDocument);
   const ref = agentConversationTargetFromForm(form) || normalizeAgentConversationRef(options.ref);
   const controls = mountComposerTemplate(form, composerPrefix(ref));
   form.dataset.agentComposerMounted = "true";
   for (const node of form.querySelectorAll("[data-main-only]")) node.hidden = true;
   if (controls?.prompt) {
-    controls.prompt.rows = 2;
+    controls.prompt.rows = 1;
     controls.prompt.placeholder = ref.bound
       ? `继续对 ${ref.role || "子代理"} 说（${ref.work_item_id || "WorkItem"}）`
       : `继续对 ${ref.session_id} 说`;

@@ -55,10 +55,12 @@ export function mountComposerTemplate(host, prefix = "") {
   }
   const fragment = template.content.cloneNode(true);
   rekeyComposer(fragment, prefix);
+  host.classList?.add?.("composer");
   host.replaceChildren(fragment);
   const ids = composerControlIDs(prefix);
   return {
     form: host,
+    actions: host.querySelector(".composer-actions"),
     prompt: host.querySelector(`#${CSS.escape(ids.prompt)}`),
     status: host.querySelector(`#${CSS.escape(ids.status)}`),
     send: host.querySelector(`#${CSS.escape(ids.send)}`),

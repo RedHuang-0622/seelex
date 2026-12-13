@@ -5,6 +5,7 @@ import {
   buildAgentTree,
   findAgentNode,
   flattenAgentTree,
+  renderAgentBreadcrumbHTML,
   renderAgentTreeHTML
 } from "./agent-tree.js";
 import { buildSubagentGraphDSL, layoutSubagentGraph, mountSubagentGraphCanvas } from "./subagent-graph.js";
@@ -271,7 +272,7 @@ const elements = Object.fromEntries([
   "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins", "left-page-contacts", "left-page-dots", "left-page-swarm", "left-swarm-host", "left-swarm-count", "dot-section", "dot-view", "dot-count", "new-dot", "dot-task-strip",
   // 代理树索引 / swarm 拓扑画布宿主 / 主区子代理会话（M2）：
   // 树与画布共用 snapshot；会话内容由 page-subagent.js 的 mountSubagentConversation 渲染。
-  "agent-tree-host", "agent-tree-body", "agent-tree-toggle",
+  "agent-tree-host", "agent-tree-breadcrumb", "agent-tree-body", "agent-tree-toggle",
   "agent-conversation-host", "agent-conversation-body", "agent-conversation-host-label", "agent-conversation-detail", "agent-conversation-back",
   "composer-compact-status",  "role-session-page", "role-session-close", "role-session-title", "role-session-view",
   "goal-detail-page", "goal-detail-close", "goal-detail-title", "goal-detail-view",
@@ -300,7 +301,7 @@ const elements = Object.fromEntries([
   "diff-modal", "diff-modal-title", "diff-modal-body", "diff-modal-close",
   "interaction-question", "interaction-preview", "interaction-options", "interaction-card",
   "node-detail-page", "node-detail-close", "node-detail-title", "node-detail-content", "toast", "ui-tooltip",
-  "toggle-left-panel", "toggle-right-panel",
+  "toggle-left-panel",
   "message-queue",
   "terminal-panel", "terminal-body", "terminal-tabs", "terminal-collapse",
   "terminal-new", "terminal-close", "terminal-hide", "terminal-button",
@@ -478,15 +479,29 @@ elements["left-nav"]?.addEventListener("click", event => {
   if (button?.dataset.leftPage) showLeftPage(button.dataset.leftPage);
 });
 
-// 代理树：节点点击 → 中间主区打开该子代理会话；收起按钮只切宿主类（不写快照）。
+// 代理树：节点点击 → 中间主区打开该子代理会话并收起下拉；面包屑点击只切宿主类（不写快照）。
+function setAgentTreeExpanded(expanded) {
+  const host = elements["agent-tree-host"];
+  if (!host) return;
+  host.classList.toggle("is-collapsed", !expanded);
+  elements["agent-tree-toggle"]?.setAttribute("aria-expanded", String(Boolean(expanded)));
+}
 elements["agent-tree-body"]?.addEventListener("click", event => {
   const row = event.target?.closest?.("[data-agent-key]");
-  if (row?.dataset.agentKey) openAgentConversation(row.dataset.agentKey);
+  if (!row?.dataset.agentKey) return;
+  openAgentConversation(row.dataset.agentKey);
+  setAgentTreeExpanded(false);
 });
-elements["agent-tree-toggle"]?.addEventListener("click", () => {
+elements["agent-tree-toggle"]?.addEventListener("click", event => {
+  event.stopPropagation();
   const host = elements["agent-tree-host"];
-  const collapsed = Boolean(host?.classList.toggle("is-collapsed"));
-  elements["agent-tree-toggle"]?.setAttribute("aria-expanded", String(!collapsed));
+  const expanded = Boolean(host?.classList.contains("is-collapsed"));
+  setAgentTreeExpanded(expanded);
+});
+document.addEventListener("click", event => {
+  const host = elements["agent-tree-host"];
+  if (!host || host.classList.contains("is-collapsed")) return;
+  if (!host.contains(event.target)) setAgentTreeExpanded(false);
 });
 // 主区子代理会话：返回主会话（销毁挂载）/ 详细对话查看（右栏可 × 副页）。
 elements["agent-conversation-back"]?.addEventListener("click", () => closeAgentConversation());
@@ -637,11 +652,13 @@ function setRightMode(mode, persist = true) {
   root.dataset.rightCollapsed = collapsed ? "true" : "false";
   const pop = document.getElementById("right-overview-popover");
   const cap = document.getElementById("right-overview-capsule");
-  const toggle = document.getElementById("right-overview-toggle");
   pop?.classList.toggle("hidden", next !== "island");
   cap?.classList.toggle("hidden", next !== "capsule");
-  toggle?.setAttribute("aria-expanded", String(next === "island"));
-  elements["toggle-right-panel"]?.setAttribute("aria-pressed", collapsed ? "true" : "false");
+  for (const btn of document.querySelectorAll("#right-mode-switch [data-right-mode-btn]")) {
+    const active = btn.dataset.rightModeBtn === next;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
   if (persist && prev !== next) {
     if (next === "island") {
       animateReveal(pop, [
@@ -697,10 +714,10 @@ function handleDotDockJump(targetSpec) {
   void syncDotPanels((dotPanelDots || []).find(item => item.id === dotPanelSelectedID) || null);
 }
 
-document.getElementById("right-overview-toggle")?.addEventListener("click", event => {
+document.getElementById("right-mode-switch")?.addEventListener("click", event => {
   event.stopPropagation();
-  const current = document.documentElement.dataset.rightMode || "island";
-  setRightMode(current === "island" ? "capsule" : "island");
+  const modeBtn = event.target?.closest?.("[data-right-mode-btn]");
+  if (modeBtn?.dataset.rightModeBtn) setRightMode(modeBtn.dataset.rightModeBtn);
 });
 document.getElementById("right-overview-popover")?.addEventListener("click", event => {
   const modeBtn = event.target?.closest?.("[data-right-mode-btn]");
@@ -888,9 +905,6 @@ showRightPage("status");
 document.getElementById("right-overview-capsule")?.addEventListener("click", event => {
   const modeBtn = event.target?.closest?.("[data-right-mode-btn]");
   setRightMode(modeBtn?.dataset.rightModeBtn || "island");
-});
-document.getElementById("right-dock-to-island")?.addEventListener("click", () => {
-  setRightMode("island");
 });
 // ── 会话页模式（对话 / 轨迹 页内分段）────────────────────────
 // 对话与轨迹是**同一个会话页**的两种模式，不再是两个停靠视图，也不能各自被拖走：
@@ -3592,10 +3606,15 @@ function syncAgentTree(snapshot) {
   });
   lastAgentTree = buildAgentTree({ ...input, dsl: agentTreeDSL });
   const host = elements["agent-tree-host"];
+  const breadcrumb = elements["agent-tree-breadcrumb"];
   const body = elements["agent-tree-body"];
   if (host) host.classList.toggle("hidden", !lastAgentTree);
+  const signature = `${agentTreeSignature(lastAgentTree)}|${agentMainConversationKey}`;
+  if (breadcrumb) {
+    const crumbHTML = renderAgentBreadcrumbHTML(lastAgentTree, { activeKey: agentMainConversationKey });
+    writePanelHTML(breadcrumb, signature, crumbHTML);
+  }
   if (body) {
-    const signature = `${agentTreeSignature(lastAgentTree)}|${agentMainConversationKey}`;
     const html = renderAgentTreeHTML(lastAgentTree, { activeKey: agentMainConversationKey });
     if (writePanelHTML(body, signature, html)) hydrateIcons(body);
   }
@@ -7826,7 +7845,6 @@ function togglePanel(side) {
 }
 
 elements["toggle-left-panel"]?.addEventListener("click", () => togglePanel("left"));
-elements["toggle-right-panel"]?.addEventListener("click", () => togglePanel("right"));
 document.addEventListener("keydown", event => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
   const key = event.key.toLowerCase();

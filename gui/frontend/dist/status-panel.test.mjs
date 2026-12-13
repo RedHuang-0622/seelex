@@ -205,7 +205,7 @@ function portStub() {
   return { invoke, calls };
 }
 
-test("状态读面由快照驱动：指标网格 + 会话卡（旧状态折叠区已删除）", async () => {
+test("状态读面由快照驱动：指标网格 + 上下文用量条 + 账号卡（不再重复渲染会话列表）", async () => {
   globalThis.document = fakeDocument();
   const host = new FakeElement("section");
   const stub = portStub();
@@ -218,16 +218,16 @@ test("状态读面由快照驱动：指标网格 + 会话卡（旧状态折叠�
   assert.deepEqual(tiles.map(textOf), ["75%缓存命中", "50%上下文", "2子代理", "2排队"]);
 
   const rows = allByClass(host, "status-session-row");
-  assert.equal(rows.length, 2, "会话行数量必须等于 snapshot.sessions 条数");
-  assert.deepEqual(rows.map(row => row.dataset.sessionId), ["s1", "s2"]);
-  assert.ok(textOf(rows[0]).includes("整理后端端口"));
-  assert.ok(textOf(rows[0]).includes("进行中"));
-  assert.ok(textOf(rows[1]).includes("总结近三日提交"));
-  assert.ok(textOf(rows[1]).includes("已完成，未读"), "未读态文案来自 session-status.js 的唯一词表");
+  assert.equal(rows.length, 0, "状态页不再重复渲染会话列表");
 
+  const contextHosts = allByClass(host, "status-context-usage");
+  assert.equal(contextHosts.length, 1, "上下文用量卡必须在状态页呈现");
+  assert.ok(contextHosts[0].innerHTML.includes("context-usage-bar"), "上下文用量卡必须渲染水平用量条");
+
+  const accountRows = allByClass(host, "status-account-row");
+  assert.equal(accountRows.length, 1, "账号卡必须渲染账号行");
   const pageText = textOf(host);
   assert.ok(pageText.includes("agent-1"), "账户读数必须仍在状态页呈现（旧账户栏删除后不丢面）");
-  assert.equal(allByClass(host, "status-context-usage").length, 1, "上下文用量卡必须在状态页呈现");
 
   handle.destroy();
 });

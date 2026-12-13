@@ -60,16 +60,49 @@ export function createWindowControls({ controls, min, max, close, desktop } = {}
 
   async function toggleMaximise() {
     if (!available) return maximised;
-    desktop.WindowToggleMaximise();
-    return sync();
+    try {
+      desktop.WindowToggleMaximise();
+    } catch {
+      return maximised;
+    }
+    const result = await sync();
+    // Wails v2 的 WindowToggleMaximise 是异步发往 Win32 消息循环的，
+    // 紧接着的 WindowIsMaximised 可能读到切换前的一帧；补一次短延迟同步兜底。
+    if (typeof globalThis?.setTimeout === "function") {
+      globalThis.setTimeout(() => { void sync(); }, 120);
+    }
+    return result;
   }
 
   function bind() {
     if (bound || !available) return { available };
     bound = true;
-    min?.addEventListener("click", () => desktop.WindowMinimise());
+    min?.addEventListener("click", () => {
+      try {
+        desktop.WindowMinimise();
+      } catch {}
+      min.blur?.();
+    });
     max?.addEventListener("click", () => { void toggleMaximise(); });
-    close?.addEventListener("click", () => desktop.Quit());
+    close?.addEventListener("click", () => {
+      try {
+        desktop.Quit();
+      } catch {}
+    });
+    if (typeof globalThis?.addEventListener === "function") {
+      let resizeTimer = 0;
+      globalThis.addEventListener("resize", () => {
+        if (typeof globalThis?.setTimeout !== "function") {
+          void sync();
+          return;
+        }
+        if (resizeTimer) globalThis.clearTimeout?.(resizeTimer);
+        resizeTimer = globalThis.setTimeout(() => {
+          resizeTimer = 0;
+          void sync();
+        }, 80);
+      });
+    }
     // 三键只在真桌面出现：这里摘掉 hidden，浏览器预览里它一直是 hidden。
     if (controls) controls.hidden = false;
     void sync();
