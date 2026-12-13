@@ -264,10 +264,12 @@ func bashBgDescription() string {
 	return "Dispatch a command to the background job store — this is the entry for anything " +
 		"expected to run longer than the serial budget (" + serialBashBudgetLabel() + "): " +
 		"serial bash refuses a `timeout` above it. That call's result is only an " +
-		"acceptance receipt (handle + log_path), never the command output — use " +
-		"job_output(handle, consume=true) for results, job_kill(handle) to terminate, " +
-		"job_*(op=observe, handle) to look at progress without consuming output, and " +
-		"job_close(handle) to retire it. description is required: one line on what " +
+		"acceptance receipt (handle + log_path), never the command output. " +
+		"Do NOT poll job_output in a loop while a bt-* job is running (wait_ms only applies to child sessions, not bt-*): " +
+		"if no other independent work remains, end your turn and let job.finished auto-backfill wake the next turn. " +
+		"Once finished, use job_output(handle) (or offset/max_bytes/full) to inspect detailed output — output stays readable " +
+		"until explicit job_close(handle) retires and GCs it. Use job_list(handle=...) to inspect progress without consuming, " +
+		"and job_kill(handle) to terminate. description is required: one line on what " +
 		"the command is doing, which becomes the work-table row title. " +
 		// 与 bash 同一个事实源：后台命令与前台命令跑在同一个壳里（审计 D4）。
 		ResolveShellFact().DialectHint()

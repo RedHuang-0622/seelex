@@ -73,12 +73,12 @@ func jobOutputSchema() map[string]interface{} {
 	return map[string]interface{}{
 		"type": "object",
 		"properties": map[string]interface{}{
-			"handle":    map[string]interface{}{"type": "string", "description": "作业句柄（bt-*，或 session_spawn 返回的下级会话 ID）"},
-			"consume":   map[string]interface{}{"type": "boolean", "description": "false/缺省 = 非消费读（游标不动、终态不销项，重复读一致）；true = 提交这次增量"},
-			"wait_ms":   map[string]interface{}{"type": "integer", "description": "仅下级会话：有界等待毫秒数（上限 30000，0/缺省 = 不等待）"},
-			"offset":    map[string]interface{}{"type": "integer", "description": "可选：按偏移读一段（不动游标）"},
-			"max_bytes": map[string]interface{}{"type": "integer", "description": "可选：这一段的上限"},
-			"full":      map[string]interface{}{"type": "boolean", "description": "可选：等价 offset=0 且不限（仍受单次上限约束）"},
+			"handle":    map[string]interface{}{"type": "string", "description": "作业句柄（bt-* 后台命令，或 session_spawn 返回的下级会话 ID 如 s-*）"},
+			"consume":   map[string]interface{}{"type": "boolean", "description": "false/缺省 = 非消费读（游标不动，重复读一致）；true = 推进增量游标（不销项、不 GC 输出；记录与输出保留至显式调用 job_close）"},
+			"wait_ms":   map[string]interface{}{"type": "integer", "description": "仅下级会话（s-*）有效：有界等待毫秒数（上限 30000，0/缺省 = 不等待）。bt-* 后台作业不支持 wait_ms 且严格非阻塞；切勿对运行中的 bt-* 轮询，应直接结束本轮等待 job.finished 自动回填"},
+			"offset":    map[string]interface{}{"type": "integer", "description": "可选：按偏移读一段（不动游标，仅 bt-*）"},
+			"max_bytes": map[string]interface{}{"type": "integer", "description": "可选：这一段的上限（仅 bt-*）"},
+			"full":      map[string]interface{}{"type": "boolean", "description": "可选：等价 offset=0 且不限（仍受单次上限约束，仅 bt-*）"},
 		},
 		"required": []string{"handle"},
 	}
@@ -101,11 +101,14 @@ func jobListDescription() string {
 }
 
 func jobOutputDescription() string {
-	return "Read a managed job's not-yet-delivered output delta (bt-*), or a child session's latest turn " +
-		"(session ID). Non-blocking for bt-*; child sessions accept an optional wait_ms (max 30000, 0 = do not wait). " +
-		"Default (consume=false) is a non-consuming read: the cursor does not move and a terminal job is not retired, so reading twice returns the same bytes. " +
-		"Pass consume=true to commit the delta (advance the cursor; a terminal job is then retired). " +
-		"offset/max_bytes/full re-read a byte range without touching the cursor (bt-* only)."
+	return "Read a managed job's detailed output or delta (bt-*), or a child session's latest turn " +
+		"(session ID, e.g. s-*). wait_ms ONLY applies to child sessions (max 30000, 0 = do not wait), " +
+		"NOT bt-* background shell jobs — bt-* is strictly non-blocking and ignores wait_ms. " +
+		"For a running bt-* job, do NOT poll job_output in a loop; if no other independent work remains, " +
+		"end the current turn and let job.finished auto-backfill wake the next turn with the terminal result. " +
+		"Default (consume=false) is a non-consuming read (cursor does not move); consume=true advances the delta cursor. " +
+		"Reading via job_output never retires or GCs the job record or stored output — detailed output stays readable " +
+		"(including offset/max_bytes/full for bt-*) until you explicitly call job_close(handle)."
 }
 
 func jobKillDescription() string {
@@ -115,7 +118,8 @@ func jobKillDescription() string {
 }
 
 func jobCloseDescription() string {
-	return "Close a managed job: kill it if still running, then retire the row from the projection. " +
+	return "Close a managed job: kill it if still running, retire the row from the projection, " +
+		"and GC its stored output file (bt-*). " +
 		"For a child session handle this archives the session (archive-not-delete: its content stays readable)."
 }
 
@@ -267,19 +271,99 @@ func (r *Router) scopedJobOutput(ctx context.Context, argsJSON string) (string, 
 		}
 		return r.childJobOutput(ctx, child, wait)
 	}
-	// 区间读是**非消费**的（不动游标），所以它走 fetch 的 offset 分支，而不是 peek：
-	// peek 的语义是"看未交付增量"，区间读的语义是"重读某一段"，两者参数不相容。
-	op := JobOpPeek
-	if wantsRange || input.Consume {
-		op = JobOpFetch
+	// 区间读是**非消费**的（不动游标、不销项不 GC）；
+	// 增量读（consume=false 或 consume=true）同样**绝不销项、绝不 GC 产出文件**——
+	// bt-* 走与下级会话一致的生命周期：job.finished 自动回填，job_output 随时查看详细内容，
+	// 直到显式调用 job_close 才销项并 GC 磁盘输出。
+	if wantsRange {
+		raw, err := r.scopedJobManage(ctx, mustMarshalJobArgs(jobManageInput{
+			Op:       JobOpFetch,
+			Handle:   handle,
+			Offset:   input.Offset,
+			MaxBytes: input.MaxBytes,
+			Full:     input.Full,
+		}))
+		if err != nil {
+			return "", err
+		}
+		return rewriteRunningBTOutputHint(raw, input.WaitMS), nil
 	}
-	return r.scopedJobManage(ctx, mustMarshalJobArgs(jobManageInput{
-		Op:       op,
-		Handle:   handle,
-		Offset:   input.Offset,
-		MaxBytes: input.MaxBytes,
-		Full:     input.Full,
-	}))
+	return r.readBTJobOutput(ctx, handle, input.Consume, input.WaitMS)
+}
+
+// readBTJobOutput 读取 bt-* 后台作业的增量输出：严格非阻塞、永不销项/GC，
+// 记录与产出文件保留至显式 job_close。
+func (r *Router) readBTJobOutput(ctx context.Context, handle string, consume bool, waitMS *int) (string, error) {
+	if !r.asyncEnabled() || r.async == nil {
+		return "", fmt.Errorf("%s: %s", jobOutputToolName, asyncDisabledText)
+	}
+	sessionID := r.sessionKey(ctx)
+	run, ok := r.async.snapshot(handle)
+	if !ok {
+		if state, retired := r.async.retiredState(handle); retired {
+			return "", fmt.Errorf("job_output: 句柄 %q 已关闭并 GC（终态 %s）", handle, state)
+		}
+		return "", fmt.Errorf("job_output: 未知句柄 %q（可能已被驱逐，或进程重启后登记表已清空）", handle)
+	}
+	if run.sessionID != sessionID {
+		return "", fmt.Errorf("job_output: 句柄 %q 不属于本会话", handle)
+	}
+	next, delta, truncated, ok := r.async.advanceTail(handle, asyncPollTailBudget)
+	if !ok {
+		return "", fmt.Errorf("job_output: 句柄 %q 已不在登记表里", handle)
+	}
+	if consume {
+		r.async.markCursor(handle, next, truncated)
+	}
+	fresh, ok := r.async.snapshot(handle)
+	if !ok {
+		return "", fmt.Errorf("job_output: 句柄 %q 已不在登记表里", handle)
+	}
+	payload := polledPayload(fresh, delta, truncated)
+	payload.Hint = btJobOutputHint(fresh.state, truncated, waitMS)
+	encoded, err := encodeAsync(payload)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
+
+// btJobOutputHint 生成 bt-* 作业的确定性提示（不含时间戳，保持 prompt cache 稳定）：
+// 运行中明确禁止轮询并说明 wait_ms 仅对 s-* 下级会话有效；终态说明内容保留至 job_close 才 GC。
+func btJobOutputHint(state interface{ String() string }, truncated bool, waitMS *int) string {
+	var hint string
+	switch state {
+	case asyncStateRunning:
+		if waitMS != nil && *waitMS > 0 {
+			hint = "作业仍在运行。wait_ms 仅对下级会话（s-*）生效，bt-* 后台作业严格非阻塞并已忽略 wait_ms；" +
+				"切勿循环轮询 job_output。若无其它独立工作，请直接结束本轮对话，待作业完成后由 job.finished 自动回填并唤醒下一轮（或调用 job_kill(handle) 终止）。"
+		} else {
+			hint = "作业仍在运行（bt-* 严格非阻塞）。切勿循环轮询 job_output；" +
+				"若无其它独立工作，请直接结束本轮对话，待作业完成后由 job.finished 自动回填并唤醒下一轮（或调用 job_kill(handle) 终止）。"
+		}
+	case asyncStateKilled:
+		hint = "作业已被终止；以上为输出内容。记录与详细输出保留至显式调用 job_close(handle) 才销项并 GC；期间可用 job_output(handle, full=true 或 offset/max_bytes) 查阅。"
+	default:
+		hint = "作业已结束；以上为输出内容。记录与详细输出保留至显式调用 job_close(handle) 才销项并 GC；期间可用 job_output(handle, full=true 或 offset/max_bytes) 查阅。"
+	}
+	if truncated {
+		hint += " 输出已按上限截断，可用 offset/max_bytes 分段读或查看 log_path。"
+	}
+	return hint
+}
+
+// rewriteRunningBTOutputHint 改写区间读在 bt-* 仍处于 running 时的 hint，避免模型误轮询。
+func rewriteRunningBTOutputHint(raw string, waitMS *int) string {
+	var payload asyncPayload
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil || payload.State != asyncStateRunning {
+		return raw
+	}
+	payload.Hint = btJobOutputHint(payload.State, payload.Truncated, waitMS)
+	encoded, err := encodeAsync(payload)
+	if err != nil {
+		return raw
+	}
+	return string(encoded)
 }
 
 func (r *Router) scopedJobKill(ctx context.Context, argsJSON string) (string, error) {
@@ -305,7 +389,53 @@ func (r *Router) scopedJobClose(ctx context.Context, argsJSON string) (string, e
 	} else if ok {
 		return r.childJobClose(ctx, child)
 	}
-	return r.scopedJobManage(ctx, mustMarshalJobArgs(jobManageInput{Op: JobOpDone, Handle: handle}))
+	if !r.asyncEnabled() || r.async == nil {
+		return "", fmt.Errorf("%s: %s", jobCloseToolName, asyncDisabledText)
+	}
+	sessionID := r.sessionKey(ctx)
+	run, ok := r.async.snapshot(handle)
+	if !ok {
+		if state, retired := r.async.retiredState(handle); retired {
+			rendered, err := renderObserved([]string{fmt.Sprintf("- %s %s 已关闭并 GC（重复 job_close 无副作用）", handle, state)})
+			if err != nil {
+				return "", err
+			}
+			return string(rendered), nil
+		}
+		return "", fmt.Errorf("job_close: 未知句柄 %q（可能已关闭，或进程重启后登记表已清空）", handle)
+	}
+	if run.sessionID != sessionID {
+		return "", fmt.Errorf("job_close: 句柄 %q 不属于本会话", handle)
+	}
+	if run.state == asyncStateRunning {
+		if _, err := (&jobManager{router: r}).Kill(ctx, JobHandle{Handle: handle}); err != nil {
+			return "", err
+		}
+		select {
+		case <-run.done:
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
+		if latest, stillThere := r.async.snapshot(handle); stillThere && latest.state == asyncStateRunning {
+			// 某些进程内取消句柄（如 inline stub）不异步回调 finish，这里兜底收敛终态以便安全 GC。
+			r.async.finish(handle, asyncKilledExit)
+		}
+		if latest, stillThere := r.async.snapshot(handle); stillThere {
+			run = latest
+		}
+	}
+	if !r.async.retire(handle) {
+		return "", fmt.Errorf("job_close: 句柄 %q 无法关闭（已被关闭或驱逐）", handle)
+	}
+	encoded, err := encodeAsync(asyncPayload{
+		Status: "retired", Handle: run.handle, Kind: run.kind, State: run.state,
+		ExitCode: run.exit, Summary: run.summary,
+		Hint: "作业已关闭并 GC：行已从工作打点表移除，磁盘输出文件已回收。",
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
 }
 
 func decodeJobHandleArgs(toolName, argsJSON string) (string, error) {

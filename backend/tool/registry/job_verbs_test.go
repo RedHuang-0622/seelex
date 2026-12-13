@@ -98,16 +98,16 @@ func TestJobVerbToolsAreRegisteredTogether(t *testing.T) {
 	}
 }
 
-func TestJobOutputDefaultsToNonConsumingAndConsumeCommits(t *testing.T) {
+func TestJobOutputDefaultsToNonConsumingAndConsumeCommitsWithoutGC(t *testing.T) {
 	router, catalog := jobVerbRouter(t)
 	ctx := asyncTestCtx(t.TempDir(), "sess-job-output")
-	handle, _ := beginJobForVerbTest(t, router, "sess-job-output", "audit findings\n")
+	handle, logPath := beginJobForVerbTest(t, router, "sess-job-output", "audit findings\n")
 
 	first := decodeVerbPayload(t, callTool(t, catalog, ctx, jobOutputToolName, `{"handle":"`+handle+`"}`))
 	if !strings.Contains(first.Output, "audit findings") {
 		t.Fatalf("首次非消费读必须给出增量，得 %q", first.Output)
 	}
-	// 判据一：缺省两次一致（游标没动、终态没销项）。
+	// 判据一：缺省两次一致（游标没动、不销项不 GC）。
 	second := decodeVerbPayload(t, callTool(t, catalog, ctx, jobOutputToolName, `{"handle":"`+handle+`"}`))
 	if second.Output != first.Output {
 		t.Fatalf("job_output 缺省必须非消费：first=%q second=%q", first.Output, second.Output)
@@ -117,9 +117,26 @@ func TestJobOutputDefaultsToNonConsumingAndConsumeCommits(t *testing.T) {
 	if !strings.Contains(committed.Output, "audit findings") {
 		t.Fatalf("consume=true 必须提交同一段增量，得 %q", committed.Output)
 	}
-	// 终态 + 已交付 ⇒ 销项：再读必须报错，而不是重复交付。
+	// 判据二：job_output 只查看详细内容/推进增量游标，不销项也不 GC 产出文件——直到显式 job_close。
+	if _, err := os.Stat(logPath); err != nil {
+		t.Fatalf("job_output(consume=true) 不得 GC 产出文件：%v", err)
+	}
+	afterConsume := decodeVerbPayload(t, callTool(t, catalog, ctx, jobOutputToolName, `{"handle":"`+handle+`"}`))
+	if afterConsume.Output != "" {
+		t.Fatalf("consume=true 推进游标后再次增量读应为空，得 %q", afterConsume.Output)
+	}
+	// 详细内容仍可通过 full/offset 反复查阅。
+	fullRead := decodeVerbPayload(t, callTool(t, catalog, ctx, jobOutputToolName, `{"handle":"`+handle+`","full":true}`))
+	if !strings.Contains(fullRead.Output, "audit findings") {
+		t.Fatalf("job_output(consume=true) 之后仍必须可用 full=true 查阅详细输出，得 %q", fullRead.Output)
+	}
+	// 显式 job_close 才销项并 GC 产出文件。
+	callTool(t, catalog, ctx, jobCloseToolName, `{"handle":"`+handle+`"}`)
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatalf("job_close 之后必须 GC 产出文件，stat err=%v", err)
+	}
 	if _, err := catalog[jobOutputToolName](ctx, `{"handle":"`+handle+`"}`); err == nil {
-		t.Fatal("consume=true 取回终态作业后必须销项：再读应当报错")
+		t.Fatal("job_close 销项并 GC 后再读应当报错")
 	}
 }
 
@@ -138,19 +155,52 @@ func TestJobOutputRejectsConsumeWithRange(t *testing.T) {
 	}
 }
 
-func TestJobCloseRetiresRowButKeepsRecord(t *testing.T) {
+func TestJobCloseRetiresRowAndGCsOutput(t *testing.T) {
 	router, catalog := jobVerbRouter(t)
 	ctx := asyncTestCtx(t.TempDir(), "sess-job-close")
-	handle, logPath := beginJobForVerbTest(t, router, "sess-job-close", "kept evidence\n")
+	handle, logPath := beginJobForVerbTest(t, router, "sess-job-close", "kept until close\n")
 
+	// 未 close 前产出文件保留。
+	if _, err := os.Stat(logPath); err != nil {
+		t.Fatalf("close 前产出文件必须存在：%v", err)
+	}
 	callTool(t, catalog, ctx, jobCloseToolName, `{"handle":"`+handle+`"}`)
 	// 行离开投影（在册名单里没有它了）。
 	if listed := callTool(t, catalog, ctx, jobListToolName, `{}`); strings.Contains(listed, handle) {
 		t.Fatalf("job_close 之后该行不应再出现在 job_list 里：%q", listed)
 	}
-	// 但记录与正文不删：log 文件仍在盘上（归档 ≠ 删除）。
-	if _, err := os.Stat(logPath); err != nil {
-		t.Fatalf("job_close 不得删除产出（归档不是删除）：%v", err)
+	// 直到 close 才 GC 掉对应的磁盘输出内容。
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatalf("job_close 必须 GC 产出文件，stat err=%v", err)
+	}
+	// 重复 close 幂等，不报错。
+	callTool(t, catalog, ctx, jobCloseToolName, `{"handle":"`+handle+`"}`)
+}
+
+func TestJobCloseKillsRunningBTAndGCsOutput(t *testing.T) {
+	router, catalog := jobVerbRouter(t)
+	ctx := asyncTestCtx(t.TempDir(), "sess-job-close-running")
+	run, started, err := router.async.beginJob(JobSpec{
+		Kind: JobKindInline, SessionID: "sess-job-close-running", Command: "long-running", Title: "running close test",
+	})
+	if err != nil || !started {
+		t.Fatalf("beginJob: started=%v err=%v", started, err)
+	}
+	if err := router.async.appendNote(run.handle, "partial output\n"); err != nil {
+		t.Fatalf("appendNote: %v", err)
+	}
+	canceled := false
+	router.async.setCancel(run.handle, func() { canceled = true })
+
+	callTool(t, catalog, ctx, jobCloseToolName, `{"handle":"`+run.handle+`"}`)
+	if !canceled {
+		t.Fatal("job_close 对在途作业必须先终止执行体")
+	}
+	if listed := callTool(t, catalog, ctx, jobListToolName, `{}`); strings.Contains(listed, run.handle) {
+		t.Fatalf("job_close 之后该行不应再出现在 job_list 里：%q", listed)
+	}
+	if _, err := os.Stat(run.logPath); !os.IsNotExist(err) {
+		t.Fatalf("job_close 之后必须 GC 产出文件，stat err=%v", err)
 	}
 }
 

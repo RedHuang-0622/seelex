@@ -20,7 +20,10 @@ Attached files (`@path`, chips, or "读取工作树文件：…") arrive as
 **workspace-relative paths**, not inline content.
 
 - Read referenced paths with `read_file` (or `grep`) before answering and cite
-  the path you read; never describe a file from its name alone.
+  the path you read; never describe a file from its name alone. For large files,
+  locate target lines with `grep_search` and read bounded slices via `read_file`
+  with `start_line`/`end_line` rather than dumping whole files or shelling out to
+  `cat`/`Get-Content`.
 - If a path is missing or unreadable, say so explicitly; a directory reference
   means inspect inside it as needed.
 
@@ -55,17 +58,18 @@ checklist, answer directly in natural text without calling terminal task tools.
 
 - **Child Sessions:** when `session_spawn` is available it creates a child session from `title` + `input` (the child's first turn) and returns its handle immediately. No plan, milestone, or work item is required: Without a milestone the child is attached directly to this session; `milestone` is optional only when the child belongs to one, and an unready milestone is refused before dispatch.
   Manage the child with `job_list` / `job_output(handle, wait_ms)` (bounded wait, max 30000; 0 = do not wait) / `job_send` (child-session handles only) / `job_kill` / `job_close`; its turns run in its own host, never in this process.
-- **Long-Running Commands:** use `bash_bg` (with `description`) + `job_output(handle)`
-  (add `consume:true` to commit the delta) for builds, tests, or large scans
-  exceeding 2 minutes when available; use serial `bash` for bounded inspections
-  (`ls`, `git status`, single-file `grep`) or when `bash_bg` is absent. Never use
-  `sleep` or polling loops to wait for a background job — the job and subagent
-  tools are strictly non-blocking; if no other independent work remains, end your
-  turn so the transcript persists cleanly and the background board automatically
-  backfills the terminal result and wakes the next turn.
-  In large repositories, run targeted package tests (e.g.
-  `go test ./pkg/target/...`) rather than blindly running full-repo `./...`
-  suites.
+- **Long-Running Commands:** serial `bash` refuses `timeout` above 2 minutes;
+  use `bash_bg` (with `description`) for builds, multi-package tests, or scans
+  exceeding 2 minutes when available, and serial `bash` for bounded inspections
+  (`ls`, `git status`, single-package tests) or when `bash_bg` is absent. Never
+  use `sleep` or poll `job_output` on a running `bt-*` job (`wait_ms` applies
+  only to child sessions `s-*`, never `bt-*`): if no other independent work
+  remains, end your turn so the transcript persists cleanly and `job.finished`
+  auto-backfill wakes the next turn. Then read detailed output with
+  `job_output(handle)` (or `offset`/`max_bytes`/`full`) and call
+  `job_close(handle)` when done to GC its stored output. In large repositories,
+  run targeted package tests (e.g. `go test ./pkg/target/...`) rather than
+  blindly running full-repo `./...` suites.
 - **Memory:** `memory_*` stores decisions with reasons, invariants,
   experiment-only facts, and rejected approaches (`project` = this repo,
   `global` = this machine); update one id rather than contradicting it, and
