@@ -1,7 +1,7 @@
 import { escapeHtml, icon } from "./components.js";
 import { invokeBridge } from "./bridge-api.js";
 import { activeGoalFrame, renderGoalPanel } from "./goal-board-view.js";
-import { renderWorkbenchSummary } from "./workbench-summary.js";
+import { formatLiveElapsed, renderWorkbenchSummary } from "./workbench-summary.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
 import { ensurePageStyles } from "./page-factory.js";
 import { formatEventTime } from "./team-board-view.js";
@@ -33,8 +33,67 @@ import { workItemStatusLabel, workTableView } from "./work-table.js";
 // styles.css，本批次不得改 God 文件，因此与 tool-record-board.js / team-board-view.js
 // 同一条既有做法：模块自带 CSS 常量，注入一次（同 id 已存在则复用）。
 const PAGE_CSS = `
-.page-workbench { display: grid; gap: 14px; align-content: start; min-width: 0; padding: 14px; }
-.page-workbench > [data-wb="tasks"] { display: grid; gap: 14px; min-width: 0; }
+.page-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-content: start;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 14px;
+}
+.page-workbench > section { min-width: 0; max-width: 100%; }
+.page-workbench > [data-wb="tasks"] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+.page-workbench [data-wb-trace-table] { table-layout: fixed; width: 100%; max-width: 100%; box-sizing: border-box; }
+.page-workbench [data-wb-trace-table] th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.page-workbench [data-wb-trace-table] th[data-wb-trace-col="time"] { width: 46px; }
+.page-workbench [data-wb-trace-table] th[data-wb-trace-col="event"] { width: 84px; }
+.page-workbench [data-wb-trace-table] th[data-wb-trace-col="actor"] { width: 56px; }
+.page-workbench [data-wb-trace-table] td { min-width: 0; }
+.page-workbench [data-wb-trace-table] td[data-wb-trace-col="time"],
+.page-workbench [data-wb-trace-table] td[data-wb-trace-col="event"],
+.page-workbench [data-wb-trace-table] td[data-wb-trace-col="actor"] {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* seelex-motion:
+   purpose=feedback
+   cast=wb-marquee-text; static=wb-marquee
+   choreography=single
+   reduced-motion=instant-state
+*/
+.page-workbench .wb-marquee {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.page-workbench .wb-marquee-text {
+  display: inline;
+}
+.page-workbench .wb-marquee.is-marquee-active {
+  text-overflow: clip;
+}
+.page-workbench .wb-marquee.is-marquee-active > .wb-marquee-text {
+  display: inline-block;
+  will-change: transform;
+  animation: wb-marquee-pan var(--wb-marquee-duration, var(--duration-slow)) var(--ease-standard) var(--duration-fast) infinite alternate;
+}
+@keyframes wb-marquee-pan {
+  0%, 12% { transform: translateX(0); }
+  88%, 100% { transform: translateX(calc(-1 * var(--wb-marquee-shift, 0px))); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-workbench .wb-marquee.is-marquee-active > .wb-marquee-text {
+    animation: none;
+    transform: none;
+  }
+}
 `;
 
 // WORKBENCH_DETAIL_EVENT 是「工作台页下钻 → 既有详情弹窗」的**唯一**通道。
@@ -132,7 +191,7 @@ function traceHtml(snapshot) {
         <td data-wb-trace-col="time">${escapeHtml(point.time)}</td>
         <td data-wb-trace-col="event">${escapeHtml(point.event)}</td>
         <td data-wb-trace-col="actor">${escapeHtml(point.actor)}</td>
-        <td data-wb-trace-col="detail">${escapeHtml(point.detail)}</td>
+        <td data-wb-trace-col="detail"><span class="wb-marquee" data-wb-marquee title="${escapeHtml(point.detail)}"><span class="wb-marquee-text" data-wb-marquee-text>${escapeHtml(point.detail)}</span></span></td>
       </tr>`).join("")}</tbody>`
     : '<tbody><tr><td colspan="4"><p class="team-caption" data-wb-trace-empty>还没有打点</p></td></tr></tbody>';
   return `${sectionHeadHtml("timeline", "打点表", points.length ? String(points.length) : "")}<table class="team-table" data-wb-trace-table aria-label="打点表">${head}${body}</table>`;
@@ -174,6 +233,45 @@ export function mount(host, ports = { invoke: invokeBridge }) {
   // toolBoard / selectedTool 是端口读数与本页的纯 UI 态（选中哪根柱子），不是快照状态。
   let toolBoard = null;
   let selectedTool = "";
+  let elapsedTimer = null;
+
+  function syncElapsedTimer() {
+    const nodes = typeof root.querySelectorAll === "function"
+      ? root.querySelectorAll("[data-workbench-elapsed-live]")
+      : [];
+    if (!nodes.length || destroyed) {
+      if (elapsedTimer !== null) {
+        clearInterval(elapsedTimer);
+        elapsedTimer = null;
+      }
+      return;
+    }
+    if (elapsedTimer !== null || typeof setInterval !== "function") return;
+    elapsedTimer = setInterval(() => {
+      if (destroyed) {
+        clearInterval(elapsedTimer);
+        elapsedTimer = null;
+        return;
+      }
+      const liveNodes = root.querySelectorAll("[data-workbench-elapsed-live]");
+      if (!liveNodes.length) {
+        clearInterval(elapsedTimer);
+        elapsedTimer = null;
+        return;
+      }
+      const nowMs = Date.now();
+      for (const el of liveNodes) {
+        const startedAt = el.dataset?.workbenchElapsedLive || el.getAttribute?.("data-workbench-elapsed-live") || "";
+        const nextText = formatLiveElapsed(startedAt, nowMs);
+        if (!nextText) continue;
+        const textNode = el.querySelector?.("span");
+        if (textNode && textNode.textContent !== nextText) {
+          textNode.textContent = nextText;
+          el.setAttribute?.("title", `耗时 ${nextText}`);
+        }
+      }
+    }, 1000);
+  }
 
   function paintTools() {
     const enabled = Boolean(toolBoard?.enabled);
@@ -194,6 +292,7 @@ export function mount(host, ports = { invoke: invokeBridge }) {
     tasksHost.innerHTML = tasksHtml(snapshot);
     paintTools();
     traceHost.innerHTML = traceHtml(snapshot);
+    syncElapsedTimer();
   }
 
   // update 是页面数据的**唯一**推进口：只认 app.js 推进来的同一份 model。
@@ -277,6 +376,12 @@ export function mount(host, ports = { invoke: invokeBridge }) {
       submitWorkStatus(statusButton.dataset.workbenchStatus, statusButton.dataset.status || "doing");
       return;
     }
+    const runDetail = event.target.closest?.("[data-workbench-detail]");
+    if (runDetail?.dataset.workbenchDetail) {
+      event.preventDefault?.();
+      emitDetail({ kind: "node", id: runDetail.dataset.workbenchDetail });
+      return;
+    }
     const bar = event.target.closest?.("[data-tool-record-tool]");
     if (bar) {
       selectToolBar(bar);
@@ -298,12 +403,61 @@ export function mount(host, ports = { invoke: invokeBridge }) {
     selectToolBar(bar);
   });
 
+  function resolveMarqueeTarget(node) {
+    if (!node || typeof node.closest !== "function") return { marquee: null, scope: null };
+    const direct = node.closest("[data-wb-marquee]");
+    if (direct) return { marquee: direct, scope: direct };
+    const rowButton = node.closest(".workbench-run-main");
+    if (rowButton) {
+      return { marquee: rowButton.querySelector?.("[data-wb-marquee]") || null, scope: rowButton };
+    }
+    return { marquee: null, scope: null };
+  }
+
+  function startMarquee(marquee) {
+    if (!marquee) return;
+    const overflow = Math.ceil((Number(marquee.scrollWidth) || 0) - (Number(marquee.clientWidth) || 0));
+    if (overflow <= 2) {
+      stopMarquee(marquee);
+      return;
+    }
+    const durationSec = Math.max(2.2, Math.min(14, overflow / 48 + 1.2)).toFixed(2);
+    marquee.style?.setProperty?.("--wb-marquee-shift", `${overflow}px`);
+    marquee.style?.setProperty?.("--wb-marquee-duration", `${durationSec}s`);
+    marquee.classList?.add?.("is-marquee-active");
+  }
+
+  function stopMarquee(marquee) {
+    if (!marquee) return;
+    marquee.classList?.remove?.("is-marquee-active");
+    marquee.style?.removeProperty?.("--wb-marquee-shift");
+    marquee.style?.removeProperty?.("--wb-marquee-duration");
+  }
+
+  root.addEventListener("mouseover", event => {
+    const { marquee } = resolveMarqueeTarget(event.target);
+    if (marquee) startMarquee(marquee);
+  });
+
+  root.addEventListener("mouseout", event => {
+    const { marquee, scope } = resolveMarqueeTarget(event.target);
+    if (!marquee) return;
+    if (scope && typeof scope.contains === "function" && event.relatedTarget && scope.contains(event.relatedTarget)) {
+      return;
+    }
+    stopMarquee(marquee);
+  });
+
   loadToolBoard();
 
   return {
     update,
     destroy() {
       destroyed = true;
+      if (elapsedTimer !== null) {
+        clearInterval(elapsedTimer);
+        elapsedTimer = null;
+      }
       toolBoard = null;
       model = null;
     }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { renderSubagentList, renderWorkbenchSummary } from "./workbench-summary.js";
+import { formatLiveElapsed, renderSubagentList, renderWorkbenchSummary } from "./workbench-summary.js";
 import { buildSubagentGraphDSL } from "./subagent-graph.js";
 import { buildAgentTreeSource } from "./agent-tree-source.js";
 
@@ -128,4 +128,36 @@ test("工作台与子代理读面迁进页面模块：旧 section 不再挂在 i
 test("empty workbench rows leave the subagent list empty", () => {
   const html = renderSubagentList([], { viewSessionID: "s1" });
   assert.equal((html.match(/class="workbench-run-row/g) || []).length, 0);
+});
+
+test("running background task renders live elapsed attribute from started_at while done task keeps static elapsed", () => {
+  const startedAt = new Date(Date.now() - 65_000).toISOString();
+  assert.equal(formatLiveElapsed(0, 1000), "");
+  assert.equal(formatLiveElapsed(1000, 1500), "500ms");
+  assert.equal(formatLiveElapsed(1000, 13_400), "12.4s");
+  assert.equal(formatLiveElapsed(1000, 66_000), "1m05s");
+
+  const html = renderWorkbenchSummary([
+    {
+      id: "task-live",
+      kind: "task",
+      status: "running",
+      task: "HEAD lint baseline",
+      session_id: "s1",
+      started_at: startedAt,
+      elapsed: "1ms"
+    },
+    {
+      id: "task-done",
+      kind: "task",
+      status: "done",
+      task: "Full unit test",
+      session_id: "s1",
+      started_at: startedAt,
+      elapsed: "279.91s"
+    }
+  ], { viewSessionID: "s1" });
+  assert.match(html, /data-workbench-elapsed-live=/, "运行中后台任务必须带实时耗时刷新标记");
+  assert.match(html, /279\.91s/, "已完成任务保留静态 elapsed");
+  assert.doesNotMatch(html, />1ms</, "运行中后台任务不得一直停留在初始 1ms");
 });

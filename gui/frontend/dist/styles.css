@@ -4298,13 +4298,16 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   border: 0;
 }
 
-.workbench-summary { display: block; min-width: 0; }
-.workbench-summary-board { display: grid; gap: 14px; min-width: 0; }
+.workbench-summary { display: block; min-width: 0; max-width: 100%; }
+.workbench-summary-board { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; max-width: 100%; }
 /* 各大板块通过单层顶级卡片分隔，卡片内部只用发丝线、不存在卡片嵌套 */
 .workbench-block {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
@@ -4464,7 +4467,9 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 /* Task / Subagent = 去框发丝行（消除 Box-in-Box 噪声，全宽对齐，悬停轻底） */
 .workbench-run-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
+  min-width: 0;
   margin: 0;
   padding: 0;
   border-top: 1px solid var(--border-hairline);
@@ -4483,6 +4488,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .workbench-run-row .workbench-run-main[type="button"],
 .workbench-run-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
   width: 100%;
   box-sizing: border-box;
@@ -11229,7 +11235,8 @@ html[data-right-mode="max"] .right-panel {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .right-page[hidden] { display: none; }
 /* 终端页：整节点搬进页面宿主后填满页面。头 / 标签条 / 正文滚动仍归终端自身的
@@ -11239,13 +11246,15 @@ html[data-right-mode="max"] .right-panel {
 /* 起始引导页：全关后列出七个内置页面与快捷键（Ctrl+1…7）。 */
 .right-pages-guide {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   flex: 1 1 auto;
   align-content: start;
   gap: 6px;
   min-width: 0;
   min-height: 0;
   padding: 14px;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .right-pages-guide[hidden] { display: none; }
 .right-pages-guide-row {

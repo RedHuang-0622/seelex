@@ -3,6 +3,9 @@ package gui
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -177,5 +180,133 @@ func TestBridgeSubagentSessionDetailReturnsErrorWhenBothFail(t *testing.T) {
 	}
 	if conv.calls != 1 || conv.viewRef.SessionID != "missing-child" {
 		t.Fatalf("should only attempt child nodeID, not parent sessionID: calls=%d ref=%+v", conv.calls, conv.viewRef)
+	}
+}
+
+type stubSubagentDetailViewSnapshot struct {
+	snapshot protocol.Snapshot
+	err      error
+}
+
+func (s *stubSubagentDetailViewSnapshot) Snapshot(context.Context) (protocol.Snapshot, error) {
+	return s.snapshot, s.err
+}
+
+func TestBridgeSubagentSessionDetailProjectsAsyncWorkItemAndLiveLogTail(t *testing.T) {
+	t.Parallel()
+
+	logPath := filepath.Join(t.TempDir(), "gotest.log")
+	prefix := strings.Repeat("old line\n", 2500) // > 16 KiB to verify windowed tail
+	tailText := "PASS\nok  \tgithub.com/RedHuang-0622/seelex/gui\t1.23s\n"
+	content := prefix + tailText
+	if err := os.WriteFile(logPath, []byte(content), 0o600); err != nil {
+		t.Fatalf("write temp log: %v", err)
+	}
+
+	startedAt := time.Now().Add(-5 * time.Second)
+	conv := &stubSubagentDetailConversation{err: errors.New("should not query conversation for async job")}
+	snap := &stubSubagentDetailViewSnapshot{
+		snapshot: protocol.Snapshot{
+			Runtime: protocol.RuntimeState{
+				WorkTable: []protocol.WorkItem{
+					{
+						ID:          "async:bt-1",
+						SourceID:    "async:bt-1",
+						Kind:        "task",
+						Phase:       "task",
+						Task:        "运行全仓测试",
+						Description: "后台命令: go test ./...（handle=bt-1）",
+						Status:      "running",
+						Attachments: []string{logPath},
+						StartedAt:   startedAt,
+						Elapsed:     "1ms",
+						Trace: []protocol.WorkTracePoint{
+							{
+								At:        startedAt,
+								Status:    "running",
+								Operation: "async_probe",
+								Evidence:  "running · 输出 0B",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	bridge := &Bridge{
+		ctx: context.Background(),
+		deps: Dependencies{
+			Subagents:    newUnwiredSubagentInspector(),
+			Conversation: conv,
+			ViewSnapshot: snap,
+		},
+	}
+
+	detail, err := bridge.SubagentSessionDetail("async:bt-1", "parent-sess-1")
+	if err != nil {
+		t.Fatalf("SubagentSessionDetail(async:bt-1) failed: %v", err)
+	}
+	if conv.calls != 0 {
+		t.Fatalf("async job detail must not call Conversation.View, got %d calls", conv.calls)
+	}
+	if detail == nil || detail.Async == nil {
+		t.Fatalf("expected non-nil detail.Async, got %+v", detail)
+	}
+	if !detail.Async.Found {
+		t.Fatalf("expected detail.Async.Found=true, got %+v", detail.Async)
+	}
+	if detail.Async.Handle != "bt-1" {
+		t.Fatalf("handle = %q, want bt-1", detail.Async.Handle)
+	}
+	if detail.Async.State != "running" || !detail.Running || detail.Status != protocol.NodeRunning {
+		t.Fatalf("state/running/status = (%q, %v, %q), want (running, true, running)", detail.Async.State, detail.Running, detail.Status)
+	}
+	if detail.Async.Command != "go test ./..." {
+		t.Fatalf("command = %q, want %q", detail.Async.Command, "go test ./...")
+	}
+	if detail.Async.LogPath != logPath {
+		t.Fatalf("log_path = %q, want %q", detail.Async.LogPath, logPath)
+	}
+	if detail.Async.LogBytes != int64(len(content)) {
+		t.Fatalf("log_bytes = %d, want %d", detail.Async.LogBytes, len(content))
+	}
+	if !detail.Async.OutputWindowed {
+		t.Fatalf("expected OutputWindowed=true for >16KiB log")
+	}
+	if !strings.Contains(detail.Async.Output, "ok  \tgithub.com/RedHuang-0622/seelex/gui") {
+		t.Fatalf("output tail missing expected suffix: %q", detail.Async.Output)
+	}
+	if detail.Elapsed == "" || detail.Elapsed == "1ms" {
+		t.Fatalf("expected live recomputed elapsed (>1ms), got %q", detail.Elapsed)
+	}
+	if len(detail.Trace) != 1 || detail.Trace[0].Operation != "async_probe" {
+		t.Fatalf("trace = %+v, want 1 async_probe point", detail.Trace)
+	}
+}
+
+func TestBridgeSubagentSessionDetailReturnsNotFoundAsyncDetailWhenEvicted(t *testing.T) {
+	t.Parallel()
+
+	conv := &stubSubagentDetailConversation{err: errors.New("should not query conversation for async job")}
+	snap := &stubSubagentDetailViewSnapshot{snapshot: protocol.Snapshot{}}
+	bridge := &Bridge{
+		ctx: context.Background(),
+		deps: Dependencies{
+			Subagents:    newUnwiredSubagentInspector(),
+			Conversation: conv,
+			ViewSnapshot: snap,
+		},
+	}
+
+	detail, err := bridge.SubagentSessionDetail("async:bt-99", "parent-sess-1")
+	if err != nil {
+		t.Fatalf("evicted async job should return Found=false without error, got err: %v", err)
+	}
+	if conv.calls != 0 {
+		t.Fatalf("async job detail must not call Conversation.View, got %d calls", conv.calls)
+	}
+	if detail == nil || detail.Async == nil || detail.Async.Found || detail.Async.Handle != "bt-99" {
+		t.Fatalf("expected Async{Handle: bt-99, Found: false}, got %+v", detail)
 	}
 }

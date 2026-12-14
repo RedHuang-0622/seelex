@@ -11,6 +11,7 @@
 //   · 打点表列结构固定为 时间 / 事件 / 操作者 / 说明，行文本来自快照现有字段。
 
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { mount } from "./page-workbench.js";
@@ -268,14 +269,14 @@ test("打点表列结构固定为 时间 / 事件 / 操作者 / 说明，行文�
     ["time", "16:21"],
     ["event", "go test"],
     ["actor", "subagent:sa-1"],
-    ["detail", "go test ./application/conversation"]
+    ["detail", '<span class="wb-marquee" data-wb-marquee title="go test ./application/conversation"><span class="wb-marquee-text" data-wb-marquee-text>go test ./application/conversation</span></span>']
   ], "time/operation/assignee/evidence 如实映射");
   assert.deepEqual(cells[1], [
     ["time", "16:10"],
     ["event", "task_check_node"],
     ["actor", "main:s-1"],
-    ["detail", "&lt;b&gt;已落&lt;/b&gt;"]
-  ], "说明列按 HTML 转义输出，不注入正文");
+    ["detail", '<span class="wb-marquee" data-wb-marquee title="&lt;b&gt;已落&lt;/b&gt;"><span class="wb-marquee-text" data-wb-marquee-text>&lt;b&gt;已落&lt;/b&gt;</span></span>']
+  ], "说明列按单行省略 + 悬停横向滚动动效 + HTML 转义输出，不注入正文");
   handle.destroy();
 });
 
@@ -355,4 +356,60 @@ test("destroy 之后异步端口结果不再写回 DOM（不泄漏定时器 / �
   release();
   await flush();
   assert.equal(section(host, "tools")?.innerHTML || "", before, "destroy 后迟到的端口结果不得改写页面");
+});
+
+test("右栏工作台自适应当前侧栏宽度：禁止横向滚动条，单列条目默认省略并在悬停时播放横向滚动动效", async () => {
+  const [css, pageSource] = await Promise.all([
+    readFile(new URL("./styles.css", import.meta.url), "utf8"),
+    readFile(new URL("./page-workbench.js", import.meta.url), "utf8")
+  ]);
+  assert.match(css, /\.right-page\s*\{[^}]*overflow-x:\s*hidden;[^}]*overflow-y:\s*auto;/,
+    ".right-page 只允许纵向滚动，宽度由左侧分隔线拖拽控制");
+  assert.match(pageSource, /\.page-workbench\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+    ".page-workbench 单列网格必须用 minmax(0, 1fr) 防止宽子项撑破页面");
+  assert.match(pageSource, /\[data-wb-trace-table\]\s*\{[^}]*table-layout:\s*fixed;/,
+    "打点表必须 table-layout: fixed 自适应容器宽度");
+  assert.match(pageSource, /@keyframes\s+wb-marquee-pan\s*\{/,
+    "单列超长条目必须通过 GPU transform 关键帧实现悬停横向滚动动效");
+  assert.match(pageSource, /@media\s*\(prefers-reduced-motion:\s*reduce\)/,
+    "悬停横向滚动动效必须尊重 prefers-reduced-motion");
+  assert.equal(pageSource.includes("wb-trace-detail-scroll"), false,
+    "打点表说明列不得再引入局部横向滚动条");
+
+  const host = fakeHost();
+  const handle = mount(host, { invoke: async () => null });
+  const root = rootOf(host);
+  const makeMarquee = (scrollWidth, clientWidth) => {
+    const classes = new Set();
+    const vars = {};
+    const el = {
+      scrollWidth,
+      clientWidth,
+      classList: {
+        add(name) { classes.add(name); },
+        remove(name) { classes.delete(name); },
+        contains(name) { return classes.has(name); }
+      },
+      style: {
+        setProperty(name, value) { vars[name] = value; },
+        removeProperty(name) { delete vars[name]; }
+      },
+      contains() { return false; },
+      closest(selector) { return selector === "[data-wb-marquee]" ? el : null; }
+    };
+    return { el, classes, vars };
+  };
+
+  const overflowing = makeMarquee(320, 140);
+  root.fire("mouseover", { target: overflowing.el });
+  assert.equal(overflowing.classes.has("is-marquee-active"), true, "超长条目悬停时启动横向滚动动效");
+  assert.equal(overflowing.vars["--wb-marquee-shift"], "180px", "滚动距离精确等于溢出像素");
+  root.fire("mouseout", { target: overflowing.el, relatedTarget: null });
+  assert.equal(overflowing.classes.has("is-marquee-active"), false, "移出后复位回首段省略态");
+  assert.equal(overflowing.vars["--wb-marquee-shift"], undefined);
+
+  const fitting = makeMarquee(120, 140);
+  root.fire("mouseover", { target: fitting.el });
+  assert.equal(fitting.classes.has("is-marquee-active"), false, "未超长条目悬停不触发无意义滚动");
+  handle.destroy();
 });

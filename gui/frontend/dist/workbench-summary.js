@@ -4,6 +4,24 @@ import { sessionDisplayTitle } from "./sidebar.js";
 import { workItemStatusLabel, workItemStatusToken, workTableView, subagentAvatarSeed } from "./work-table.js";
 
 const TODO_NEXT = { pending: "doing", doing: "done", done: "pending" };
+const LIVE_ELAPSED_STATUSES = new Set(["doing", "running", "active", "retry", "queued", "pending", "working", "starting", "in_progress"]);
+
+// formatLiveElapsed 把运行中后台任务的 started_at / created_at 格式化为实时耗时串。
+export function formatLiveElapsed(startedAt, nowMs = Date.now()) {
+  const startMs = typeof startedAt === "number" ? startedAt : Date.parse(String(startedAt || ""));
+  if (!Number.isFinite(startMs) || startMs <= 0) return "";
+  const elapsedMs = Math.max(0, nowMs - startMs);
+  if (elapsedMs < 1000) return `${Math.round(elapsedMs)}ms`;
+  const sec = elapsedMs / 1000;
+  if (sec < 60) return `${sec.toFixed(1)}s`;
+  const totalSec = Math.floor(sec);
+  const mins = Math.floor(totalSec / 60);
+  const remSec = totalSec % 60;
+  if (mins < 60) return `${mins}m${String(remSec).padStart(2, "0")}s`;
+  const hours = Math.floor(mins / 60);
+  const remMin = mins % 60;
+  return `${hours}h${String(remMin).padStart(2, "0")}m`;
+}
 
 function workbenchStatusIcon(status, size = 15) {
   switch (String(status || "").toLowerCase()) {
@@ -156,20 +174,25 @@ function safeAgentAvatar(rawKey, size = 20) {
 
 // runRowChrome 汇总 Task 与 Subagent 两种长任务行共用的读数（状态 / 标题 / 悬停
 // 摘要 / 耗时 chip）：两种行只差"有没有角色头像与认领人"，语言必须是同一套。
-function runRowChrome(row) {
+function runRowChrome(row, nowMs = Date.now()) {
   const status = workItemStatusToken(row.status);
   const label = workItemStatusLabel(status);
   const traces = Array.isArray(row.trace) ? row.trace : [];
   const taskTitle = shorten(row.task || row.description || row.id, 140);
+  const isLive = LIVE_ELAPSED_STATUSES.has(status);
+  const startedAtRaw = isLive ? String(row.started_at || row.created_at || "").trim() : "";
+  const liveElapsed = startedAtRaw ? formatLiveElapsed(startedAtRaw, nowMs) : "";
+  const displayElapsed = liveElapsed || row.elapsed || "";
   const tipParts = [
     taskTitle,
     `状态：${label}`,
-    row.elapsed ? `耗时 ${row.elapsed}` : "",
+    displayElapsed ? `耗时 ${displayElapsed}` : "",
     traces.length ? `${traces.length} 打点` : "",
     row.description && row.description !== row.task ? row.description : "",
   ].filter(Boolean);
-  const elapsedChip = row.elapsed
-    ? `<span class="workbench-run-elapsed" title="耗时 ${escapeHtml(row.elapsed)}">${icon("schedule", 12)}<span>${escapeHtml(row.elapsed)}</span></span>`
+  const liveAttr = liveElapsed ? ` data-workbench-elapsed-live="${escapeHtml(startedAtRaw)}"` : "";
+  const elapsedChip = displayElapsed
+    ? `<span class="workbench-run-elapsed"${liveAttr} title="耗时 ${escapeHtml(displayElapsed)}">${icon("schedule", 12)}<span>${escapeHtml(displayElapsed)}</span></span>`
     : "";
   return { status, label, taskTitle, fullTip: tipParts.join(" · "), elapsedChip };
 }
@@ -181,7 +204,7 @@ function renderLongRunRow(row) {
     <button type="button" class="workbench-run-main" data-workbench-detail="${escapeHtml(row.source_id || row.id)}" title="${escapeHtml(fullTip)}">
       <span class="workbench-run-head">
         <em class="workbench-status-badge is-${escapeHtml(status)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${workbenchStatusIcon(status, 15)}</em>
-        <strong>${escapeHtml(taskTitle)}</strong>
+        <strong class="wb-marquee" data-wb-marquee><span class="wb-marquee-text" data-wb-marquee-text>${escapeHtml(taskTitle)}</span></strong>
         ${elapsedChip}
       </span>
     </button>

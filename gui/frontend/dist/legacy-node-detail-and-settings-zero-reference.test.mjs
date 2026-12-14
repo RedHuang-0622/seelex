@@ -55,7 +55,7 @@ test("新容器是右栏详情子页源节点，且没有弹窗语义", () => {
 test("节点详情经 openDetailPage 打开、经 rightPages.closePage 关闭，不再 setModal", () => {
   // 唯一助手 + 页面 id 由 nodeKey 稳定生成（同一 surface 单实例互斥）。
   assert.match(app, /function openNodeDetail\(/, "openNodeDetail 必须保留");
-  assert.match(app, /openDetailPage\(\s*nodeDetailPageId\(nodeKey\),\s*"node-detail-page",\s*"子代理详情"\s*\)/,
+  assert.match(app, /openDetailPage\(\s*nodeDetailPageId\(nodeKey\),\s*"node-detail-page",\s*(?:"子代理详情"|detailTitle)\s*\)/,
     "节点详情必须走唯一 openDetailPage 助手");
   assert.match(app, /function nodeDetailPageId\(/, "页面 id 只能由一处生成");
   assert.match(app, /`node:\$\{/, "节点详情页 id = node:<key>");

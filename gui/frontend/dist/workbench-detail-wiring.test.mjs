@@ -221,3 +221,29 @@ test("同步数据不写旧面板 DOM：syncGoalProjection 内没有旧目标面
     assert.equal(appCode.includes(hook), false, `app.js 不得再持有 ${hook} 的委托`);
   }
 });
+
+test("页面根委托：后台任务行点击 [data-workbench-detail] 发 WORKBENCH_DETAIL_EVENT(kind=node)，app.js 转调 openNodeDetail", () => {
+  const { root, events, handle } = mountPage();
+  let prevented = false;
+  root.fire("click", {
+    preventDefault() { prevented = true; },
+    target: {
+      closest(selector) {
+        if (selector === "[data-workbench-detail]") return { dataset: { workbenchDetail: "bt-3" } };
+        return null;
+      }
+    }
+  });
+  assert.equal(prevented, true);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, WORKBENCH_DETAIL_EVENT);
+  assert.deepEqual(events[0].detail, { kind: "node", id: "bt-3" });
+  handle.destroy();
+
+  const handlerSlice = appSource.slice(
+    appSource.indexOf("document.addEventListener(WORKBENCH_DETAIL_EVENT"),
+    appSource.indexOf("document.addEventListener(WORKBENCH_DETAIL_EVENT") + 900
+  );
+  assert.match(handlerSlice, /detail\.kind === "node"/, "app.js 必须处理 node 详情下钻");
+  assert.match(handlerSlice, /openNodeDetail\(detail\.id\)/, "app.js 必须调用 openNodeDetail 打开后台任务副页");
+});

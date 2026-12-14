@@ -1,13 +1,22 @@
 package gui
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/kernel/worktable"
 )
+
+const maxAsyncDetailOutputBytes = 16 << 10
 
 // SubagentSessionDetail 返回子代理节点详情（会话记录 + 上下文快照 +
 // 功能打点；条目详情弹窗唯一的数据面）。
@@ -24,6 +33,9 @@ func (bridge *Bridge) SubagentSessionDetail(nodeID, sessionID string) (*protocol
 			return detail, nil
 		}
 		subagentErr = err
+	}
+	if handle, ok := asyncJobHandle(nodeID); ok {
+		return bridge.asyncJobDetailFromSnapshot(ctx, strings.TrimSpace(nodeID), handle, subagentErr)
 	}
 	if bridge.deps.Conversation != nil {
 		targetID := strings.TrimSpace(nodeID)
@@ -54,6 +66,232 @@ func (bridge *Bridge) SubagentSessionDetail(nodeID, sessionID string) (*protocol
 		return nil, subagentErr
 	}
 	return nil, errors.New("当前 Application 未装配子代理详情读面")
+}
+
+func asyncJobHandle(nodeID string) (string, bool) {
+	trimmed := strings.TrimSpace(nodeID)
+	if !strings.HasPrefix(trimmed, worktable.AsyncWorkRowPrefix) {
+		return "", false
+	}
+	handle := strings.TrimSpace(strings.TrimPrefix(trimmed, worktable.AsyncWorkRowPrefix))
+	if handle == "" {
+		return "", false
+	}
+	return handle, true
+}
+
+func (bridge *Bridge) asyncJobDetailFromSnapshot(ctx context.Context, rowID, handle string, fallbackErr error) (*protocol.SubagentDetail, error) {
+	if bridge.deps.ViewSnapshot == nil {
+		if fallbackErr != nil {
+			return nil, fallbackErr
+		}
+		return nil, errors.New("当前 Application 未装配快照读面，无法读取后台任务详情")
+	}
+	snapshot, err := bridge.deps.ViewSnapshot.Snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var matched *protocol.WorkItem
+	for index := range snapshot.Runtime.WorkTable {
+		row := &snapshot.Runtime.WorkTable[index]
+		if row.SourceID == rowID || row.ID == rowID {
+			matched = row
+			break
+		}
+	}
+	if matched == nil {
+		return &protocol.SubagentDetail{
+			Async: &protocol.SubagentAsyncRun{
+				Handle: handle,
+				Found:  false,
+			},
+		}, nil
+	}
+	return projectAsyncWorkItemToDetail(*matched, handle), nil
+}
+
+func projectAsyncWorkItemToDetail(row protocol.WorkItem, handle string) *protocol.SubagentDetail {
+	state := asyncStateFromWorkItem(row)
+	running := state == dto.AsyncStateRunning.String()
+	status := asyncNodeStatusFromState(state)
+	logPath := ""
+	for _, candidate := range row.Attachments {
+		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+			logPath = trimmed
+			break
+		}
+	}
+	output, windowed, logBytes, tail := readAsyncLogTail(logPath, maxAsyncDetailOutputBytes)
+	elapsed := asyncWorkItemElapsed(row, running)
+	exitCode := -1
+	if !running {
+		if parsed, ok := parseExitCodeFromTrace(row.Trace); ok {
+			exitCode = parsed
+		} else if status == protocol.NodeCompleted {
+			exitCode = 0
+		} else {
+			exitCode = 1
+		}
+	}
+	summary := ""
+	if !running && len(row.Trace) > 0 {
+		summary = strings.TrimSpace(row.Trace[len(row.Trace)-1].Evidence)
+	}
+	job := &protocol.SubagentAsyncRun{
+		Handle:         handle,
+		Kind:           "process",
+		State:          state,
+		Command:        extractAsyncCommand(row.Description, handle),
+		Description:    strings.TrimSpace(row.Task),
+		LogPath:        logPath,
+		LogBytes:       logBytes,
+		ExitCode:       exitCode,
+		Summary:        summary,
+		Tail:           tail,
+		Output:         output,
+		OutputWindowed: windowed,
+		Found:          true,
+		StartedAt:      row.StartedAt,
+		EndedAt:        row.EndedAt,
+	}
+	detail := &protocol.SubagentDetail{
+		Running: running,
+		Status:  status,
+		Elapsed: elapsed,
+		Goal:    job.Description,
+		Summary: summary,
+		Trace:   append([]protocol.WorkTracePoint(nil), row.Trace...),
+		Async:   job,
+	}
+	if status == protocol.NodeFailed && summary != "" {
+		detail.Error = summary
+	}
+	return detail
+}
+
+func asyncStateFromWorkItem(row protocol.WorkItem) string {
+	if len(row.Trace) > 0 {
+		switch strings.ToLower(strings.TrimSpace(row.Trace[len(row.Trace)-1].Status)) {
+		case "running":
+			return dto.AsyncStateRunning.String()
+		case "done", "completed":
+			return dto.AsyncStateDone.String()
+		case "killed":
+			return dto.AsyncStateKilled.String()
+		case "failed", "error":
+			return dto.AsyncStateFailed.String()
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(row.Status)) {
+	case "running", "doing", "active", "pending", "queued", "retry":
+		return dto.AsyncStateRunning.String()
+	case "completed", "done", "success":
+		return dto.AsyncStateDone.String()
+	case "killed":
+		return dto.AsyncStateKilled.String()
+	default:
+		return dto.AsyncStateFailed.String()
+	}
+}
+
+func asyncNodeStatusFromState(state string) protocol.NodeStatus {
+	switch state {
+	case dto.AsyncStateRunning.String():
+		return protocol.NodeRunning
+	case dto.AsyncStateDone.String():
+		return protocol.NodeCompleted
+	case dto.AsyncStateFailed.String(), dto.AsyncStateKilled.String():
+		return protocol.NodeFailed
+	default:
+		return protocol.NodeUnknown
+	}
+}
+
+func asyncWorkItemElapsed(row protocol.WorkItem, running bool) string {
+	if !row.StartedAt.IsZero() {
+		var d time.Duration
+		if running || row.EndedAt.IsZero() {
+			d = time.Since(row.StartedAt)
+		} else {
+			d = row.EndedAt.Sub(row.StartedAt)
+		}
+		if d < 0 {
+			d = 0
+		}
+		return worktable.FormatWorkDuration(d)
+	}
+	return strings.TrimSpace(row.Elapsed)
+}
+
+func extractAsyncCommand(description, handle string) string {
+	text := strings.TrimSpace(description)
+	text = strings.TrimPrefix(text, "后台命令:")
+	text = strings.TrimSpace(text)
+	if handle != "" {
+		text = strings.TrimSuffix(text, "（handle="+handle+"）")
+		text = strings.TrimSuffix(text, "(handle="+handle+")")
+	}
+	return strings.TrimSpace(text)
+}
+
+func parseExitCodeFromTrace(trace []protocol.WorkTracePoint) (int, bool) {
+	for index := len(trace) - 1; index >= 0; index-- {
+		evidence := trace[index].Evidence
+		pos := strings.Index(evidence, "exit ")
+		if pos < 0 {
+			continue
+		}
+		rest := strings.TrimSpace(evidence[pos+len("exit "):])
+		fields := strings.Fields(rest)
+		if len(fields) == 0 {
+			continue
+		}
+		if code, err := strconv.Atoi(strings.TrimRight(fields[0], "·,;)）")); err == nil {
+			return code, true
+		}
+	}
+	return 0, false
+}
+
+func readAsyncLogTail(logPath string, maxBytes int64) (output string, windowed bool, logBytes int64, tail string) {
+	if strings.TrimSpace(logPath) == "" || maxBytes <= 0 {
+		return "", false, 0, ""
+	}
+	file, err := os.Open(logPath)
+	if err != nil {
+		return "", false, 0, ""
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return "", false, 0, ""
+	}
+	size := info.Size()
+	if size <= 0 {
+		return "", false, 0, ""
+	}
+	if size > maxBytes {
+		windowed = true
+		if _, err := file.Seek(size-maxBytes, io.SeekStart); err != nil {
+			return "", false, size, ""
+		}
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, maxBytes))
+	if err != nil {
+		return "", windowed, size, ""
+	}
+	if windowed {
+		for len(raw) > 0 && !utf8.Valid(raw[:min(len(raw), utf8.UTFMax)]) && !utf8.RuneStart(raw[0]) {
+			raw = raw[1:]
+		}
+	}
+	output = string(raw)
+	for _, line := range strings.Split(strings.TrimRight(output, "\r\n"), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			tail = trimmed
+		}
+	}
+	return output, windowed, size, tail
 }
 
 func projectSessionPageToSubagentDetail(targetID string, page dto.SessionRecordPage) *protocol.SubagentDetail {
