@@ -22,6 +22,7 @@ func EnsureSplitBoard(ctx context.Context, opts SplitOptions) (*Supervisor, erro
 	}
 	supervisor, err := NewSupervisor(SupervisorOptions{
 		StateDir:       stateDir,
+		PipePath:       strings.TrimSpace(opts.PipePath),
 		StorePath:      opts.StorePath,
 		HubBinary:      opts.HubBinary,
 		SessiondBinary: opts.SessiondBinary,

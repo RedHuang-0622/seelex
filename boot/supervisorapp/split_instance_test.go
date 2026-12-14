@@ -20,6 +20,18 @@ func TestGUIInstanceIDIsScopedToStateDir(t *testing.T) {
 	}
 }
 
+// TestEnsureSplitBoardForwardsPipePath 钉住 --pipe 覆盖一路传给 supervisor：
+// 漏传会让隔离 state-dir 下的 gui-web 仍去占用默认管道，与既有 hub 撞 install_id。
+func TestEnsureSplitBoardForwardsPipePath(t *testing.T) {
+	raw, err := os.ReadFile("split.go")
+	if err != nil {
+		t.Fatalf("read split.go: %v", err)
+	}
+	if !strings.Contains(string(raw), "PipePath:       strings.TrimSpace(opts.PipePath)") {
+		t.Fatal("EnsureSplitBoard 必须把 opts.PipePath 传给 NewSupervisor（--pipe 覆盖）")
+	}
+}
+
 // TestSplitServeDoesNotInvokeResolveStorePath 钉住 split 形态不得调用旧单进程
 // 时代的 ResolveStorePath（否则会在数据根下凭空造出 sessions/.lock 与 sessions_1）。
 func TestSplitServeDoesNotInvokeResolveStorePath(t *testing.T) {
