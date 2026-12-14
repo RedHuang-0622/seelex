@@ -86,20 +86,23 @@ type RoleAssembly struct {
 	Methods []string
 }
 
-// allHostInvokeMethods 是宿主调用面的协议方法全集（11 组 44 个）。
+// allHostInvokeMethods 是宿主调用面的协议方法全集（11 组 46 个）。
 //
 // M1 基线：三张表都声明全集——查表不改变行为（裁剪发生在 M5/M6）。
+//
+// 登记完整性由 e2e 的 `TestEveryUnitMethodIsRegisteredInRoleAssembly` 钉住：它直接
+// 解析 `application/hub` 的 `UnitMethod*` 常量，漏登记一个就是「本宿主角色不提供 X」。
 var allHostInvokeMethods = []string{
-	// 读面（session.snapshot / session.history / session.events）
-	"session.snapshot", "session.history", "session.events",
+	// 读面（session.snapshot / session.history / session.input_index / session.events）
+	"session.snapshot", "session.history", "session.input_index", "session.events",
 	// 目标面
 	"goal.pause", "goal.continue",
 	// P1：工具记录板 / 引用结果 / 角色会话读
 	"tool_record.board", "reference.tool_result", "role_session.read",
 	// P1B：账号读面与工作区读
 	"account.list", "account.select", "account.balance", "workspace.read",
-	// P2：会话聊天面
-	"queue.reorder", "queue.recall", "session.edit_and_fork", "history.search",
+	// P2：会话聊天面（queue.commit 是就绪队列整批提交的新面；reorder / recall 是已登记的废弃面）
+	"queue.reorder", "queue.recall", "queue.commit", "session.edit_and_fork", "history.search",
 	"prompt.optimize", "conversation.view", "conversation.chat", "conversation.recover",
 	// P3：权限策略
 	"policy.read", "policy.write",
@@ -121,13 +124,13 @@ var allHostInvokeMethods = []string{
 // 仅保留存在可达路径的方法；裁掉的工程/工作区/目标/调度方法由内核装成显式 NotProvided（D11 / E5）。
 var dotHostInvokeMethods = []string{
 	// 读面
-	"session.snapshot", "session.history", "session.events",
+	"session.snapshot", "session.history", "session.input_index", "session.events",
 	// P1：工具记录板（每次快照无条件刷新）
 	"tool_record.board",
 	// P1B：账号与工作区读面（设置弹窗 + split 快照）
 	"account.list", "account.balance", "workspace.read",
-	// P2：会话聊天面
-	"queue.reorder", "queue.recall", "session.edit_and_fork", "history.search",
+	// P2：会话聊天面（composer 在 dots 形态可见，整批提交走 queue.commit）
+	"queue.reorder", "queue.recall", "queue.commit", "session.edit_and_fork", "history.search",
 	"prompt.optimize", "conversation.view", "conversation.chat", "conversation.recover",
 	// P3：权限策略（设置弹窗可达）
 	"policy.read", "policy.write",
