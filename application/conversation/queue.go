@@ -64,7 +64,10 @@ type QueueDeps struct {
 	BumpRevision        func() uint64
 	PublishSnapshot     func(revision uint64, sessionID string)
 	PublishChatState    func(sessionID string)
-	DurableEnqueue      func(sessionID, input string, clientMsgIDs []string) error
+	// WakeIdle 在会话处于空闲态收到 QueueCommit 时被调用（锁外，位于发布之后），
+	// 用于立刻提升就绪队列并起轮，避免提交到空闲会话后无人消费。nil = 不主动唤醒。
+	WakeIdle       func(sessionID string)
+	DurableEnqueue func(sessionID, input string, clientMsgIDs []string) error
 	// DurableEnqueueBatch 把整批就绪输入按**同一顺序**镜像到 durable 队列
 	// （崩溃兜底：一次锁、一次提交）。nil = 未装配批量落盘面 → 整批提交响亮失败
 	// （装配遗漏必须响亮失败：静默跳过会让崩溃后整批输入丢失）。
@@ -262,6 +265,7 @@ func (application *QueueApplication) QueueCommit(
 	// 镜像顺序在锁内取（与 ReorderQueuedInput 的取样纪律一致）：durable 镜像
 	// 按就绪队列的同一顺序追加。
 	mirror := commitMirrorItems(accepted, orderedClientMsgIDs(unit.PendingRequests()))
+	wasRunning := unit.ChatState().Running
 	revision := uint64(0)
 	if application.deps.IsActive(resolvedID) {
 		application.deps.MirrorChatState(resolvedID, unit.ChatState())
@@ -274,6 +278,9 @@ func (application *QueueApplication) QueueCommit(
 	}
 	application.deps.PublishSnapshot(revision, resolvedID)
 	application.deps.PublishChatState(resolvedID)
+	if !wasRunning && application.deps.WakeIdle != nil {
+		application.deps.WakeIdle(resolvedID)
+	}
 	receipt.Enqueued = len(accepted)
 	return receipt, nil
 }

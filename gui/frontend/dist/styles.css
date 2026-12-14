@@ -1288,6 +1288,10 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .queued-message:focus-within .queued-message-actions { color: var(--text-mid); }
 /* 动作键：24px 无边图标键（一行里再描三道边会读成三个小方块），悬停才给底色。 */
 .queue-action { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.message-queue-segment-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.message-queue-segment-bar .queue-segment-head { margin-bottom: 0; }
+.queue-commit-button { width: auto; height: 22px; padding: 0 8px; gap: 4px; font-size: var(--text-xs); color: var(--accent); border-radius: var(--r-sm); }
+.queue-commit-button:hover, .queue-commit-button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .queue-action:hover:not(:disabled) { color: var(--text); background: var(--surface-2); }
 .queue-action:disabled { opacity: .3; cursor: default; }
 .queue-action[data-queue-action="recall"]:hover:not(:disabled) { color: var(--status-running); }
@@ -11117,13 +11121,6 @@ html[data-right-mode="max"] .right-panel {
   z-index: var(--layer-panel-seam);
   border-left: 1px solid var(--border);
   background: var(--bg);
-}
-html[data-right-mode="max"] #right-page-wide {
-  display: none;
-}
-html[data-right-mode="max"] #right-page-max {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 .right-pages-bar {

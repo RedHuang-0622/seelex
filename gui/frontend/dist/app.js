@@ -1577,9 +1577,15 @@ function syncComposerSession(snapshot) {
     stash: composerStash
   });
   composerStash = result.stash;
-  if (!result.switched) return;
+  if (!result.switched) {
+    editQueue.setSession(sessionID);
+    return;
+  }
   composerSessionID = sessionID;
   composerDirty = result.dirty;
+  // 编辑队列按会话分桶隔离：切走会话时保留原会话的待提交条目，不跨会话串台。
+  editQueue.setSession(sessionID);
+  chatView.renderQueue();
   if (elements.prompt.value !== result.text) {
     elements.prompt.value = result.text;
     resizePrompt();
@@ -1977,6 +1983,10 @@ elements["message-queue"].addEventListener("click", event => {
   if (!button || button.disabled) return;
   event.preventDefault();
   const action = button.dataset.queueAction;
+  if (action === "commit") {
+    void commitEditQueueToReadyQueue();
+    return;
+  }
   // 下标只在**编辑段**内有效（data-queue-edit-index）：就绪段没有下标、没有动作。
   const index = Number(button.dataset.queueEditIndex);
   if (!Number.isInteger(index) || index < 0) return;
@@ -4326,6 +4336,12 @@ document.addEventListener(WORKBENCH_DETAIL_EVENT, event => {
       }
       return;
     }
+    if (detail.kind === "node") {
+      if (detail.id) {
+        void Promise.resolve(openNodeDetail(detail.id)).catch(error => showToast(error));
+      }
+      return;
+    }
   } catch (error) {
     showToast(error);
   }
@@ -5245,13 +5261,15 @@ async function openNodeDetail(nodeKey) {
     ? subagentConversationRef(node.id)
     : null;
   const generation = nodeDetailGeneration += 1;
+  const isAsyncJob = String(node.id || nodeKey || "").startsWith("async:");
+  const detailTitle = isAsyncJob ? "后台任务详情" : "子代理详情";
   // 页面宿主与其他详情页同一条路径：openDetailPage 搬源节点、单实例互斥；
   // 内容渲染、标签绑定与端口调用保持弹窗时代原样。
-  openDetailPage(nodeDetailPageId(nodeKey), "node-detail-page", "子代理详情");
+  openDetailPage(nodeDetailPageId(nodeKey), "node-detail-page", detailTitle);
   // Plan DSL 节点带 plan/tasklist 模式徽标；子代理树投影节点固定 plan 模式。
   const rendered = renderNodeDetail({ ...node, mode: node.mode || lastPlanDsl?.mode || "plan" });
   elements["node-detail-content"].innerHTML = rendered;
-  elements["node-detail-title"].innerHTML = `<span class="eyebrow">子代理详情</span>`;
+  elements["node-detail-title"].innerHTML = `<span class="eyebrow">${detailTitle}</span>`;
   bindNodeDetailTabs(elements["node-detail-content"]);
   // 子代理树节点（fork 不在 Plan 快照里）默认打开「上下文」标签：运行时
   // 上下文查看是它的主诉求。
@@ -5383,6 +5401,7 @@ function nodeDetailSignature(detail, agentState = null, loadError = "") {
   return JSON.stringify([
     detail.status || "",
     Boolean(detail.running),
+    detail.elapsed || "",
     conversation.length,
     last?.content?.length || 0,
     detail.context?.message_count || 0,
@@ -6636,11 +6655,12 @@ function nextClientSubmissionID() {
 function renderMainSubmissionPending(active) {
   const snapshot = client.current();
   if (!snapshot) return;
-  const chat = { ...(snapshot.chat || {}), activation_pending: Boolean(active) };
+  const activating = Boolean(active) || Boolean(snapshot.chat?.activation_pending);
+  const chat = { ...(snapshot.chat || {}), activation_pending: activating };
   renderIncremental(
     { ...snapshot, chat },
     "submission.pending",
-    { activating: Boolean(active) },
+    { activating },
     { streamPhase: streamCadence.phase() }
   );
 }
@@ -6758,6 +6778,12 @@ async function commitEditQueueToReadyQueue() {
 // 满则原样留下，所以一律返回 false，不让接线再清一遍。
 async function submitComposerInput({ text, imageRefs, documentRefs, commitQueue = false }) {
   const hasContent = Boolean(text) || imageRefs.length > 0 || documentRefs.length > 0;
+  // 只要编辑队列里还有待提交条目，点击发送键就整批提交到后端就绪队列（不锁死在
+  // running === true 分支：回合恰好在点击前结束时仍必须能把编辑队列发出去）。
+  if (commitQueue && editQueue.size() > 0) {
+    await commitEditQueueToReadyQueue();
+    return false;
+  }
   // 运行中：输入**不进后端队列**，而是先进**编辑队列**（前端本地事实，可排序 / 退回
   // 编辑 / 删除，全程不打后端——设计稿 §1.2、缺陷 D4）。
   //   - 回车 / ask-agent（commitQueue=false）→ 进编辑队列，不打后端；

@@ -66,7 +66,8 @@ export function formatToolActivity(tool = {}) {
 // collectRunningTools 提取当前回合仍在执行中的工具列表。
 // 仅扫描最后一条 user 消息之后的尾部回合消息（若没有 user 消息则扫描整段），
 // 避免把历史旧消息中未收口的工具误报为当前执行中。
-export function collectRunningTools(messages = []) {
+export function collectRunningTools(messages = [], options = {}) {
+  if (options?.turnRunning === false) return [];
   const list = Array.isArray(messages) ? messages : [];
   let start = 0;
   for (let index = list.length - 1; index >= 0; index -= 1) {
@@ -75,19 +76,43 @@ export function collectRunningTools(messages = []) {
       break;
     }
   }
-  const running = [];
-  for (let index = start; index < list.length; index -= -1) {
+  // 先收集已经配对 tool_result 或已进入终态的 tool.id，避免把已完成的
+  // tool.started 原始行误判为仍在运行（与 components.buildConversationItems 同口径）。
+  const settledIDs = new Set();
+  for (let index = start; index < list.length; index += 1) {
     const message = list[index];
     if (!message || typeof message !== "object") continue;
-    if (message.tool && RUNNING_TOOL_STATUSES.has(normalizeStatus(message.tool.status))) {
-      running.push(message.tool);
-    }
-    if (Array.isArray(message.tools)) {
-      for (const tool of message.tools) {
-        if (tool && RUNNING_TOOL_STATUSES.has(normalizeStatus(tool.status))) {
-          running.push(tool);
-        }
+    const isOutput = normalizeStatus(message.role) === "tool_result";
+    const tools = [];
+    if (message.tool) tools.push(message.tool);
+    if (Array.isArray(message.tools)) tools.push(...message.tools);
+    for (const tool of tools) {
+      if (!tool || typeof tool !== "object") continue;
+      const id = String(tool.id || "").trim();
+      if (!id) continue;
+      if (isOutput || !RUNNING_TOOL_STATUSES.has(normalizeStatus(tool.status))) {
+        settledIDs.add(id);
       }
+    }
+  }
+  const running = [];
+  const seenIDs = new Set();
+  for (let index = start; index < list.length; index += 1) {
+    const message = list[index];
+    if (!message || typeof message !== "object") continue;
+    if (normalizeStatus(message.role) === "tool_result") continue;
+    const tools = [];
+    if (message.tool) tools.push(message.tool);
+    if (Array.isArray(message.tools)) tools.push(...message.tools);
+    for (const tool of tools) {
+      if (!tool || typeof tool !== "object") continue;
+      if (!RUNNING_TOOL_STATUSES.has(normalizeStatus(tool.status))) continue;
+      const id = String(tool.id || "").trim();
+      if (id) {
+        if (settledIDs.has(id) || seenIDs.has(id)) continue;
+        seenIDs.add(id);
+      }
+      running.push(tool);
     }
   }
   return running;
@@ -284,8 +309,9 @@ function formatLongRunningStatus(subagents, bgJobs) {
   };
 }
 
-function inspectTailAssistantTurn(messages = []) {
+function inspectTailAssistantTurn(messages = [], activeTurnID = "") {
   const list = Array.isArray(messages) ? messages : [];
+  const turnID = String(activeTurnID || "").trim();
   let start = 0;
   for (let index = list.length - 1; index >= 0; index -= 1) {
     if (normalizeStatus(list[index]?.role) === "user") {
@@ -298,6 +324,10 @@ function inspectTailAssistantTurn(messages = []) {
   for (let index = list.length - 1; index >= start; index -= 1) {
     const message = list[index];
     if (!message || normalizeStatus(message.role) !== "assistant") continue;
+    // 当前回合身份（chat.request_id）已知、且这条 assistant 消息明确属于另一回合时，
+    // 它是上一轮的已完成回复，绝不能在新回合刚起跑时被误判为 "Generating…"。
+    const msgTurnID = String(message.turn_id || "").trim();
+    if (turnID !== "" && msgTurnID !== "" && msgTurnID !== turnID) continue;
     if (String(message.content || "").trim() !== "") {
       hasContent = true;
       break;
@@ -327,7 +357,7 @@ export function deriveActivityStatus({
 
   const running = Boolean(effectiveChat.running);
   const activating = Boolean(effectiveChat.activation_pending);
-  const runningTools = collectRunningTools(effectiveMessages);
+  const runningTools = collectRunningTools(effectiveMessages, { turnRunning: running });
   const activeSubagents = collectActiveSubagents(snapshot, sessionID, effectiveRuntime);
   const activeBgJobs = collectActiveBackgroundJobs(effectiveRuntime, sessionID);
 
@@ -422,7 +452,7 @@ export function deriveActivityStatus({
   }
 
   // 7. 主回合运行中：按尾部 assistant 消息区分「生成回复 / 思考 / 等待首字」
-  const tail = inspectTailAssistantTurn(effectiveMessages);
+  const tail = inspectTailAssistantTurn(effectiveMessages, effectiveChat.request_id);
   if (tail.hasContent) {
     return {
       active: true,

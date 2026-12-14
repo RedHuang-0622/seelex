@@ -118,63 +118,81 @@ export function editQueueCommitItems(items) {
   }));
 }
 
-// createEditQueue 造一个编辑队列 store。store 只持有一份条目数组，每次变更都换新
-// 数组（调用方拿不到内部引用，也不会出现"改了数组却没通知"的漂移）。
+// createEditQueue 造一个按会话分桶的编辑队列 store。每个 sessionID 持有独立的
+// 条目数组，切换会话（setSession）不会把上一会话的编辑队列带到新会话；每次变更都
+// 换新数组（调用方拿不到内部引用，也不会出现"改了数组却没通知"的漂移）。
 export function createEditQueue(options = {}) {
-  let items = [];
+  const buckets = new Map();
+  let currentSessionID = String(options.sessionID || "");
   const onChange = typeof options.onChange === "function" ? options.onChange : null;
+  const read = () => buckets.get(currentSessionID) || [];
   const commit = next => {
-    items = Array.isArray(next) ? next : [];
-    onChange?.(items.slice());
-    return items.slice();
+    const list = Array.isArray(next) ? next : [];
+    if (list.length > 0) buckets.set(currentSessionID, list);
+    else buckets.delete(currentSessionID);
+    onChange?.(list.slice());
+    return list.slice();
   };
   return {
-    get items() { return items.slice(); },
-    size() { return items.length; },
+    get sessionID() { return currentSessionID; },
+    get items() { return read().slice(); },
+    size() { return read().length; },
+    setSession(sessionID) {
+      const nextID = String(sessionID || "");
+      if (nextID === currentSessionID) return read().slice();
+      currentSessionID = nextID;
+      const list = read().slice();
+      onChange?.(list);
+      return list;
+    },
     append(item) {
+      const items = read();
       const next = editQueueAppend(items, item);
       const added = next.length !== items.length;
       commit(next);
-      return { items: items.slice(), added };
+      return { items: read().slice(), added };
     },
     step(action, index) {
-      const result = editQueueStep(items, action, index);
+      const result = editQueueStep(read(), action, index);
       commit(result.items);
-      return { ...result, items: items.slice() };
+      return { ...result, items: read().slice() };
     },
     move(from, to) {
-      const result = editQueueMove(items, from, to);
+      const result = editQueueMove(read(), from, to);
       commit(result.items);
-      return { ...result, items: items.slice() };
+      return { ...result, items: read().slice() };
     },
     remove(index) {
-      const result = editQueueRemove(items, index);
+      const result = editQueueRemove(read(), index);
       commit(result.items);
-      return { ...result, items: items.slice() };
+      return { ...result, items: read().slice() };
     },
     recall(index) {
-      const result = editQueueRecall(items, index);
+      const result = editQueueRecall(read(), index);
       commit(result.items);
-      return { ...result, items: items.slice() };
+      return { ...result, items: read().slice() };
     },
     takeAll() {
-      const result = editQueueTakeAll(items);
+      const result = editQueueTakeAll(read());
       commit(result.items);
-      return { ...result, items: items.slice() };
+      return { ...result, items: read().slice() };
     }
   };
 }
 
-// renderEditQueueSegment 渲染**编辑段**：折叠头（N 条待提交）+ 单行条目。条目带拖拽
-// 把手、↑/↓、退回编辑、删除四颗图标键——编辑队列是前端本地事实，这些动作全部就地
-// 改本地数组，不打后端（用户口径：多用图标，不用表情包，也不加小字说明）。
+// renderEditQueueSegment 渲染**编辑段**：折叠头（N 条待提交 + 显式提交按钮）+ 单行条目。
+// 条目带拖拽把手、↑/↓、退回编辑、删除四颗图标键——编辑队列是前端本地事实，这些动作全部
+// 就地改本地数组，不打后端（用户口径：多用图标，不用表情包，也不加小字说明）。
 export function renderEditQueueSegment(items, options = {}) {
   const list = Array.isArray(items) ? items : [];
   if (!list.length) return "";
   const collapsed = options.collapsed === true;
   const rows = list.map((item, index) => renderEditQueueRow(item, index, list.length)).join("");
   return `<div class="message-queue-segment" data-queue-segment="edit">
-    ${renderQueueSegmentHead({ segment: "edit", count: list.length, label: "条待提交", collapsed })}
+    <div class="message-queue-segment-bar">
+      ${renderQueueSegmentHead({ segment: "edit", count: list.length, label: "条待提交", collapsed })}
+      <button type="button" class="queue-action queue-commit-button" data-queue-action="commit" title="提交待发送队列" aria-label="提交待发送队列">${icon("send", 13)}<span>提交</span></button>
+    </div>
     <div class="message-queue-rows" data-queue-rows="edit"${collapsed ? " hidden" : ""}>${rows}</div>
   </div>`;
 }

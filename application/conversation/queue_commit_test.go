@@ -240,6 +240,54 @@ func TestQueueCommitProjectsOnlyReadyQueue(t *testing.T) {
 	}
 }
 
+// TestQueueCommitWakesIdleSession 钉住空闲唤醒：会话空闲时 QueueCommit 入队后必须
+// 触发 WakeIdle，避免消息留在就绪队列无人消费；运行中提交则不得触发 WakeIdle。
+func TestQueueCommitWakesIdleSession(t *testing.T) {
+	unit, err := sessioncase.NewSessionUnit("session-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.RWMutex
+	state := applicationconversation.NewTurnState()
+	woken := make([]string, 0, 2)
+	queue := applicationconversation.NewQueue(applicationconversation.QueueDeps{
+		ViewMu:    &mu,
+		Lifecycle: func() (bool, bool) { return false, false },
+		ResolveCommitTarget: func(sessionID string) (string, applicationconversation.QueueUnit, error) {
+			return "session-a", unit, nil
+		},
+		IsActive:            func(string) bool { return true },
+		MirrorChatState:     func(string, model.ChatState) {},
+		BumpRevision:        func() uint64 { return 1 },
+		PublishSnapshot:     func(uint64, string) {},
+		PublishChatState:    func(string) {},
+		WakeIdle:            func(sessionID string) { woken = append(woken, sessionID) },
+		DurableEnqueueBatch: func(string, []dto.QueueCommitItem) error { return nil },
+		NewRequest: func(input string, _ []prompt.PromptLayer) applicationconversation.Request {
+			text := strings.TrimSpace(input)
+			return applicationconversation.Request{DisplayInput: text, ModelInput: text}
+		},
+		TurnState: state,
+	})
+
+	// 空闲态提交：应触发 WakeIdle
+	if _, err := queue.QueueCommit("session-a", commitItems("m1")); err != nil {
+		t.Fatalf("QueueCommit(idle): %v", err)
+	}
+	if len(woken) != 1 || woken[0] != "session-a" {
+		t.Fatalf("woken = %v, want [session-a]", woken)
+	}
+
+	// 运行态提交：不得触发 WakeIdle（由当前回合收尾 PromoteLocked 统一提升）
+	unit.UpdateChat(func(chat *model.ChatState) { chat.Running = true }, nil)
+	if _, err := queue.QueueCommit("session-a", commitItems("m2")); err != nil {
+		t.Fatalf("QueueCommit(running): %v", err)
+	}
+	if len(woken) != 1 {
+		t.Fatalf("woken after running commit = %v, want still 1", woken)
+	}
+}
+
 // TestResolveQueueCommitBatchFailsWholeBatchOnAttachmentResolutionError 钉住附件
 // 解析的整批纪律：任一条 ref 解析失败（不在本会话媒体分区）→ 整批失败，
 // 不返回半批（半批会让用户以为这一批都进去了）。

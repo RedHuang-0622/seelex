@@ -86,7 +86,19 @@ export function applyEvent(snapshot, event, lastSeq = 0, snapshotRevisionFloor =
     }
     return refreshResult(snapshot, seq);
   }
-  if (revision && revision <= Number(snapshotRevisionFloor || 0)) {
+  // 陈旧 revision 过滤：
+  // - 对 message.delta / message.added 等内容增量，<= floor 表示已包含在当前权威快照内，
+  //   重复应用会叠字（如 AB → ABB）；
+  // - 对 chat.changed / turn.* 等回合生命周期控制事件，同 revision（=== floor）可能是
+  //   快照落地后的最新状态跃迁，只有严格低于 floor（<）才算陈旧丢弃，防止前端停滞。
+  const isLifecycleControl = event.kind === "chat.changed" ||
+    event.kind === "turn.started" ||
+    event.kind === "turn.completed" ||
+    event.kind === "turn.interrupted" ||
+    event.kind === "turn.failed";
+  if (revision && (isLifecycleControl
+    ? revision < Number(snapshotRevisionFloor || 0)
+    : revision <= Number(snapshotRevisionFloor || 0))) {
     return { snapshot, lastSeq: seq, needsRefresh: false };
   }
 

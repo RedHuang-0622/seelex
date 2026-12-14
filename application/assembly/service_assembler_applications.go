@@ -195,6 +195,7 @@ func (service *Service) assembleConversationQueueApplication() {
 			service.publishSessionEvent(EventSnapshotChanged, revision, "", sessionID, nil)
 		},
 		PublishChatState: service.publishChatStateFor,
+		WakeIdle:         service.wakeIdleQueuedSession,
 		DurableEnqueue: func(sessionID, input string, clientMsgIDs []string) error {
 			return service.components.sessions.QueueEnqueueInput(service.components.sessions.LocateSession(sessionID), sessionID, input, clientMsgIDs)
 		},
@@ -216,6 +217,66 @@ func (service *Service) assembleConversationQueueApplication() {
 		Requests:      service.components.conversationTurnState,
 		DrainingError: ErrApplicationDraining,
 	})
+}
+
+// wakeIdleQueuedSession 在空闲会话经 QueueCommit 入队后立刻提升就绪队列并起轮，
+// 避免回合恰好在提交前结束导致就绪队列无人消费。复用 conversationTurn.process.PromoteLocked
+// 作为唯一队列提升判据（AGENTS §8）。
+func (service *Service) wakeIdleQueuedSession(sessionID string) {
+	if service == nil || service.components.conversationTurn == nil {
+		return
+	}
+	service.ViewMu.Lock()
+	if service.closed || service.draining {
+		service.ViewMu.Unlock()
+		return
+	}
+	unit := service.sessions.Unit(sessionID)
+	if unit == nil || unit.ChatState().Running || unit.QueueHeld() || len(unit.PendingRequests()) == 0 {
+		service.ViewMu.Unlock()
+		return
+	}
+	promotion := service.components.conversationTurn.process.PromoteLocked(sessionID, unit)
+	if !promotion.Promoted {
+		service.ViewMu.Unlock()
+		return
+	}
+	active := service.isActiveSessionLocked(sessionID)
+	userOrigin := model.MessageOriginOf(promotion.UserEvent)
+	mainOrigin := applicationconversation.AssistantMessageOrigin(
+		sessionID, promotion.RequestID, promotion.UserEvent, promotion.Request.SpeakerRoleName,
+	)
+	var user, assistant *model.Message
+	if active {
+		user = service.components.view.AppendMessageWithOriginLocked("user", promotion.Request.DisplayInput, nil, userOrigin)
+		assistant = service.components.view.AppendMessageWithOriginLocked("assistant", "", nil, mainOrigin)
+	} else {
+		user = service.components.view.AppendMessageWithOriginLockedFor(sessionID, "user", promotion.Request.DisplayInput, nil, userOrigin)
+		assistant = service.components.view.AppendMessageWithOriginLockedFor(sessionID, "assistant", "", nil, mainOrigin)
+	}
+	revision := uint64(0)
+	if active {
+		service.components.view.SetSessionChatLockedFor(sessionID, unit.ChatState())
+		revision = service.components.view.BumpLocked()
+	}
+	service.ViewMu.Unlock()
+	if len(promotion.Request.ClientMsgIDs) > 0 {
+		_ = service.components.sessions.QueueMarkConsumedInput(
+			service.components.sessions.LocateSession(sessionID),
+			sessionID,
+			promotion.RequestID,
+			promotion.Request.ClientMsgIDs,
+		)
+	}
+	if user != nil {
+		service.publishSessionEvent(EventMessageAdded, revision, promotion.RequestID, sessionID, *user)
+	}
+	if assistant != nil {
+		service.publishSessionEvent(EventMessageAdded, revision, promotion.RequestID, sessionID, *assistant)
+	}
+	service.publishSessionEvent(EventSnapshotChanged, revision, promotion.RequestID, sessionID, nil)
+	service.publishChatStateFor(sessionID)
+	go service.components.conversationTurn.runner.Run(promotion.Context, sessionID, promotion.RequestID, promotion.Request)
 }
 
 // assembleConversationStopApplication 装配急停用例：队列两阶段、暂停位与

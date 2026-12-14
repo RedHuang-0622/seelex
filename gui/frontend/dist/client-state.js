@@ -1093,14 +1093,19 @@ export function createGUIClient(options) {
     // 回收。运行中绝不按内容回收（队列语义边界，9f7dcb8a 判例不得回退）。
     // 已由回执确认排队的提交不参与这条内容回收（正文相同不代表同一笔输入）。
     if (!chat.running && activeTurns.every(turn => turn.terminalSeen)) {
-      const durableUserTexts = new Set((base.conversation || [])
-        .filter(message => message?.role === "user" && !message?.optimistic_client_msg_id)
+      // 陈旧回声回收只针对 raw/旧路径中**不带任何身份**（既无 turn_id 也无 client_msg_ids）
+      // 的持久用户行；已带 turn_id 或 client_msg_ids 的持久行属于已归属的历史回合，
+      // 绝不能拿它去吞掉第二轮同文的新提交。
+      const legacyDurableUserTexts = new Set((base.conversation || [])
+        .filter(message => message?.role === "user" && !message?.optimistic_client_msg_id &&
+          !String(message?.turn_id || "").trim() &&
+          !(Array.isArray(message?.client_msg_ids) && message.client_msg_ids.length > 0))
         .map(message => normalizeText(message?.content)));
       const surviving = [];
       for (const item of pendingSubmissions) {
         if (item.sessionID !== base.session?.id ||
           pendingQueued(item, chat) ||
-          !durableUserTexts.has(normalizeText(item.text))) {
+          !legacyDurableUserTexts.has(normalizeText(item.text))) {
           surviving.push(item);
           continue;
         }
@@ -1211,6 +1216,15 @@ export function createGUIClient(options) {
     // 乐观投影只落在**本地字段** optimistic_queue_items 上：它是「commit 已发出、回执
     // 未到」这一小段窗口的桥接行（无下标、无编辑动作），窗口一关就空，权威队列由
     // 后端投影接管。
+    // 只要本会话还有未认领的非排队直接提交（刚按下发送，或 confirmSubmission
+    // 已确认非排队开轮、等待 turn.started / chat.changed(running=true) 到达），
+    // 视图就必须呈现 activation_pending=true，避免刚发送时底部无任何状态显示。
+    const hasDirectPending = pendingSubmissions.some(
+      pending => pending.sessionID === base.session?.id && !pendingQueued(pending, chat)
+    );
+    if (hasDirectPending && !chat.running) {
+      chat.activation_pending = true;
+    }
     chat.optimistic_queue_items = optimisticQueue;
     return { ...base, conversation, chat };
   }
