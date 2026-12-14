@@ -209,6 +209,7 @@ export function createBrowserProjectionStore() {
     const merged = {
       ...(prev.frame || {}),
       ...frame,
+      action_label: frame.action_label ?? "",
       // 若中间动作帧未带新截图，保留该 Tab 上一张画面避免闪白
       frame_data_url: frame.frame_data_url || prev.frame?.frame_data_url || "",
     };

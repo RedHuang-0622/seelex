@@ -72,6 +72,12 @@ test("createBrowserProjectionStore 隔离多子代理/多标签页的并发投�
   const switched = store.select("subagent-b::tab-2");
   assert.equal(switched.url, "https://b.example");
   assert.equal(switched.frame_data_url, "data:image/jpeg;base64,BBB");
+
+  // 新帧未带 action_label 时不继承旧帧残留动作说明
+  store.ingest({ session_id: "subagent-b", tab_id: "tab-2", action_label: "正在点击", seq: 3 });
+  assert.equal(store.current().action_label, "正在点击");
+  store.ingest({ session_id: "subagent-b", tab_id: "tab-2", url: "https://b.example/next", seq: 4 });
+  assert.equal(store.current().action_label, "");
 });
 
 test("mapStageClientToNormalized 正确扣除 object-fit: contain 留白映射坐标", () => {

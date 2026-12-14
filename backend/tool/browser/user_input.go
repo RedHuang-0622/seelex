@@ -276,6 +276,7 @@ func DispatchUserInput(ctx context.Context, wsURL string, input dto.BrowserUserI
 		URL:          metaOut.Result.Value.URL,
 		Title:        metaOut.Result.Value.Title,
 		State:        dto.BrowserIdle,
+		ActionLabel:  "手动交互",
 		Cursor:       dto.BrowserCursor{ViewportW: defaultViewportW, ViewportH: defaultViewportH, Visible: false},
 		FrameDataURL: frameDataURL,
 		UpdatedAt:    time.Now().UnixMilli(),
