@@ -10,7 +10,7 @@ const read = name => readFile(new URL(`./${name}`, import.meta.url), "utf8");
 test("顶栏具备 SeelexAgent ↔ Dots 切换与 #mode=dots 重定向接线", async () => {
   const html = await read("index.html");
   const app = await read("app.js");
-  assert.ok(html.includes('id="workspace-mode-switch"'), "index.html 必须有顶栏形态切换按钮");
+  assert.ok(!html.includes('id="workspace-mode-switch"'), "顶栏 Dots 切换按钮已按用户要求移除");
   assert.ok(html.includes('id="right-overview-toggle"'), "index.html 必须有概览悬浮窗开关");
   assert.ok(app.includes('resolveInitialLeftPage'), "app.js 必须解析 #mode=dots / ?mode=dots 重定向");
   assert.ok(app.includes('#mode=dots'), "app.js 必须支持 #mode=dots 重定向");
