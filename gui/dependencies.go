@@ -26,6 +26,7 @@ package gui
 import (
 	"context"
 
+	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
@@ -272,6 +273,10 @@ type Dependencies struct {
 	RoleSessions RoleSessionReader
 	// ToolRecords：工具台账看板与开关。
 	ToolRecords ToolRecords
+	// ToolCapabilities：可选进程级工具族开关（nil 时回退数据根 runtime-limits.json）。
+	ToolCapabilities contract.ToolCapabilityActions
+	// BrowserProjection：可选受控浏览器投影与人工接管端口。
+	BrowserProjection contract.BrowserProjectionActions
 	// Residency 是"整台机器收工"的口（v7 `board.shutdown`）。nil = 没有板子
 	// （split 板子没起）：退出只断连接，不级联。
 	//

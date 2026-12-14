@@ -17,6 +17,7 @@ import (
 func Registrars() []func(*assemble.Runtime, string, shared.RoleAssembly) {
 	return []func(*assemble.Runtime, string, shared.RoleAssembly){
 		registerComputerTools,
+		registerBrowserTools,
 		registerWebSearchTool,
 		registerScheduledTaskTools,
 		registerAgentProfileTools,

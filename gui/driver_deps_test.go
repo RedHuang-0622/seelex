@@ -1558,9 +1558,11 @@ func assertUnwired(t *testing.T, err error, want string) {
 func TestDriverDependenciesFillEveryPort(t *testing.T) {
 	deps, _ := DriverDependencies(DriverPortSet{}, DriverOptions{DriverID: "seelex-gui"})
 	allowNil := map[string]string{
-		"EventReads":   "Bridge.Events 有 nil 判据（bridge.go）：老板子没有 session.events 时该格本就缺席",
-		"Observations": "NewBridge 构造期强制非 nil：零值装配表只用于本结构门禁，建不出可用桥",
-		"Residency":    "attachResidency 文档允许 nil（没有板子时退出只断连接）",
+		"EventReads":        "Bridge.Events 有 nil 判据（bridge.go）：老板子没有 session.events 时该格本就缺席",
+		"Observations":      "NewBridge 构造期强制非 nil：零值装配表只用于本结构门禁，建不出可用桥",
+		"Residency":         "attachResidency 文档允许 nil（没有板子时退出只断连接）",
+		"ToolCapabilities":  "bridge_browser.go 先判 nil 再回退数据根 runtime-limits.json 读写",
+		"BrowserProjection": "bridge_browser.go 先判 nil 再回退空闲帧或显式未装配错误",
 	}
 	value := reflect.ValueOf(deps)
 	typ := value.Type()

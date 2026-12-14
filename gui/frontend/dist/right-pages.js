@@ -10,6 +10,7 @@ import { mount as mountSubagent } from "./page-subagent.js";
 import { mountSubagentConversation } from "./page-subagent.js";
 import { mount as mountSettings } from "./page-settings.js";
 import { mount as mountTerminal } from "./page-terminal.js";
+import { mount as mountBrowserPage } from "./page-browser.js";
 import { findPluginForSkill, mount as mountSkillPage, skillPageId, skillPageTitle } from "./page-skill.js";
 import { mount as mountWebPage, webPageId, webPageTitle } from "./page-web.js";
 import { definePage, ensurePageStyles } from "./page-factory.js";
@@ -322,7 +323,8 @@ export const BUILTIN_PAGES = Object.freeze([
   definePage({ id: "git", title: "Git", icon: "branch", shortcut: "Ctrl+4", mount: mountGit }),
   definePage({ id: "subagent", title: "子代理", icon: "subagents", shortcut: "Ctrl+5", mount: mountSubagent }),
   definePage({ id: "settings", title: "设置", icon: "settings", shortcut: "Ctrl+6", mount: mountSettings }),
-  definePage({ id: "terminal", title: "终端", icon: "terminal", shortcut: "Ctrl+7", mount: mountTerminal })
+  definePage({ id: "terminal", title: "终端", icon: "terminal", shortcut: "Ctrl+7", mount: mountTerminal }),
+  definePage({ id: "browser", title: "后台浏览器", icon: "globe", shortcut: "Ctrl+8", mount: mountBrowserPage })
 ]);
 
 const BUILTIN_BY_ID = new Map(BUILTIN_PAGES.map(page => [page.id, page]));

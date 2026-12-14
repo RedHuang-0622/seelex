@@ -11102,6 +11102,30 @@ html[data-workspace-mode="dots"] .empty-state-dots { display: flex; }
 /* 让位：右栏列宽即时变宽（无过渡），主视图由 minmax(0,1fr) 自行收缩。 */
 body.is-pane-wide .app-shell { --right-w: min(760px, max(360px, 46vw)); }
 
+/* Max Pane 全页最大化态：保留顶栏与左侧导航，副页铺满主对话区 + 原右栏区域。
+   几何即时切换，禁止对 width/height/top/left 做过渡动画（前端宪法 §1.5）。 */
+html[data-right-mode="max"] .workspace {
+  visibility: hidden;
+  pointer-events: none;
+}
+html[data-right-mode="max"] #right-divider {
+  display: none;
+}
+html[data-right-mode="max"] .right-panel {
+  grid-column: 3 / 5;
+  grid-row: 2;
+  z-index: var(--layer-panel-seam);
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+}
+html[data-right-mode="max"] #right-page-wide {
+  display: none;
+}
+html[data-right-mode="max"] #right-page-max {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
 .right-pages-bar {
   display: flex;
   align-items: center;

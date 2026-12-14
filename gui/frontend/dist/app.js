@@ -562,9 +562,11 @@ showLeftPage(resolveInitialLeftPage(), false);
 // 右栏三态互斥（capsule 缩略胶囊 ↔ island 浮岛概览 ↔ docked 完全展开侧边栏）：
 // 浮岛形态与完全展开的侧边栏严禁同框；状态唯一事实落在 <html data-right-mode>。
 const RIGHT_MODE_KEY = "seelex.right-mode";
-const RIGHT_MODES = ["capsule", "island", "docked"];
+const RIGHT_MODES = ["capsule", "island", "docked", "max"];
+let lastNonMaxRightMode = "docked";
 
 function normalizeRightMode(mode) {
+  if (mode === "mini") return "capsule";
   return RIGHT_MODES.includes(mode) ? mode : "island";
 }
 
@@ -653,9 +655,15 @@ function setRightMode(mode, persist = true) {
   const next = normalizeRightMode(mode);
   const root = document.documentElement;
   const prev = root.dataset.rightMode || "";
+  if (next === "max" && prev && prev !== "max" && prev !== "island") {
+    lastNonMaxRightMode = prev;
+  }
   root.dataset.rightMode = next;
-  const collapsed = next !== "docked";
+  const collapsed = next !== "docked" && next !== "max";
   root.dataset.rightCollapsed = collapsed ? "true" : "false";
+  if (next === "max") {
+    document.body.classList.remove("is-pane-wide");
+  }
   const pop = document.getElementById("right-overview-popover");
   const cap = document.getElementById("right-overview-capsule");
   pop?.classList.toggle("hidden", next !== "island");
@@ -664,6 +672,12 @@ function setRightMode(mode, persist = true) {
     const active = btn.dataset.rightModeBtn === next;
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-pressed", String(active));
+  }
+  const maxBtn = document.getElementById("right-page-max");
+  if (maxBtn) {
+    const isMax = next === "max";
+    maxBtn.setAttribute("aria-pressed", String(isMax));
+    maxBtn.title = isMax ? "Restore Pane (Ctrl+Shift+M)" : "Maximize Pane (Ctrl+Shift+M)";
   }
   if (persist && prev !== next) {
     if (next === "island") {
@@ -681,6 +695,11 @@ function setRightMode(mode, persist = true) {
         { opacity: 0, transform: "translateX(8px)" },
         { opacity: 1, transform: "translateX(0)" }
       ]);
+    } else if (next === "max") {
+      animateReveal(document.querySelector(".right-panel"), [
+        { opacity: 0, transform: "translateY(6px)" },
+        { opacity: 1, transform: "translateY(0)" }
+      ]);
     }
   }
   if (persist) {
@@ -688,6 +707,12 @@ function setRightMode(mode, persist = true) {
     storageSet("seelex.right-panel-collapsed", collapsed ? "1" : "0");
   }
   if (next === "capsule" || next === "island") renderRightOverview();
+}
+
+function toggleMaxPane() {
+  const current = document.documentElement.dataset.rightMode || "island";
+  if (current === "max") setRightMode(lastNonMaxRightMode || "docked");
+  else setRightMode("max");
 }
 
 // applyOverviewScope 是右栏概览「工作台与管辖」的**唯一判据**：聊天页与
@@ -764,6 +789,22 @@ let settingsOpening = false;
 // 不会被反复纠正。
 let settingsAutoWide = false;
 let prevActivePage = "";
+const browserProjectionListeners = new Set();
+let lastBrowserProjectionFrame = null;
+
+if (typeof globalThis !== "undefined") {
+  globalThis.__seelexBrowserBridge = {
+    getInitialFrame: () => lastBrowserProjectionFrame,
+    onRefresh: () => invoke("BrowserProjection", state.snapshot?.session?.id || ""),
+    onFocusWindow: tabID => invoke("BrowserFocusExternalWindow", tabID || ""),
+    onResolveHandoff: (requestID, action) => invoke("BrowserResolveHandoff", requestID, action),
+    subscribe: fn => {
+      if (typeof fn !== "function") return () => {};
+      browserProjectionListeners.add(fn);
+      return () => browserProjectionListeners.delete(fn);
+    },
+  };
+}
 
 const rightPages = createRightPages({
   tabsHost: document.getElementById("right-pages-tabs"),
@@ -1759,6 +1800,13 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     // 修前事实：员工侧只有 team.changed（装配/母本 CRUD 才发）+ 手动刷新键，于是
     // "这一轮到底在干什么"要等它跑完才看得到（2026-10-03 现场）。
     applyTeammateToolActivity(payload);
+    return;
+  }
+  if (kind === "browser.projection") {
+    lastBrowserProjectionFrame = payload || null;
+    for (const listener of browserProjectionListeners) {
+      try { listener(payload); } catch {}
+    }
     return;
   }
   if (kind === "interaction.opened" || kind === "interaction.closed") renderInteraction(snapshot.interaction);
@@ -5688,6 +5736,7 @@ async function ensureSettingsView() {
   await syncReleaseWindowReading();
   // 工具记录开关：**进程级**设置（落数据根 runtime-limits.json），与上面那条同一条读法。
   await syncToolRecordSetting();
+  await syncToolCapabilitiesSetting();
   // 账户：角色词表（宿主下发）。读数不进快照，点一次查一次。
   await syncAccountAdminForm();
 }
@@ -7795,11 +7844,14 @@ function togglePanel(side) {
 }
 
 elements["toggle-left-panel"]?.addEventListener("click", () => togglePanel("left"));
+document.getElementById("right-page-max")?.addEventListener("click", () => toggleMaxPane());
+document.getElementById("right-page-mini")?.addEventListener("click", () => setRightMode("capsule"));
 document.addEventListener("keydown", event => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
   const key = event.key.toLowerCase();
   if (key === "b" && !event.shiftKey) { event.preventDefault(); togglePanel("left"); }
   if (key === "j" && !event.shiftKey) { event.preventDefault(); togglePanel("right"); }
+  if (key === "m" && event.shiftKey) { event.preventDefault(); toggleMaxPane(); }
 });
 applyPanelCollapsed();
 
@@ -8429,6 +8481,57 @@ elements["tool-record-enabled-setting"]?.addEventListener("change", async event 
     checkbox.disabled = false;
   }
 });
+
+async function syncToolCapabilitiesSetting() {
+  const applyCapabilityRow = (id, item) => {
+    const checkboxId = id === "browser_use" ? "browser-use-enabled-setting" : "computer-use-enabled-setting";
+    const statusId = id === "browser_use" ? "browser-use-setting-status" : "computer-use-setting-status";
+    const checkbox = document.getElementById(checkboxId);
+    const status = document.getElementById(statusId);
+    if (checkbox) {
+      checkbox.checked = Boolean(item?.effective ?? item?.enabled);
+      checkbox.disabled = Boolean(item?.locked_by_env);
+    }
+    if (status) {
+      if (item?.locked_by_env && item?.lock_reason) {
+        status.textContent = `已由环境变量锁定（${item.lock_reason}）`;
+      } else if (item?.running_info) {
+        status.textContent = item.effective ? `已启用 · ${item.running_info}` : "已关闭";
+      } else {
+        status.textContent = item?.effective ? "已启用" : "已关闭";
+      }
+    }
+  };
+  try {
+    const snap = await invoke("ToolCapabilities");
+    for (const item of snap?.capabilities || []) {
+      applyCapabilityRow(item.id, item);
+    }
+  } catch {
+    // 后端未装配时保持静默
+  }
+}
+
+function bindToolCapabilitySwitch(checkboxId, capabilityId) {
+  const checkbox = document.getElementById(checkboxId);
+  checkbox?.addEventListener("change", async event => {
+    const el = event.target;
+    const wanted = Boolean(el.checked);
+    el.disabled = true;
+    try {
+      const updated = await invoke("SetToolCapabilityEnabled", capabilityId, wanted);
+      el.checked = Boolean(updated?.effective ?? updated?.enabled);
+      await syncToolCapabilitiesSetting();
+    } catch {
+      el.checked = !wanted;
+    } finally {
+      el.disabled = false;
+    }
+  });
+}
+
+bindToolCapabilitySwitch("browser-use-enabled-setting", "browser_use");
+bindToolCapabilitySwitch("computer-use-enabled-setting", "computer_use");
 
 async function syncReleaseWindowReading() {
   try {

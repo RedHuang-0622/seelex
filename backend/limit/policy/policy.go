@@ -132,6 +132,7 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				// 插件装配各自负责，不再靠"每次问人"兜。
 				"skill_activate",
 				"computer_screenshot", "computer_windows", "computer_scroll_targets", "computer_wait",
+				"browser_snapshot", "browser_read_page", "browser_tabs", "browser_wait", "browser_handoff",
 			},
 		},
 		{
@@ -167,6 +168,7 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 			Match: []string{
 				"computer_click", "computer_move", "computer_drag", "computer_scroll",
 				"computer_type", "computer_keys", "computer_focus",
+				"browser_open", "browser_navigate", "browser_click", "browser_type", "browser_press", "browser_scroll",
 			},
 		},
 		{

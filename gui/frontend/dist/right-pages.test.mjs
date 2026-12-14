@@ -234,24 +234,26 @@ function textOf(node) {
   return own + node.children.map(textOf).join("");
 }
 
-test("内置页注册表恰好是七个页面，未知跳转回落 status", () => {
+test("内置页注册表恰好是八个页面，未知跳转回落 status", () => {
   assert.deepEqual(
     BUILTIN_PAGES.map(page => page.id),
-    ["status", "workbench", "files", "git", "subagent", "settings", "terminal"]
+    ["status", "workbench", "files", "git", "subagent", "settings", "terminal", "browser"]
   );
   assert.ok(isBuiltinPage("git"));
   assert.ok(isBuiltinPage("settings"));
   assert.ok(isBuiltinPage("terminal"));
+  assert.ok(isBuiltinPage("browser"));
   assert.ok(!isBuiltinPage("code:changes"));
   assert.equal(resolvePage("workbench:subagent"), "status");
   assert.equal(resolvePage("code:changes"), "status");
   assert.equal(resolvePage("git"), "git");
   assert.equal(resolvePage("settings"), "settings");
   assert.equal(resolvePage("terminal"), "terminal", "终端是页面，必须被路由解析");
-  // 快捷键 Ctrl+1…7 与注册表同源，不得在 app.js 另写一份页面清单。
+  assert.equal(resolvePage("browser"), "browser", "后台浏览器是页面，必须被路由解析");
+  // 快捷键 Ctrl+1…8 与注册表同源，不得在 app.js 另写一份页面清单。
   assert.deepEqual(
-    ["1", "2", "3", "4", "5", "6", "7"].map(pageIdForShortcut),
-    ["status", "workbench", "files", "git", "subagent", "settings", "terminal"]
+    ["1", "2", "3", "4", "5", "6", "7", "8"].map(pageIdForShortcut),
+    ["status", "workbench", "files", "git", "subagent", "settings", "terminal", "browser"]
   );
 });
 
@@ -300,7 +302,7 @@ function guideRows(guide) {
   return collectVisibleRows(guide);
 }
 
-test("全部关掉后显示起始引导页（七个页面 + Ctrl+1…7）", () => {
+test("全部关掉后显示起始引导页（八个页面 + Ctrl+1…8）", () => {
   const { tabsHost, stackHost, pages } = setup();
   pages.openPage("status");
   pages.openPage("git");
@@ -312,18 +314,20 @@ test("全部关掉后显示起始引导页（七个页面 + Ctrl+1…7）", () =
   assert.ok(guide, "全关后必须显示起始引导页");
   assert.equal(guide.hidden, false);
   const rows = guideRows(guide);
-  assert.equal(rows.length, 7, "引导页列出七个内置页面");
+  assert.equal(rows.length, 8, "引导页列出八个内置页面");
   const text = rows.map(textOf).join(" ");
-  for (const key of ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7"]) {
+  for (const key of ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8"]) {
     assert.ok(text.includes(key), `引导页缺少快捷键 ${key}`);
   }
   // 点引导行直接打开对应页面。
   rows[3].fire("click");
   assert.equal(pages.activeId(), "git");
   assert.equal(guide.hidden, true);
-  // 第七行 = 终端页（最后一个内置页）。
+  // 第七行 = 终端页；第八行 = 后台浏览器页。
   rows[6].fire("click");
   assert.equal(pages.activeId(), "terminal");
+  rows[7].fire("click");
+  assert.equal(pages.activeId(), "browser");
 });
 
 // 起始引导的会话入口：session 存在时在七页之后追加「本项目主会话」，不存在时不得多一行。
@@ -337,19 +341,19 @@ function sessionSnapshot(extra = {}) {
   };
 }
 
-test("有会话时起始引导在七页之后追加「本项目主会话」入口", async () => {
+test("有会话时起始引导在八页之后追加「本项目主会话」入口", async () => {
   const { stackHost, pages } = setup();
   pages.setModel({ snapshot: { revision: 1 } });
   pages.openPage("status");
   pages.closePage("status");
 
   const guide = stackHost.children.find(node => node.classList.contains("right-pages-guide"));
-  assert.equal(guideRows(guide).length, 7, "无会话时只有七个内置页");
+  assert.equal(guideRows(guide).length, 8, "无会话时只有八个内置页");
 
   pages.setModel({ snapshot: sessionSnapshot() });
   const rows = guideRows(guide);
-  assert.equal(rows.length, 8, "有会话时必须在七页之后追加一行");
-  const row = rows[7];
+  assert.equal(rows.length, 9, "有会话时必须在八页之后追加一行");
+  const row = rows[8];
   assert.equal(row.dataset.page, "session:s1", "行 key 必须是 session:<id>");
   assert.ok(textOf(row).includes("本项目主会话"), "行标题必须是「本项目主会话」");
   const iconHost = row.children.find(child => child.classList.contains("right-pages-guide-icon"));
@@ -358,9 +362,9 @@ test("有会话时起始引导在七页之后追加「本项目主会话」入�
 
   // 会话切换（或退出）时该行跟随唯一事实源更新。
   pages.setModel({ snapshot: sessionSnapshot({ session: { id: "s2", name: "另一个会话" } }) });
-  assert.equal(guideRows(guide)[7].dataset.page, "session:s2");
+  assert.equal(guideRows(guide)[8].dataset.page, "session:s2");
   pages.setModel({ snapshot: { revision: 22 } });
-  assert.equal(guideRows(guide).length, 7, "无当前会话时该行必须退场");
+  assert.equal(guideRows(guide).length, 8, "无当前会话时该行必须退场");
 
   const source = await readFile(join(DIR, "right-pages.js"), "utf8");
   assert.ok(source.includes("mountSessionPage(host"), "会话页 mount 必须走 page-status.js 的页面壳");
@@ -374,7 +378,7 @@ test("点「本项目主会话」打开 session:<id> 页并激活，带 ×，关
   pages.closePage("status");
 
   const guide = stackHost.children.find(node => node.classList.contains("right-pages-guide"));
-  guideRows(guide)[7].fire("click");
+  guideRows(guide)[8].fire("click");
 
   assert.deepEqual(pages.openIds(), ["session:s1"], "入口打开 session:<id> 页面");
   assert.equal(pages.activeId(), "session:s1");
@@ -397,8 +401,8 @@ test("点「本项目主会话」打开 session:<id> 页并激活，带 ×，关
   assert.deepEqual(pages.openIds(), ["git"], "关闭会话页只关掉这一页");
   pages.closePage("git");
   assert.equal(guide.hidden, false, "全关后起始引导回来");
-  assert.equal(guideRows(guide).length, 8, "关闭后引导必须重建该行");
-  assert.equal(guideRows(guide)[7].dataset.page, "session:s1");
+  assert.equal(guideRows(guide).length, 9, "关闭后引导必须重建该行");
+  assert.equal(guideRows(guide)[8].dataset.page, "session:s1");
 });
 
 test("页签 chips 拖拽排序后 DOM 顺序与页面顺序一致", () => {  const { tabsHost, pages } = setup();
@@ -556,7 +560,7 @@ test("起始引导页顶部搜索过滤下方条目，输入 URL 回车直接打
 
   clearBtn.fire("click");
   assert.equal(input.value, "");
-  assert.equal(guideRows(guide).length, 7);
+  assert.equal(guideRows(guide).length, 8);
 
   input.value = "not-existing-keyword-xyz";
   input.fire("input");

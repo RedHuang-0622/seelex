@@ -70,6 +70,11 @@ const (
 	// {kind:"deleted"|"evicted"|"resumed", session_id, ...}。kind 词表随板级
 	// 事件逐个补。
 	EventBoardEvent EventKind = "board.event"
+	// EventBrowserProjection 推送受控浏览器的瞬态画面与 Agent 虚拟光标（revision=0，
+	// 不落会话持久化历史，载荷为 dto.BrowserProjectionFrame）。
+	EventBrowserProjection EventKind = "browser.projection"
+	// EventToolCapabilitiesChanged 通告进程级工具族开关（computer_use / browser_use）已变更。
+	EventToolCapabilitiesChanged EventKind = "tool.capabilities.changed"
 )
 
 // Event 是事件信封（wire 形状冻结，golden 钉着字节级 JSON）。

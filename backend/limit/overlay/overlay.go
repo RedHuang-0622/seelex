@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 )
 
@@ -43,6 +44,9 @@ type Overlay struct {
 	// nil = 没在界面上改过（用默认值：开），false = 明确关过——用零值表达"关"会让
 	// "没改过"与"改过关"分不开，而这两者在启动时的行为不同。
 	ToolRecordEnabled *bool `json:"tool_record_enabled,omitempty"`
+	// ToolCapabilities 是界面上改过的「工具族总开关」（键 = ToolCapabilityID）。
+	// 缺省键 = 未改过，走内置默认；环境变量可强制覆盖。
+	ToolCapabilities map[string]bool `json:"tool_capabilities,omitempty"`
 }
 
 // Path 是覆盖层的落盘路径：数据根，与 workspace_index.json 同级。调用方（组合根）负责把数据根取出来传进来。
@@ -131,6 +135,69 @@ func WriteToolRecordEnabled(path string, enabled bool) error {
 	return writeFile(path, current)
 }
 
+// WriteToolCapabilityEnabled 把工具族开关（computer_use / browser_use）写进覆盖层。
+func WriteToolCapabilityEnabled(path string, id dto.ToolCapabilityID, enabled bool) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("runtime-limits: 落盘路径为空")
+	}
+	key := strings.TrimSpace(string(id))
+	if key == "" {
+		return errors.New("runtime-limits: 工具族标识为空")
+	}
+	current := Read(path)
+	if current.ToolCapabilities == nil {
+		current.ToolCapabilities = map[string]bool{}
+	}
+	current.ToolCapabilities[key] = enabled
+	return writeFile(path, current)
+}
+
+// CapabilityEnvName 返回工具族对应的环境变量名。
+func CapabilityEnvName(id dto.ToolCapabilityID) string {
+	switch id {
+	case dto.ToolCapabilityComputerUse:
+		return "SEELEX_COMPUTER_USE"
+	case dto.ToolCapabilityBrowserUse:
+		return "SEELEX_BROWSER_USE"
+	default:
+		return ""
+	}
+}
+
+// ResolveCapabilityEnabled 计算工具族的最终生效状态：环境变量 > runtime-limits.json > defaultEnabled。
+func ResolveCapabilityEnabled(ov Overlay, id dto.ToolCapabilityID, defaultEnabled bool) dto.ToolCapabilityStatus {
+	enabled := defaultEnabled
+	if ov.ToolCapabilities != nil {
+		if v, ok := ov.ToolCapabilities[string(id)]; ok {
+			enabled = v
+		}
+	}
+	effective := enabled
+	lockedByEnv := false
+	lockReason := ""
+	if envName := CapabilityEnvName(id); envName != "" {
+		if raw := strings.TrimSpace(os.Getenv(envName)); raw != "" {
+			switch strings.ToLower(raw) {
+			case "0", "off", "false", "no":
+				effective = false
+				lockedByEnv = true
+				lockReason = envName + "=" + raw
+			case "1", "on", "true", "yes":
+				effective = true
+				lockedByEnv = true
+				lockReason = envName + "=" + raw
+			}
+		}
+	}
+	return dto.ToolCapabilityStatus{
+		ID:          id,
+		Enabled:     enabled,
+		Effective:   effective,
+		LockedByEnv: lockedByEnv,
+		LockReason:  lockReason,
+	}
+}
+
 // writeFile 把一份覆盖层落到盘上（临时文件 + rename，见下）。
 func writeFile(path string, current Overlay) error {
 	payload, err := json.MarshalIndent(current, "", "  ")
@@ -179,6 +246,15 @@ func (store StoreFile) SaveAccountWindow(name string, window int) error {
 // Overlay.ToolRecordEnabled 读回（读回落点在 main.go 的装配处）。
 func (store StoreFile) SaveToolRecordEnabled(enabled bool) error {
 	if err := WriteToolRecordEnabled(store.Path, enabled); err != nil {
+		return fmt.Errorf("%s: %w", FileName, err)
+	}
+	return nil
+}
+
+// SaveToolCapabilityEnabled 实现 contract.ToolCapabilityStore：把界面上改的工具族开关写进
+// 数据根 runtime-limits.json 的 tool_capabilities 表。
+func (store StoreFile) SaveToolCapabilityEnabled(id dto.ToolCapabilityID, enabled bool) error {
+	if err := WriteToolCapabilityEnabled(store.Path, id, enabled); err != nil {
 		return fmt.Errorf("%s: %w", FileName, err)
 	}
 	return nil

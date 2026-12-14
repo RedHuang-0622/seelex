@@ -61,6 +61,18 @@ var toolClassOverrides = map[string]dto.ExecutionClass{
 	"computer_windows":        dto.ExecutionClassDesktop,
 	"computer_scroll_targets": dto.ExecutionClassDesktop,
 	"computer_wait":           dto.ExecutionClassDesktop,
+	// browser_* 运行在独立的受控浏览器实例（CDP），不抢占系统桌面键鼠，归网络/外部域。
+	"browser_open":      dto.ExecutionClassNetwork,
+	"browser_tabs":      dto.ExecutionClassNetwork,
+	"browser_snapshot":  dto.ExecutionClassNetwork,
+	"browser_read_page": dto.ExecutionClassNetwork,
+	"browser_navigate":  dto.ExecutionClassNetwork,
+	"browser_click":     dto.ExecutionClassNetwork,
+	"browser_type":      dto.ExecutionClassNetwork,
+	"browser_press":     dto.ExecutionClassNetwork,
+	"browser_scroll":    dto.ExecutionClassNetwork,
+	"browser_wait":      dto.ExecutionClassNetwork,
+	"browser_handoff":   dto.ExecutionClassNetwork,
 	// 子代理管理面归 rw（管理面易被误读为"写项目"），但它只操作作业表（进程内
 	// 状态 + 终止既有进程），不创建进程、不写文件。
 	// 按动词拆分后的 kill/close 与观察/取回同一副作用面：只操作作业表与现场登记。

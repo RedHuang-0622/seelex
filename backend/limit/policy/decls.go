@@ -130,6 +130,24 @@ var toolDeclRows = []ToolDeclRow{
 		},
 	},
 
+	// ── backend/tool/browser：独立 CDP 浏览器（观察 / 交互两档风险） ──
+	{
+		Package: "backend/tool/browser",
+		Tools:   []string{"browser_snapshot", "browser_read_page", "browser_tabs", "browser_wait", "browser_handoff"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.Net,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		Package: "backend/tool/browser",
+		Tools:   []string{"browser_open", "browser_navigate", "browser_click", "browser_type", "browser_press", "browser_scroll"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.Net,
+			Risk:   defaultpolicy.Dangerous,
+		},
+	},
+
 	// ── backend/tool/task：待办 / 任务台账（会话内状态，项目写簇） ──
 	{
 		Package: "backend/tool/task",
