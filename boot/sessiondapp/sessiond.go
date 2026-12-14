@@ -318,6 +318,24 @@ func (a *SessiondApp) Serve() error {
 		return err
 	}
 	a.assembly = assembly
+	if assembly != nil && assembly.Runtime != nil && assembly.LiveEvents != nil {
+		sid := a.opts.SessionID
+		liveEvents := assembly.LiveEvents
+		assembly.Runtime.SetLiveEventPublisher(func(kind, targetSID string, payload any) {
+			if targetSID == "" || targetSID == "default" {
+				targetSID = sid
+			}
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				return
+			}
+			_ = liveEvents.PublishLive(kernelevent.Event{
+				Kind:      kernelevent.EventKind(kind),
+				SessionID: targetSID,
+				Payload:   raw,
+			})
+		})
+	}
 	// 下级会话端口连接到本会话自己的拓扑表（项目作用域 + 会话 ID）：里程碑读写只落
 	// 这一张表。store 未打开时保持未绑定——端口方法随后显式回错，不静默冒充空表。
 	if childHub != nil && assembly.Store != nil && assembly.Store.Stores != nil &&
@@ -724,6 +742,7 @@ func forwardApplicationEventKind(kind kernelevent.EventKind) bool {
 		kernelevent.EventTeammateToolStarted,
 		kernelevent.EventTeammateToolCompleted,
 		kernelevent.EventCompactionProgress,
+		kernelevent.EventBrowserProjection,
 		// EventDotSend（v26）：master 的 IM 发送面（im_send 工具发布、im 驱动消费）。
 		// 它是会话级事实（带 sid），但不进任何快照投影——与 team.changed 同口径。
 		kernelevent.EventDotSend:

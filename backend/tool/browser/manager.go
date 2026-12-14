@@ -130,14 +130,21 @@ type Manager struct {
 }
 
 // NewManager 创建一个托管在 dataRoot/browser-profile 的浏览器管理器。
+// 默认使用 --headless=new 在后台静默运行，不弹出桌面窗口打扰用户；
+// 如需调试可见窗口可设置 SEELEX_BROWSER_HEADLESS=0。
 func NewManager(dataRoot string, publisher func(dto.BrowserProjectionFrame)) *Manager {
 	profileDir := filepath.Join(strings.TrimSpace(dataRoot), "browser-profile", "default")
 	if strings.TrimSpace(dataRoot) == "" {
 		profileDir = filepath.Join(os.TempDir(), "seelex-browser-profile")
 	}
+	headless := true
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("SEELEX_BROWSER_HEADLESS"))) {
+	case "0", "false", "off", "no":
+		headless = false
+	}
 	return &Manager{
 		profileDir: profileDir,
-		headless:   false,
+		headless:   headless,
 		tabs:       make(map[string]*TabState),
 		projection: NewProjectionHub(publisher),
 		handoff:    NewHandoffCoordinator(),

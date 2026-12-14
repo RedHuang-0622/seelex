@@ -54,6 +54,8 @@ const (
 	// EventDotSend 是 Dot master 的 IM 发送面（v26）：master 会话的 im_send
 	// 工具发布、im 驱动消费；载荷不进快照（revision=0，与 team.changed 同口径）。
 	EventDotSend = protocol.EventDotSend
+	// EventBrowserProjection 推送受控浏览器的瞬态画面与 Agent 虚拟光标（revision=0）。
+	EventBrowserProjection = protocol.EventBrowserProjection
 )
 
 // processClassKinds 是进程级 kind 白名单（G2/M2）：此类事件不带会话归属

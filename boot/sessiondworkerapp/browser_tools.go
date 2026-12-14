@@ -10,6 +10,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/tool/browser"
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // registerBrowserTools 在工程会话宿主（seelex-sessiond）装配 browser_use 工具族。
@@ -33,7 +34,9 @@ func registerBrowserTools(r *assemble.Runtime, dataRoot string, table shared.Rol
 	if media == nil {
 		return
 	}
-	mgr := browser.NewManager(dataRoot, nil)
+	mgr := browser.NewManager(dataRoot, func(frame dto.BrowserProjectionFrame) {
+		r.PublishLiveEvent(string(protocol.EventBrowserProjection), frame.SessionID, frame)
+	})
 	browser.NewTools(browser.Deps{
 		Manager:   mgr,
 		IsEnabled: isEnabled,
