@@ -145,6 +145,84 @@ func TestDotDispatchWorkersCarryKeyAnchor(t *testing.T) {
 	}
 }
 
+// TestDotDispatchWorkersRoleFallbackReportedWithWorkerName 覆盖批量 Worker 的派发期
+// 角色校验：某 Worker 的 role 不存在时板侧回退 general-purpose 并照常派发（回执里
+// role_id 与请求值不同），工具层把异常拿回管家并点名是哪一个 Worker 缺对应角色；
+// 同批其它 Worker 不受影响（全部 Worker 原样上行，板侧逐条校验）。
+func TestDotDispatchWorkersRoleFallbackReportedWithWorkerName(t *testing.T) {
+	reply := `{"record":{"dispatch_id":"dsp-9","instruction_summary":"派活","workers":[` +
+		`{"worker_session_id":"w-bad","role_id":"general-purpose","target_workspace_id":"proj-a","status":"running"},` +
+		`{"worker_session_id":"w-ok","role_id":"backend-coding","target_workspace_id":"proj-b","status":"running"}]}}`
+	capture := &dispatchCaptureLink{}
+	var bodies []string
+	capture.link = &stewardBoardLink{callOverride: func(method string, params any) (string, error) {
+		capture.methods = append(capture.methods, method)
+		raw, _ := json.Marshal(params)
+		bodies = append(bodies, string(raw))
+		return reply, nil
+	}}
+	runtime := newStubRuntime()
+	registerDotDispatchWorkersTool(runtime, capture.link)
+	ctx := contracthub.WithTurnDotContext(context.Background(), &contracthub.DotTurnContext{
+		DotID: "dot-1", ChatSessionID: "cs-group",
+	})
+	ctx = toolmemory.WithDotConversation(ctx, "dot-1")
+	ctx = sessiondapp.WithTurnClientMsgIDs(ctx, "cm-9")
+	body := `{"instruction_summary":"派活","workers":[` +
+		`{"role_id":"no-such-role","target_workspace_id":"proj-a","task_prompt":"A活"},` +
+		`{"role_id":"backend-coding","target_workspace_id":"proj-b","task_prompt":"B活"}]}`
+
+	_, err := callToolCtx(t, runtime, ctx, "dot_dispatch_workers", body)
+	if err == nil {
+		t.Fatal("role 不存在的 Worker 必须返回异常")
+	}
+	for _, want := range []string{"第 1 个 Worker", "proj-a", "w-bad", "no-such-role", "general-purpose", "dsp-9"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("异常必须点名缺失角色的 Worker 并带上回执（缺 %q）: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "第 2 个 Worker") {
+		t.Fatalf("合法角色（第 2 个 Worker）不得被异常点名: %v", err)
+	}
+	var params contracthub.DotDispatchCreateParams
+	if err := json.Unmarshal([]byte(bodies[0]), &params); err != nil {
+		t.Fatalf("解码: %v", err)
+	}
+	if len(params.Workers) != 2 || params.Workers[0].RoleID != "no-such-role" || params.Workers[1].RoleID != "backend-coding" {
+		t.Fatalf("两个 Worker 必须都原样上行（由板侧逐条校验并回退）: %+v", params.Workers)
+	}
+}
+
+// TestDotDispatchWorkersAllRolesPresentReturnsReceipt：角色全合法（回执里的 role_id
+// 与请求一致）时原样交回回执，不报异常。
+func TestDotDispatchWorkersAllRolesPresentReturnsReceipt(t *testing.T) {
+	reply := `{"record":{"dispatch_id":"dsp-10","workers":[` +
+		`{"worker_session_id":"w-ok","role_id":"backend-coding","target_workspace_id":"proj-b","status":"running"}]}}`
+	capture := &dispatchCaptureLink{}
+	capture.link = &stewardBoardLink{callOverride: func(method string, params any) (string, error) {
+		capture.methods = append(capture.methods, method)
+		raw, _ := json.Marshal(params)
+		capture.bodies = append(capture.bodies, string(raw))
+		return reply, nil
+	}}
+	runtime := newStubRuntime()
+	registerDotDispatchWorkersTool(runtime, capture.link)
+	ctx := contracthub.WithTurnDotContext(context.Background(), &contracthub.DotTurnContext{
+		DotID: "dot-1", ChatSessionID: "cs-group",
+	})
+	ctx = toolmemory.WithDotConversation(ctx, "dot-1")
+	ctx = sessiondapp.WithTurnClientMsgIDs(ctx, "cm-10")
+	body := `{"workers":[{"role_id":"backend-coding","target_workspace_id":"proj-b","task_prompt":"B活"}]}`
+
+	out, err := callToolCtx(t, runtime, ctx, "dot_dispatch_workers", body)
+	if err != nil {
+		t.Fatalf("角色全合法不得报异常: %v", err)
+	}
+	if !strings.Contains(out, "dsp-10") {
+		t.Fatalf("合法派发必须原样交回回执: %q", out)
+	}
+}
+
 func TestDotCancelAndResumeValidateParams(t *testing.T) {
 	capture := newDispatchCaptureLink()
 	runtime := newStubRuntime()

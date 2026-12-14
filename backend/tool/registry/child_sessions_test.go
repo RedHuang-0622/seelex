@@ -431,7 +431,7 @@ func TestSessionSpawnUnknownRoleFallsBackToGeneralPurpose(t *testing.T) {
 		`{"title":"调研模块 B","input":"先读 README","profile":"no-such-role"}`); err == nil {
 		t.Fatal("不存在的角色必须返回异常")
 	} else {
-		for _, want := range []string{"调研模块 B", "no-such-role", defaultSubagentProfileID, "child-77"} {
+		for _, want := range []string{"调研模块 B", "no-such-role", DefaultSubagentProfileID, "child-77"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("异常必须点名子代理与角色并给出回退/句柄（缺 %q）: %v", want, err)
 			}
@@ -440,8 +440,8 @@ func TestSessionSpawnUnknownRoleFallsBackToGeneralPurpose(t *testing.T) {
 	if children.spawnCount() != 1 {
 		t.Fatalf("角色缺失的子代理仍应派发，Spawn 调用次数 = %d，want 1", children.spawnCount())
 	}
-	if got := children.spawnRequests[0].Profile; got != defaultSubagentProfileID {
-		t.Fatalf("回退角色 = %q，want %q", got, defaultSubagentProfileID)
+	if got := children.spawnRequests[0].Profile; got != DefaultSubagentProfileID {
+		t.Fatalf("回退角色 = %q，want %q", got, DefaultSubagentProfileID)
 	}
 }
 
@@ -490,8 +490,8 @@ func TestSessionSpawnMalformedRoleIsRejectedBySyntaxCheck(t *testing.T) {
 		if children.spawnCount() != 1 {
 			t.Fatalf("语法非法的角色 %q 仍应回退派发，Spawn 调用次数 = %d，want 1", role, children.spawnCount())
 		}
-		if got := children.spawnRequests[0].Profile; got != defaultSubagentProfileID {
-			t.Fatalf("角色 %q 的回退角色 = %q，want %q", role, got, defaultSubagentProfileID)
+		if got := children.spawnRequests[0].Profile; got != DefaultSubagentProfileID {
+			t.Fatalf("角色 %q 的回退角色 = %q，want %q", role, got, DefaultSubagentProfileID)
 		}
 	}
 }
@@ -529,8 +529,8 @@ func TestSessionSpawnWithoutProfileDirectoryKeepsValidRole(t *testing.T) {
 	if _, err := router.scopedSessionSpawn(ctx,
 		`{"title":"无目录坏角色子代理","input":"x","profile":"a/b"}`); err == nil {
 		t.Fatal("语法非法的角色即使没有目录可查也必须返回异常")
-	} else if got := children.spawnRequests[1].Profile; got != defaultSubagentProfileID {
-		t.Fatalf("语法非法的角色必须回退到 %q，实得 %q", defaultSubagentProfileID, got)
+	} else if got := children.spawnRequests[1].Profile; got != DefaultSubagentProfileID {
+		t.Fatalf("语法非法的角色必须回退到 %q，实得 %q", DefaultSubagentProfileID, got)
 	}
 }
 

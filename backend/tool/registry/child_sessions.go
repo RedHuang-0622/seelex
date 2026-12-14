@@ -32,10 +32,10 @@ const (
 	// 有界等待的轮询间隔由端口实现负责（plan §5.3：700ms），registry 只夹取预算。
 	childOutputWaitCap = 30 * time.Second
 
-	// defaultSubagentProfileID 是"通用子代理"（内置 Agent Profile `general-purpose`）：
+	// DefaultSubagentProfileID 是"通用子代理"（内置 Agent Profile `general-purpose`）：
 	// 派发请求里的角色（`profile`）不存在或语法非法时，该子代理回退到它继续派发，
 	// 同时派发回执以异常点名是哪一个子代理没有对应的角色。
-	defaultSubagentProfileID = "general-purpose"
+	DefaultSubagentProfileID = "general-purpose"
 )
 
 // ChildSession 是"我名下一个下级会话"的只读行（作业表里的一个执行体）。
@@ -206,11 +206,11 @@ type jobSendInput struct {
 	Text   string `json:"text"`
 }
 
-// validSubagentRoleSyntax 是角色名的**语法检查**（角色是否真实存在由目录端口判）：
+// ValidSubagentRoleSyntax 是角色名的**语法检查**（角色是否真实存在由目录端口判）：
 // 只接受字母、数字与 `-` `_` `.`，首字符必须是字母或数字。空白、路径分隔符与相对
 // 路径段（`.` / `..`）在这里就拒绝——它们进不了 Agent Profile 目录，放行只会把
 // 错误推迟到宿主拉起子会话那一刻。
-func validSubagentRoleSyntax(role string) bool {
+func ValidSubagentRoleSyntax(role string) bool {
 	if role == "" || role == "." || role == ".." {
 		return false
 	}
@@ -225,7 +225,7 @@ func validSubagentRoleSyntax(role string) bool {
 	return true
 }
 
-// resolveSpawnRole 做派发期角色校验并给出实际写进 SpawnRequest 的 profile：
+// ResolveSubagentRole 做派发期角色校验并给出实际写进 SpawnRequest 的 profile：
 //
 //   - 空串 = 调用方没指定角色 → 原样透传（由端口实现取缺省）；
 //   - 语法非法，或目录里查不到 / 不可派发（如 main）→ 回退到通用子代理
@@ -235,17 +235,17 @@ func validSubagentRoleSyntax(role string) bool {
 //
 // resolve 为 nil = 本角色没有可查的角色目录（Dot 纯管家不装配 Agent Profile）：
 // 只做语法检查，profile 原样透传。
-func resolveSpawnRole(role string, resolve func(string) error) (actual, fault string) {
+func ResolveSubagentRole(role string, resolve func(string) error) (actual, fault string) {
 	if role == "" {
 		return "", ""
 	}
-	if !validSubagentRoleSyntax(role) {
-		return defaultSubagentProfileID, fmt.Sprintf(
+	if !ValidSubagentRoleSyntax(role) {
+		return DefaultSubagentProfileID, fmt.Sprintf(
 			"角色 %q 语法非法（只允许字母、数字与 - _ .，且首字符须为字母或数字；不能含空白或路径分隔符）", role)
 	}
 	if resolve != nil {
 		if err := resolve(role); err != nil {
-			return defaultSubagentProfileID, fmt.Sprintf("角色 %q 不存在或不可派发（%v）", role, err)
+			return DefaultSubagentProfileID, fmt.Sprintf("角色 %q 不存在或不可派发（%v）", role, err)
 		}
 	}
 	return role, ""
@@ -274,7 +274,7 @@ func (r *Router) scopedSessionSpawn(ctx context.Context, argsJSON string) (strin
 	}
 	// 派发期角色校验：请求的角色先过语法检查，再对 Agent Profile 目录落"真实存在
 	// 且可派发"的判据；不成立的子代理回退到通用子代理，异常在派发完成后点名它。
-	profile, roleFault := resolveSpawnRole(strings.TrimSpace(input.Profile), r.deps.ResolveSubagentProfile)
+	profile, roleFault := ResolveSubagentRole(strings.TrimSpace(input.Profile), r.deps.ResolveSubagentProfile)
 	request := SpawnRequest{
 		Title:       title,
 		Input:       input.Input,
@@ -303,7 +303,7 @@ func (r *Router) scopedSessionSpawn(ctx context.Context, argsJSON string) (strin
 		// 名是哪一个子代理、请求的是什么角色，并带上句柄供调用方继续管理；同批
 		// 其它子代理不受影响（每个派发各自过自己的校验）。
 		return "", fmt.Errorf("%s: 子代理「%s」的%s；已改用通用子代理 %q 完成派发（句柄 %s，同批其它子代理不受影响）",
-			sessionSpawnToolName, title, roleFault, defaultSubagentProfileID, created.SessionID)
+			sessionSpawnToolName, title, roleFault, DefaultSubagentProfileID, created.SessionID)
 	}
 	return string(mustEncodePayload(asyncPayload{
 		Status: "accepted", Handle: created.SessionID, Kind: "child_session",

@@ -56,6 +56,22 @@ func handleDotDispatchList(ctx context.Context, s *Server, _ *connState, frame c
 	return &contracthub.DotDispatchListResult{Records: records}, nil
 }
 
+// resolveDispatchWorkerRole 把 Worker 请求的角色（role_id）过派发期校验：resolve 由
+// 组合根注入（数据根旁的 Agent Profile 目录 + backend/tool/registry.ResolveSubagentRole
+// 的语法检查与回退判据）。空角色 = 未指定，原样落账；未装配校验面（resolve nil）或
+// resolve 未给出有效角色时同样按请求原样落账，不编造角色。
+func resolveDispatchWorkerRole(roleID string, resolve func(string) (string, string)) (effective, fault string) {
+	trimmed := strings.TrimSpace(roleID)
+	if trimmed == "" || resolve == nil {
+		return trimmed, ""
+	}
+	effective, fault = resolve(trimmed)
+	if strings.TrimSpace(effective) == "" {
+		effective = trimmed
+	}
+	return effective, fault
+}
+
 // handleDotDispatchCreate 是 dot.dispatch.create：管家把一条聊天指令（K）派发为
 // 复数 Worker 任务会话（S13）。流程 = 账本落盘（派发即订阅）→ 逐 Worker 建档
 // （dormant 索引行 + 工作区绑定）→ Wake 拉起 seelex-sessiond → 投任务首回合。
@@ -83,8 +99,15 @@ func handleDotDispatchCreate(ctx context.Context, s *Server, _ *connState, frame
 				"这台机器的 crypto/rand 不可用；这不是可重试的错误")
 		}
 		workerIDs[i] = id
+		// 派发期角色校验：Worker 的 role_id（工种 = 子代理角色）不存在/非法时回退
+		// 通用子代理 general-purpose；这一单照常落账、其它 Worker 照常开工，违规说明
+		// 写日志——管家侧按回执里的 role_id 与请求比对把异常拿回去。
+		roleID, roleFault := resolveDispatchWorkerRole(params.Workers[i].RoleID, s.opts.ResolveSubagentRole)
+		if roleFault != "" {
+			s.logf("dot.dispatch.create: worker[%d] %s", i, roleFault)
+		}
 		specs[i] = apphub.DispatchWorkerSpec{
-			RoleID:            params.Workers[i].RoleID,
+			RoleID:            roleID,
 			TargetWorkspaceID: params.Workers[i].TargetWorkspaceID,
 			TaskPrompt:        params.Workers[i].TaskPrompt,
 		}

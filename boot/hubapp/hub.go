@@ -477,6 +477,10 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	} else {
 		browserBridge = newHubBrowserBridge("")
 	}
+	roleResolver := newHubRoleResolver("")
+	if opts.StorePath != "" {
+		roleResolver = newHubRoleResolver(filepath.Dir(opts.StorePath))
+	}
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:                hubUPID,
 		Index:              index,
@@ -518,6 +522,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		TelemetryPipe:          pipePath,
 		ToolCapabilities:       browserBridge,
 		BrowserActions:         browserBridge,
+		ResolveSubagentRole:    roleResolver.ResolveSubagentRole,
 		BuildID:                "seelex-hub@" + opts.Version + "+proto" + strconv.Itoa(contracthub.ProtoVersion),
 		Listener:               listener,
 		Now:                    opts.Now,

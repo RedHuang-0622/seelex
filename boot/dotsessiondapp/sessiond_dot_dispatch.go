@@ -142,14 +142,56 @@ func registerDotDispatchWorkersTool(runtime dotToolRegister, link *stewardBoardL
 			if link == nil {
 				return "", fmt.Errorf("dot_dispatch_workers: 上行通道未装配（本进程无板子可连）")
 			}
-			return link.call(ctx, contracthub.MethodDotDispatchCreate, contracthub.DotDispatchCreateParams{
+			raw, err := link.call(ctx, contracthub.MethodDotDispatchCreate, contracthub.DotDispatchCreateParams{
 				OwnerDotID:         dotID,
 				KeySessionID:       keySession,
 				KeyMessageID:       keyMessage,
 				InstructionSummary: input.InstructionSummary,
 				Workers:            specs,
 			})
+			if err != nil {
+				return "", err
+			}
+			return dotDispatchWorkersReply(raw, specs)
 		})
+}
+
+// dotDispatchWorkersReply 把 hub 的派发回执交回管家。
+//
+// 板侧逐条校验 Worker 的 role_id（工种 = 子代理角色）：不存在/语法非法/不可派发时
+// 回退通用子代理 general-purpose 并照常派发——回执里的 role_id 于是与请求值不同。
+// 这种情况**派发成立**，但本函数改回异常：点名是哪一个 Worker（序号 + 项目工作区 +
+// 会话句柄）缺对应角色、回退成了什么；同批其它 Worker 不受影响（派发单已落账，
+// 管家仍可用 dot_task_board 查看）。
+func dotDispatchWorkersReply(raw string, requested []contracthub.DotDispatchWorkerSpec) (string, error) {
+	var created contracthub.DotDispatchCreateResult
+	if err := json.Unmarshal([]byte(raw), &created); err != nil {
+		// 回执解不开不是"角色缺位"：原样交回，不编造异常。
+		return raw, nil
+	}
+	faults := make([]string, 0)
+	for i, spec := range requested {
+		if i >= len(created.Record.Workers) {
+			break
+		}
+		worker := created.Record.Workers[i]
+		want := strings.TrimSpace(spec.RoleID)
+		got := strings.TrimSpace(worker.RoleID)
+		if want == "" || got == want {
+			continue
+		}
+		faults = append(faults, fmt.Sprintf(
+			"第 %d 个 Worker（项目工作区 %s，会话 %s）的 role %q 不存在或不可派发，已回退通用子代理 %q 并完成派发",
+			i+1, strings.TrimSpace(spec.TargetWorkspaceID), worker.WorkerSessionID, want, got))
+	}
+	if len(faults) == 0 {
+		return raw, nil
+	}
+	suffix := ""
+	if dispatchID := strings.TrimSpace(created.Record.DispatchID); dispatchID != "" {
+		suffix = "；派发单 " + dispatchID + " 已落账（同批其它 Worker 不受影响，可用 dot_task_board 查看）"
+	}
+	return "", fmt.Errorf("dot_dispatch_workers: %s%s", strings.Join(faults, "；"), suffix)
 }
 
 // dispatchKeyAnchorFromContext 读派发单的 K 锚点：聊天会话（渠道上下文）+ 本回合

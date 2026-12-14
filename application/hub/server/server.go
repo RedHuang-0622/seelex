@@ -193,6 +193,11 @@ type Options struct {
 	ToolCapabilities apphub.ToolCapabilityHandler
 	// BrowserActions 是板侧受控浏览器控制兜底处理器（宿主未在线或跨会话操作时使用）。
 	BrowserActions apphub.BrowserActionHandler
+	// ResolveSubagentRole 是派发期角色（Agent Profile）校验面：dot.dispatch.create
+	// 批量派发 Worker 时逐条校验 role_id，返回实际生效的角色与违规说明（空 = 合法；
+	// 未知/非法角色回退通用子代理 general-purpose）。nil = 未装配角色目录，role_id
+	// 原样落账（旧行为）。
+	ResolveSubagentRole func(roleID string) (effective string, fault string)
 }
 
 // Server 是一个监听端 + 若干连接的集合。

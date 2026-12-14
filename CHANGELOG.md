@@ -80,13 +80,24 @@ and will take its own version when it lands.
   以异常点名**是哪一个子代理**（标题）缺对应的角色，并带上实际句柄与回退角色；同批
   其它有对应角色的子代理照常按请求的角色派发，互不阻塞。
 - 端口注入：`Runtime.SetSubagentProfileResolver`（工程宿主在 `registerAgentProfileTools`
-  里把同一份 Agent Profile 目录接成校验面）；Dot 纯管家不装配 Agent Profile（二进制
-  闭包禁入 `backend/engine/agentprofile`），只做语法检查、`profile` 原样透传。
+  里把同一份 Agent Profile 目录接成校验面）；Dot 纯管家的单发 `session_spawn`（派工账本）
+  不装配 Agent Profile（二进制闭包禁入 `backend/engine/agentprofile`），只做语法检查、
+  `profile` 原样透传。
+- **批量派发（`dot_dispatch_workers`）同一条角色判据**：每个 Worker 的 `role_id` 在板侧
+  `dot.dispatch.create` 逐条过语法检查 + Agent Profile 目录存在性（注入面
+  `hubsrv.Options.ResolveSubagentRole` → `boot/hubapp/hub_roles.go` 的 `hubRoleResolver`，
+  与 hub 拉起下级读同一份目录）；不成立者回退 `general-purpose` 并照常落账派发（同单
+  其它 Worker 照常开工）。工具层把回执里的 `role_id` 与请求值比对，命中回退即回异常，
+  点名**第几个 Worker**（项目工作区 + 会话句柄）与请求的角色。
 - 回归：`backend/tool/registry/child_sessions_test.go` 的
   `TestSessionSpawnUnknownRoleFallsBackToGeneralPurpose`、
   `TestSessionSpawnRoleFaultDoesNotBlockOtherChildren`、
   `TestSessionSpawnMalformedRoleIsRejectedBySyntaxCheck`、
-  `TestSessionSpawnWithoutProfileSkipsRoleCheck`。
+  `TestSessionSpawnWithoutProfileSkipsRoleCheck`；
+  `application/hub/server/dot_dispatch_role_test.go`；
+  `boot/dotsessiondapp/sessiond_dot_dispatch_test.go` 的
+  `TestDotDispatchWorkersRoleFallbackReportedWithWorkerName`、
+  `TestDotDispatchWorkersAllRolesPresentReturnsReceipt`；`boot/hubapp/hub_roles_test.go`。
 
 ### Fixed
 
