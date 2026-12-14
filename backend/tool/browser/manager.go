@@ -267,6 +267,7 @@ func waitForDevToolsActivePort(ctx context.Context, path string, timeout time.Du
 }
 
 // EnsureTab 返回或创建一个活跃受控标签页（按 ownerSessionID 隔离默认 Tab，支持多子代理并发）。
+// 仅在读写内存映射表时持锁，CDP 网络 RPC 全程在锁外执行，避免阻塞其它协程。
 func (m *Manager) EnsureTab(ctx context.Context, tabID string, ownerSID ...string) (*TabState, error) {
 	if err := m.EnsureStarted(ctx); err != nil {
 		return nil, err
@@ -277,34 +278,41 @@ func (m *Manager) EnsureTab(ctx context.Context, tabID string, ownerSID ...strin
 	}
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	if tabID != "" {
 		if t, ok := m.tabs[tabID]; ok {
 			if owner != "" {
 				m.sessionTabs[owner] = tabID
 			}
 			m.activeTabID = tabID
+			m.mu.Unlock()
 			return t, nil
 		}
 	}
 	if tabID == "" && owner != "" {
 		if boundID, ok := m.sessionTabs[owner]; ok {
 			if t, exists := m.tabs[boundID]; exists {
+				m.mu.Unlock()
 				return t, nil
 			}
 		}
 	}
 	if tabID == "" && owner == "" && m.activeTabID != "" {
 		if t, ok := m.tabs[m.activeTabID]; ok {
+			m.mu.Unlock()
 			return t, nil
 		}
+	}
+	cdp := m.cdp
+	m.mu.Unlock()
+
+	if cdp == nil {
+		return nil, errors.New("browser: CDP 连接未就绪")
 	}
 
 	var createOut struct {
 		TargetID string `json:"targetId"`
 	}
-	if err := m.cdp.Call(ctx, "", "Target.createTarget", map[string]any{
+	if err := cdp.Call(ctx, "", "Target.createTarget", map[string]any{
 		"url": "about:blank",
 	}, &createOut); err != nil {
 		return nil, fmt.Errorf("browser createTarget: %w", err)
@@ -313,17 +321,17 @@ func (m *Manager) EnsureTab(ctx context.Context, tabID string, ownerSID ...strin
 	var attachOut struct {
 		SessionID string `json:"sessionId"`
 	}
-	if err := m.cdp.Call(ctx, "", "Target.attachToTarget", map[string]any{
+	if err := cdp.Call(ctx, "", "Target.attachToTarget", map[string]any{
 		"targetId": createOut.TargetID,
 		"flatten":  true,
 	}, &attachOut); err != nil {
 		return nil, fmt.Errorf("browser attachToTarget: %w", err)
 	}
 
-	_ = m.cdp.Call(ctx, attachOut.SessionID, "Page.enable", nil, nil)
-	_ = m.cdp.Call(ctx, attachOut.SessionID, "DOM.enable", nil, nil)
-	_ = m.cdp.Call(ctx, attachOut.SessionID, "Accessibility.enable", nil, nil)
-	_ = m.cdp.Call(ctx, attachOut.SessionID, "Emulation.setDeviceMetricsOverride", map[string]any{
+	_ = cdp.Call(ctx, attachOut.SessionID, "Page.enable", nil, nil)
+	_ = cdp.Call(ctx, attachOut.SessionID, "DOM.enable", nil, nil)
+	_ = cdp.Call(ctx, attachOut.SessionID, "Accessibility.enable", nil, nil)
+	_ = cdp.Call(ctx, attachOut.SessionID, "Emulation.setDeviceMetricsOverride", map[string]any{
 		"width":             defaultViewportW,
 		"height":            defaultViewportH,
 		"deviceScaleFactor": 1,
@@ -338,11 +346,14 @@ func (m *Manager) EnsureTab(ctx context.Context, tabID string, ownerSID ...strin
 		URL:       "about:blank",
 		Refs:      make(map[string]NodeAnchor),
 	}
+
+	m.mu.Lock()
 	m.tabs[t.TabID] = t
 	if owner != "" {
 		m.sessionTabs[owner] = t.TabID
 	}
 	m.activeTabID = t.TabID
+	m.mu.Unlock()
 	return t, nil
 }
 

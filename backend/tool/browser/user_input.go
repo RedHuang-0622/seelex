@@ -9,10 +9,118 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
+
+// userCDPPool 复用用户交互通道的 CDP WebSocket 连接与已附着的 Target sessionID，
+// 避免每次滚轮/点击/敲键都重复做 HTTP /json/list + WebSocket 握手 + Target.attachToTarget。
+type userCDPPool struct {
+	mu       sync.Mutex
+	wsURL    string
+	client   *CDPClient
+	sessions map[string]string // targetID -> cdpSessionID
+}
+
+var globalUserCDP userCDPPool
+
+func (p *userCDPPool) acquireSession(ctx context.Context, wsURL, tabID string) (*CDPClient, string, string, error) {
+	p.mu.Lock()
+	if p.wsURL != wsURL || p.client == nil || p.isClosedLocked() {
+		if p.client != nil {
+			_ = p.client.Close()
+		}
+		p.wsURL = wsURL
+		p.client = nil
+		p.sessions = make(map[string]string)
+	}
+	client := p.client
+	cachedSID := ""
+	if tabID != "" {
+		cachedSID = p.sessions[tabID]
+	}
+	p.mu.Unlock()
+
+	if client == nil {
+		dialed, err := DialCDP(ctx, wsURL)
+		if err != nil {
+			return nil, "", "", err
+		}
+		p.mu.Lock()
+		if p.client == nil && p.wsURL == wsURL {
+			p.client = dialed
+			client = dialed
+		} else {
+			client = p.client
+			_ = dialed.Close()
+		}
+		p.mu.Unlock()
+	}
+
+	targetID := strings.TrimSpace(tabID)
+	if targetID == "" {
+		var err error
+		targetID, err = ResolveTargetID(ctx, wsURL, "")
+		if err != nil {
+			return nil, "", "", err
+		}
+	}
+
+	p.mu.Lock()
+	cachedSID = p.sessions[targetID]
+	p.mu.Unlock()
+	if cachedSID != "" {
+		return client, targetID, cachedSID, nil
+	}
+
+	var attachOut struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := client.Call(ctx, "", "Target.attachToTarget", map[string]any{
+		"targetId": targetID,
+		"flatten":  true,
+	}, &attachOut); err != nil {
+		p.invalidate(wsURL, targetID)
+		return nil, "", "", fmt.Errorf("browser attach: %w", err)
+	}
+	_ = client.Call(ctx, attachOut.SessionID, "Page.enable", nil, nil)
+
+	p.mu.Lock()
+	if p.wsURL == wsURL && p.sessions != nil {
+		p.sessions[targetID] = attachOut.SessionID
+	}
+	p.mu.Unlock()
+	return client, targetID, attachOut.SessionID, nil
+}
+
+func (p *userCDPPool) isClosedLocked() bool {
+	if p.client == nil {
+		return true
+	}
+	select {
+	case <-p.client.closed:
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *userCDPPool) invalidate(wsURL, targetID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.wsURL != wsURL {
+		return
+	}
+	if targetID != "" && p.sessions != nil {
+		delete(p.sessions, targetID)
+	}
+	if p.isClosedLocked() {
+		p.client = nil
+		p.sessions = nil
+	}
+}
 
 // ResolveDevToolsWSURL 在候选数据根中查找受控 Chrome 的 DevTools WebSocket 端点。
 func ResolveDevToolsWSURL(candidateDataRoots ...string) (string, error) {
@@ -43,7 +151,6 @@ func ResolveTargetID(ctx context.Context, wsURL, tabID string) (string, error) {
 	if tabID != "" {
 		return tabID, nil
 	}
-	// 从 ws://127.0.0.1:<port>/... 提取 http://127.0.0.1:<port>/json/list
 	trimmed := strings.TrimPrefix(wsURL, "ws://")
 	hostPort, _, _ := strings.Cut(trimmed, "/")
 	if hostPort == "" {
@@ -81,29 +188,12 @@ func ResolveTargetID(ctx context.Context, wsURL, tabID string) (string, error) {
 }
 
 // DispatchUserInput 将用户在 GUI 投影画布上的点击、滚轮、键盘或跳转操作直接派发给受控 Chrome，
-// 并返回最新一帧画面与页面元数据。
+// 复用长连接并采用轻量截图（quality=50）以降低延迟与内存拷贝。
 func DispatchUserInput(ctx context.Context, wsURL string, input dto.BrowserUserInput) (dto.BrowserProjectionFrame, error) {
-	targetID, err := ResolveTargetID(ctx, wsURL, strings.TrimSpace(input.TabID))
+	cdp, targetID, sid, err := globalUserCDP.acquireSession(ctx, wsURL, strings.TrimSpace(input.TabID))
 	if err != nil {
 		return dto.BrowserProjectionFrame{}, err
 	}
-	cdp, err := DialCDP(ctx, wsURL)
-	if err != nil {
-		return dto.BrowserProjectionFrame{}, err
-	}
-	defer func() { _ = cdp.Close() }()
-
-	var attachOut struct {
-		SessionID string `json:"sessionId"`
-	}
-	if err := cdp.Call(ctx, "", "Target.attachToTarget", map[string]any{
-		"targetId": targetID,
-		"flatten":  true,
-	}, &attachOut); err != nil {
-		return dto.BrowserProjectionFrame{}, fmt.Errorf("browser attach: %w", err)
-	}
-	sid := attachOut.SessionID
-	_ = cdp.Call(ctx, sid, "Page.enable", nil, nil)
 
 	px := input.X
 	py := input.Y
@@ -114,35 +204,45 @@ func DispatchUserInput(ctx context.Context, wsURL string, input dto.BrowserUserI
 		py = py * defaultViewportH
 	}
 
+	var actionErr error
 	switch strings.ToLower(strings.TrimSpace(input.Kind)) {
 	case "click":
-		_ = cdp.Call(ctx, sid, "Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": px, "y": py}, nil)
-		_ = cdp.Call(ctx, sid, "Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": px, "y": py, "button": "left", "clickCount": 1}, nil)
-		_ = cdp.Call(ctx, sid, "Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": px, "y": py, "button": "left", "clickCount": 1}, nil)
-		time.Sleep(180 * time.Millisecond)
+		actionErr = cdp.Call(ctx, sid, "Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": px, "y": py}, nil)
+		if actionErr == nil {
+			_ = cdp.Call(ctx, sid, "Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": px, "y": py, "button": "left", "clickCount": 1}, nil)
+			_ = cdp.Call(ctx, sid, "Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": px, "y": py, "button": "left", "clickCount": 1}, nil)
+			time.Sleep(60 * time.Millisecond)
+		}
 	case "wheel":
-		_ = cdp.Call(ctx, sid, "Input.dispatchMouseEvent", map[string]any{
+		actionErr = cdp.Call(ctx, sid, "Input.dispatchMouseEvent", map[string]any{
 			"type": "mouseWheel", "x": px, "y": py, "deltaX": input.DeltaX, "deltaY": input.DeltaY,
 		}, nil)
-		time.Sleep(80 * time.Millisecond)
 	case "type":
 		if input.Text != "" {
-			_ = cdp.Call(ctx, sid, "Input.insertText", map[string]any{"text": input.Text}, nil)
+			actionErr = cdp.Call(ctx, sid, "Input.insertText", map[string]any{"text": input.Text}, nil)
 		}
 	case "key":
 		if input.Key != "" {
-			_ = cdp.Call(ctx, sid, "Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": input.Key}, nil)
-			_ = cdp.Call(ctx, sid, "Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": input.Key}, nil)
+			actionErr = cdp.Call(ctx, sid, "Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": input.Key}, nil)
+			if actionErr == nil {
+				_ = cdp.Call(ctx, sid, "Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": input.Key}, nil)
+			}
 		}
-		time.Sleep(80 * time.Millisecond)
 	case "navigate":
 		u := strings.TrimSpace(input.URL)
 		if u != "" {
-			_ = cdp.Call(ctx, sid, "Page.navigate", map[string]any{"url": u}, nil)
-			time.Sleep(450 * time.Millisecond)
+			actionErr = cdp.Call(ctx, sid, "Page.navigate", map[string]any{"url": u}, nil)
+			if actionErr == nil {
+				time.Sleep(250 * time.Millisecond)
+			}
 		}
 	default:
 		return dto.BrowserProjectionFrame{}, fmt.Errorf("browser: 不支持的用户输入类型 %q", input.Kind)
+	}
+
+	if actionErr != nil {
+		globalUserCDP.invalidate(wsURL, targetID)
+		return dto.BrowserProjectionFrame{}, actionErr
 	}
 
 	var metaOut struct {
@@ -163,7 +263,7 @@ func DispatchUserInput(ctx context.Context, wsURL string, input dto.BrowserUserI
 	}
 	_ = cdp.Call(ctx, sid, "Page.captureScreenshot", map[string]any{
 		"format":  "jpeg",
-		"quality": 70,
+		"quality": 50,
 	}, &shot)
 
 	frameDataURL := ""

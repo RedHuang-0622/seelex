@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   createBrowserProjectionStore,
+  createCoalescedSender,
   formatBrowserStateLabel,
   mapStageClientToNormalized,
   normalizeCursorPercent,
@@ -81,4 +82,27 @@ test("mapStageClientToNormalized 正确扣除 object-fit: contain 留白映射�
   assert.ok(Math.abs(center.y - 0.5) < 0.001);
   // 留白区返回 null
   assert.equal(mapStageClientToNormalized(500, 50, rect, 1280, 800), null);
+});
+
+test("createCoalescedSender 单飞合并连续滚轮与打字输入，防止请求雪崩", async () => {
+  const sent = [];
+  let releaseFirst;
+  const firstPending = new Promise(resolve => { releaseFirst = resolve; });
+
+  const enqueue = createCoalescedSender(async req => {
+    sent.push(req);
+    if (sent.length === 1) await firstPending;
+    return { tab_id: req.tab_id, frame_data_url: "data:image/jpeg;base64,OK" };
+  });
+
+  enqueue({ tab_id: "t1", kind: "wheel", x: 0.5, y: 0.5, delta_x: 0, delta_y: 100 });
+  enqueue({ tab_id: "t1", kind: "wheel", x: 0.5, y: 0.5, delta_x: 0, delta_y: 200 });
+  enqueue({ tab_id: "t1", kind: "wheel", x: 0.5, y: 0.5, delta_x: 0, delta_y: 300 });
+  // 此时只有第 1 个在飞
+  assert.equal(sent.length, 1);
+
+  releaseFirst();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].delta_y, 500, "在飞期间的两次滚轮应当合并为 delta_y=500");
 });

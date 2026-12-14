@@ -218,6 +218,15 @@ export function createBrowserProjectionStore() {
       frame: merged,
     });
     if (!activeKey) activeKey = key;
+    // 限制历史 Tab 缓存数量，防止长时间运行持有过多 base64 截图帧
+    if (entries.size > 8) {
+      for (const oldKey of entries.keys()) {
+        if (oldKey !== activeKey) {
+          entries.delete(oldKey);
+          if (entries.size <= 8) break;
+        }
+      }
+    }
     return {
       changedActive: key === activeKey,
       activeFrame: current(),
@@ -243,6 +252,68 @@ export function createBrowserProjectionStore() {
   }
 
   return { ingest, select, current, list };
+}
+
+// createCoalescedSender 保证同一时刻最多只有 1 个 BrowserUserInput RPC 在飞，
+// 在飞期间连续到达的滚轮 delta 与连续打字文本会自动合并为下一批一次性发出。
+export function createCoalescedSender(dispatchFn, onResult) {
+  let inFlight = false;
+  let pendingWheel = null;
+  let pendingText = null;
+  let pendingAction = null;
+
+  async function drain() {
+    if (inFlight) return;
+    let next = null;
+    if (pendingAction) {
+      next = pendingAction;
+      pendingAction = null;
+    } else if (pendingWheel) {
+      next = pendingWheel;
+      pendingWheel = null;
+    } else if (pendingText) {
+      next = pendingText;
+      pendingText = null;
+    }
+    if (!next) return;
+    inFlight = true;
+    try {
+      const frame = await dispatchFn(next);
+      if (frame && (frame.tab_id || frame.frame_data_url)) {
+        onResult?.(frame);
+      }
+    } catch {
+      // 忽略单次传输失败，保证后续输入不中断
+    } finally {
+      inFlight = false;
+      if (pendingAction || pendingWheel || pendingText) {
+        void drain();
+      }
+    }
+  }
+
+  return function enqueue(req) {
+    if (!req || typeof dispatchFn !== "function") return;
+    if (req.kind === "wheel") {
+      if (pendingWheel && pendingWheel.tab_id === req.tab_id) {
+        pendingWheel.delta_x += Number(req.delta_x || 0);
+        pendingWheel.delta_y += Number(req.delta_y || 0);
+        pendingWheel.x = req.x;
+        pendingWheel.y = req.y;
+      } else {
+        pendingWheel = { ...req, delta_x: Number(req.delta_x || 0), delta_y: Number(req.delta_y || 0) };
+      }
+    } else if (req.kind === "type") {
+      if (pendingText && pendingText.tab_id === req.tab_id) {
+        pendingText.text += String(req.text || "");
+      } else {
+        pendingText = { ...req, text: String(req.text || "") };
+      }
+    } else {
+      pendingAction = { ...req };
+    }
+    void drain();
+  };
 }
 
 export function mount(host, options = {}) {
@@ -407,17 +478,19 @@ export function mount(host, options = {}) {
       const subscribe = options.subscribe || bridge.subscribe;
       const initialFrame = options.initialFrame || bridge.getInitialFrame?.() || null;
 
+      const enqueueUserInput = createCoalescedSender(
+        onUserInput,
+        frame => applyFrame(frame),
+      );
+
       function sendUserInput(payload) {
         const cur = store.current();
         if (!onUserInput) return;
-        const req = {
+        enqueueUserInput({
           session_id: cur?.session_id || "",
           tab_id: cur?.tab_id || "",
           ...payload,
-        };
-        onUserInput(req).then(frame => {
-          if (frame && (frame.tab_id || frame.frame_data_url)) applyFrame(frame);
-        }).catch(() => {});
+        });
       }
 
       img.addEventListener("click", event => {
@@ -433,10 +506,6 @@ export function mount(host, options = {}) {
         sendUserInput({ kind: "click", x: pos.x, y: pos.y });
       });
 
-      let wheelTimer = null;
-      let pendingDX = 0;
-      let pendingDY = 0;
-      let lastWheelPos = { x: 0.5, y: 0.5 };
       stage.addEventListener("wheel", event => {
         if (img.hidden) return;
         event.preventDefault();
@@ -447,20 +516,11 @@ export function mount(host, options = {}) {
           img.naturalWidth || 1280,
           img.naturalHeight || 800
         );
-        if (pos) lastWheelPos = pos;
-        pendingDX += Number(event.deltaX || 0);
-        pendingDY += Number(event.deltaY || 0);
-        if (wheelTimer) return;
-        wheelTimer = setTimeout(() => {
-          wheelTimer = null;
-          const dx = pendingDX;
-          const dy = pendingDY;
-          pendingDX = 0;
-          pendingDY = 0;
-          if (dx !== 0 || dy !== 0) {
-            sendUserInput({ kind: "wheel", x: lastWheelPos.x, y: lastWheelPos.y, delta_x: dx, delta_y: dy });
-          }
-        }, 80);
+        const dx = Number(event.deltaX || 0);
+        const dy = Number(event.deltaY || 0);
+        if (dx !== 0 || dy !== 0) {
+          sendUserInput({ kind: "wheel", x: pos?.x ?? 0.5, y: pos?.y ?? 0.5, delta_x: dx, delta_y: dy });
+        }
       }, { passive: false });
 
       stage.addEventListener("keydown", event => {
