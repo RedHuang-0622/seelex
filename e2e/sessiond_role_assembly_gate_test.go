@@ -23,12 +23,13 @@ import (
 // （不抄字面量）：表里存字符串，判据钉在常量上，常量改名即红。
 func sessiondProtocolMethods() []string {
 	return []string{
-		apphub.UnitMethodSessionSnapshot, apphub.UnitMethodSessionHistory, apphub.UnitMethodSessionEvents,
+		apphub.UnitMethodSessionSnapshot, apphub.UnitMethodSessionHistory,
+		apphub.UnitMethodSessionInputIndex, apphub.UnitMethodSessionEvents,
 		apphub.UnitMethodGoalPause, apphub.UnitMethodGoalContinue,
 		apphub.UnitMethodToolRecordBoard, apphub.UnitMethodReferenceResult, apphub.UnitMethodRoleSessionRead,
 		apphub.UnitMethodAccountList, apphub.UnitMethodAccountSelect, apphub.UnitMethodAccountBalance,
 		apphub.UnitMethodWorkspaceRead,
-		apphub.UnitMethodQueueReorder, apphub.UnitMethodQueueRecall, apphub.UnitMethodMessageEdit,
+		apphub.UnitMethodQueueReorder, apphub.UnitMethodQueueRecall, apphub.UnitMethodQueueCommit, apphub.UnitMethodMessageEdit,
 		apphub.UnitMethodHistorySearch, apphub.UnitMethodPromptOptimize,
 		apphub.UnitMethodConversationView, apphub.UnitMethodConversationChat, apphub.UnitMethodConversationRecover,
 		apphub.UnitMethodPolicyRead, apphub.UnitMethodPolicyWrite,
@@ -42,6 +43,7 @@ func sessiondProtocolMethods() []string {
 		apphub.UnitMethodSessionFork, apphub.UnitMethodSessionDelete,
 		apphub.UnitMethodSessionArchive, apphub.UnitMethodSessionMeta,
 		apphub.UnitMethodSettingsApply, apphub.UnitMethodSettingsSnapshot,
+		apphub.UnitMethodBrowserAction,
 	}
 }
 
@@ -93,8 +95,9 @@ func TestHostInvocationsMatchRoleAssemblyTable(t *testing.T) {
 				"media.attach", "media.attach_document", "media.read", "media.read_document", "media.resolve", "media.resolve_document",
 				"policy.read", "policy.write",
 				"prompt.optimize",
-				"queue.recall", "queue.reorder",
-				"session.delete", "session.edit_and_fork", "session.events", "session.history", "session.snapshot",
+				"queue.recall", "queue.reorder", "queue.commit",
+				"session.delete", "session.edit_and_fork", "session.events", "session.history",
+				"session.input_index", "session.snapshot",
 				"settings.apply", "settings.snapshot",
 				"tool_record.board",
 				"workspace.read",
