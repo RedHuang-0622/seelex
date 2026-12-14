@@ -121,12 +121,7 @@ func (t *Tools) refreshMeta(ctx context.Context, tab *TabState) {
 		"expression":    `({url: location.href, title: document.title})`,
 		"returnByValue": true,
 	}, &out); err == nil {
-		if out.Result.Value.URL != "" {
-			tab.URL = out.Result.Value.URL
-		}
-		if out.Result.Value.Title != "" {
-			tab.Title = out.Result.Value.Title
-		}
+		tab.SetMeta(out.Result.Value.URL, out.Result.Value.Title)
 	}
 }
 
@@ -144,11 +139,12 @@ func (t *Tools) emitState(ctx context.Context, tab *TabState, state dto.BrowserA
 	if withFrame {
 		dataURL, _ = t.captureFrame(ctx, tab)
 	}
+	u, ti := tab.Meta()
 	t.deps.Manager.Projection().Emit(dto.BrowserProjectionFrame{
 		SessionID:    t.sessionID(),
 		TabID:        tab.TabID,
-		URL:          tab.URL,
-		Title:        tab.Title,
+		URL:          u,
+		Title:        ti,
 		State:        state,
 		ActionLabel:  label,
 		Cursor:       cursor,
@@ -167,7 +163,7 @@ func (t *Tools) handleOpen(ctx context.Context, rawArgs string) (string, error) 
 	}
 	_ = json.Unmarshal([]byte(rawArgs), &args)
 
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID)
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
 	if err != nil {
 		return "", err
 	}
@@ -226,7 +222,7 @@ func (t *Tools) handleNavigate(ctx context.Context, rawArgs string) (string, err
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil || strings.TrimSpace(args.URL) == "" {
 		return "", errors.New("browser_navigate: 缺少 url")
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID)
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
 	if err != nil {
 		return "", err
 	}
@@ -251,7 +247,7 @@ func (t *Tools) handleSnapshot(ctx context.Context, rawArgs string) (string, err
 	}
 	_ = json.Unmarshal([]byte(rawArgs), &args)
 
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID)
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
 	if err != nil {
 		return "", err
 	}
@@ -271,7 +267,7 @@ func (t *Tools) handleSnapshot(ctx context.Context, rawArgs string) (string, err
 		return "", err
 	}
 
-	tab.Refs = make(map[string]NodeAnchor)
+	refs := make(map[string]NodeAnchor)
 	items := make([]map[string]any, 0, 64)
 	idx := 0
 	for _, n := range axOut.Nodes {
@@ -288,12 +284,13 @@ func (t *Tools) handleSnapshot(ctx context.Context, rawArgs string) (string, err
 		}
 		idx++
 		ref := fmt.Sprintf("e%d", idx)
-		tab.Refs[ref] = NodeAnchor{Ref: ref, BackendNodeID: n.BackendDOMID, Role: role, Name: name}
+		refs[ref] = NodeAnchor{Ref: ref, BackendNodeID: n.BackendDOMID, Role: role, Name: name}
 		items = append(items, map[string]any{"ref": ref, "role": role, "name": name})
 		if idx >= 150 {
 			break
 		}
 	}
+	tab.ReplaceRefs(refs)
 
 	var mediaID string
 	if args.WithScreenshot {
@@ -332,7 +329,7 @@ func (t *Tools) handleReadPage(ctx context.Context, rawArgs string) (string, err
 	if args.MaxChars <= 0 {
 		args.MaxChars = 8000
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID)
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
 	if err != nil {
 		return "", err
 	}
@@ -361,7 +358,7 @@ func (t *Tools) resolvePoint(ctx context.Context, tab *TabState, ref string, x, 
 	if ref == "" {
 		return x, y, nil
 	}
-	anchor, ok := tab.Refs[ref]
+	anchor, ok := tab.GetRef(ref)
 	if !ok {
 		return 0, 0, fmt.Errorf("browser: 未找到元素引用 %q，请先调用 browser_snapshot", ref)
 	}
@@ -402,7 +399,7 @@ func (t *Tools) handleClick(ctx context.Context, rawArgs string) (string, error)
 	if args.Button == "" {
 		args.Button = "left"
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID)
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
 	if err != nil {
 		return "", err
 	}
@@ -442,7 +439,7 @@ func (t *Tools) handleType(ctx context.Context, rawArgs string) (string, error) 
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil {
 		return "", err
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID)
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
 	if err != nil {
 		return "", err
 	}
@@ -484,7 +481,7 @@ func (t *Tools) handlePress(ctx context.Context, rawArgs string) (string, error)
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil || strings.TrimSpace(args.Key) == "" {
 		return "", errors.New("browser_press: 缺少 key")
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID)
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
 	if err != nil {
 		return "", err
 	}
@@ -519,7 +516,7 @@ func (t *Tools) handleScroll(ctx context.Context, rawArgs string) (string, error
 	default:
 		dy = args.Amount
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID)
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
 	if err != nil {
 		return "", err
 	}
@@ -547,7 +544,7 @@ func (t *Tools) handleWait(ctx context.Context, rawArgs string) (string, error) 
 	if args.MS > 15000 {
 		args.MS = 15000
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID)
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
 	if err != nil {
 		return "", err
 	}
@@ -573,7 +570,7 @@ func (t *Tools) handleHandoff(ctx context.Context, rawArgs string) (string, erro
 	if strings.TrimSpace(args.Reason) == "" {
 		args.Reason = "需要人工接管完成登录或安全验证"
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID)
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
 	if err != nil {
 		return "", err
 	}

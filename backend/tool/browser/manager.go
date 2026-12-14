@@ -100,11 +100,45 @@ func DetectBrowserExecutable() (string, error) {
 // TabState 维护单个受控标签页的 CDP Target/Session 及最新元素引用表。
 type TabState struct {
 	TabID     string
-	TargetID  string
-	SessionID string
+	SessionID string // CDP Attach SessionID
+	OwnerSID  string // Seelex 会话/子代理标识
 	URL       string
 	Title     string
+	TargetID  string
+	mu        sync.RWMutex
 	Refs      map[string]NodeAnchor
+}
+
+// SetRef / GetRef / ReplaceRefs 保证多并发读取与快照更新时的线程安全。
+func (t *TabState) ReplaceRefs(next map[string]NodeAnchor) {
+	t.mu.Lock()
+	t.Refs = next
+	t.mu.Unlock()
+}
+
+func (t *TabState) GetRef(ref string) (NodeAnchor, bool) {
+	t.mu.RLock()
+	a, ok := t.Refs[ref]
+	t.mu.RUnlock()
+	return a, ok
+}
+
+func (t *TabState) SetMeta(url, title string) {
+	t.mu.Lock()
+	if url != "" {
+		t.URL = url
+	}
+	if title != "" {
+		t.Title = title
+	}
+	t.mu.Unlock()
+}
+
+func (t *TabState) Meta() (string, string) {
+	t.mu.RLock()
+	u, ti := t.URL, t.Title
+	t.mu.RUnlock()
+	return u, ti
 }
 
 // NodeAnchor 记录 Accessibility Tree 中可交互节点的定位信息。
@@ -124,6 +158,7 @@ type Manager struct {
 	cdp         *CDPClient
 	debugPort   string
 	tabs        map[string]*TabState
+	sessionTabs map[string]string // ownerSessionID -> 默认 tabID（多子代理并发隔离）
 	activeTabID string
 	projection  *ProjectionHub
 	handoff     *HandoffCoordinator
@@ -143,11 +178,12 @@ func NewManager(dataRoot string, publisher func(dto.BrowserProjectionFrame)) *Ma
 		headless = false
 	}
 	return &Manager{
-		profileDir: profileDir,
-		headless:   headless,
-		tabs:       make(map[string]*TabState),
-		projection: NewProjectionHub(publisher),
-		handoff:    NewHandoffCoordinator(),
+		profileDir:  profileDir,
+		headless:    headless,
+		tabs:        make(map[string]*TabState),
+		sessionTabs: make(map[string]string),
+		projection:  NewProjectionHub(publisher),
+		handoff:     NewHandoffCoordinator(),
 	}
 }
 
@@ -230,21 +266,36 @@ func waitForDevToolsActivePort(ctx context.Context, path string, timeout time.Du
 	return "", "", errors.New("browser: 等待 Chrome DevTools 端口超时")
 }
 
-// EnsureTab 返回或创建一个活跃受控标签页。
-func (m *Manager) EnsureTab(ctx context.Context, tabID string) (*TabState, error) {
+// EnsureTab 返回或创建一个活跃受控标签页（按 ownerSessionID 隔离默认 Tab，支持多子代理并发）。
+func (m *Manager) EnsureTab(ctx context.Context, tabID string, ownerSID ...string) (*TabState, error) {
 	if err := m.EnsureStarted(ctx); err != nil {
 		return nil, err
 	}
+	owner := ""
+	if len(ownerSID) > 0 {
+		owner = strings.TrimSpace(ownerSID[0])
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if tabID != "" {
 		if t, ok := m.tabs[tabID]; ok {
+			if owner != "" {
+				m.sessionTabs[owner] = tabID
+			}
 			m.activeTabID = tabID
 			return t, nil
 		}
 	}
-	if tabID == "" && m.activeTabID != "" {
+	if tabID == "" && owner != "" {
+		if boundID, ok := m.sessionTabs[owner]; ok {
+			if t, exists := m.tabs[boundID]; exists {
+				return t, nil
+			}
+		}
+	}
+	if tabID == "" && owner == "" && m.activeTabID != "" {
 		if t, ok := m.tabs[m.activeTabID]; ok {
 			return t, nil
 		}
@@ -283,10 +334,14 @@ func (m *Manager) EnsureTab(ctx context.Context, tabID string) (*TabState, error
 		TabID:     createOut.TargetID,
 		TargetID:  createOut.TargetID,
 		SessionID: attachOut.SessionID,
+		OwnerSID:  owner,
 		URL:       "about:blank",
 		Refs:      make(map[string]NodeAnchor),
 	}
 	m.tabs[t.TabID] = t
+	if owner != "" {
+		m.sessionTabs[owner] = t.TabID
+	}
 	m.activeTabID = t.TabID
 	return t, nil
 }
@@ -381,6 +436,7 @@ func (m *Manager) Close() error {
 	m.cmd = nil
 	m.debugPort = ""
 	m.tabs = make(map[string]*TabState)
+	m.sessionTabs = make(map[string]string)
 	m.activeTabID = ""
 	m.mu.Unlock()
 

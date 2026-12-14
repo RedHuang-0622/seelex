@@ -673,12 +673,6 @@ function setRightMode(mode, persist = true) {
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-pressed", String(active));
   }
-  const maxBtn = document.getElementById("right-page-max");
-  if (maxBtn) {
-    const isMax = next === "max";
-    maxBtn.setAttribute("aria-pressed", String(isMax));
-    maxBtn.title = isMax ? "Restore Pane (Ctrl+Shift+F)" : "Maximize Pane (Ctrl+Shift+F)";
-  }
   if (persist && prev !== next) {
     if (next === "island") {
       animateReveal(pop, [
@@ -798,6 +792,7 @@ if (typeof globalThis !== "undefined") {
     onRefresh: () => invoke("BrowserProjection", state.snapshot?.session?.id || ""),
     onFocusWindow: tabID => invoke("BrowserFocusExternalWindow", tabID || ""),
     onResolveHandoff: (requestID, action) => invoke("BrowserResolveHandoff", requestID, action),
+    onUserInput: payload => invoke("BrowserUserInput", payload),
     subscribe: fn => {
       if (typeof fn !== "function") return () => {};
       browserProjectionListeners.add(fn);
@@ -7844,8 +7839,6 @@ function togglePanel(side) {
 }
 
 elements["toggle-left-panel"]?.addEventListener("click", () => togglePanel("left"));
-document.getElementById("right-page-max")?.addEventListener("click", () => toggleMaxPane());
-document.getElementById("right-page-mini")?.addEventListener("click", () => setRightMode("capsule"));
 document.addEventListener("keydown", event => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
   const key = event.key.toLowerCase();

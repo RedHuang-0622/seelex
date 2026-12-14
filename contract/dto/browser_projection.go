@@ -53,3 +53,17 @@ type BrowserProjectionFrame struct {
 	Seq          uint64                `json:"seq"`
 	UpdatedAt    int64                 `json:"updated_at"`
 }
+
+// BrowserUserInput 表示用户在右栏「后台浏览器」投影画布上直接发起的交互动作。
+type BrowserUserInput struct {
+	SessionID string  `json:"session_id,omitempty"`
+	TabID     string  `json:"tab_id,omitempty"`
+	Kind      string  `json:"kind"` // click | wheel | key | type | navigate
+	X         float64 `json:"x,omitempty"`
+	Y         float64 `json:"y,omitempty"`
+	DeltaX    float64 `json:"delta_x,omitempty"`
+	DeltaY    float64 `json:"delta_y,omitempty"`
+	Key       string  `json:"key,omitempty"`
+	Text      string  `json:"text,omitempty"`
+	URL       string  `json:"url,omitempty"`
+}

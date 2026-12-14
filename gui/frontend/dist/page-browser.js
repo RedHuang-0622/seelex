@@ -3,8 +3,10 @@ import { createViewerPage, emptyHandle } from "./page-factory.js";
 
 // page-browser.js — 右栏「受控浏览器（Browser Use）」投影页：
 // 1. 展示后台独立 Chrome/Edge（CDP）的实时画面帧；
-// 2. 叠加只读 Agent 虚拟鼠标投影 + 状态胶囊（Navigating / Reading / Clicking / Typing / Scrolling / Waiting / Waiting Human / Idle）；
-// 3. 遇到登录或人机验证（waiting_human）时展示人工接管横幅，支持唤起真实窗口与完成恢复。
+// 2. 按 (session_id, tab_id) 隔离缓存与 Seq 判序：多个子代理并发打开多个网页时，
+//    各自独立更新，不互相丢帧，也不闪烁覆盖当前正在查看的画布；
+// 3. 叠加只读 Agent 虚拟鼠标投影 + 状态胶囊；
+// 4. 遇到登录或人机验证（waiting_human）时展示人工接管横幅。
 
 const STATE_LABELS = {
   idle: "就绪",
@@ -24,6 +26,36 @@ const BROWSER_PAGE_CSS = `
   gap: 8px;
   min-height: 0;
   padding: 10px 12px 12px;
+}
+.browser-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  flex: none;
+}
+.browser-tabs-bar[hidden] { display: none; }
+.browser-tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  padding: 3px 9px;
+  border-radius: var(--r-pill, var(--r-md));
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.browser-tab-chip.is-active {
+  color: var(--text);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
 }
 .browser-handoff-banner {
   display: flex;
@@ -60,6 +92,12 @@ const BROWSER_PAGE_CSS = `
   height: 100%;
   object-fit: contain;
   display: block;
+  cursor: pointer;
+  user-select: none;
+}
+.browser-stage:focus {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: -2px;
 }
 .browser-stage-img[hidden] { display: none; }
 .browser-stage-empty {
@@ -117,6 +155,21 @@ export function formatBrowserStateLabel(state, actionLabel = "") {
   return detail ? `${base} · ${detail}` : base;
 }
 
+export function mapStageClientToNormalized(clientX, clientY, rect, naturalW = 1280, naturalH = 800) {
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+  const nw = Math.max(1, Number(naturalW || 1280));
+  const nh = Math.max(1, Number(naturalH || 800));
+  const scale = Math.min(rect.width / nw, rect.height / nh);
+  const drawnW = nw * scale;
+  const drawnH = nh * scale;
+  const offsetX = rect.left + (rect.width - drawnW) / 2;
+  const offsetY = rect.top + (rect.height - drawnH) / 2;
+  const nx = (clientX - offsetX) / drawnW;
+  const ny = (clientY - offsetY) / drawnH;
+  if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return null;
+  return { x: nx, y: ny };
+}
+
 export function normalizeCursorPercent(cursor) {
   const vw = Number(cursor?.viewport_w || 1280);
   const vh = Number(cursor?.viewport_h || 800);
@@ -128,6 +181,68 @@ export function normalizeCursorPercent(cursor) {
     left: `${Math.max(0, Math.min(100, pctX)).toFixed(2)}%`,
     top: `${Math.max(0, Math.min(100, pctY)).toFixed(2)}%`,
   };
+}
+
+// createBrowserProjectionStore 按 (session_id, tab_id) 隔离存储多网页/多子代理投影，
+// 保证后台并发标签页绝不互相丢帧，也不会覆盖当前锁定查看的画面。
+export function createBrowserProjectionStore() {
+  const entries = new Map();
+  let activeKey = "";
+
+  function keyOf(frame) {
+    const sid = String(frame?.session_id || "").trim() || "default";
+    const tid = String(frame?.tab_id || "").trim() || "default";
+    return `${sid}::${tid}`;
+  }
+
+  function ingest(frame) {
+    if (!frame || typeof frame !== "object") return { changedActive: false, activeFrame: current() };
+    if (!frame.tab_id && !frame.url && !frame.frame_data_url) {
+      return { changedActive: false, activeFrame: current() };
+    }
+    const key = keyOf(frame);
+    const prev = entries.get(key) || { key, lastSeq: 0, frame: null };
+    const seq = Number(frame.seq || 0);
+    if (seq > 0 && prev.lastSeq > 0 && seq < prev.lastSeq) {
+      return { changedActive: false, activeFrame: current() };
+    }
+    const merged = {
+      ...(prev.frame || {}),
+      ...frame,
+      // 若中间动作帧未带新截图，保留该 Tab 上一张画面避免闪白
+      frame_data_url: frame.frame_data_url || prev.frame?.frame_data_url || "",
+    };
+    entries.set(key, {
+      key,
+      lastSeq: seq > 0 ? seq : prev.lastSeq,
+      frame: merged,
+    });
+    if (!activeKey) activeKey = key;
+    return {
+      changedActive: key === activeKey,
+      activeFrame: current(),
+    };
+  }
+
+  function select(key) {
+    if (!entries.has(key)) return current();
+    activeKey = key;
+    return current();
+  }
+
+  function current() {
+    return entries.get(activeKey)?.frame || null;
+  }
+
+  function list() {
+    return Array.from(entries.values()).map(item => ({
+      key: item.key,
+      active: item.key === activeKey,
+      frame: item.frame,
+    }));
+  }
+
+  return { ingest, select, current, list };
 }
 
 export function mount(host, options = {}) {
@@ -142,8 +257,7 @@ export function mount(host, options = {}) {
     doc.head.appendChild(style);
   }
 
-  let lastSeq = 0;
-  let currentFrame = null;
+  const store = createBrowserProjectionStore();
 
   const viewer = createViewerPage({
     title: "后台浏览器",
@@ -163,6 +277,11 @@ export function mount(host, options = {}) {
       refreshBtn.setAttribute("aria-label", "刷新投影");
       refreshBtn.innerHTML = icon("refresh", 14);
       header.appendChild(refreshBtn);
+
+      const tabsBar = d.createElement("div");
+      tabsBar.className = "browser-tabs-bar";
+      tabsBar.hidden = true;
+      body.appendChild(tabsBar);
 
       const handoffBanner = d.createElement("div");
       handoffBanner.className = "browser-handoff-banner";
@@ -189,6 +308,8 @@ export function mount(host, options = {}) {
 
       const stage = d.createElement("div");
       stage.className = "browser-stage";
+      stage.tabIndex = 0;
+      stage.setAttribute("aria-label", "受控浏览器交互画面（点击可操作、支持滚轮与键盘输入）");
       const img = d.createElement("img");
       img.className = "browser-stage-img";
       img.alt = "受控浏览器画面投影";
@@ -217,13 +338,8 @@ export function mount(host, options = {}) {
       statusBar.appendChild(stateLabel);
       body.appendChild(statusBar);
 
-      function applyFrame(frame) {
-        if (!frame || typeof frame !== "object") return;
-        const seq = Number(frame.seq || 0);
-        if (seq > 0 && seq < lastSeq) return;
-        if (seq > 0) lastSeq = seq;
-        currentFrame = frame;
-
+      function renderActiveFrame(frame) {
+        if (!frame) return;
         if (frame.url) {
           urlNode.textContent = frame.title ? `${frame.title} — ${frame.url}` : frame.url;
           urlNode.title = frame.url;
@@ -254,27 +370,129 @@ export function mount(host, options = {}) {
         }
       }
 
+      function renderTabsBar() {
+        const items = store.list();
+        tabsBar.innerHTML = "";
+        if (items.length <= 1) {
+          tabsBar.hidden = true;
+          return;
+        }
+        tabsBar.hidden = false;
+        for (const item of items) {
+          const btn = d.createElement("button");
+          btn.type = "button";
+          btn.className = item.active ? "browser-tab-chip is-active" : "browser-tab-chip";
+          btn.textContent = item.frame?.title || item.frame?.url || item.frame?.tab_id || "标签页";
+          btn.title = `${item.frame?.session_id || ""} · ${item.frame?.url || ""}`;
+          btn.addEventListener("click", () => {
+            const next = store.select(item.key);
+            renderTabsBar();
+            renderActiveFrame(next);
+          });
+          tabsBar.appendChild(btn);
+        }
+      }
+
+      function applyFrame(frame) {
+        const { changedActive, activeFrame } = store.ingest(frame);
+        renderTabsBar();
+        if (changedActive) renderActiveFrame(activeFrame);
+      }
+
       const bridge = (typeof globalThis !== "undefined" ? globalThis.__seelexBrowserBridge : null) || {};
       const onRefresh = options.onRefresh || bridge.onRefresh;
       const onFocusWindow = options.onFocusWindow || bridge.onFocusWindow;
       const onResolveHandoff = options.onResolveHandoff || bridge.onResolveHandoff;
+      const onUserInput = options.onUserInput || bridge.onUserInput;
       const subscribe = options.subscribe || bridge.subscribe;
       const initialFrame = options.initialFrame || bridge.getInitialFrame?.() || null;
+
+      function sendUserInput(payload) {
+        const cur = store.current();
+        if (!onUserInput) return;
+        const req = {
+          session_id: cur?.session_id || "",
+          tab_id: cur?.tab_id || "",
+          ...payload,
+        };
+        onUserInput(req).then(frame => {
+          if (frame && (frame.tab_id || frame.frame_data_url)) applyFrame(frame);
+        }).catch(() => {});
+      }
+
+      img.addEventListener("click", event => {
+        stage.focus?.();
+        const pos = mapStageClientToNormalized(
+          event.clientX,
+          event.clientY,
+          img.getBoundingClientRect(),
+          img.naturalWidth || 1280,
+          img.naturalHeight || 800
+        );
+        if (!pos) return;
+        sendUserInput({ kind: "click", x: pos.x, y: pos.y });
+      });
+
+      let wheelTimer = null;
+      let pendingDX = 0;
+      let pendingDY = 0;
+      let lastWheelPos = { x: 0.5, y: 0.5 };
+      stage.addEventListener("wheel", event => {
+        if (img.hidden) return;
+        event.preventDefault();
+        const pos = mapStageClientToNormalized(
+          event.clientX,
+          event.clientY,
+          img.getBoundingClientRect(),
+          img.naturalWidth || 1280,
+          img.naturalHeight || 800
+        );
+        if (pos) lastWheelPos = pos;
+        pendingDX += Number(event.deltaX || 0);
+        pendingDY += Number(event.deltaY || 0);
+        if (wheelTimer) return;
+        wheelTimer = setTimeout(() => {
+          wheelTimer = null;
+          const dx = pendingDX;
+          const dy = pendingDY;
+          pendingDX = 0;
+          pendingDY = 0;
+          if (dx !== 0 || dy !== 0) {
+            sendUserInput({ kind: "wheel", x: lastWheelPos.x, y: lastWheelPos.y, delta_x: dx, delta_y: dy });
+          }
+        }, 80);
+      }, { passive: false });
+
+      stage.addEventListener("keydown", event => {
+        if (img.hidden) return;
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.key.length === 1) {
+          event.preventDefault();
+          sendUserInput({ kind: "type", text: event.key });
+          return;
+        }
+        if (["Enter", "Backspace", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+          event.preventDefault();
+          sendUserInput({ kind: "key", key: event.key });
+        }
+      });
 
       refreshBtn.addEventListener("click", () => {
         onRefresh?.().then(applyFrame).catch(() => {});
       });
       openWinBtn.addEventListener("click", () => {
-        onFocusWindow?.(currentFrame?.tab_id || "");
+        onFocusWindow?.(store.current()?.tab_id || "");
       });
       resumeBtn.addEventListener("click", () => {
-        if (currentFrame?.handoff?.request_id) {
-          onResolveHandoff?.(currentFrame.handoff.request_id, "resume");
+        const cur = store.current();
+        if (cur?.handoff?.request_id) {
+          onResolveHandoff?.(cur.handoff.request_id, "resume");
         }
       });
       abortBtn.addEventListener("click", () => {
-        if (currentFrame?.handoff?.request_id) {
-          onResolveHandoff?.(currentFrame.handoff.request_id, "abort");
+        const cur = store.current();
+        if (cur?.handoff?.request_id) {
+          onResolveHandoff?.(cur.handoff.request_id, "abort");
         }
       });
 

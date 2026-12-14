@@ -115,3 +115,23 @@ func (bridge *Bridge) BrowserResolveHandoff(requestID, action string) error {
 	}
 	return bridge.deps.BrowserProjection.BrowserResolveHandoff(bridge.requestContext(), strings.TrimSpace(requestID), strings.TrimSpace(action))
 }
+
+func (bridge *Bridge) browserCandidateDataRoots() []string {
+	var roots []string
+	if p := bridge.capabilityOverlayPath(); p != "" {
+		dir := filepath.Dir(p)
+		roots = append(roots, dir, filepath.Join(filepath.Dir(dir), ".seelex"))
+	}
+	roots = append(roots, ".seelex", filepath.Join("dist", "seelex-gui-dev", ".seelex"))
+	return roots
+}
+
+// BrowserUserInput 将用户在右栏「后台浏览器」画布上的点击、滚轮、键盘或跳转操作直接派发给后台受控浏览器，
+// 并返回刷新后的画面帧。
+func (bridge *Bridge) BrowserUserInput(input dto.BrowserUserInput) (dto.BrowserProjectionFrame, error) {
+	wsURL, err := browser.ResolveDevToolsWSURL(bridge.browserCandidateDataRoots()...)
+	if err != nil {
+		return dto.BrowserProjectionFrame{}, err
+	}
+	return browser.DispatchUserInput(bridge.requestContext(), wsURL, input)
+}
