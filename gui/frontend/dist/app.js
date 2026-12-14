@@ -1273,6 +1273,10 @@ const client = createGUIClient({
       // 门禁进度按会话路由投递：跟着视图走的那条进度条属于上一个会话的压缩，
       // 切过来还挂着就是把别的会话的压缩说成当前会话的。权威快照随后重绘徽标。
       dropCompactionProgress();
+    } else if (options?.baseline) {
+      // 同 id 重订阅：新订阅 delivery_seq 从 1 重计，待发回执水位也要复位；
+      // 否则旧高水位会把新订阅的回执一直吞掉（seq <= ackPendingSeq）。
+      resetAckWatermark();
     }
     render(snapshot, options);
   },

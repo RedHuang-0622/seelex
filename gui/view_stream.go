@@ -280,7 +280,15 @@ func (stream *frameViewStream) emit(envelope protocol.Event) {
 }
 
 // advanceCursor 推进游标（cursorMu 保护；见字段注释）。
+//
+// 板级事件（board.event，@board 保留流）的 Seq 来自**另一条流**，绝不能混进
+// 会话游标：它会让 Watermark 虚高、把旧会话高水位记进 sessionCursors，重订阅时
+// 带着错误 FromCursor 回板，渲染层回执被当成重复吞掉——多会话运行一段时间后
+// 前端不再更新。它们只透传给渲染层触发重读快照，不参与会话游标/回执。
 func (stream *frameViewStream) advanceCursor(envelope protocol.Event) {
+	if envelope.Kind == protocol.EventBoardEvent {
+		return
+	}
 	stream.cursorMu.Lock()
 	defer stream.cursorMu.Unlock()
 	if envelope.Seq > stream.lastSeq {

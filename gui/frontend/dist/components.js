@@ -540,11 +540,10 @@ function groupConversationItems(items) {
       continue;
     }
     if (message.role === "assistant" && !hasVisibleAssistantOutput(message)) {
-      // 结构性空 assistant 占位：正文到达前不显示，到达后按 LLM 输出渲染；
-      // 但若带 reasoning_content（独立思考步骤），仍须切断前后工具域，避免跨步骤合并。
-      if (String(message.reasoning_content || "").trim().length > 0) {
-        flushTools();
-      }
+      // 结构性空 assistant 占位 / 仅含 reasoning_content 的思考步骤都不显示：
+      // 思考步骤不是用户可见的对话分隔，不得切断前后工具域（否则一次 ReAct 里
+      // 每个隐藏思考步都把工具调用拆成一串独立容器，同轮工具不收敛）。
+      // 可见正文的 assistant 消息仍会走下面的 flushTools 正常切分。
       continue;
     }
     flushTools();

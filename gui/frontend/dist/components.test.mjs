@@ -1101,7 +1101,7 @@ test("statusMeta：unknown（历史投影的状态未知）渲染为终态而不
   assert.doesNotMatch(html, /已完成/, "unknown 不是完成态，不许谎报已完成");
 });
 
-test("工具域边界：上方已封口工具域不吸收下方新工具（assistant 输出 / reasoning / turn_id 切分）", () => {
+test("工具域边界：上方已封口工具域不吸收下方新工具（assistant 可见输出 / turn_id 切分）", () => {
   const upperTools = [
     { id: "u-t1", role: "tool", turn_id: "t1", tool: { id: "c1", name: "bash", status: "success", result: "1" } },
     { id: "u-t2", role: "tool", turn_id: "t1", tool: { id: "c2", name: "read_file", status: "success", result: "2" } },
@@ -1142,7 +1142,8 @@ test("工具域边界：上方已封口工具域不吸收下方新工具（assis
   assert.equal(crossDomains[0].meta.toolCount, 2);
   assert.equal(crossDomains[1].meta.toolCount, 2);
 
-  // 仅含 reasoning_content 的 assistant 消息同样切分工具域
+  // 仅含 reasoning_content 的隐藏思考步骤不切分工具域：一次 ReAct 里跨步骤的
+  // 工具调用必须收敛进同一个容器（用户可见面没有分隔，容器也不该被隐式切开）。
   const reasoningSplit = renderConversationModel([
     { id: "r-1", role: "tool", tool: { id: "rc1", name: "bash", status: "success", result: "1" } },
     { id: "r-2", role: "tool", tool: { id: "rc2", name: "bash", status: "success", result: "2" } },
@@ -1151,7 +1152,7 @@ test("工具域边界：上方已封口工具域不吸收下方新工具（assis
     { id: "r-4", role: "tool", tool: { id: "rc4", name: "read_file", status: "running" } }
   ], { running: true }, "", null);
   const reasoningDomains = reasoningSplit.items.filter(item => item.meta?.kind === "tool");
-  assert.equal(reasoningDomains.length, 2);
-  assert.equal(reasoningDomains[0].meta.toolCount, 2);
-  assert.equal(reasoningDomains[1].meta.toolCount, 2);
+  assert.equal(reasoningDomains.length, 1);
+  assert.equal(reasoningDomains[0].meta.toolCount, 4);
+  assert.match(reasoningDomains[0].html, /bash 了 2 次、read_file 了 2 次/);
 });

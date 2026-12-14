@@ -1567,3 +1567,69 @@ test("同一 revision 的快照仍被接受（同 revision 内容更新不得被
   assert.equal(client.current().conversation[0].content, "rev10-new",
     "同 revision 的新内容必须落地，而不是被陈旧门限吞掉");
 });
+
+test("长会话切换/同 id 重订阅：持久补读水位从基线水位起步，不再从 seq 0 重读 200 行", async () => {
+  const longSnapshot = (sessionID, conversationRevision) => ({
+    protocol_version: 1,
+    revision: 5,
+    conversation_revision: conversationRevision,
+    session: { id: sessionID },
+    conversation: [{ id: "m-1", role: "assistant", content: "tail" }],
+    chat: { running: false },
+    runtime: {}
+  });
+  const durableCalls = [];
+  const snapshotOptions = [];
+  let loads = 0;
+  const client = createGUIClient({
+    loadSnapshot: async () => {
+      loads += 1;
+      return loads === 1
+        ? longSnapshot("session-a", 320)
+        : longSnapshot("session-b", 738);
+    },
+    onSnapshot: (_snapshot, options) => snapshotOptions.push(options),
+    onIncremental() {},
+    sessionEvents: async (_sessionID, afterSeq) => {
+      durableCalls.push(afterSeq);
+      return { session_id: "session-b", events: [{ source_seq: afterSeq + 1, kind: "user_input" }], has_more: false };
+    },
+    onError: error => { throw error; }
+  });
+
+  await client.refresh({ scroll: "bottom" });
+  // 首次基线：lastSourceSeq 应从 conversation_revision=320 起步。
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 2, source_seq: 321, revision: 6,
+    session_id: "session-a", kind: "message.added",
+    payload: { id: "m-2", role: "assistant", content: "after" }
+  });
+  // 缺口恢复必须从 321 之后取，而不是 0。
+  durableCalls.length = 0;
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 4, source_seq: 322, revision: 7,
+    session_id: "session-a", kind: "message.added",
+    payload: { id: "m-3", role: "assistant", content: "gap" }
+  });
+  assert.deepEqual(durableCalls, [321], "长会话首次缺口补读的 afterSeq 必须是基线水位，不是 0");
+
+  // 切到另一条长会话（738 行）：同样从新基线水位起步，且 onSnapshot 带 baseline 标记。
+  client.acceptSnapshot(longSnapshot("session-b", 738), "bottom");
+  durableCalls.length = 0;
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 1, revision: 8,
+    session_id: "session-b", kind: "message.added",
+    payload: { id: "m-b1", role: "assistant", content: "b1" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 3, revision: 9,
+    session_id: "session-b", kind: "message.added",
+    payload: { id: "m-b2", role: "assistant", content: "gap-b" }
+  });
+  assert.deepEqual(durableCalls, [738], "切换长会话后缺口补读的 afterSeq 必须从 738 起步");
+
+  // 同 id 重订阅基线：onSnapshot 必须带 baseline，供 app.js 复位待发回执水位。
+  snapshotOptions.length = 0;
+  assert.equal(client.acceptBaseline(longSnapshot("session-b", 742), "bottom"), true);
+  assert.equal(snapshotOptions.at(-1)?.baseline, true, "seelex:ready 基线必须把 baseline 标记传给 onSnapshot");
+});

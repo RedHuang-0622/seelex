@@ -87,7 +87,27 @@ and will take its own version when it lands.
   「子代理作业已完成，请取回结果并收口」并指向 `job_output` / `job_close`）。
 - 回归：`TestChildSessionCompletionRunsSnapshotAndActivity`、
   `TestAsyncCompletionTriggersChildSessionCompletion`、
-  `TestChildCompletionWatchPollsWhileActiveAndStopsWhenIdle`。
+  `TestChildCompletionWatchPollsWhileActiveAndStopsWhenIdle`、
+  `TestChildSessionCompletionAutoBackfillE2E`（真实 hub/sessiond 链路）。
+
+### Fixed（对话工具域收敛 + 多会话前端更新，2026-12-15）
+
+- **同一次 ReAct 的工具调用重新收敛进同一个工具域容器**：隐藏的「只有 reasoning_content、
+  没有可见正文」的 assistant 思考步骤不再切断工具域（此前每个思考步都把同一轮工具拆成
+  一串独立容器，对话区出现 `bash 了 2 次` / 单条工具交替的碎片）；可见 assistant 正文、
+  user 行、压缩分界与不同 turn_id 仍正常切分。
+- **板级事件不再污染会话事件游标（多会话运行一段时间后前端不更新）**：
+  `gui/view_stream.go` 把 `@board` 保留流的 `seq` 混进了会话 `lastSeq/Watermark/Cursor`，
+  板级广播（`sessions.changed` 等）一多就把会话游标/`sessionCursors` 抬到 `@board` 的
+  高位；重订阅带着错误 `FromCursor` 回板、渲染层回执被当成重复吞掉，前端停止补投/更新。
+  现在 `board.event` 只透传、不推进会话游标。
+- **长会话切换/同 id 重订阅的持久补读水位从基线水位起步**：`client-state.js` 切会话与
+  `seelex:ready` 基线不再把 `lastSourceSeq` 归零（归零会让 200+ 行会话的首次缺口恢复
+  只取最早 200 行、追不上尾部）；`acceptBaseline` 把 `baseline` 标记传给 `onSnapshot`，
+  `app.js` 在同 id 重订阅时同样复位待发回执水位。
+- 回归：`components.test.mjs`（隐藏思考步不切域）、`client-state.test.mjs`（长会话
+  补读水位与 baseline 标记）、`gui/view_stream_test.go`
+  （`TestFrameViewStreamBoardEventDoesNotPolluteSessionCursor`）。
 
 ### Fixed（子代理派发期角色校验，2026-12-14）
 

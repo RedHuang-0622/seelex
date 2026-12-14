@@ -184,6 +184,37 @@ func TestFrameViewStreamAckForwardsSessionCursor(t *testing.T) {
 	}
 }
 
+func TestFrameViewStreamBoardEventDoesNotPolluteSessionCursor(t *testing.T) {
+	fake := newFakeObservations()
+	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4, 0)
+	if err != nil {
+		t.Fatalf("openFrameViewStream: %v", err)
+	}
+	defer stream.Close()
+
+	fake.pushes <- eventPush(t, "s-1", 5, string(application.EventMessageAdded), `{}`)
+	item := readEvent(t, stream.Events())
+	if item.Seq != 5 {
+		t.Fatalf("会话事件 seq = %d, want 5", item.Seq)
+	}
+	// @board 流自己的 seq 往往远大于会话流：若它推进 lastSeq，Watermark 与
+	// Cursor 都会带上一个不属于本会话的高水位。
+	fake.pushes <- port.Push{
+		Method: port.PushBoardEvent, SessionID: boardStreamID, Seq: 500,
+		Params: []byte(`{"payload":{"kind":"sessions.changed","session_id":"other-session"}}`),
+	}
+	board := readEvent(t, stream.Events())
+	if board.Kind != application.EventBoardEvent || board.SessionID != "other-session" {
+		t.Fatalf("board.event 投影错误：%+v", board)
+	}
+	if got := stream.Watermark(); got != 5 {
+		t.Fatalf("板级事件污染会话水位：Watermark=%d, want 5", got)
+	}
+	if sessionID, seq := stream.Cursor(); sessionID != "s-1" || seq != 5 {
+		t.Fatalf("板级事件污染会话游标：Cursor=(%q,%d), want (s-1,5)", sessionID, seq)
+	}
+}
+
 func TestFrameViewStreamCloseReleasesObserverOnce(t *testing.T) {
 	fake := newFakeObservations()
 	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4, 0)

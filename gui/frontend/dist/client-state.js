@@ -257,9 +257,12 @@ export function createGUIClient(options) {
     // 内容停在基线，直到下一次用户交互触发的整份 refresh（G2 重订阅回归）。
     if (previousSessionID !== candidate.session?.id) {
       lastEventSeq = 0;
-      lastSourceSeq = 0;
+      // 持久补读水位必须从新快照的会话水位起步（conversation_revision / last_seq）：
+      // 归零后长会话第一次缺口补读会拿到最早 200 行（不是最新段），在 200+ 行
+      // 会话上等于永远追不上尾部（前端停更的一个来源）。
+      lastSourceSeq = snapshotLastSeqOf(snapshot);
     }
-    options.onSnapshot(snapshot, { scrollMode, window: computeMessageWindow(snapshot) });
+    options.onSnapshot(snapshot, { scrollMode, window: computeMessageWindow(snapshot), baseline });
     return true;
   }
 
@@ -280,7 +283,9 @@ export function createGUIClient(options) {
     const applied = acceptSnapshot(value, scrollMode, { baseline: true });
     if (applied) {
       lastEventSeq = 0;
-      lastSourceSeq = 0;
+      // 同 id 重订阅同样以基线自带的会话水位作为持久补读起点；归零只会
+      // 让长会话的首次恢复从 seq 1 重读 200 行而追不上尾部。
+      lastSourceSeq = snapshotLastSeqOf(snapshot);
     }
     return applied;
   }
