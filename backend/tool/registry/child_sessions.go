@@ -113,8 +113,9 @@ type Milestones interface {
 // 它只是 Discovery 的落点，不是第二份拓扑表：写入只来自 ChildSessions.List，
 // 拓扑表的唯一写者仍是上级会话进程（plan §0「单写者」）。
 type childSessionRows struct {
-	mu   sync.Mutex
-	rows map[string]map[string]ChildSession
+	mu       sync.Mutex
+	rows     map[string]map[string]ChildSession
+	activity chan struct{}
 }
 
 func (c *childSessionRows) store(sessionID string, list []ChildSession) {
@@ -295,6 +296,7 @@ func (r *Router) scopedSessionSpawn(ctx context.Context, argsJSON string) (strin
 	if created.SessionID == "" {
 		return "", fmt.Errorf("%s: 端口未返回会话 ID", sessionSpawnToolName)
 	}
+	r.notifyChildActivity()
 	// 对账是只读发现：Spawn 已在 hub 侧建档，下一次 List 就能看到；这里立刻刷新
 	// 只为了让紧随其后的 job_list 不必再等一轮。失败不影响派发回执。
 	_, _ = r.reconcileChildSessions(ctx)
@@ -377,6 +379,7 @@ func (r *Router) scopedJobSend(ctx context.Context, argsJSON string) (string, er
 	if err := r.deps.ChildSessions.Send(ctx, child.SessionID, input.Text); err != nil {
 		return "", fmt.Errorf("%s: %w", jobSendToolName, err)
 	}
+	r.notifyChildActivity()
 	return string(mustEncodePayload(asyncPayload{
 		Status: "sent", Handle: child.SessionID, Kind: "child_session",
 		State: asyncStateRunning,

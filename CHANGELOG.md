@@ -70,6 +70,25 @@ and will take its own version when it lands.
     `test/memory_e2e_test.go`（真链路：两次工具调用分别落两个作用域；且第一个 provider
     请求里**没有**记忆正文——证明它是工具面而不是装配注入）。
 
+### Fixed（队列提交登记 + 子代理完成被动回填，2026-12-15）
+
+- **`queue.commit` 不再报「本宿主角色不提供 queue.commit（角色装配表未登记）」**：
+  `boot/shared/role_assembly.go` 的 `allHostInvokeMethods` 与 `dotHostInvokeMethods`
+  补登记 `queue.commit`（同时补齐读面 `session.input_index`），`e2e` 的手写协议清单与
+  dot 期望集同步；新增 `e2e/host_invoke_method_coverage_gate_test.go` 直接解析
+  `application/hub` 的 `UnitMethod*` 常量，漏登记任何一个方法即红。
+- **子代理（`session_spawn` 下级会话）完成后的被动返回回填恢复**：B10a 删除旧的进程内
+  subagent 作业登记后，下级会话活在独立进程里、不进入父进程的本地 `AsyncRuns`，而
+  `CompletionApplication` 只扫描本地后台作业表——下级跑完父会话收不到任何自动回填。
+  现在 `backend/tool/registry` 从对账缓存投影终态下级（`ChildSessionRunsSnapshot`，
+  未到终态缺席以清理幂等账）并在派发/追问成功时发 `ChildSessionActivityEvents`；
+  `boot/sessiondapp/child_completion_watch.go` 在活跃下级期间对账 hub 并触发既有作业
+  变化信号，`CompletionDeps.ChildRuns` 把下级终态交给同一份回填判据（提示词为
+  「子代理作业已完成，请取回结果并收口」并指向 `job_output` / `job_close`）。
+- 回归：`TestChildSessionCompletionRunsSnapshotAndActivity`、
+  `TestAsyncCompletionTriggersChildSessionCompletion`、
+  `TestChildCompletionWatchPollsWhileActiveAndStopsWhenIdle`。
+
 ### Fixed（子代理派发期角色校验，2026-12-14）
 
 - **`session_spawn` 的 `profile`（子代理角色 = Agent Profile id）在派发前先校验**：

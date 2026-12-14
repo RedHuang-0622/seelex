@@ -82,6 +82,12 @@ func (port RuntimePort) AsyncOutputTail(handle string, maxBytes int) dto.AsyncOu
 func (port RuntimePort) AsyncRunEvents() <-chan struct{} {
 	return port.Runtime.AsyncRunEvents()
 }
+func (port RuntimePort) ChildSessionRunsSnapshot() []dto.AsyncRunRecord {
+	if port.Runtime == nil {
+		return nil
+	}
+	return port.Runtime.ChildSessionRunsSnapshot()
+}
 func (port RuntimePort) TaskAdd(spec dto.TaskSpec) (dto.TaskRecord, bool, error) {
 	return port.Runtime.TaskAdd(spec)
 }

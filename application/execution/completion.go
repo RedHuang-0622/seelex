@@ -14,7 +14,11 @@ import (
 // CompletionDeps supplies the authoritative job table and the only
 // allowed side effect: submitting an idle session's completion turn.
 type CompletionDeps struct {
-	AsyncRuns          func() []dto.AsyncRunRecord
+	AsyncRuns func() []dto.AsyncRunRecord
+	// ChildRuns 是下级会话（session_spawn 派出的 s-* 会话）的终态投影。下级会话由
+	// hub 拉起、活在独立进程里，不登记进本进程的后台作业表；没有这一来源，它们完成
+	// 后父会话收不到任何自动回填。nil = 本角色不管理下级会话。
+	ChildRuns          func() []dto.AsyncRunRecord
 	SessionIdle        func(string) bool
 	SubmitConversation func(context.Context, string, string) error
 	EvidenceChars      func() int
@@ -36,6 +40,9 @@ func NewCompletion(deps CompletionDeps) *CompletionApplication {
 func (application *CompletionApplication) TriggerAsyncCompletions(triggered map[string]struct{}) int {
 	pending := 0
 	records := application.deps.AsyncRuns()
+	if application.deps.ChildRuns != nil {
+		records = append(records, application.deps.ChildRuns()...)
+	}
 	present := make(map[string]struct{}, len(records))
 	for _, record := range records {
 		handle := strings.TrimSpace(record.Handle)
@@ -76,9 +83,18 @@ func (application *CompletionApplication) TriggerAsyncCompletions(triggered map[
 
 func (application *CompletionApplication) asyncCompletionPrompt(record dto.AsyncRunRecord) string {
 	var body strings.Builder
-	body.WriteString("后台作业已完成，请取回结果并继续：\n")
+	child := isChildSessionRecord(record)
+	if child {
+		body.WriteString("子代理作业已完成，请取回结果并收口：\n")
+	} else {
+		body.WriteString("后台作业已完成，请取回结果并继续：\n")
+	}
 	fmt.Fprintf(&body, "- handle: %s（kind=%s）\n", record.Handle, asyncPromptKind(record.Kind))
-	fmt.Fprintf(&body, "- 状态: %s · exit=%d\n", record.State, record.ExitCode)
+	if child {
+		fmt.Fprintf(&body, "- 状态: %s\n", record.State)
+	} else {
+		fmt.Fprintf(&body, "- 状态: %s · exit=%d\n", record.State, record.ExitCode)
+	}
 	if title := strings.TrimSpace(record.Description); title != "" {
 		fmt.Fprintf(&body, "- 作业: %s\n", worktable.TruncateWorkEvidence(title, 200))
 	}
@@ -88,6 +104,15 @@ func (application *CompletionApplication) asyncCompletionPrompt(record dto.Async
 	fmt.Fprintf(&body, "取回全文用 job_output(handle=%q)（缺省非消费，consume:true 才推进游标）；确认不需要了用 job_close(handle=%q) 归档（归档不删正文）。",
 		record.Handle, record.Handle)
 	return body.String()
+}
+
+// isChildSessionRecord 判定这条完成记录来自下级会话而不是本进程后台作业。
+func isChildSessionRecord(record dto.AsyncRunRecord) bool {
+	if strings.EqualFold(strings.TrimSpace(record.Kind), "child_session") {
+		return true
+	}
+	namespace, known := dto.JobNamespaceOf(strings.TrimSpace(record.Handle))
+	return known && namespace == dto.JobNamespaceSubagent
 }
 
 func (application *CompletionApplication) evidenceChars() int {

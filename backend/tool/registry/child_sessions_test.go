@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // fakeChildSessions 是 ChildSessions 端口的测试替身：记录每次调用与透传参数。
@@ -178,6 +180,68 @@ func childTestRouter(t *testing.T, children *fakeChildSessions, milestones Miles
 func childTestContext(t *testing.T) context.Context {
 	t.Helper()
 	return asyncTestCtx(t.TempDir(), "sess-parent")
+}
+
+// 下级会话终态投影只收已到终态的下级（未到终态缺席，幂等账随之清零），并且
+// 派发/追问成功会向装配层发活动信号。
+func TestChildSessionCompletionRunsSnapshotAndActivity(t *testing.T) {
+	children := &fakeChildSessions{list: []ChildSession{
+		{SessionID: "s-done", Title: "已完成", Status: "idle", LastTurnState: "completed"},
+		{SessionID: "s-failed", Title: "失败", Status: "idle", LastTurnState: "failed"},
+		{SessionID: "s-running", Title: "在跑", Status: "running", LastTurnState: "progressing"},
+	}}
+	router := childTestRouter(t, children, nil)
+	ctx := childTestContext(t)
+
+	if err := router.ReconcileChildSessions(ctx); err != nil {
+		t.Fatalf("ReconcileChildSessions: %v", err)
+	}
+	if !router.ChildSessionsActive() {
+		t.Fatal("名下有 progressing 下级时 ChildSessionsActive 应为 true")
+	}
+	runs := router.ChildSessionRunsSnapshot()
+	byHandle := map[string]dto.AsyncRunRecord{}
+	for _, record := range runs {
+		byHandle[record.Handle] = record
+		if record.SessionID != "sess-parent" || record.Kind != "child_session" {
+			t.Fatalf("下级终态记录归属/类别错误：%+v", record)
+		}
+	}
+	if _, ok := byHandle["s-running"]; ok {
+		t.Fatalf("未到终态的下级不该出现在回填投影里：%+v", runs)
+	}
+	if got := byHandle["s-done"].State; got != dto.AsyncStateDone {
+		t.Fatalf("completed 下级的终态 = %q, want done", got)
+	}
+	if got := byHandle["s-failed"].State; got != dto.AsyncStateFailed {
+		t.Fatalf("failed 下级的终态 = %q, want failed", got)
+	}
+
+	// 追问成功会发活动信号（装配层的完成观察者据此立刻恢复对账）。
+	select {
+	case <-router.ChildSessionActivityEvents():
+	default:
+	}
+	if _, err := router.scopedJobSend(ctx, `{"handle":"s-running","text":"继续"}`); err != nil {
+		t.Fatalf("job_send: %v", err)
+	}
+	select {
+	case <-router.ChildSessionActivityEvents():
+	case <-time.After(time.Second):
+		t.Fatal("job_send 成功后没有发出下级会话活动信号")
+	}
+
+	children.mu.Lock()
+	children.list = []ChildSession{
+		{SessionID: "s-done", Title: "已完成", Status: "idle", LastTurnState: "completed"},
+	}
+	children.mu.Unlock()
+	if err := router.ReconcileChildSessions(ctx); err != nil {
+		t.Fatalf("ReconcileChildSessions(全终态): %v", err)
+	}
+	if router.ChildSessionsActive() {
+		t.Fatal("名下下级都已终态时 ChildSessionsActive 应为 false")
+	}
 }
 
 // TestJobListAcceptsChildSessionHandle 覆盖 §4.8 红测 1：job_list 对下级会话句柄

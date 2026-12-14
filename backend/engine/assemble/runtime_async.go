@@ -32,6 +32,38 @@ func (r *Runtime) AsyncRunEvents() <-chan struct{} {
 	return r.scopedTools.AsyncRunEvents()
 }
 
+// SignalAsyncRunEvents 由装配层对账下级会话终态后触发一次回填扫描。
+func (r *Runtime) SignalAsyncRunEvents() {
+	if r == nil || r.scopedTools == nil {
+		return
+	}
+	r.scopedTools.SignalAsyncRunEvents()
+}
+
+// ChildSessionActivityEvents 返回下级会话活动信号口（派发/追问成功各发一次）。
+func (r *Runtime) ChildSessionActivityEvents() <-chan struct{} {
+	if r == nil || r.scopedTools == nil {
+		return nil
+	}
+	return r.scopedTools.ChildSessionActivityEvents()
+}
+
+// ChildSessionsActive 报告最近一次对账缓存里是否还有未到终态的下级会话。
+func (r *Runtime) ChildSessionsActive() bool {
+	if r == nil || r.scopedTools == nil {
+		return false
+	}
+	return r.scopedTools.ChildSessionsActive()
+}
+
+// ChildSessionRunsSnapshot 返回已到终态的下级会话投影（自动回填的第二来源）。
+func (r *Runtime) ChildSessionRunsSnapshot() []dto.AsyncRunRecord {
+	if r == nil || r.scopedTools == nil {
+		return nil
+	}
+	return r.scopedTools.ChildSessionRunsSnapshot()
+}
+
 // AsyncOutputTail 返回某句柄输出文件末尾的有界窗口（详情弹窗实时输出读口）。
 // 宿主只做 nil 守卫与转发：句柄查表与文件读取都在执行域（tools 的作业登记表）里。
 func (r *Runtime) AsyncOutputTail(handle string, maxBytes int) dto.AsyncOutputTail {

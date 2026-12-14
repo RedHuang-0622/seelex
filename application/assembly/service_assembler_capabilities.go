@@ -72,8 +72,17 @@ func (service *Service) assembleWorkspaceApplication() {
 }
 
 func (service *Service) assembleAsyncCompletionApplication() {
+	// 下级会话终态投影是可选能力面（contract.RuntimePort 只有后台作业面；宿主
+	// RuntimePort 实现了这一格，测试替身可以不实现）。
+	childRuns := func() []dto.AsyncRunRecord { return nil }
+	if source, ok := service.Deps.Runtime.(interface {
+		ChildSessionRunsSnapshot() []dto.AsyncRunRecord
+	}); ok {
+		childRuns = source.ChildSessionRunsSnapshot
+	}
 	service.components.asyncCompletionApplication = applicationexecution.NewCompletion(applicationexecution.CompletionDeps{
 		AsyncRuns:   service.Deps.Runtime.AsyncRunsSnapshot,
+		ChildRuns:   childRuns,
 		SessionIdle: service.sessionIdleForAsyncTrigger,
 		SubmitConversation: func(ctx context.Context, sessionID, input string) error {
 			return service.components.conversationTurn.submission.SubmitFor(ctx, sessionID, input)

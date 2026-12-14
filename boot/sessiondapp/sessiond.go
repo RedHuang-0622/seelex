@@ -565,12 +565,22 @@ func (a *SessiondApp) Serve() error {
 		return err
 	}
 	a.host = host
+	// 下级会话完成观察者（B6-2 补链）：名下有活跃下级时对账 hub 的终态并触发既有的
+	// 自动回填扫描；无下级或全部已终态时只等下一次派发/追问活动信号。
+	stopChildWatch := func() {}
+	if childHub != nil && assembly != nil && assembly.Runtime != nil {
+		stopChildWatch = startChildCompletionWatch(
+			context.Background(), assembly.Runtime, a.opts.SessionID,
+			childCompletionWatchInterval, a.warnLine,
+		)
+	}
 	if rss, rssErr := readRSSBytes(); rssErr == nil {
 		_, _ = fmt.Fprintf(a.opts.Out, "常驻 RSS：%.1fMB（装完一个 Service + 空会话）\n", float64(rss)/(1<<20))
 	} else {
 		_, _ = fmt.Fprintf(a.opts.ErrOut, "[sessiond] RSS 读数失败: %v\n", rssErr)
 	}
 	serveErr := a.serveHost(host)
+	stopChildWatch()
 	// 收口：旧记录写者已停用（B9），这里只剩释放装配。
 	// 收尾顺序：先 drained → deregister（Shutdown 内部），再释放装配。
 	if shutdownErr := a.Shutdown(); shutdownErr != nil && serveErr == nil {

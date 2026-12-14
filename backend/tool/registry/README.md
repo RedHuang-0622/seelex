@@ -241,6 +241,11 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
 `archiveKeepLog`（保文件），只有"最后一段增量已交付进 transcript"的 `fetch` 终点才走
 `retire`（删文件）——见 `async_exec.go` 两函数注释。
 
+下级会话不在本进程的后台作业表里：`ChildSessionRunsSnapshot` 从对账缓存投影已到终态的
+下级会话（`Kind=child_session`，未到终态不出现以清掉自动回填幂等账），
+`ChildSessionActivityEvents` 在派发/追问成功后唤醒装配层的完成观察者；
+两者由 `assemble.Runtime` 转发、经 `CompletionDeps.ChildRuns` 进入同一套自动回填判据。
+
 派发只返回**受理回执**
 （`{status:accepted, handle, log_path, state:running}`，不含作业输出），
 `tool_call`/`tool_result` 的配对就在这一次调用里完成。每一问一答都是正常的相邻工具对，

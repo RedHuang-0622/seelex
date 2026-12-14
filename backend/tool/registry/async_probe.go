@@ -111,6 +111,18 @@ func (r *Router) AsyncRunEvents() <-chan struct{} {
 	return r.async.Events()
 }
 
+// SignalAsyncRunEvents 由装配层的外部完成源（如下级会话对账）触发一次"表可能变了"
+// 信号：复用同一只 latest-wins 通道，让既有的自动回填消费者醒来扫一遍，不另建第二条
+// 唤醒链。
+func (r *Router) SignalAsyncRunEvents() {
+	if r == nil || r.async == nil {
+		return
+	}
+	r.async.mu.Lock()
+	r.async.notifyLocked()
+	r.async.mu.Unlock()
+}
+
 // AsyncOutputTail 返回某句柄输出文件末尾的有界窗口（详情弹窗的实时输出读口）。
 //
 // 三个"不"：不推进游标（取回语义只属于 job_output(handle, consume=true)）、不消费输出（同一段

@@ -28,7 +28,7 @@ GUI/headless 的消费方窄端口、assembly 组件快照与看板装配入口�
 - `project_board.go`：`ProjectBoardDeps`、`ProjectBoardApplication` 与构造器。
 - `work_item.go`：WorkItem 读取与 todo 状态变更。
 - `board_reader.go`：`BoardReader`，WorkItem 消费的只读端口。
-- `completion.go`：异步作业终态触发。
+- `completion.go`：异步作业与下级会话终态触发（`AsyncRuns` 本地后台作业 + `ChildRuns` 下级会话投影）。
 - `draft_cursor.go`：每会话 draft 双指针与单次持久化串行门。
 - `taskstate.go`：TaskRecord 聚合持久化窄端口与 Load/Persist 适配。
 - `role_activity.go`：`RoleActivityApplication`，负责任务归属、状态分类、
@@ -44,7 +44,10 @@ GUI/headless 的消费方窄端口、assembly 组件快照与看板装配入口�
 
 `ProjectBoardDeps` 只接收 WorkTable 输入、限制、项目根与里程碑读口。
 `WorkItemDeps` 只接收真实 Runtime/投影能力。
-`CompletionDeps` 只接收异步作业表与空闲会话提交回调。
+`CompletionDeps` 只接收异步作业表、可选的下级会话终态投影（`ChildRuns`）与空闲会话提交回调。
+下级会话由 hub 拉起、不登记在父进程的本地作业表里，因此 `ChildRuns` 是恢复"子代理完成
+后被动回填"的第二个事实来源；它与后台作业共用同一份终态判据、空闲判据、幂等账与
+`job_output` / `job_close` 指引，下级记录使用"子代理作业已完成"正文且不报进程退出码。
 `WorkTableRowsFor` 让 `kernel/worktable.BuildWorkTable` 拥有唯一行投影判据。
 
 ## 数据流
