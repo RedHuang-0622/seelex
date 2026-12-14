@@ -6,6 +6,7 @@ const INCREMENTAL_KINDS = new Set([
   "teammate.tool.started", "teammate.tool.completed",
   "chat.changed", "runtime.changed", "board.changed", "task.changed",
   "interaction.opened", "interaction.closed", "team.changed", "compaction.progress",
+  "browser.projection",
   "turn.started", "item.delta", "error",
   // dot.send（v26）：master 的 IM 发送面（im_send 工具发布、im 驱动消费）。
   // GUI 不消费它的内容——登记为透传增量是让它**不触发整份刷新**（未知 kind
@@ -286,6 +287,9 @@ case "teammate.tool.completed":
     if (!payload || typeof payload !== "object") return false;
     if (typeof payload.state !== "string" || !Number.isFinite(Number(payload.total))) return false;
     return true;
+  case "browser.projection":
+    // 浏览器投影帧是瞬态运行观测（revision=0，不进快照），校验形状后透传给 app.js。
+    return Boolean(payload && typeof payload === "object");
   default:
     return false;
   }
