@@ -45,12 +45,21 @@ func registerScheduledTaskTools(r *assemble.Runtime, _ string, table shared.Role
 
 var _ scheduletool.Port = (*assemble.Runtime)(nil)
 
-// registerAgentProfileTools 为工程会话宿主注册 Agent Profile 目录与 agent_* 工具面。
+// registerAgentProfileTools 为工程会话宿主注册 Agent Profile 目录与 agent_* 工具面，
+// 并把同一份目录接成 session_spawn 的派发期角色校验（ResolveForDispatch 是唯一判据）。
 func registerAgentProfileTools(r *assemble.Runtime, storePath string, table shared.RoleAssembly) {
 	if r == nil || !table.RegisterAgentProfileTools {
 		return
 	}
-	if profiles, err := agentprofile.NewRegistry(agentprofile.ResolveBuiltinDir(), filepath.Join(storePath, "..", "agents"), ""); err == nil {
-		agentprofile.RegisterTools(r, profiles)
+	profiles, err := agentprofile.NewRegistry(agentprofile.ResolveBuiltinDir(), filepath.Join(storePath, "..", "agents"), "")
+	if err != nil {
+		return
 	}
+	agentprofile.RegisterTools(r, profiles)
+	// 派发前就能回答"这个角色真实存在且可派发吗"：与 hub 拉起下级时的
+	// ResolveForDispatch 同一判据，不给未知角色留到宿主启动才失败的延迟面。
+	r.SetSubagentProfileResolver(func(profileID string) error {
+		_, resolveErr := profiles.ResolveForDispatch(profileID)
+		return resolveErr
+	})
 }

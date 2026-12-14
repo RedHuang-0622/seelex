@@ -217,6 +217,13 @@ func (r *Runtime) scopedToolsDeps() toolreg.Deps {
 		RegisterChildSessionTools: r.registerChildSessionTools,
 		ChildSessions:             r.childSessions,
 		Milestones:                r.childMilestones,
+		// 派发期角色校验：闭包读 Runtime 字段，注入发生在工具注册之后同样生效。
+		ResolveSubagentProfile: func(profileID string) error {
+			if r == nil || r.resolveSubagentProfile == nil {
+				return nil
+			}
+			return r.resolveSubagentProfile(profileID)
+		},
 	}
 }
 
@@ -232,6 +239,18 @@ func (r *Runtime) SetChildSessionPorts(children toolreg.ChildSessions, milestone
 	r.childSessions = children
 	r.childMilestones = milestones
 	r.registerChildSessionTools = register
+}
+
+// SetSubagentProfileResolver 注入 session_spawn 的派发期角色校验面（Agent Profile
+// 目录适配器）。传 nil = 不做存在性校验（只剩角色名语法检查）。
+//
+// 与 SetChildSessionPorts 同一姿势：端口由组合根注入，内核不 import Agent Profile 目录
+// （dot-sessiond 的二进制闭包禁入 backend/engine/agentprofile）。
+func (r *Runtime) SetSubagentProfileResolver(resolve func(profileID string) error) {
+	if r == nil {
+		return
+	}
+	r.resolveSubagentProfile = resolve
 }
 
 // ReconcileChildSessions 是"每回合开始"的对账入口（plan §4.8 改动 5 / §5.3）：

@@ -229,7 +229,7 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
 
 | 工具 | 副作用 | 口径 |
 |---|---|---|
-| `session_spawn` | 派发 | 建一个下级会话并立刻返回句柄；`title` + `input` 必填，`milestone` 可选（未就绪在派发前拒绝；不带里程碑也能派发） |
+| `session_spawn` | 派发 | 建一个下级会话并立刻返回句柄；`title` + `input` 必填，`profile`（子代理角色 = Agent Profile id）与 `milestone` 可选（未就绪的里程碑在派发前拒绝；不带里程碑也能派发）。`profile` 先过语法检查再对 Agent Profile 目录落"真实存在且可派发"判据：不成立时该子代理回退到通用子代理 `general-purpose` 照常派发，回执异常点名称是哪一个子代理缺对应角色（同批其它子代理不受影响） |
 | `goal_milestone` | 写拓扑表 | 在上级会话自己的拓扑表里增改一条里程碑：`id?` / `title?` / `depends_on?` / `status?`，标题与 ID 至少给一个；不要求先有计划，无成员与工作项 |
 | `job_send` | 派发 | 只对下级会话句柄有效，经 `ChildSessions.Send` 投递；`bt-*` 显式报错 |
 | `job_list` | 只读 | 本会话一张表：`bt-*` / `bs-*` 与下级会话行；`state` 过滤；`handle`/`handles` 收窄。不等待、不消费 |

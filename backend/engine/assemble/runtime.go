@@ -195,6 +195,11 @@ type Runtime struct {
 	// 注入。nil = 本角色不管理下级会话。
 	childSessions   toolreg.ChildSessions
 	childMilestones toolreg.Milestones
+	// resolveSubagentProfile 是 session_spawn 的派发期角色校验面（Agent Profile 目录
+	// 适配器）：组合根在装配 Agent Profile 目录后经 SetSubagentProfileResolver 注入。
+	// nil = 本角色没有可查的角色目录（Dot 纯管家不装配 Agent Profile），派发只做
+	// 角色名语法检查、profile 原样透传。
+	resolveSubagentProfile func(profileID string) error
 	// registerChildSessionTools 是角色装配表的一格（boot/shared）：内核只读这个
 	// 布尔，不读角色名（AGENTS.md §8.5）。与端口分开是因为"装不装工具面"与
 	// "端口在不在"在 dot 管家与 subsession 上取值不同。

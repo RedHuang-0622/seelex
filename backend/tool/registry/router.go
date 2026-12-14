@@ -52,6 +52,11 @@ type Deps struct {
 	// ChildSessions 是下级会话端口（实现由装配处注入：B6-2 hub 适配器 / B7 dot 账本）。
 	// nil = 本角色不管理下级会话。
 	ChildSessions ChildSessions
+	// ResolveSubagentProfile 是 Agent Profile 目录的只读校验面（派发期角色校验）：
+	// nil 返回 = 该角色（Agent Profile id）真实存在且可派发；错误 = 拒绝理由
+	// （不存在 / 不可派发）。nil 函数 = 本角色没有可查的角色目录（Dot 纯管家不装配
+	// Agent Profile），此时代理只做角色名语法检查、profile 原样透传。
+	ResolveSubagentProfile func(profileID string) error
 	// Milestones 是里程碑读写的窄端口（实现读写上级会话的拓扑表）。
 	Milestones Milestones
 	// Sandbox 是**沙箱执行面**（组合根注入 backend/limit/sandbox.Manager；nil =

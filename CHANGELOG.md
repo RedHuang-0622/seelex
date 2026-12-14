@@ -70,6 +70,24 @@ and will take its own version when it lands.
     `test/memory_e2e_test.go`（真链路：两次工具调用分别落两个作用域；且第一个 provider
     请求里**没有**记忆正文——证明它是工具面而不是装配注入）。
 
+### Fixed（子代理派发期角色校验，2026-12-14）
+
+- **`session_spawn` 的 `profile`（子代理角色 = Agent Profile id）在派发前先校验**：
+  先过角色名语法检查（只允许字母、数字与 `-` `_` `.`，首字符须为字母或数字；空白与
+  路径分隔符在这里就拒绝），再对 Agent Profile 目录落 `ResolveForDispatch` 判据（与
+  hub 拉起下级时的唯一判据同源）。角色**不存在 / 不可派发（`main`）**不再拖到宿主
+  拉起那一刻才失败：该子代理按通用子代理 `general-purpose` 兜底**照样派发**，派发回执
+  以异常点名**是哪一个子代理**（标题）缺对应的角色，并带上实际句柄与回退角色；同批
+  其它有对应角色的子代理照常按请求的角色派发，互不阻塞。
+- 端口注入：`Runtime.SetSubagentProfileResolver`（工程宿主在 `registerAgentProfileTools`
+  里把同一份 Agent Profile 目录接成校验面）；Dot 纯管家不装配 Agent Profile（二进制
+  闭包禁入 `backend/engine/agentprofile`），只做语法检查、`profile` 原样透传。
+- 回归：`backend/tool/registry/child_sessions_test.go` 的
+  `TestSessionSpawnUnknownRoleFallsBackToGeneralPurpose`、
+  `TestSessionSpawnRoleFaultDoesNotBlockOtherChildren`、
+  `TestSessionSpawnMalformedRoleIsRejectedBySyntaxCheck`、
+  `TestSessionSpawnWithoutProfileSkipsRoleCheck`。
+
 ### Fixed
 
 - **「未关联会话」里那批「别的会话下的子代理」不再出现：角色会话的落盘键在开会话那一刻就钉成主会话的项目**

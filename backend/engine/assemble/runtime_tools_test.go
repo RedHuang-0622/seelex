@@ -2,6 +2,7 @@ package assemble
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,6 +143,31 @@ func TestRuntimeProjectScopedToolsUseBoundProject(t *testing.T) {
 // 或非 WSL 的 PATH bash）。WSL bash 自 9.5.3 起被 bash 工具排除（冷启动慢、
 // 弹控制台、输出 localhost 代理警告）；仅剩 WSL bash 的机器上 bash 工具回退
 // PowerShell，无法解析 POSIX 语法，相关断言跳过而非失败。
+// TestSubagentProfileResolverInjectionReachesToolDeps：SetSubagentProfileResolver 在
+// RegisterBuiltins 之后调用也必须生效——Router 的 Deps 在注册时构建，角色校验面
+// 只能经闭包读 Runtime 当前字段（不是构建 Deps 那一刻的快照）。
+func TestSubagentProfileResolverInjectionReachesToolDeps(t *testing.T) {
+	rt := newTestRuntime(t)
+	defer rt.Shutdown()
+	rt.RegisterBuiltins()
+	rt.SetSubagentProfileResolver(func(profileID string) error {
+		if profileID == "backend-coding" {
+			return nil
+		}
+		return fmt.Errorf("agentprofile: profile not found: %q", profileID)
+	})
+	deps := rt.scopedToolsDeps()
+	if deps.ResolveSubagentProfile == nil {
+		t.Fatal("scopedToolsDeps 必须给出角色校验闭包")
+	}
+	if err := deps.ResolveSubagentProfile("backend-coding"); err != nil {
+		t.Fatalf("存在的角色应通过校验: %v", err)
+	}
+	if err := deps.ResolveSubagentProfile("no-such-role"); err == nil {
+		t.Fatal("不存在的角色必须被角色校验拒绝")
+	}
+}
+
 func hasSuitableBash() bool {
 	if runtime.GOOS != "windows" {
 		return true // 非 Windows 必有 /bin/bash 或 PATH bash

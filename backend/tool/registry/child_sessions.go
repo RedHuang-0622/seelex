@@ -31,6 +31,11 @@ const (
 	// childOutputWaitCap 是 job_output{wait_ms} 的硬上限（plan §4.8 / §5.3：30 秒）。
 	// 有界等待的轮询间隔由端口实现负责（plan §5.3：700ms），registry 只夹取预算。
 	childOutputWaitCap = 30 * time.Second
+
+	// defaultSubagentProfileID 是"通用子代理"（内置 Agent Profile `general-purpose`）：
+	// 派发请求里的角色（`profile`）不存在或语法非法时，该子代理回退到它继续派发，
+	// 同时派发回执以异常点名是哪一个子代理没有对应的角色。
+	defaultSubagentProfileID = "general-purpose"
 )
 
 // ChildSession 是"我名下一个下级会话"的只读行（作业表里的一个执行体）。
@@ -152,7 +157,7 @@ func sessionSpawnSchema() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"title":        map[string]interface{}{"type": "string", "description": "行标题兼新会话标题（必填）"},
 			"input":        map[string]interface{}{"type": "string", "description": "首个回合正文（必填）"},
-			"profile":      map[string]interface{}{"type": "string", "description": "可选 Agent Profile"},
+			"profile":      map[string]interface{}{"type": "string", "description": "可选子代理角色（Agent Profile id，如 backend-coding / general-purpose）；不存在的角色会回退到通用子代理 general-purpose 并在回执里点名报错"},
 			"tools_policy": map[string]interface{}{"type": "string", "description": "可选工具策略"},
 			"milestone":    map[string]interface{}{"type": "string", "description": "可选里程碑 ID 或标题；缺省不挂里程碑，直接挂在上级会话下"},
 		},
@@ -176,7 +181,9 @@ func sessionSpawnDescription() string {
 		"acceptance receipt; do not wait). title and input are required. Without a milestone the " +
 		"child is attached directly to this session — no plan, milestone, or work item is needed. " +
 		"Pass milestone (id or title) only when the child belongs to one; the milestone gate runs " +
-		"before dispatch and refuses unready dependencies. Manage the child with job_list / " +
+		"before dispatch and refuses unready dependencies. profile names the child's role (an Agent " +
+		"Profile id); an unknown or malformed role falls back to general-purpose, and the dispatch " +
+		"still happens with the error naming that child. Manage the child with job_list / " +
 		"job_output / job_send / job_kill / job_close."
 }
 
@@ -197,6 +204,51 @@ type sessionSpawnInput struct {
 type jobSendInput struct {
 	Handle string `json:"handle"`
 	Text   string `json:"text"`
+}
+
+// validSubagentRoleSyntax 是角色名的**语法检查**（角色是否真实存在由目录端口判）：
+// 只接受字母、数字与 `-` `_` `.`，首字符必须是字母或数字。空白、路径分隔符与相对
+// 路径段（`.` / `..`）在这里就拒绝——它们进不了 Agent Profile 目录，放行只会把
+// 错误推迟到宿主拉起子会话那一刻。
+func validSubagentRoleSyntax(role string) bool {
+	if role == "" || role == "." || role == ".." {
+		return false
+	}
+	for index, r := range role {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case index > 0 && (r == '-' || r == '_' || r == '.'):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// resolveSpawnRole 做派发期角色校验并给出实际写进 SpawnRequest 的 profile：
+//
+//   - 空串 = 调用方没指定角色 → 原样透传（由端口实现取缺省）；
+//   - 语法非法，或目录里查不到 / 不可派发（如 main）→ 回退到通用子代理
+//     general-purpose，并把"哪一个角色不行、为什么"写进 fault（派发完成后由调用方
+//     作为异常返回；这次派发不回滚——其它有对应角色的子代理照常派发）；
+//   - 合法且存在 → 原样返回，fault 为空。
+//
+// resolve 为 nil = 本角色没有可查的角色目录（Dot 纯管家不装配 Agent Profile）：
+// 只做语法检查，profile 原样透传。
+func resolveSpawnRole(role string, resolve func(string) error) (actual, fault string) {
+	if role == "" {
+		return "", ""
+	}
+	if !validSubagentRoleSyntax(role) {
+		return defaultSubagentProfileID, fmt.Sprintf(
+			"角色 %q 语法非法（只允许字母、数字与 - _ .，且首字符须为字母或数字；不能含空白或路径分隔符）", role)
+	}
+	if resolve != nil {
+		if err := resolve(role); err != nil {
+			return defaultSubagentProfileID, fmt.Sprintf("角色 %q 不存在或不可派发（%v）", role, err)
+		}
+	}
+	return role, ""
 }
 
 // scopedSessionSpawn 派发一个下级会话：里程碑闸门 → 端口 Spawn → 受理回执。
@@ -220,10 +272,13 @@ func (r *Router) scopedSessionSpawn(ctx context.Context, argsJSON string) (strin
 	if r.deps.ChildSessions == nil {
 		return "", fmt.Errorf("%s: 下级会话端口未装配", sessionSpawnToolName)
 	}
+	// 派发期角色校验：请求的角色先过语法检查，再对 Agent Profile 目录落"真实存在
+	// 且可派发"的判据；不成立的子代理回退到通用子代理，异常在派发完成后点名它。
+	profile, roleFault := resolveSpawnRole(strings.TrimSpace(input.Profile), r.deps.ResolveSubagentProfile)
 	request := SpawnRequest{
 		Title:       title,
 		Input:       input.Input,
-		Profile:     strings.TrimSpace(input.Profile),
+		Profile:     profile,
 		ToolsPolicy: strings.TrimSpace(input.ToolsPolicy),
 	}
 	if milestone := strings.TrimSpace(input.Milestone); milestone != "" {
@@ -243,6 +298,13 @@ func (r *Router) scopedSessionSpawn(ctx context.Context, argsJSON string) (strin
 	// 对账是只读发现：Spawn 已在 hub 侧建档，下一次 List 就能看到；这里立刻刷新
 	// 只为了让紧随其后的 job_list 不必再等一轮。失败不影响派发回执。
 	_, _ = r.reconcileChildSessions(ctx)
+	if roleFault != "" {
+		// 角色不存在/非法的子代理**照样派发**（回退到通用子代理），但异常必须点
+		// 名是哪一个子代理、请求的是什么角色，并带上句柄供调用方继续管理；同批
+		// 其它子代理不受影响（每个派发各自过自己的校验）。
+		return "", fmt.Errorf("%s: 子代理「%s」的%s；已改用通用子代理 %q 完成派发（句柄 %s，同批其它子代理不受影响）",
+			sessionSpawnToolName, title, roleFault, defaultSubagentProfileID, created.SessionID)
+	}
 	return string(mustEncodePayload(asyncPayload{
 		Status: "accepted", Handle: created.SessionID, Kind: "child_session",
 		State:   asyncStateRunning,

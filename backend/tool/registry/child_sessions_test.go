@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -394,6 +395,145 @@ func (f *fakeReconcilingChildSessions) Reconcile(_ context.Context, discovered [
 
 // TestReconcileChildSessionsInvokesTopologyBackfill 覆盖 P1-5（registry 侧）红测：
 // ReconcileChildSessions 在向 hub 发现下级后，若端口支持回写，必须触发对账回写。
+// spawnWithRoleResolver 装配一个带角色校验端口的 Router：backend-coding 存在，
+// 其余角色一律报"找不到"（与 Agent Profile 目录的 ErrProfileNotFound 同形）。
+func spawnWithRoleResolver(t *testing.T, children *fakeChildSessions) *Router {
+	t.Helper()
+	router := NewRouter(Deps{
+		ToolCallTimeout:           time.Minute,
+		DisableDockerAutoStart:    true,
+		SessionKey:                asyncSessionFromCtx,
+		AsyncExecEnabled:          true,
+		RegisterChildSessionTools: true,
+		AsyncBatchID:              func(string) string { return "req-test" },
+		ChildSessions:             children,
+		ResolveSubagentProfile: func(profileID string) error {
+			if profileID == "backend-coding" {
+				return nil
+			}
+			return fmt.Errorf("agentprofile: profile not found: %q", profileID)
+		},
+	})
+	t.Cleanup(router.CloseAsync)
+	return router
+}
+
+// TestSessionSpawnUnknownRoleFallsBackToGeneralPurpose 覆盖派发期角色校验：
+// profile 指向不存在的角色时，这个子代理照样派发（回退到通用子代理
+// general-purpose），但异常必须精确点名是哪一个子代理、请求的是什么角色，并带上
+// 实际派发的句柄。
+func TestSessionSpawnUnknownRoleFallsBackToGeneralPurpose(t *testing.T) {
+	children := &fakeChildSessions{spawnResult: ChildSession{SessionID: "child-77", Title: "调研模块 B"}}
+	router := spawnWithRoleResolver(t, children)
+	ctx := childTestContext(t)
+
+	if _, err := router.scopedSessionSpawn(ctx,
+		`{"title":"调研模块 B","input":"先读 README","profile":"no-such-role"}`); err == nil {
+		t.Fatal("不存在的角色必须返回异常")
+	} else {
+		for _, want := range []string{"调研模块 B", "no-such-role", defaultSubagentProfileID, "child-77"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("异常必须点名子代理与角色并给出回退/句柄（缺 %q）: %v", want, err)
+			}
+		}
+	}
+	if children.spawnCount() != 1 {
+		t.Fatalf("角色缺失的子代理仍应派发，Spawn 调用次数 = %d，want 1", children.spawnCount())
+	}
+	if got := children.spawnRequests[0].Profile; got != defaultSubagentProfileID {
+		t.Fatalf("回退角色 = %q，want %q", got, defaultSubagentProfileID)
+	}
+}
+
+// TestSessionSpawnRoleFaultDoesNotBlockOtherChildren 覆盖"批量派发"的判据：
+// 一个子代理的角色不存在只影响它自己（回退 + 异常），同批其它有对应角色的子代理
+// 照常用请求的角色派发。
+func TestSessionSpawnRoleFaultDoesNotBlockOtherChildren(t *testing.T) {
+	children := &fakeChildSessions{spawnResult: ChildSession{SessionID: "child-88", Title: "子代理"}}
+	router := spawnWithRoleResolver(t, children)
+	ctx := childTestContext(t)
+
+	if _, err := router.scopedSessionSpawn(ctx,
+		`{"title":"缺角色子代理","input":"x","profile":"no-such-role"}`); err == nil {
+		t.Fatal("不存在的角色必须返回异常")
+	}
+	if _, err := router.scopedSessionSpawn(ctx,
+		`{"title":"后端子代理","input":"y","profile":"backend-coding"}`); err != nil {
+		t.Fatalf("有对应角色的子代理必须正常派发: %v", err)
+	}
+	if children.spawnCount() != 2 {
+		t.Fatalf("两个子代理都必须派发，Spawn 调用次数 = %d，want 2", children.spawnCount())
+	}
+	if got := children.spawnRequests[1].Profile; got != "backend-coding" {
+		t.Fatalf("有效角色必须原样透传，实得 %q", got)
+	}
+}
+
+// TestSessionSpawnMalformedRoleIsRejectedBySyntaxCheck：角色名语法检查在目录查询
+// 之前就拒掉空白与路径分隔符（这类值进不了 Agent Profile 目录，不该被当成角色名
+// 去查目录或者塞给子会话宿主）。
+func TestSessionSpawnMalformedRoleIsRejectedBySyntaxCheck(t *testing.T) {
+	children := &fakeChildSessions{spawnResult: ChildSession{SessionID: "child-99"}}
+	router := spawnWithRoleResolver(t, children)
+	ctx := childTestContext(t)
+
+	for _, role := range []string{"../evil", "a b", "角色", ".", "-x"} {
+		children.spawnRequests = nil
+		_, err := router.scopedSessionSpawn(ctx,
+			fmt.Sprintf(`{"title":"坏角色子代理","input":"x","profile":%q}`, role))
+		if err == nil {
+			t.Fatalf("语法非法的角色 %q 必须返回异常", role)
+		}
+		if !strings.Contains(err.Error(), "语法非法") {
+			t.Fatalf("角色 %q 的异常必须是语法检查拒绝: %v", role, err)
+		}
+		if children.spawnCount() != 1 {
+			t.Fatalf("语法非法的角色 %q 仍应回退派发，Spawn 调用次数 = %d，want 1", role, children.spawnCount())
+		}
+		if got := children.spawnRequests[0].Profile; got != defaultSubagentProfileID {
+			t.Fatalf("角色 %q 的回退角色 = %q，want %q", role, got, defaultSubagentProfileID)
+		}
+	}
+}
+
+// TestSessionSpawnWithoutProfileSkipsRoleCheck：没给 profile = 不指定角色，原样透传
+// 空串（由端口实现取缺省），既不查目录也不回退。
+func TestSessionSpawnWithoutProfileSkipsRoleCheck(t *testing.T) {
+	children := &fakeChildSessions{spawnResult: ChildSession{SessionID: "child-100"}}
+	router := spawnWithRoleResolver(t, children)
+	ctx := childTestContext(t)
+
+	if _, err := router.scopedSessionSpawn(ctx, `{"title":"无角色子代理","input":"x"}`); err != nil {
+		t.Fatalf("不指定角色必须能派发: %v", err)
+	}
+	if got := children.spawnRequests[0].Profile; got != "" {
+		t.Fatalf("未指定角色时不得被改写成别的角色，实得 %q", got)
+	}
+}
+
+// TestSessionSpawnWithoutProfileDirectoryKeepsValidRole：没有角色目录端口（Dot 纯
+// 管家不装配 Agent Profile）时，语法合法的角色原样透传、不判存在性；语法非法仍被拒
+// 并回退。
+func TestSessionSpawnWithoutProfileDirectoryKeepsValidRole(t *testing.T) {
+	children := &fakeChildSessions{spawnResult: ChildSession{SessionID: "child-101"}}
+	router := childTestRouter(t, children, nil)
+	ctx := childTestContext(t)
+
+	if _, err := router.scopedSessionSpawn(ctx,
+		`{"title":"无目录子代理","input":"x","profile":"backend-coding"}`); err != nil {
+		t.Fatalf("没有角色目录时合法角色必须原样透传: %v", err)
+	}
+	if got := children.spawnRequests[0].Profile; got != "backend-coding" {
+		t.Fatalf("角色必须原样透传，实得 %q", got)
+	}
+	if _, err := router.scopedSessionSpawn(ctx,
+		`{"title":"无目录坏角色子代理","input":"x","profile":"a/b"}`); err == nil {
+		t.Fatal("语法非法的角色即使没有目录可查也必须返回异常")
+	} else if got := children.spawnRequests[1].Profile; got != defaultSubagentProfileID {
+		t.Fatalf("语法非法的角色必须回退到 %q，实得 %q", defaultSubagentProfileID, got)
+	}
+}
+
 func TestReconcileChildSessionsInvokesTopologyBackfill(t *testing.T) {
 	base := &fakeChildSessions{
 		list: []ChildSession{{SessionID: "child-9", Title: "补账子会话", Status: "idle", MilestoneID: "m1"}},
