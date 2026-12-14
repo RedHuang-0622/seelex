@@ -677,7 +677,7 @@ function setRightMode(mode, persist = true) {
   if (maxBtn) {
     const isMax = next === "max";
     maxBtn.setAttribute("aria-pressed", String(isMax));
-    maxBtn.title = isMax ? "Restore Pane (Ctrl+Shift+M)" : "Maximize Pane (Ctrl+Shift+M)";
+    maxBtn.title = isMax ? "Restore Pane (Ctrl+Shift+F)" : "Maximize Pane (Ctrl+Shift+F)";
   }
   if (persist && prev !== next) {
     if (next === "island") {
@@ -7851,7 +7851,7 @@ document.addEventListener("keydown", event => {
   const key = event.key.toLowerCase();
   if (key === "b" && !event.shiftKey) { event.preventDefault(); togglePanel("left"); }
   if (key === "j" && !event.shiftKey) { event.preventDefault(); togglePanel("right"); }
-  if (key === "m" && event.shiftKey) { event.preventDefault(); toggleMaxPane(); }
+  if (key === "f" && event.shiftKey) { event.preventDefault(); toggleMaxPane(); }
 });
 applyPanelCollapsed();
 

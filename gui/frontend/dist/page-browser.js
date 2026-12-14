@@ -158,7 +158,7 @@ export function mount(host, options = {}) {
 
       const refreshBtn = d.createElement("button");
       refreshBtn.type = "button";
-      refreshBtn.className = "icon-button subtle";
+      refreshBtn.className = "web-page-refresh";
       refreshBtn.title = "刷新投影";
       refreshBtn.setAttribute("aria-label", "刷新投影");
       refreshBtn.innerHTML = icon("refresh", 14);

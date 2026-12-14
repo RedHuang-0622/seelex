@@ -26,5 +26,5 @@ test("Max/Mini Pane 契约：styles.css、index.html 与 app.js 同步且无几�
   assert.match(app, /RIGHT_MODES\s*=\s*\["capsule",\s*"island",\s*"docked",\s*"max"\]/);
   assert.match(app, /if \(mode === "mini"\) return "capsule"/);
   assert.match(app, /toggleMaxPane\(\)/);
-  assert.match(app, /key === "m" && event\.shiftKey/);
+  assert.match(app, /key === "f" && event\.shiftKey/);
 });

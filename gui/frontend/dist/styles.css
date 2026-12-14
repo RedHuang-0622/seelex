@@ -11584,7 +11584,8 @@ html[data-workspace-mode="dots"] .agent-conversation-host { display: none !impor
   min-height: 0;
 }
 .skill-page,
-.web-page {
+.web-page,
+.browser-page {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -11592,7 +11593,8 @@ html[data-workspace-mode="dots"] .agent-conversation-host { display: none !impor
   min-height: 0;
 }
 .skill-page-head,
-.web-page-head {
+.web-page-head,
+.browser-page-head {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -11602,20 +11604,23 @@ html[data-workspace-mode="dots"] .agent-conversation-host { display: none !impor
   background: var(--surface);
 }
 .skill-page-icon,
-.web-page-icon {
+.web-page-icon,
+.browser-page-icon {
   display: inline-flex;
   flex: none;
   color: var(--muted);
 }
 .skill-page-heading,
-.web-page-heading {
+.web-page-heading,
+.browser-page-heading {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
 .skill-page-name,
-.web-page-title {
+.web-page-title,
+.browser-page-title {
   font-size: 13px;
   color: var(--text);
   white-space: nowrap;
