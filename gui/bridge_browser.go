@@ -120,9 +120,20 @@ func (bridge *Bridge) browserCandidateDataRoots() []string {
 	var roots []string
 	if p := bridge.capabilityOverlayPath(); p != "" {
 		dir := filepath.Dir(p)
-		roots = append(roots, dir, filepath.Join(filepath.Dir(dir), ".seelex"))
+		parentSeelex := filepath.Join(filepath.Dir(dir), ".seelex")
+		roots = append(roots,
+			dir,
+			filepath.Join(dir, "sessions"),
+			parentSeelex,
+			filepath.Join(parentSeelex, "sessions"),
+		)
 	}
-	roots = append(roots, ".seelex", filepath.Join("dist", "seelex-gui-dev", ".seelex"))
+	roots = append(roots,
+		".seelex",
+		filepath.Join(".seelex", "sessions"),
+		filepath.Join("dist", "seelex-gui-dev", ".seelex"),
+		filepath.Join("dist", "seelex-gui-dev", ".seelex", "sessions"),
+	)
 	return roots
 }
 
