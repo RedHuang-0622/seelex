@@ -158,6 +158,11 @@ var methodHandlers = map[string]methodHandler{
 	// 外挂监控（Telemetry Sidecar）：配置启停与状态查询。
 	contracthub.MethodTelemetryConfigure: handleTelemetryConfigure,
 	contracthub.MethodTelemetryStatus:    handleTelemetryStatus,
+
+	// 工具族开关与受控浏览器控制面。
+	contracthub.MethodToolCapabilitiesGet: handleToolCapabilitiesGet,
+	contracthub.MethodToolCapabilitiesSet: handleToolCapabilitiesSet,
+	contracthub.MethodBrowserAction:       handleBrowserAction,
 }
 
 // ImplementedMethods 返回真会执行的方法名（升序）。

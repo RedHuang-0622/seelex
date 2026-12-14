@@ -501,7 +501,10 @@ export function createGUIClient(options) {
     }
   }
 
-  function beginLiveTurn(sessionID, turnID, input = "", submissionClientMsgID = "") {
+  function beginLiveTurn(sessionID, turnID, input = "", submissionClientMsgID = "", documents = []) {
+    const normalizedDocuments = Array.isArray(documents)
+      ? documents.filter(doc => String(doc?.ref ?? "") !== "").map(doc => ({ ...doc }))
+      : [];
     const turn = {
       sessionID,
       turnID,
@@ -517,8 +520,13 @@ export function createGUIClient(options) {
       baselineIDs: new Set((snapshot?.conversation || [])
         .map(message => String(message?.id || ""))
         .filter(Boolean)),
-      rows: input
-        ? [{ id: `turn:${turnID}:user`, role: "user", content: input }]
+      rows: (input || normalizedDocuments.length > 0)
+        ? [{
+          id: `turn:${turnID}:user`,
+          role: "user",
+          content: input,
+          ...(normalizedDocuments.length > 0 ? { documents: normalizedDocuments } : {})
+        }]
         : []
     };
     activeTurns.push(turn);
@@ -704,7 +712,7 @@ export function createGUIClient(options) {
       // request_id === turnID 的 message.added 带来的权威身份：持久确认只认这些
       // 真实 id / client_msg_ids；正文相等只作旧数据兜底。base 行在 helper 内
       // 快照，连续重发同一 prompt 时旧行不会替新回合确认持久化。
-      beginLiveTurn(sessionID, turnID, inputText, claimed?.clientMsgID || "");
+      beginLiveTurn(sessionID, turnID, inputText, claimed?.clientMsgID || "", claimed?.documents || []);
       return;
     }
     // 事件按自己的 request_id 路由到对应回合：上一回合的终态/收编帧迟到时
@@ -938,14 +946,22 @@ export function createGUIClient(options) {
   // 回执告诉宿主"这些序号我已应用"，宿主因此不需要用轮询去猜自己是否漏了事件。
   function reportApplied() { options.onApplied?.(lastEventSeq); }
 
-  function beginSubmission(clientMsgID, text) {
+  function beginSubmission(clientMsgID, text, attachments = {}) {
     const id = String(clientMsgID || "").trim();
     const content = String(text || "");
+    const documents = Array.isArray(attachments?.documents)
+      ? attachments.documents.filter(doc => String(doc?.ref ?? "") !== "").map(doc => ({ ...doc }))
+      : [];
+    const images = Array.isArray(attachments?.images)
+      ? attachments.images.filter(image => String(image?.ref ?? "") !== "").map(image => ({ ...image }))
+      : [];
     const sessionID = snapshot?.session?.id || "";
-    if (!snapshot || !id || !sessionID || !content.trim()) return false;
+    if (!snapshot || !id || !sessionID || (!content.trim() && documents.length === 0 && images.length === 0)) return false;
     if (!pendingSubmissions.some(item => item.clientMsgID === id)) {
       pendingSubmissions.push({
         clientMsgID: id, text: content, sessionID,
+        documents,
+        images,
         // submittedAt 只服务诊断探针（pendingAliveMs），不参与认领判据。
         submittedAt: Date.now(),
         // queued 的**唯一权威是提交回执**（confirmSubmission）；这里只是回执
@@ -964,6 +980,37 @@ export function createGUIClient(options) {
   // confirmSubmission 用提交回执（dto.ChatReceipt.queued）落定一笔提交的展示面。
   // 回执是权威：queued=true → 队列条；queued=false → 对话行。落定后立刻重投影，
   // 不等下一条聊天事件（那正是"进度要等下一个消息发出才出现"的来源）。
+  // 提交后防停滞看门狗：若 confirmSubmission(queued=false) 后推送流迟迟未送达
+  // turn.started / chat.changed(running=true)，自动补拉权威快照自愈对话区与右栏状态。
+  let pendingWatchdogTimer = null;
+
+  function clearPendingWatchdog() {
+    if (pendingWatchdogTimer !== null) {
+      clearTimeout(pendingWatchdogTimer);
+      pendingWatchdogTimer = null;
+    }
+  }
+
+  function schedulePendingWatchdog(clientMsgID, sessionID, delayMs = 1500, attempt = 0) {
+    if (typeof setTimeout !== "function") return;
+    clearPendingWatchdog();
+    pendingWatchdogTimer = setTimeout(() => {
+      pendingWatchdogTimer = null;
+      const stillWaiting = pendingSubmissions.some(
+        entry => entry.clientMsgID === clientMsgID &&
+          entry.sessionID === sessionID &&
+          !pendingQueued(entry, snapshot?.chat || {})
+      );
+      if (!stillWaiting) return;
+      if (snapshot?.session?.id !== sessionID || snapshot?.chat?.running) return;
+      void refresh({ scroll: false }).then(() => {
+        if (attempt < 1) {
+          schedulePendingWatchdog(clientMsgID, sessionID, 3000, attempt + 1);
+        }
+      });
+    }, delayMs);
+  }
+
   function confirmSubmission(clientMsgID, outcome = {}) {
     const id = String(clientMsgID || "").trim();
     if (!id) return false;
@@ -973,6 +1020,11 @@ export function createGUIClient(options) {
     const changed = item.queued !== queued;
     item.queued = queued;
     item.queuedConfirmed = true;
+    if (!queued) {
+      schedulePendingWatchdog(id, item.sessionID);
+    } else {
+      clearPendingWatchdog();
+    }
     if (snapshot && changed) {
       snapshot = projectOptimisticSubmissions(snapshot);
       options.onIncremental?.(snapshot, "submission.pending", { client_msg_id: id, queued });
@@ -983,6 +1035,7 @@ export function createGUIClient(options) {
   function cancelSubmission(clientMsgID) {
     const id = String(clientMsgID || "").trim();
     if (!id) return;
+    clearPendingWatchdog();
     pendingSubmissions = pendingSubmissions.filter(item => item.clientMsgID !== id);
     if (!snapshot) return;
     snapshot = projectOptimisticSubmissions(snapshot);
@@ -1115,7 +1168,7 @@ export function createGUIClient(options) {
         // 会为同一段输入再画一条 turn:*:user 临时行——相邻两行同文
         // （QA 2026-11-13 M2）。回收本身（撤乐观行）不变：运行中绝不按内容回收
         // 的队列语义边界原样保留。
-        claimedSubmissions.push({ clientMsgID: item.clientMsgID, text: item.text, sessionID: item.sessionID });
+        claimedSubmissions.push({ clientMsgID: item.clientMsgID, text: item.text, sessionID: item.sessionID, documents: item.documents || [] });
         if (claimedSubmissions.length > CLAIMED_SUBMISSIONS_LIMIT) {
           claimedSubmissions = claimedSubmissions.slice(-CLAIMED_SUBMISSIONS_LIMIT);
         }
@@ -1138,7 +1191,7 @@ export function createGUIClient(options) {
         continue;
       }
       if (claimPendingByIdentity(conversationIDs, item.clientMsgID)) {
-        claimedSubmissions.push({ clientMsgID: item.clientMsgID, text: item.text, sessionID: item.sessionID });
+        claimedSubmissions.push({ clientMsgID: item.clientMsgID, text: item.text, sessionID: item.sessionID, documents: item.documents || [] });
         if (claimedSubmissions.length > CLAIMED_SUBMISSIONS_LIMIT) {
           claimedSubmissions = claimedSubmissions.slice(-CLAIMED_SUBMISSIONS_LIMIT);
         }
@@ -1163,7 +1216,7 @@ export function createGUIClient(options) {
             message?.role === "user" && !message?.optimistic_client_msg_id &&
             String(message?.turn_id || "") === requestTurnID &&
             normalizeText(message?.content) === normalizeText(item.text))) {
-          claimedSubmissions.push({ clientMsgID: item.clientMsgID, text: item.text, sessionID: item.sessionID });
+          claimedSubmissions.push({ clientMsgID: item.clientMsgID, text: item.text, sessionID: item.sessionID, documents: item.documents || [] });
           if (claimedSubmissions.length > CLAIMED_SUBMISSIONS_LIMIT) {
             claimedSubmissions = claimedSubmissions.slice(-CLAIMED_SUBMISSIONS_LIMIT);
           }
@@ -1175,7 +1228,7 @@ export function createGUIClient(options) {
       // 反方向的错。增量事件不做这条判定——提升窗口里队列先清、合并用户行
       // 后到，靠 pending 保住可见性。
       if (authoritative && item.queuedConfirmed === true && item.queued === true && !chat.running && baseQueue.length === 0) {
-        claimedSubmissions.push({ clientMsgID: item.clientMsgID, text: item.text, sessionID: item.sessionID });
+        claimedSubmissions.push({ clientMsgID: item.clientMsgID, text: item.text, sessionID: item.sessionID, documents: item.documents || [] });
         if (claimedSubmissions.length > CLAIMED_SUBMISSIONS_LIMIT) {
           claimedSubmissions = claimedSubmissions.slice(-CLAIMED_SUBMISSIONS_LIMIT);
         }
@@ -1205,6 +1258,7 @@ export function createGUIClient(options) {
         id: `client:${pending.clientMsgID}`,
         role: "user",
         content: pending.text,
+        ...(pending.documents?.length ? { documents: pending.documents } : {}),
         client_msg_ids: [pending.clientMsgID],
         optimistic_client_msg_id: pending.clientMsgID
       });
@@ -1218,12 +1272,24 @@ export function createGUIClient(options) {
     // 后端投影接管。
     // 只要本会话还有未认领的非排队直接提交（刚按下发送，或 confirmSubmission
     // 已确认非排队开轮、等待 turn.started / chat.changed(running=true) 到达），
-    // 视图就必须呈现 activation_pending=true，避免刚发送时底部无任何状态显示。
+    // 视图就必须呈现活跃等待态：
+    // - 已有历史消息的活跃会话（宿主已在运行）置 submission_pending=true → 显示 "Waiting…"，
+    //   绝不再把第 N 轮对话误报成 "Starting session…"（正在确认会话宿主）；
+    // - 尚无历史消息的冷会话才置 activation_pending=true → 显示 "Starting session…"。
     const hasDirectPending = pendingSubmissions.some(
       pending => pending.sessionID === base.session?.id && !pendingQueued(pending, chat)
     );
     if (hasDirectPending && !chat.running) {
-      chat.activation_pending = true;
+      const hasDurableHistory = (base.conversation || []).some(
+        message => message && !message.optimistic_client_msg_id
+      );
+      if (hasDurableHistory) {
+        chat.submission_pending = true;
+      } else {
+        chat.activation_pending = true;
+      }
+    } else if (!hasDirectPending) {
+      clearPendingWatchdog();
     }
     chat.optimistic_queue_items = optimisticQueue;
     return { ...base, conversation, chat };
@@ -1621,6 +1687,12 @@ function overlayLiveTurn(candidate, liveTurn) {
     for (const row of liveTurn.rows) {
       const rowID = String(row?.id || "");
       if (rowID.startsWith("turn:")) {
+        if (row.role === "user" && rowID === provisionalUserID && Array.isArray(row.documents) && row.documents.length > 0) {
+          const provisionalIndex = conversation.findIndex(message => String(message?.id || "") === provisionalUserID);
+          if (provisionalIndex >= 0 && !(Array.isArray(conversation[provisionalIndex]?.documents) && conversation[provisionalIndex].documents.length > 0)) {
+            conversation[provisionalIndex] = { ...conversation[provisionalIndex], documents: row.documents };
+          }
+        }
         if (row.role === "user" && userPresent) continue;
         // 逐行 settled（取代整轮 assistantSettled）：**按行自己的 id** 找权威
         // 同 id 行。同 id 行存在时由 rowSettledOnAuthority 决定跳过还是 mirror；

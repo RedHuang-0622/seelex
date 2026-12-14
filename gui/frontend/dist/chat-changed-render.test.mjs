@@ -41,7 +41,7 @@ test("main composer paints an optimistic submission before the receipt and withd
   const submit = app.slice(start, end);
   assert.match(submit, /state\.mainSubmissionInFlight/, "a pending admission RPC must reject duplicate Enter submissions");
   assert.match(submit, /renderMainSubmissionPending\(true\)/, "submission must show sessiond activation feedback before the receipt");
-  assert.match(submit, /client\.beginSubmission\(optimisticClientMsgID, text\)/, "submit must paint before awaiting RPC");
+  assert.match(submit, /client\.beginSubmission\(optimisticClientMsgID, text(?:,|\))/, "submit must paint before awaiting RPC");
   assert.match(submit, /SubmitToSessionWithReceipt/, "regular chat must use the receipt-preserving RPC");
   assert.match(submit, /client\.cancelSubmission\(optimisticClientMsgID\)/, "failed RPC must withdraw only the optimistic row");
   assert.match(submit, /finally\s*\{[^}]*renderMainSubmissionPending\(false\)/, "activation feedback must clear on success or failure");

@@ -785,6 +785,7 @@ let settingsAutoWide = false;
 let prevActivePage = "";
 const browserProjectionListeners = new Set();
 let lastBrowserProjectionFrame = null;
+let lastAutoOpenedBrowserTabKey = "";
 
 if (typeof globalThis !== "undefined") {
   globalThis.__seelexBrowserBridge = {
@@ -1805,6 +1806,16 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
   }
   if (kind === "browser.projection") {
     lastBrowserProjectionFrame = payload || null;
+    const hasLiveBrowserFrame = Boolean(
+      payload && (payload.url || payload.screenshot_base64 || payload.state === "running" || payload.state === "waiting_human")
+    );
+    if (hasLiveBrowserFrame) {
+      const tabKey = `${String(payload?.session_id || "")}:${String(payload?.tab_id || "")}`;
+      if (payload.state === "waiting_human" || (!rightPages.isOpen("browser") && tabKey !== lastAutoOpenedBrowserTabKey)) {
+        lastAutoOpenedBrowserTabKey = tabKey;
+        showRightPage("browser");
+      }
+    }
     for (const listener of browserProjectionListeners) {
       try { listener(payload); } catch {}
     }
@@ -6822,7 +6833,7 @@ async function submitComposerInput({ text, imageRefs, documentRefs, commitQueue 
     const plan = composerSubmitPlan({ text, viewedSessionID: client.current()?.session?.id, imageRefs });
     if (plan.rpc === "SubmitToSession") {
       optimisticClientMsgID = nextClientSubmissionID();
-      client.beginSubmission(optimisticClientMsgID, text);
+      client.beginSubmission(optimisticClientMsgID, text, { documents: composerDocuments.slice() });
     }
     const withDocuments = plan.rpc === "SubmitToSession" && documentRefs.length > 0;
     const receipt = withDocuments

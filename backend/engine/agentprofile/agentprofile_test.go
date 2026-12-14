@@ -2,6 +2,7 @@ package agentprofile
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -206,11 +207,16 @@ func TestRequiresDoesNotAffectPromptHash(t *testing.T) {
 }
 
 type recordingRegistrar struct {
-	names []string
+	names    []string
+	handlers map[string]func(context.Context, string) (string, error)
 }
 
-func (r *recordingRegistrar) RegisterTool(name, _ string, _ map[string]interface{}, _ func(context.Context, string) (string, error)) {
+func (r *recordingRegistrar) RegisterTool(name, _ string, _ map[string]interface{}, handler func(context.Context, string) (string, error)) {
 	r.names = append(r.names, name)
+	if r.handlers == nil {
+		r.handlers = make(map[string]func(context.Context, string) (string, error))
+	}
+	r.handlers[name] = handler
 }
 
 func TestAgentListToolRegistered(t *testing.T) {
@@ -222,5 +228,40 @@ func TestAgentListToolRegistered(t *testing.T) {
 	RegisterTools(rec, reg)
 	if len(rec.names) != 5 {
 		t.Fatalf("expected 5 agent_* tools registered, got %v", rec.names)
+	}
+}
+
+func TestAgentListToolReturnsCompactSummaryOnly(t *testing.T) {
+	reg, err := NewRegistry(builtinAgentsDir(t), "", "")
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	rec := &recordingRegistrar{}
+	RegisterTools(rec, reg)
+	handler := rec.handlers[AgentListToolName]
+	if handler == nil {
+		t.Fatal("agent_list handler not registered")
+	}
+	out, err := handler(context.Background(), `{}`)
+	if err != nil {
+		t.Fatalf("agent_list failed: %v", err)
+	}
+	var items []map[string]any
+	if err := json.Unmarshal([]byte(out), &items); err != nil {
+		t.Fatalf("unmarshal agent_list output: %v", err)
+	}
+	if len(items) == 0 {
+		t.Fatal("expected non-empty agent_list items")
+	}
+	allowed := map[string]bool{"id": true, "name": true, "plugins": true}
+	for _, item := range items {
+		for k := range item {
+			if !allowed[k] {
+				t.Fatalf("agent_list returned unexpected field %q in %v (must only return id, name, plugins)", k, item)
+			}
+		}
+		if strings.TrimSpace(item["name"].(string)) == "" {
+			t.Fatalf("agent_list item missing name: %v", item)
+		}
 	}
 }

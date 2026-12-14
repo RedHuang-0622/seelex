@@ -1131,13 +1131,17 @@ function copyMessageRowAttributes(node, replacement) {
 }
 
 // canAdoptMessageRow 判定领养行能否只做局部 patch：body 必须两边都有；
-// 图片条（在 body 之外）必须同有同无且内容一致——图片条出现/消失是结构变化，
-// 只 patch body 会把它漏掉，此时退回整行替换。
-function canAdoptMessageRow(node, replacement) {
+// 文档条与图片条（都在 body 之外）必须同有同无且内容一致——附件条出现/消失
+// 是结构变化，只 patch body 会把它漏掉，此时退回整行替换。
+export function canAdoptMessageRow(node, replacement) {
   if (!node?.querySelector || !replacement?.querySelector) return false;
   if (!node.querySelector(".message-body") || !replacement.querySelector(".message-body")) {
     return false;
   }
+  const previousDocuments = node.querySelector(".message-documents");
+  const nextDocuments = replacement.querySelector(".message-documents");
+  if (Boolean(previousDocuments) !== Boolean(nextDocuments)) return false;
+  if (previousDocuments && previousDocuments.innerHTML !== nextDocuments.innerHTML) return false;
   const previousImages = node.querySelector(".message-images");
   const nextImages = replacement.querySelector(".message-images");
   if (Boolean(previousImages) !== Boolean(nextImages)) return false;

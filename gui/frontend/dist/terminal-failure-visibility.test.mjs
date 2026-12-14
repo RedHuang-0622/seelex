@@ -20,7 +20,7 @@ const toolPermissionIconURL = new URL("./tool-permission-icon.js", import.meta.u
 const componentSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
   .replace('"./markdown.js"', `"${markdownURL}"`)
   .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`)
-  .replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`).replace('"./icon-registry.js"', `"${new URL("./icon-registry.js", import.meta.url).href}"`);
+  .replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`).replace('"./icon-registry.js"', `"${new URL("./icon-registry.js", import.meta.url).href}"`).replace('"./composer-attachments.js"', `"${new URL("./composer-attachments.js", import.meta.url).href}"`);
 const { renderChatActivity } = await import(
   `data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`
 );

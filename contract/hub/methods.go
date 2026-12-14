@@ -160,6 +160,11 @@ const (
 	MethodTelemetryConfigure = "telemetry.configure"
 	MethodTelemetryStatus    = "telemetry.status"
 
+	// 驱动 → 板：工具族开关与受控浏览器控制面。
+	MethodToolCapabilitiesGet = "runtime.tool_capabilities"
+	MethodToolCapabilitiesSet = "runtime.tool_capabilities.set"
+	MethodBrowserAction       = "browser.action"
+
 	// 板 → 驱动（推送面）
 	MethodEvent        = "event"
 	MethodSessionState = "session_state"
@@ -297,6 +302,9 @@ var (
 		MethodSessionInputIndex,
 		MethodTelemetryConfigure,
 		MethodTelemetryStatus,
+		MethodToolCapabilitiesGet,
+		MethodToolCapabilitiesSet,
+		MethodBrowserAction,
 	}
 
 	boardToDriverMethods = []string{

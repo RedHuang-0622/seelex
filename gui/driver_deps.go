@@ -149,6 +149,10 @@ type DriverPortSet struct {
 	SessionMetaWriter port.SessionMetaWriter
 	// Telemetry 是 `telemetry.configure` / `telemetry.status`：外挂监控控制与状态面。
 	Telemetry port.Telemetry
+	// ToolCapabilities 是 `runtime.tool_capabilities` / `.set`：工具族开关面。
+	ToolCapabilities port.ToolCapabilityActions
+	// BrowserProjection 是 `browser.action`：受控浏览器投影、直接键鼠输入与人工接管面。
+	BrowserProjection port.BrowserProjectionActions
 }
 
 // DriverOptions 是装配器的三个可选项（都有合理缺省）。
@@ -427,37 +431,39 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		Residency:    ports.Residency,
 
 		// —— 未接：板上没有这条 RPC（桩见 driver_stubs.go，文案点名缺哪个端口）——
-		Accounts:         accounts,
-		Switches:         switches,
-		Goals:            goals,
-		RoleSettings:     roleSettings,
-		Completion:       &driverCompletion{view: view},
-		Prompts:          newUnwiredPrompts(),
-		Perf:             newUnwiredPerf(),
-		MessageEdit:      messageEdit,
-		Queue:            queue,
-		Conversation:     conversation,
-		HistorySearch:    historySearch,
-		References:       references,
-		WorkspaceCatalog: workspaceCatalog,
-		WorkspaceActions: workspaceActions,
-		Composer:         composer,
-		Schedules:        schedules,
-		Dots:             dots,
-		DotTaskBoard:     dotTaskBoard,
-		DotChatSessions:  dotChatSessions,
-		PromptOptimizer:  promptOptimizer,
-		Telemetry:        telemetry,
-		DotActions:       dotActions,
-		DotPointers:      dotPointers,
-		WorkItems:        workItems,
-		Subagents:        newUnwiredSubagentInspector(),
-		RoleSessions:     roleSessions,
-		ToolRecords:      toolRecords,
-		Draft:            draft,
-		Fork:             fork,
-		Delete:           deleter,
-		Archive:          archiver,
+		Accounts:          accounts,
+		Switches:          switches,
+		Goals:             goals,
+		RoleSettings:      roleSettings,
+		Completion:        &driverCompletion{view: view},
+		Prompts:           newUnwiredPrompts(),
+		Perf:              newUnwiredPerf(),
+		MessageEdit:       messageEdit,
+		Queue:             queue,
+		Conversation:      conversation,
+		HistorySearch:     historySearch,
+		References:        references,
+		WorkspaceCatalog:  workspaceCatalog,
+		WorkspaceActions:  workspaceActions,
+		Composer:          composer,
+		Schedules:         schedules,
+		Dots:              dots,
+		DotTaskBoard:      dotTaskBoard,
+		DotChatSessions:   dotChatSessions,
+		PromptOptimizer:   promptOptimizer,
+		Telemetry:         telemetry,
+		ToolCapabilities:  ports.ToolCapabilities,
+		BrowserProjection: ports.BrowserProjection,
+		DotActions:        dotActions,
+		DotPointers:       dotPointers,
+		WorkItems:         workItems,
+		Subagents:         newUnwiredSubagentInspector(),
+		RoleSessions:      roleSessions,
+		ToolRecords:       toolRecords,
+		Draft:             draft,
+		Fork:              fork,
+		Delete:            deleter,
+		Archive:           archiver,
 	}, view
 }
 

@@ -13,10 +13,12 @@ import (
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
-	"github.com/RedHuang-0622/seelex/kernel/worktable"
 )
 
-const maxAsyncDetailOutputBytes = 16 << 10
+const (
+	asyncWorkRowPrefix        = "async:"
+	maxAsyncDetailOutputBytes = 16 << 10
+)
 
 // SubagentSessionDetail 返回子代理节点详情（会话记录 + 上下文快照 +
 // 功能打点；条目详情弹窗唯一的数据面）。
@@ -70,10 +72,10 @@ func (bridge *Bridge) SubagentSessionDetail(nodeID, sessionID string) (*protocol
 
 func asyncJobHandle(nodeID string) (string, bool) {
 	trimmed := strings.TrimSpace(nodeID)
-	if !strings.HasPrefix(trimmed, worktable.AsyncWorkRowPrefix) {
+	if !strings.HasPrefix(trimmed, asyncWorkRowPrefix) {
 		return "", false
 	}
-	handle := strings.TrimSpace(strings.TrimPrefix(trimmed, worktable.AsyncWorkRowPrefix))
+	handle := strings.TrimSpace(strings.TrimPrefix(trimmed, asyncWorkRowPrefix))
 	if handle == "" {
 		return "", false
 	}
@@ -218,9 +220,30 @@ func asyncWorkItemElapsed(row protocol.WorkItem, running bool) string {
 		if d < 0 {
 			d = 0
 		}
-		return worktable.FormatWorkDuration(d)
+		return formatAsyncDuration(d)
 	}
 	return strings.TrimSpace(row.Elapsed)
+}
+
+func formatAsyncDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	if d < time.Second {
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	}
+	if d < time.Minute {
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	}
+	totalSec := int(d.Seconds())
+	mins := totalSec / 60
+	remSec := totalSec % 60
+	if mins < 60 {
+		return fmt.Sprintf("%dm%02ds", mins, remSec)
+	}
+	hours := mins / 60
+	remMin := mins % 60
+	return fmt.Sprintf("%dh%02dm", hours, remMin)
 }
 
 func extractAsyncCommand(description, handle string) string {

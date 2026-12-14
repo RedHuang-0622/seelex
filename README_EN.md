@@ -47,7 +47,7 @@ Already-emitted prefix bytes may only move a pointer or be swapped wholesale; th
 
 A long task has a Goal as its aggregate root, with a plan made of milestone barriers and a work-item DAG: milestones serialise by dependency, work items parallelise within a stage over an acyclic graph. Each work item binds its own session and its own git worktree, and dispatch freezes an Agent Profile (system prompt, domain plugins, sandbox budget) with a depth limit of one, so nested dispatch is refused.
 
-The background job surface (`bash_bg` / `read_batch` / `job_*` / `subagents_*`) returns a handle and never blocks; results are fetched by handle. Serial `bash` refuses a `timeout` above 5 minutes and routes long commands to the background. A finished subagent enters a review phase with its context and worktree preserved; only after acceptance are results merged, downstream items unlocked and resources reclaimed. A rejected item keeps its scene for re-dispatch.
+The background job surface follows one non-blocking contract: dispatch returns a handle and never blocks, and results are fetched by handle. `bash_bg` / `read_batch` mint `bt-*` handles, and `session_spawn` starts an independent resident child session; both share one set of management verbs — `job_list` / `job_output` / `job_send` / `job_close` (plus `job_kill`) — and a terminal job is backfilled by the `job.finished` event that wakes an idle parent. Serial `bash` refuses a `timeout` above 2 minutes and routes long commands to the background. A finished subagent enters a review phase with its context and worktree preserved; only after acceptance are results merged, downstream items unlocked and resources reclaimed. A rejected item keeps its scene for re-dispatch.
 
 ### Completion adjudication
 
@@ -103,7 +103,7 @@ End-to-end TTFT P50 / P95 is 2.61 s / 3.57 s, with a board accept latency median
 
 ### Scale and tests
 
-216 Go packages, 1,282 non-test source files, 1,471 test files. On a clean checkout (commit `5715c069`), all 189 packages containing tests pass with 56.9% repository-wide statement coverage; the lower-level modules carry more: project and workspace 82.8%, decision surface and ledger 79.9%, plugins and protocol 74.2%, persistence 73.6%, while the terminal UI sits at 46.4%. Development spanned 17 weeks, 8 milestones and 1,965 commits.
+226 Go packages, 1,338 non-test source files, 1,481 test files. On a clean checkout (commit `5715c069`), all 189 packages containing tests pass with 56.9% repository-wide statement coverage; the lower-level modules carry more: project and workspace 82.8%, decision surface and ledger 79.9%, plugins and protocol 74.2%, persistence 73.6%, while the terminal UI sits at 46.4%. Development spanned 17 weeks, 8 milestones and 2,208 commits.
 
 ## Known limits
 
@@ -112,11 +112,11 @@ End-to-end TTFT P50 / P95 is 2.61 s / 3.57 s, with a board accept latency median
 - Coverage is low: 56.9% repository-wide, 46.4% for the terminal UI.
 - The default sandbox tier is `cwd_gate`; the `strict` capability baseline differs across the three platforms, and a remote microVM provider is not implemented.
 - Execution is local multi-process only; cross-node scheduling and cross-machine takeover are not implemented.
-- Orchestration is in-process and prompt-driven: what makes a role speak is the primary agent's `subagent_dispatch`, and there is no framework-level seat scheduling.
+- Orchestration is prompt-driven rather than framework-level seat scheduling: the primary agent's `session_spawn` is what dispatches work (child sessions are managed through the four `job_*` verbs and get an isolated git worktree by default), the parent/child relation is persisted on both sides (`metadata/session_topology.json` and `guide.json`), and depth is limited to two layers.
 - No side-by-side A/B against external systems on the same model API has been run.
 - Local deployment requires the host machine to be online; public IM gateway adapters are not implemented.
 - A single tool output above 8000 characters keeps only a preview in the GUI snapshot; the full content is read back through `result_ref`.
-- The background job surface ships enabled, so three tool schemas stay on the tool face every round; `async_exec.enabled: false` switches the whole block off.
+- The background job surface ships enabled, so the job and dispatch tool schemas stay on the tool face every round; `async_exec.enabled: false` switches the whole block off.
 
 For a stable API or unattended production service, review the relevant module READMEs, tests and changelog first.
 

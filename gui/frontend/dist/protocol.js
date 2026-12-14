@@ -89,14 +89,24 @@ export function applyEvent(snapshot, event, lastSeq = 0, snapshotRevisionFloor =
   // 陈旧 revision 过滤：
   // - 对 message.delta / message.added 等内容增量，<= floor 表示已包含在当前权威快照内，
   //   重复应用会叠字（如 AB → ABB）；
-  // - 对 chat.changed / turn.* 等回合生命周期控制事件，同 revision（=== floor）可能是
-  //   快照落地后的最新状态跃迁，只有严格低于 floor（<）才算陈旧丢弃，防止前端停滞。
-  const isLifecycleControl = event.kind === "chat.changed" ||
+  // - 对回合生命周期控制事件与幂等状态投影事件（chat.changed / turn.* / tool.* /
+  //   runtime.changed / subagent.* / board.changed / task.changed），同 revision（=== floor）
+  //   可能是快照落地后的最新状态跃迁，只有严格低于 floor（<）才算陈旧丢弃，防止对话区与
+  //   右栏状态面板停滞。
+  const isLifecycleOrStateEvent = event.kind === "chat.changed" ||
     event.kind === "turn.started" ||
     event.kind === "turn.completed" ||
     event.kind === "turn.interrupted" ||
-    event.kind === "turn.failed";
-  if (revision && (isLifecycleControl
+    event.kind === "turn.failed" ||
+    event.kind === "tool.started" ||
+    event.kind === "tool.completed" ||
+    event.kind === "runtime.changed" ||
+    event.kind === "subagent.changed" ||
+    event.kind === "subagent.tool.started" ||
+    event.kind === "subagent.tool.completed" ||
+    event.kind === "board.changed" ||
+    event.kind === "task.changed";
+  if (revision && (isLifecycleOrStateEvent
     ? revision < Number(snapshotRevisionFloor || 0)
     : revision <= Number(snapshotRevisionFloor || 0))) {
     return { snapshot, lastSeq: seq, needsRefresh: false };

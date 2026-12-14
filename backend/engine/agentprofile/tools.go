@@ -24,16 +24,33 @@ type ToolRegistrar interface {
 	RegisterTool(name, description string, schema map[string]interface{}, handler func(context.Context, string) (string, error))
 }
 
+// agentListItem 是 agent_list 的精简摘要：仅返回标识、展示名称与装配的 plugins，
+// 完整提示词与参数通过 agent_get(id) 按需读取，避免列表输出撑爆上下文。
+type agentListItem struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Plugins []string `json:"plugins,omitempty"`
+}
+
 // RegisterTools registers the five agent_manage catalog tools against reg.
 func RegisterTools(registrar ToolRegistrar, registry *Registry) {
 	if registrar == nil || registry == nil {
 		return
 	}
-	registrar.RegisterTool(AgentListToolName, "List all available Agent Profiles (builtin + user/project overrides).", map[string]interface{}{
+	registrar.RegisterTool(AgentListToolName, "List available Agent Profiles (compact: id, name, plugins). Use agent_get(id) for full details.", map[string]interface{}{
 		"type":       "object",
 		"properties": map[string]interface{}{},
 	}, func(context.Context, string) (string, error) {
-		raw, err := json.Marshal(registry.List())
+		profiles := registry.List()
+		items := make([]agentListItem, 0, len(profiles))
+		for _, p := range profiles {
+			items = append(items, agentListItem{
+				ID:      p.ID,
+				Name:    p.Name,
+				Plugins: p.Plugins,
+			})
+		}
+		raw, err := json.Marshal(items)
 		return string(raw), err
 	})
 

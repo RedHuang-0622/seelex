@@ -493,13 +493,6 @@ func (r *Runtime) ProjectRootForSession(sessionID string) string {
 	return strings.TrimSpace(r.projectScope.Root())
 }
 
-// PerSessionExecution 声明宿主是否具备"逐会话执行"的全部前置条件。当前
-// 文件/搜索/bash 工具的项目根已按会话路由（BindProjectRootFor +
-// tools.Router 的 SessionKey 解析），但 **worktree 与 PathGuard 仍读进程级
-// projectScope.Root()**（子代理 worktree 由全局根创建，见 worktree_manager
-// 的 Root 闭包），因此这里仍返回 false：core 继续走全局项目根绑定 + 视图 key
-// 过渡锁语义（bindProjectRootIfSafe 保证后台运行中不重绑）。等 worktree/
-// PathGuard 每会话根落地后再改回 true。
 // PerSessionExecution 报告宿主是否具备"逐会话执行"能力：**每个会话有自己的过渡锁
 // 与执行面**，一个会话在跑不再挡住另一个会话的提交/切换/恢复。
 //

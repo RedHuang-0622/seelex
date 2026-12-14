@@ -471,10 +471,7 @@ func (m *Manager) detachLocked(ctx context.Context, pluginName string) error {
 				}
 				restoreErr = errors.Join(restoreErr, m.attachServerLocked(ctx, p, server))
 			}
-			return errors.Join(
-				fmt.Errorf("plugin %q detach MCP %q: %w", pluginName, names[i], err),
-				restoreErr,
-			)
+			return errors.Join(fmt.Errorf("plugin %q detach MCP %q: %w", pluginName, names[i], err), restoreErr)
 		}
 		detached = append(detached, names[i])
 	}

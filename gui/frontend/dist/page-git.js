@@ -90,9 +90,14 @@ const PAGE_GIT_CSS = `
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   padding: 10px;
+  overflow: hidden;
+}
+[data-page-git] [data-git-file-view]:not(.muted) {
+  display: block;
   overflow: auto;
 }
 `;

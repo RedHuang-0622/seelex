@@ -357,6 +357,7 @@ export function deriveActivityStatus({
 
   const running = Boolean(effectiveChat.running);
   const activating = Boolean(effectiveChat.activation_pending);
+  const submissionPending = Boolean(effectiveChat.submission_pending);
   const runningTools = collectRunningTools(effectiveMessages, { turnRunning: running });
   const activeSubagents = collectActiveSubagents(snapshot, sessionID, effectiveRuntime);
   const activeBgJobs = collectActiveBackgroundJobs(effectiveRuntime, sessionID);
@@ -440,6 +441,17 @@ export function deriveActivityStatus({
   }
 
   if (!running) {
+    if (submissionPending) {
+      return {
+        active: true,
+        kind: "waiting",
+        phase: "waiting",
+        label: "Waiting…",
+        detail: "",
+        badge: "",
+        counts
+      };
+    }
     return {
       active: false,
       kind: "idle",

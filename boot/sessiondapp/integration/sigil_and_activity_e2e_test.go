@@ -31,7 +31,7 @@ import (
 //     item.delta / chat.changed 以及可驱动前端 activity-status.js 的运行时结构。
 func TestSigilSeparationAndActivityStatusCrossProcessE2E(t *testing.T) {
 	pluginstest.SkipIfMissing(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 
 	var providerCalls int

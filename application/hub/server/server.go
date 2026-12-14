@@ -189,6 +189,10 @@ type Options struct {
 	TelemetryBuiltinScript string
 	// TelemetryPipe 透传给外挂监控子进程的 SEELEX_HUB_PIPE 环境变量。
 	TelemetryPipe string
+	// ToolCapabilities 是板侧工具族开关（computer_use / browser_use）读写处理器。
+	ToolCapabilities apphub.ToolCapabilityHandler
+	// BrowserActions 是板侧受控浏览器控制兜底处理器（宿主未在线或跨会话操作时使用）。
+	BrowserActions apphub.BrowserActionHandler
 }
 
 // Server 是一个监听端 + 若干连接的集合。

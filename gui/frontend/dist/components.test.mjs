@@ -16,11 +16,13 @@ const markdownURL = `data:text/javascript;base64,${Buffer.from(markdownSource).t
 const toolPresentersURL = new URL("./tool-presenters.js", import.meta.url).href;
 const toolPermissionIconURL = new URL("./tool-permission-icon.js", import.meta.url).href;
 const iconRegistryURL = new URL("./icon-registry.js", import.meta.url).href;
+const composerAttachmentsURL = new URL("./composer-attachments.js", import.meta.url).href;
 const componentSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
   .replace('"./markdown.js"', `"${markdownURL}"`)
   .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`)
   .replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`)
-  .replace('"./icon-registry.js"', `"${iconRegistryURL}"`);
+  .replace('"./icon-registry.js"', `"${iconRegistryURL}"`)
+  .replace('"./composer-attachments.js"', `"${composerAttachmentsURL}"`);
 const { renderChatActivity, renderConversationComponent, renderConversationLoading, renderConversationModel, renderMessageQueue, renderToolDomainList, renderToolIODetail, formatToolDomainSummary, messageRoleClass, roleIdentity, DRAFT_ROW_KEY, COMPACTION_FRONTIER_KEY, TOOL_DOMAIN_WINDOW_SIZE, TOOL_DOMAIN_EXPAND_STEP, icon, messageRenderCacheStats } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
 
 test("icon() renders the offline Google Material Symbols path pipeline", () => {
@@ -1097,4 +1099,59 @@ test("statusMeta：unknown（历史投影的状态未知）渲染为终态而不
   const html = model.items.map(item => item.html).join("");
   assert.match(html, /状态未知/, "Go 投影的 unknown 必须呈现'状态未知'");
   assert.doesNotMatch(html, /已完成/, "unknown 不是完成态，不许谎报已完成");
+});
+
+test("工具域边界：上方已封口工具域不吸收下方新工具（assistant 输出 / reasoning / turn_id 切分）", () => {
+  const upperTools = [
+    { id: "u-t1", role: "tool", turn_id: "t1", tool: { id: "c1", name: "bash", status: "success", result: "1" } },
+    { id: "u-t2", role: "tool", turn_id: "t1", tool: { id: "c2", name: "read_file", status: "success", result: "2" } },
+    { id: "u-t3", role: "tool", turn_id: "t1", tool: { id: "c3", name: "write_file", status: "success", result: "3" } }
+  ];
+  const midAssistant = { id: "m-mid", role: "assistant", turn_id: "t1", content: "阶段总结" };
+  const lowerTools = [
+    { id: "l-t1", role: "tool", turn_id: "t1", tool: { id: "c4", name: "bash", status: "running" } },
+    { id: "l-t2", role: "tool", turn_id: "t1", tool: { id: "c5", name: "read_file", status: "running" } }
+  ];
+  const model1 = renderConversationModel([...upperTools, midAssistant, ...lowerTools], { running: true }, "", null);
+  const toolDomains1 = model1.items.filter(item => item.meta?.kind === "tool");
+  assert.equal(toolDomains1.length, 2);
+  assert.equal(toolDomains1[0].meta.toolCount, 3);
+  assert.equal(toolDomains1[1].meta.toolCount, 2);
+
+  // 下方继续新增工具时，上方工具域计数必须保持 3 不变
+  const model2 = renderConversationModel([
+    ...upperTools,
+    midAssistant,
+    ...lowerTools,
+    { id: "l-t3", role: "tool", turn_id: "t1", tool: { id: "c6", name: "grep", status: "success", result: "ok" } }
+  ], { running: true }, "", null);
+  const toolDomains2 = model2.items.filter(item => item.meta?.kind === "tool");
+  assert.equal(toolDomains2.length, 2);
+  assert.equal(toolDomains2[0].meta.toolCount, 3);
+  assert.equal(toolDomains2[1].meta.toolCount, 3);
+
+  // 不同 turn_id 的连续工具必须切分，即使中间没有 assistant 文本
+  const crossTurn = renderConversationModel([
+    { id: "ct-1", role: "tool", turn_id: "turn-a", tool: { id: "ct1", name: "bash", status: "success", result: "a" } },
+    { id: "ct-2", role: "tool", turn_id: "turn-a", tool: { id: "ct2", name: "bash", status: "success", result: "b" } },
+    { id: "ct-3", role: "tool", turn_id: "turn-b", tool: { id: "ct3", name: "read_file", status: "running" } },
+    { id: "ct-4", role: "tool", turn_id: "turn-b", tool: { id: "ct4", name: "read_file", status: "running" } }
+  ], { running: true }, "", null);
+  const crossDomains = crossTurn.items.filter(item => item.meta?.kind === "tool");
+  assert.equal(crossDomains.length, 2);
+  assert.equal(crossDomains[0].meta.toolCount, 2);
+  assert.equal(crossDomains[1].meta.toolCount, 2);
+
+  // 仅含 reasoning_content 的 assistant 消息同样切分工具域
+  const reasoningSplit = renderConversationModel([
+    { id: "r-1", role: "tool", tool: { id: "rc1", name: "bash", status: "success", result: "1" } },
+    { id: "r-2", role: "tool", tool: { id: "rc2", name: "bash", status: "success", result: "2" } },
+    { id: "r-msg", role: "assistant", content: "", reasoning_content: "思考下一步" },
+    { id: "r-3", role: "tool", tool: { id: "rc3", name: "read_file", status: "running" } },
+    { id: "r-4", role: "tool", tool: { id: "rc4", name: "read_file", status: "running" } }
+  ], { running: true }, "", null);
+  const reasoningDomains = reasoningSplit.items.filter(item => item.meta?.kind === "tool");
+  assert.equal(reasoningDomains.length, 2);
+  assert.equal(reasoningDomains[0].meta.toolCount, 2);
+  assert.equal(reasoningDomains[1].meta.toolCount, 2);
 });

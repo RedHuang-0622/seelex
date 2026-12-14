@@ -74,8 +74,11 @@ const (
 	//   - 2026-12-13 B10e「清理 store/workunit 与 backend/workunit 旧执行面/记录存储」：
 	//     摘除 `boot/sessiondapp` 对 `store/workunit` 的死引用，`store/workunit` 退出
 	//     双二进制闭包，并集 170→169、sessiond 165→164、dot-sessiond 163→162。只收缩。
-	sessiondClosureMax          = 169
-	sessiondBinaryClosureMax    = 164
+	//   - 2026-12-15 Browser Use 工程工具接入：`boot/sessiondworkerapp` 注册原生 CDP
+	//     `backend/tool/browser`（仅工程会话宿主 `sessiond`，`dot-sessiond` 不链接），
+	//     结构性 +1：并集 169→170、sessiond 164→165、dot-sessiond 保持 162。
+	sessiondClosureMax          = 170
+	sessiondBinaryClosureMax    = 165
 	dotSessiondBinaryClosureMax = 162
 )
 

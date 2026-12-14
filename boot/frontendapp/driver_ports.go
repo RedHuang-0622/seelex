@@ -74,6 +74,10 @@ type DriverPorts struct {
 	DotChatSessions port.DotChatSessions
 	// Telemetry 是 `telemetry.configure` / `telemetry.status`：外挂监控控制与状态面。
 	Telemetry port.Telemetry
+	// ToolCapabilities 是 `runtime.tool_capabilities` / `.set`：工具族开关面。
+	ToolCapabilities port.ToolCapabilityActions
+	// BrowserProjection 是 `browser.action`：受控浏览器投影、直接键鼠输入与人工接管面。
+	BrowserProjection port.BrowserProjectionActions
 
 	// —— subagentunit：子代理的同源投影 ——
 
@@ -354,6 +358,8 @@ func DriverPortsFromClient(client *hubclient.Client) DriverPorts {
 		DotTaskBoard:          client,
 		DotChatSessions:       client,
 		Telemetry:             client,
+		ToolCapabilities:      client,
+		BrowserProjection:     client,
 	}
 }
 
@@ -361,43 +367,45 @@ func DriverPortsFromClient(client *hubclient.Client) DriverPorts {
 // 这几行是"不许恒 nil 装饰字段"（D17）在聚合体这一侧的机器判据——反向（线上实现
 // 出现了但字段没加）由 `test/driver_ports_grade_test.go` 的台账门禁钉住。
 var (
-	_ port.Catalog               = (*hubclient.Client)(nil)
-	_ port.Reads                 = (*hubclient.Client)(nil)
-	_ port.EventReads            = (*hubclient.Client)(nil)
-	_ port.SessionLifecycle      = (*hubclient.Client)(nil)
-	_ port.Turns                 = (*hubclient.Client)(nil)
-	_ port.Answers               = (*hubclient.Client)(nil)
-	_ port.OrphanDisposals       = (*hubclient.Client)(nil)
-	_ port.Observations          = (*hubclient.Client)(nil)
-	_ port.Residency             = (*hubclient.Client)(nil)
-	_ port.Subagents             = (*hubclient.Client)(nil)
-	_ port.GoalActions           = (*hubclient.Client)(nil)
-	_ port.ToolRecordActions     = (*hubclient.Client)(nil)
-	_ port.ReferenceActions      = (*hubclient.Client)(nil)
-	_ port.RoleSessionActions    = (*hubclient.Client)(nil)
-	_ port.AccountViewActions    = (*hubclient.Client)(nil)
-	_ port.WorkspaceReadActions  = (*hubclient.Client)(nil)
-	_ port.Queue                 = (*hubclient.Client)(nil)
-	_ port.MessageEdit           = (*hubclient.Client)(nil)
-	_ port.ConversationSessions  = (*hubclient.Client)(nil)
-	_ port.HistorySearchActions  = (*hubclient.Client)(nil)
-	_ port.SwitchActions         = (*hubclient.Client)(nil)
-	_ port.RoleSettings          = (*hubclient.Client)(nil)
-	_ port.WorkspaceWriteActions = (*hubclient.Client)(nil)
-	_ port.MediaActions          = (*hubclient.Client)(nil)
-	_ port.WorkItemActions       = (*hubclient.Client)(nil)
-	_ port.ScheduledTaskActions  = (*hubclient.Client)(nil)
-	_ port.SessionSubmitter      = (*hubclient.Client)(nil)
-	_ port.AccountActions        = (*hubclient.Client)(nil)
-	_ port.SessionForker         = (*hubclient.Client)(nil)
-	_ port.SessionDeleter        = (*hubclient.Client)(nil)
-	_ port.SessionArchiver       = (*hubclient.Client)(nil)
-	_ port.SessionMetaWriter     = (*hubclient.Client)(nil)
-	_ port.Dots                  = (*hubclient.Client)(nil)
-	_ port.DotActions            = (*hubclient.Client)(nil)
-	_ port.DotPointers           = (*hubclient.Client)(nil)
-	_ port.PromptOptimizer       = (*hubclient.Client)(nil)
-	_ port.DotTaskBoard          = (*hubclient.Client)(nil)
-	_ port.DotChatSessions       = (*hubclient.Client)(nil)
-	_ port.Telemetry             = (*hubclient.Client)(nil)
+	_ port.Catalog                  = (*hubclient.Client)(nil)
+	_ port.Reads                    = (*hubclient.Client)(nil)
+	_ port.EventReads               = (*hubclient.Client)(nil)
+	_ port.SessionLifecycle         = (*hubclient.Client)(nil)
+	_ port.Turns                    = (*hubclient.Client)(nil)
+	_ port.Answers                  = (*hubclient.Client)(nil)
+	_ port.OrphanDisposals          = (*hubclient.Client)(nil)
+	_ port.Observations             = (*hubclient.Client)(nil)
+	_ port.Residency                = (*hubclient.Client)(nil)
+	_ port.Subagents                = (*hubclient.Client)(nil)
+	_ port.GoalActions              = (*hubclient.Client)(nil)
+	_ port.ToolRecordActions        = (*hubclient.Client)(nil)
+	_ port.ReferenceActions         = (*hubclient.Client)(nil)
+	_ port.RoleSessionActions       = (*hubclient.Client)(nil)
+	_ port.AccountViewActions       = (*hubclient.Client)(nil)
+	_ port.WorkspaceReadActions     = (*hubclient.Client)(nil)
+	_ port.Queue                    = (*hubclient.Client)(nil)
+	_ port.MessageEdit              = (*hubclient.Client)(nil)
+	_ port.ConversationSessions     = (*hubclient.Client)(nil)
+	_ port.HistorySearchActions     = (*hubclient.Client)(nil)
+	_ port.SwitchActions            = (*hubclient.Client)(nil)
+	_ port.RoleSettings             = (*hubclient.Client)(nil)
+	_ port.WorkspaceWriteActions    = (*hubclient.Client)(nil)
+	_ port.MediaActions             = (*hubclient.Client)(nil)
+	_ port.WorkItemActions          = (*hubclient.Client)(nil)
+	_ port.ScheduledTaskActions     = (*hubclient.Client)(nil)
+	_ port.SessionSubmitter         = (*hubclient.Client)(nil)
+	_ port.AccountActions           = (*hubclient.Client)(nil)
+	_ port.SessionForker            = (*hubclient.Client)(nil)
+	_ port.SessionDeleter           = (*hubclient.Client)(nil)
+	_ port.SessionArchiver          = (*hubclient.Client)(nil)
+	_ port.SessionMetaWriter        = (*hubclient.Client)(nil)
+	_ port.Dots                     = (*hubclient.Client)(nil)
+	_ port.DotActions               = (*hubclient.Client)(nil)
+	_ port.DotPointers              = (*hubclient.Client)(nil)
+	_ port.PromptOptimizer          = (*hubclient.Client)(nil)
+	_ port.DotTaskBoard             = (*hubclient.Client)(nil)
+	_ port.DotChatSessions          = (*hubclient.Client)(nil)
+	_ port.Telemetry                = (*hubclient.Client)(nil)
+	_ port.ToolCapabilityActions    = (*hubclient.Client)(nil)
+	_ port.BrowserProjectionActions = (*hubclient.Client)(nil)
 )

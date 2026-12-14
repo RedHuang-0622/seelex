@@ -106,7 +106,7 @@ test("R3: 空闲发送（beginSubmission + confirmSubmission）必须立刻给�
   });
   client.acceptSnapshot(baseSnapshot());
 
-  // 刚按下发送：beginSubmission 投影后的快照必须处于可见活跃态（activation_pending=true）
+  // 刚按下发送：已有历史的活跃会话应显示 Waiting…（绝不误报 Starting session…）
   client.beginSubmission("submit-2", "你会如何评价这个codingagent");
   const afterBegin = client.current();
   const statusAfterBegin = deriveActivityStatus({ snapshot: afterBegin, streamPhase: "waiting" });
@@ -114,6 +114,11 @@ test("R3: 空闲发送（beginSubmission + confirmSubmission）必须立刻给�
     statusAfterBegin.active,
     true,
     "刚发送输入时（beginSubmission 后）必须立刻显示活跃状态，不能停在 idle/无状态显示"
+  );
+  assert.equal(
+    statusAfterBegin.label,
+    "Waiting…",
+    "已有历史的活跃会话发送新消息时应显示 Waiting…，不能误报 Starting session…"
   );
 
   // 后端返回非排队回执（已受理开轮），在 turn.started / chat.changed(running=true) 到达前仍需保持活跃态
@@ -125,6 +130,8 @@ test("R3: 空闲发送（beginSubmission + confirmSubmission）必须立刻给�
     true,
     "confirmSubmission(queued=false) 确认已开轮后，在首帧事件到达前必须维持活跃状态"
   );
+  assert.equal(statusAfterConfirm.label, "Waiting…");
+  client.cancelSubmission("submit-2");
 });
 
 test("R4-1: 第二轮发送与历史同文的消息时，beginSubmission 不得被陈旧回声回收当场吞掉", () => {

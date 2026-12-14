@@ -471,6 +471,12 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	// **之前**读回盘上事实，否则第一条 session.list 会把"跑完未读/模型失败"读成
 	// 没有（重启后绿/红点消失）。
 	statusLedger := newSessionStatusLedger(opts.StorePath, opts.Out)
+	var browserBridge *hubBrowserBridge
+	if opts.StorePath != "" {
+		browserBridge = newHubBrowserBridge(filepath.Dir(opts.StorePath))
+	} else {
+		browserBridge = newHubBrowserBridge("")
+	}
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:                hubUPID,
 		Index:              index,
@@ -510,6 +516,8 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		ExitWhenDrained:        opts.ExitWhenDrained,
 		TelemetryBuiltinScript: resolveTelemetryBuiltinScript(),
 		TelemetryPipe:          pipePath,
+		ToolCapabilities:       browserBridge,
+		BrowserActions:         browserBridge,
 		BuildID:                "seelex-hub@" + opts.Version + "+proto" + strconv.Itoa(contracthub.ProtoVersion),
 		Listener:               listener,
 		Now:                    opts.Now,

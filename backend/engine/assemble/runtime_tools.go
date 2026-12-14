@@ -2,14 +2,10 @@ package assemble
 
 import (
 	"context"
-	"encoding/json"
-	"sort"
 	"strings"
 
 	frameworktools "github.com/RedHuang-0622/Seele/tools"
-	"github.com/RedHuang-0622/Seele/types"
 
-	seelectxtokens "github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/tokens"
 	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/backend/tool/task"
@@ -473,57 +469,3 @@ func sameToolCatalog(left, right []Tool) bool {
 // isProjectScopedTool 是工具注册域 `ProjectScopedToolName` 的**同身份别名**：名单只有一份
 // （与注册面同一份常量，P21-31 归位），两处各写一遍迟早漂移。
 var isProjectScopedTool = toolreg.ProjectScopedToolName
-
-// Tool 是**折叠后的可见工具条目**（目录/冻结目录/计量层共用的形状）。
-type Tool struct {
-	Name        string
-	Description string
-	// SchemaTokens 是 wire 参数 schema 的 token 估算（M2/P2）：summarizeTools
-	// 在目录折叠处就地序列化 Parameters 计数，随冻结目录缓存——计量层不再用
-	// 常数近似 schema，也不必回头找引擎要 schema 原文。
-	SchemaTokens int
-}
-
-// summarizeVisibleTools 复用按 toolCatalogVersion 缓存的全量工具摘要（含 SchemaTokens），
-// 避免高频 VisibleTools 路径对同一工具目录重复 json.Marshal + tokens.Count；未命中缓存
-// （如动态注入或描述变化）时回退单条目现算。
-func (r *Runtime) summarizeVisibleTools(tools []types.Tool) []Tool {
-	if len(tools) == 0 {
-		return []Tool{}
-	}
-	_, byName := r.allToolsSnapshotReadOnly()
-	result := make([]Tool, 0, len(tools))
-	for _, tool := range tools {
-		if cached, ok := byName[tool.Function.Name]; ok && cached.Description == tool.Function.Description {
-			result = append(result, cached)
-			continue
-		}
-		result = append(result, summarizeSingleTool(tool))
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
-	return result
-}
-
-func summarizeSingleTool(tool types.Tool) Tool {
-	encoded, err := json.Marshal(tool.Function.Parameters)
-	if err != nil {
-		encoded = nil
-	}
-	return Tool{
-		Name:         tool.Function.Name,
-		Description:  tool.Function.Description,
-		SchemaTokens: seelectxtokens.Count(string(encoded)),
-	}
-}
-
-// summarizeTools 把引擎可见工具折成目录条目：参数 schema 在折叠处一次序列化
-// （M2/P2）——wire 上的 schema 字节就是这份 Parameters 的 JSON，token 估算随
-// 目录缓存，不再被丢弃。
-func summarizeTools(tools []types.Tool) []Tool {
-	result := make([]Tool, 0, len(tools))
-	for _, tool := range tools {
-		result = append(result, summarizeSingleTool(tool))
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
-	return result
-}

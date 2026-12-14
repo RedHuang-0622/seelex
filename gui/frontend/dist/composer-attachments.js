@@ -623,30 +623,36 @@ export function documentSizeLabel(bytes) {
   return `${(size / (1 << 20)).toFixed(1)} MB`;
 }
 
-// documentChipHTML 画一枚文档 chip：类型徽标 + 名称 + 大小 + 移除按钮。
+// documentChipHTML 画一枚文档 chip：类型徽标 + 名称 + 大小（可选移除按钮）。
 //
 // 与图片 chip 共用 `.composer-attachment` 外框（视觉同族），但文档没有可打开的
-// 本地预览，因此没有 `data-attachment-open`——点 chip 不弹任何东西，只有移除。
-export function documentChipHTML(item) {
+// 本地预览，因此没有 `data-attachment-open`——点 chip 不弹任何东西。
+// options.removable 默认 true（输入框里可移除）；对话消息区传 `{ removable: false }`
+// 复用同一套芯片与类型徽标，去掉移除按钮并加 `is-readonly`。
+export function documentChipHTML(item, options = {}) {
   const ref = String(item?.ref ?? "");
   if (ref === "") return "";
+  const removable = options?.removable !== false;
   const name = String(item?.name ?? "") || "文档";
   const label = documentKindLabel(item?.mime_type, name);
   const size = documentSizeLabel(item?.bytes);
-  return `<figure class="composer-attachment is-document" data-document="${escapeAttr(ref)}">`
+  const removeButton = removable
+    ? `<button class="composer-attachment-remove" type="button" data-document-remove="${escapeAttr(ref)}"`
+      + ` title="移除" aria-label="移除文档 ${escapeAttr(name)}">×</button>`
+    : "";
+  return `<figure class="composer-attachment is-document${removable ? "" : " is-readonly"}" data-document="${escapeAttr(ref)}">`
     + `<span class="composer-attachment-doc-icon" aria-hidden="true">${escapeAttr(label)}</span>`
     + `<span class="composer-attachment-doc-meta">`
     + `<span class="composer-attachment-doc-name" title="${escapeAttr(name)}">${escapeAttr(name)}</span>`
     + `<span class="composer-attachment-doc-size">${escapeAttr(size)}</span>`
     + `</span>`
-    + `<button class="composer-attachment-remove" type="button" data-document-remove="${escapeAttr(ref)}"`
-    + ` title="移除" aria-label="移除文档 ${escapeAttr(name)}">×</button>`
+    + removeButton
     + `</figure>`;
 }
 
 // documentStripHTML 把整份文档列表画成 chip；空列表返回空串（宿主 `:empty` 收起）。
-export function documentStripHTML(list) {
-  return listOf(list).map(documentChipHTML).join("");
+export function documentStripHTML(list, options = {}) {
+  return listOf(list).map(item => documentChipHTML(item, options)).join("");
 }
 
 // composerPendingChipHTML 画一枚"解析中"的骨架 chip。

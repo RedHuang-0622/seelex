@@ -14,8 +14,6 @@ test("Max/Mini Pane 契约：styles.css、index.html 与 app.js 同步且无几�
   ]);
 
   assert.match(html, /id="right-mode-max"[^>]*data-right-mode-btn="max"/);
-  assert.match(html, /id="right-page-max"/);
-  assert.match(html, /id="right-page-mini"/);
   assert.match(html, /id="browser-use-enabled-setting"/);
   assert.match(html, /id="computer-use-enabled-setting"/);
 

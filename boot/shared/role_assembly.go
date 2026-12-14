@@ -113,6 +113,8 @@ var allHostInvokeMethods = []string{
 	"session.fork", "session.delete", "session.archive", "session.meta",
 	// 设置面（无条件广播，必须每个已注册宿主都提供）
 	"settings.apply", "settings.snapshot",
+	// 受控浏览器控制面（仅工程会话宿主装配 handler，Dot 宿主未注入）
+	"browser.action",
 }
 
 // dotHostInvokeMethods 是 Dot 纯管家宿主的调用面（plan §2.4.6 Q2 取证结论）：

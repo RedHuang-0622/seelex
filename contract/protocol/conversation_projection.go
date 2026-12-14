@@ -67,9 +67,10 @@ func ProjectConversationEvents(events []TranscriptEvent, policy ConversationProj
 			RoleName: event.RoleName, RoleSessionID: event.RoleSessionID,
 			RoundID: event.RoundID, UnitSeq: event.UnitSeq,
 			ConfigRole: event.ConfigRole, ConfigModel: event.ConfigModel, ConfigProvider: event.ConfigProvider,
-			// 图片是这条行的一部分：随行复制，前端据此在用户消息下面画出缩略图。
-			// 冷恢复走的就是这条投影——不复制的话，实时行有图、重启后没图。
-			Images: event.Images,
+			// 图片与文档是这条行的一部分：随行复制，前端据此在用户消息上/下面画出文档卡与缩略图。
+			// 冷恢复走的就是这条投影——不复制的话，实时行有附件、重启或快照刷新后没附件。
+			Images:    event.Images,
+			Documents: event.Documents,
 			// 提交身份是这条用户行的一部分：随行复制，快照/冷恢复的权威行据此
 			// 按身份认领前端乐观行——不复制的话，实时行有身份、冷恢复没身份（M1）。
 			ClientMsgIDs: event.ClientMsgIDs,

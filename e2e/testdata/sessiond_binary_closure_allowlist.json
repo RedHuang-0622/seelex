@@ -1,5 +1,5 @@
 {
-  "count": 169,
+  "count": 170,
   "schema_version": 1,
   "milestone": "sessiond-binary-boundary",
   "packages": [
@@ -76,6 +76,7 @@
     "github.com/RedHuang-0622/seelex/backend/limit/overlay",
     "github.com/RedHuang-0622/seelex/backend/limit/policy",
     "github.com/RedHuang-0622/seelex/backend/limit/sandbox",
+    "github.com/RedHuang-0622/seelex/backend/tool/browser",
     "github.com/RedHuang-0622/seelex/backend/tool/computer",
     "github.com/RedHuang-0622/seelex/backend/tool/dotchat",
     "github.com/RedHuang-0622/seelex/backend/tool/io/fs",

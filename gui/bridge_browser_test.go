@@ -1,16 +1,51 @@
 package gui
 
 import (
-	"path/filepath"
+	"context"
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
-func TestBridgeToolCapabilitiesOverlayFallback(t *testing.T) {
-	dir := t.TempDir()
+type stubToolCapabilityActions struct {
+	snap    dto.ToolCapabilitiesSnapshot
+	updated map[dto.ToolCapabilityID]bool
+}
+
+func (s *stubToolCapabilityActions) ToolCapabilities(_ context.Context) (dto.ToolCapabilitiesSnapshot, error) {
+	out := dto.ToolCapabilitiesSnapshot{Capabilities: make([]dto.ToolCapabilityStatus, len(s.snap.Capabilities))}
+	for i, cap := range s.snap.Capabilities {
+		if enabled, ok := s.updated[cap.ID]; ok {
+			cap.Enabled = enabled
+			cap.Effective = enabled
+		}
+		out.Capabilities[i] = cap
+	}
+	return out, nil
+}
+
+func (s *stubToolCapabilityActions) SetToolCapabilityEnabled(_ context.Context, id dto.ToolCapabilityID, enabled bool) (dto.ToolCapabilityStatus, error) {
+	if s.updated == nil {
+		s.updated = map[dto.ToolCapabilityID]bool{}
+	}
+	s.updated[id] = enabled
+	return dto.ToolCapabilityStatus{ID: id, Enabled: enabled, Effective: enabled}, nil
+}
+
+func (s *stubToolCapabilityActions) ResetBrowserProfile(_ context.Context) error { return nil }
+
+func TestBridgeToolCapabilitiesDelegatesToPort(t *testing.T) {
+	stub := &stubToolCapabilityActions{
+		snap: dto.ToolCapabilitiesSnapshot{
+			Capabilities: []dto.ToolCapabilityStatus{
+				{ID: dto.ToolCapabilityComputerUse, Enabled: true, Effective: true},
+				{ID: dto.ToolCapabilityBrowserUse, Enabled: true, Effective: true},
+			},
+		},
+	}
 	b := &Bridge{
-		appearancePath: filepath.Join(dir, "gui-appearance.json"),
+		ctx:  context.Background(),
+		deps: Dependencies{ToolCapabilities: stub},
 	}
 
 	snap, err := b.ToolCapabilities()

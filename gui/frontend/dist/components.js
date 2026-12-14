@@ -2,6 +2,7 @@ import { renderMarkdown } from "./markdown.js";
 import { presentTool } from "./tool-presenters.js";
 import { toolPermissionIcon } from "./tool-permission-icon.js";
 import { renderIcon } from "./icon-registry.js";
+import { documentStripHTML } from "./composer-attachments.js";
 
 // icon() 是注册表的**转发口**：语义名 → 渲染方式只有 icon-registry.js 一处判据，
 // 这里不持有任何路径数据、也不做任何回退判断。
@@ -448,6 +449,7 @@ export function buildConversationItems(messages = [], options = {}) {
       kind: "tool",
       key: `tool:${tool.id || message.id || messageIndex}`,
       messageID: String(message.id || ""),
+      turnKey: String(message.turn_id || message.request_id || tool.turn_id || tool.request_id || "").trim(),
       id: tool.id || "",
       name: tool.name || "tool",
       // 工具分类不逐行携带（kind 已退役）：渲染层按 name 查快照目录
@@ -516,6 +518,13 @@ function groupConversationItems(items) {
       continue;
     }
     if (item.kind === "tool") {
+      if (pendingTools.length > 0) {
+        const prevTurn = pendingTools[pendingTools.length - 1].turnKey || "";
+        const currTurn = item.turnKey || "";
+        if (prevTurn !== "" && currTurn !== "" && prevTurn !== currTurn) {
+          flushTools();
+        }
+      }
       pendingTools.push(item);
       continue;
     }
@@ -531,7 +540,11 @@ function groupConversationItems(items) {
       continue;
     }
     if (message.role === "assistant" && !hasVisibleAssistantOutput(message)) {
-      // 结构性空 assistant 占位：正文到达前不显示，到达后按 LLM 输出渲染。
+      // 结构性空 assistant 占位：正文到达前不显示，到达后按 LLM 输出渲染；
+      // 但若带 reasoning_content（独立思考步骤），仍须切断前后工具域，避免跨步骤合并。
+      if (String(message.reasoning_content || "").trim().length > 0) {
+        flushTools();
+      }
       continue;
     }
     flushTools();
@@ -623,13 +636,17 @@ function messageHTMLFingerprint(message, key, above, below) {
   const imageSignature = images
     .map(image => `${String(image.ref)}|${String(image.name)}|${Number(image.width) || 0}|${Number(image.height) || 0}`)
     .join(",");
+  const documents = message?.role === "user" ? messageDocuments(message) : [];
+  const documentSignature = documents
+    .map(doc => `${String(doc.ref)}|${String(doc.name)}|${String(doc.mime_type || "")}|${Number(doc.bytes) || 0}`)
+    .join(",");
   return [
     String(key), String(message?.role || ""),
     contentFingerprint(message?.content), contentFingerprint(message?.reasoning_content),
     String(message?.role_name || ""), Number(message?.round_id || 0), Number(message?.unit_seq || 0),
     String(message?.config_role || ""), String(message?.config_model || ""), String(message?.config_provider || ""),
     message?.editable === true ? "e" : "n", Number(message?.event_seq || 0),
-    String(message?.edit_disabled_reason || ""), above ? "a" : "-", below ? "b" : "-", imageSignature
+    String(message?.edit_disabled_reason || ""), above ? "a" : "-", below ? "b" : "-", imageSignature, documentSignature
   ].join("~");
 }
 
@@ -678,22 +695,43 @@ function renderMessage(message, key, above = false, below = false, payloads = ne
   const reasoning = String(message.reasoning_content || "").trim();
   const roundID = Number(message.round_id || 0);
   const images = role === "user" ? messageImages(message) : [];
+  const documents = role === "user" ? messageDocuments(message) : [];
   const wheelKind = role === "user" ? "user" : role === "system" ? "system" : role === "assistant" ? (String(message.content || "").trim() ? "agent" : "think") : "other";
-  // 轮轴标签：正文为空但带了图时不能写成「（空）」——用户确实发了东西，发的是图。
-  const wheelText = String(message.content || "").trim() || reasoning || (images.length ? `图片 ×${images.length}` : "");
+  // 轮轴标签：正文为空但带了图片/文档时不能写成「（空）」——用户确实发了附件。
+  const attachmentFallback = [
+    images.length ? `图片 ×${images.length}` : "",
+    documents.length ? `文档 ×${documents.length}` : ""
+  ].filter(Boolean).join(" · ");
+  const wheelText = String(message.content || "").trim() || reasoning || attachmentFallback;
   const wheelLabel = `${role === "user" ? "你" : role === "system" ? "系统" : label} · ${wheelSnippet(wheelText)}`;
   const actions = renderUserMessageActions(message, key, payloads);
   const body = `<div class="message-body" data-message-body="true">${renderMessageBody(message, role, key)}</div><!--/seelex-message-body-->`;
-  // 图片挂在正文**下面**：用户发出去的是「这句话 + 这几张图」，读的顺序也应当
-  // 是"先说什么，再看给的是什么"。缩略图字节由 message-images.js 注水（一次
-  // RPC 一张，按 ref 缓存），这里只画结构与 ref。
+  // 文档芯片挂在用户消息气泡**上方**（复用 composer-attachments.js 的只读文档芯片）；
+  // 图片挂在正文**下面**，缩略图字节由 message-images.js 注水。
+  const documentStrip = role === "user" ? renderMessageDocuments(documents) : "";
   const imageStrip = role === "user" ? renderMessageImages(images) : "";
   const content = role === "user"
-    ? `<div class="message-user-cluster">${body}${imageStrip}${actions}</div>`
+    ? `<div class="message-user-cluster">${documentStrip}${body}${imageStrip}${actions}</div>`
     : `${body}${actions}`;
   return `<article class="message ${escapeHtml(role)}${messageRoleClass(message)}${joined.className}" data-conversation-key="${escapeHtml(key)}" data-trajectory-key="${escapeHtml(key)}" data-wheel-kind="${wheelKind}" data-wheel-label="${escapeHtml(wheelLabel)}" data-role-name="${escapeHtml(String(message.role_name || ""))}" data-round-id="${roundID}"${joined.dataAttrs}>
     ${content}
   </article>`;
+}
+
+// messageDocuments 取一条消息随行的文档（只有用户行会有；其它角色一律空）。
+// 判据唯一：`message.documents`（protocol.Message.Documents）。
+function messageDocuments(message) {
+  const list = Array.isArray(message?.documents) ? message.documents : [];
+  return list.filter(document => String(document?.ref ?? "") !== "");
+}
+
+// renderMessageDocuments 画用户消息气泡上方的文档芯片条；复用 composer-attachments.js
+// 的只读文档芯片（单一实现），空列表整块收起。
+function renderMessageDocuments(documents) {
+  if (!documents.length) return "";
+  const chips = documentStripHTML(documents, { removable: false });
+  if (!chips) return "";
+  return `<div class="message-documents" role="group" aria-label="随这条消息发送的文档">${chips}</div>`;
 }
 
 // messageImages 取一条消息随行的图片（只有用户行会有；其它角色一律空）。

@@ -79,8 +79,10 @@ func TestDotSessiondClosureIsStrictlySmallerThanSessiond(t *testing.T) {
 }
 
 // TestDotClosureYAMLAndGrpcAreRoleInvariant 是 D10 的反承诺守卫：
-// 钉住 YAML 与 grpc/protobuf 在两入口中同时存在（角色无关），防止把不可裁项写进裁剪承诺。
+// 钉住 yaml.v3 在两入口中同时存在（角色无关），并确认 grpc 在两入口中同样保持角色无关
+// （2026-12-15 复核：双入口均已不再引入 google.golang.org/grpc，维持对称一致）。
 func TestDotClosureYAMLAndGrpcAreRoleInvariant(t *testing.T) {
+	hasGRPCByEntry := make(map[string]bool, 2)
 	for _, entry := range []string{sessiondEntryPkg, dotSessiondEntryPkg} {
 		deps := goListDependencies(t, entry)
 		var hasYAML, hasGRPC bool
@@ -95,9 +97,11 @@ func TestDotClosureYAMLAndGrpcAreRoleInvariant(t *testing.T) {
 		if !hasYAML {
 			t.Errorf("%s 闭包不再含 yaml.v3（D10 反承诺前提已变，需复核）", entry)
 		}
-		if !hasGRPC {
-			t.Errorf("%s 闭包不再含 google.golang.org/grpc（D10 反承诺前提已变，需复核）", entry)
-		}
+		hasGRPCByEntry[entry] = hasGRPC
+	}
+	if hasGRPCByEntry[sessiondEntryPkg] != hasGRPCByEntry[dotSessiondEntryPkg] {
+		t.Errorf("google.golang.org/grpc 在双入口中不再角色无关：sessiond=%v dot-sessiond=%v",
+			hasGRPCByEntry[sessiondEntryPkg], hasGRPCByEntry[dotSessiondEntryPkg])
 	}
 }
 

@@ -332,3 +332,45 @@ test("11. 历史回合未收口的旧工具不污染当前新回合", () => {
   assert.equal(collectActiveSubagents({}, "s1").length, 0);
   assert.equal(collectActiveBackgroundJobs({}, "s1").length, 0);
 });
+
+test("12. 已配对 tool_result 或回合已结束时不再误报 Running N tools…（后台任务优先显示）", () => {
+  // 场景 A：回合还在跑，t1 已有 tool_result，只剩 t2 在跑
+  const pairedStatus = deriveActivityStatus({
+    snapshot: {
+      session: { id: "s1" },
+      chat: { running: true },
+      conversation: [
+        { id: "u1", role: "user", content: "执行" },
+        { id: "m1", role: "tool", tool: { id: "t1", name: "bash", status: "running" } },
+        { id: "m2", role: "tool_result", tool: { id: "t1", name: "bash", status: "success", result: "ok" } },
+        { id: "m3", role: "tool", tool: { id: "t2", name: "read_file", status: "running" } }
+      ],
+      runtime: {}
+    }
+  });
+  assert.equal(pairedStatus.kind, "tool");
+  assert.equal(pairedStatus.label, "Reading file…");
+  assert.equal(pairedStatus.counts.tools, 1);
+
+  // 场景 B：主回合已结束 (chat.running=false)，即使残留未配对的 running 工具，
+  // 状态条也不得显示 Running N tools…，而应准确反映后台任务
+  const bgStatus = deriveActivityStatus({
+    snapshot: {
+      session: { id: "s1" },
+      chat: { running: false },
+      conversation: [
+        { id: "u1", role: "user", content: "执行" },
+        { id: "m1", role: "tool", tool: { id: "t1", name: "bash", status: "running" } },
+        { id: "m2", role: "tool", tool: { id: "t2", name: "read_file", status: "running" } }
+      ],
+      runtime: {
+        bg_jobs: [
+          { id: "bg-1", session_id: "s1", status: "running", summary: "全量单元测试" }
+        ]
+      }
+    }
+  });
+  assert.equal(bgStatus.kind, "bg_job");
+  assert.equal(bgStatus.label, "1 background job running");
+  assert.equal(bgStatus.counts.tools, 0);
+});

@@ -491,6 +491,18 @@ func (a *SessiondApp) Serve() error {
 			SessionP5Invocations(assembly),
 			SessionP6Invocations(assembly),
 			SessionSettingsInvocations(assembly),
+			map[string]InvokeHandler{
+				contracthub.MethodBrowserAction: func(ctx context.Context, raw json.RawMessage) (any, error) {
+					if assembly.Runtime == nil {
+						return nil, fmt.Errorf("%w: browser.action 运行时未装配", ErrCapabilityNotProvided)
+					}
+					handler := assembly.Runtime.BrowserActionHandler()
+					if handler == nil {
+						return nil, fmt.Errorf("%w: 本宿主未装配受控浏览器管理器", ErrCapabilityNotProvided)
+					}
+					return handler(ctx, raw)
+				},
+			},
 		), a.roleTable()),
 		// 子进程身份（wi-m2-progress-producer）：子会话进程在 register 时带 `parent` 块，
 		// hub 才认得出"这条连接是我父会话派出来的那一个"。不带，本进程推进去的每一帧

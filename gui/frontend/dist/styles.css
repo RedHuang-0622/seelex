@@ -2321,6 +2321,18 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 @media (prefers-reduced-motion: reduce) {
   .composer-attachment.is-pending::after { animation: none; }
 }
+/* 用户消息随行文档（发送后的样子）：挂在用户消息气泡上方，复用 .composer-attachment.is-document
+   的视觉语言（类型徽标 + 文件名 + 大小），只读无移除按钮，贴右对齐与气泡站齐。 */
+.message-documents {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.message-documents .composer-attachment.is-document.is-readonly {
+  padding-right: 10px;
+}
 /* 用户消息随行图片（发送后的样子）：挂在正文下面，尺寸按内容但不越过一个上限。
    与输入框里的 chip 同一条语言——「不打开的预览」：缩略图只在这里显示，点开才
    交给系统默认图片查看器。
