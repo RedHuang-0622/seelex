@@ -24,7 +24,7 @@ func TestReadFileDescriptionAndSchemaDeclareOffsetLimit(t *testing.T) {
 	})
 	router.Register()
 
-	for _, needle := range []string{"offset", "limit", "reads", "line numbers", "source-labeled", "read_tool_result"} {
+	for _, needle := range []string{"offset", "limit", "line numbers", "read_tool_result"} {
 		if !strings.Contains(gotDesc, needle) {
 			t.Fatalf("read_file description %q missing %q", gotDesc, needle)
 		}
@@ -33,10 +33,10 @@ func TestReadFileDescriptionAndSchemaDeclareOffsetLimit(t *testing.T) {
 	if !ok {
 		t.Fatalf("read_file schema missing properties: %#v", gotSchema)
 	}
-	if len(props) != 4 {
-		t.Fatalf("read_file schema should expose exactly path/offset/limit/reads, got %v", props)
+	if len(props) != 3 {
+		t.Fatalf("read_file schema should expose exactly path/offset/limit, got %v", props)
 	}
-	for _, field := range []string{"path", "offset", "limit", "reads"} {
+	for _, field := range []string{"path", "offset", "limit"} {
 		prop, ok := props[field].(map[string]interface{})
 		if !ok {
 			t.Fatalf("read_file schema missing property %q", field)
@@ -74,7 +74,7 @@ func TestScopedReadFileSizeLimitGate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("small file within limit failed: %v", err)
 	}
-	want := "=== small.txt:1-2 ===\n1\tline1\n2\tline2"
+	want := "1\tline1\n2\tline2"
 	if got != want {
 		t.Fatalf("small file = %q, want %q", got, want)
 	}
@@ -105,13 +105,13 @@ func TestScopedReadFileNumberedWindowAndLongLine(t *testing.T) {
 		args string
 		want string
 	}{
-		{name: "full file omitted", args: `{"path":"matrix.txt"}`, want: "=== matrix.txt:1-4 ===\n1\talpha\n2\t" + longLine + "\n3\tgamma\n4\tdelta"},
-		{name: "offset to eof", args: `{"path":"matrix.txt","offset":3}`, want: "=== matrix.txt:3-4 ===\n3\tgamma\n4\tdelta"},
-		{name: "offset and limit", args: `{"path":"matrix.txt","offset":2,"limit":2}`, want: "=== matrix.txt:2-3 ===\n2\t" + longLine + "\n3\tgamma\n[read_file: truncated; next offset=4]"},
-		{name: "trailing nl full", args: `{"path":"trailing.txt"}`, want: "=== trailing.txt:1-3 ===\n1\tone\n2\ttwo\n3\tthree"},
-		{name: "trailing nl offset", args: `{"path":"trailing.txt","offset":2}`, want: "=== trailing.txt:2-3 ===\n2\ttwo\n3\tthree"},
-		{name: "truncation notice", args: `{"path":"trailing.txt","limit":2}`, want: "=== trailing.txt:1-2 ===\n1\tone\n2\ttwo\n[read_file: truncated; next offset=3]"},
-		{name: "empty file", args: `{"path":"empty.txt"}`, want: "=== empty.txt:0-0 ==="},
+		{name: "full file omitted", args: `{"path":"matrix.txt"}`, want: "1\talpha\n2\t" + longLine + "\n3\tgamma\n4\tdelta"},
+		{name: "offset to eof", args: `{"path":"matrix.txt","offset":3}`, want: "3\tgamma\n4\tdelta"},
+		{name: "offset and limit", args: `{"path":"matrix.txt","offset":2,"limit":2}`, want: "2\t" + longLine + "\n3\tgamma\n[read_file: truncated; next offset=4]"},
+		{name: "trailing nl full", args: `{"path":"trailing.txt"}`, want: "1\tone\n2\ttwo\n3\tthree"},
+		{name: "trailing nl offset", args: `{"path":"trailing.txt","offset":2}`, want: "2\ttwo\n3\tthree"},
+		{name: "truncation notice", args: `{"path":"trailing.txt","limit":2}`, want: "1\tone\n2\ttwo\n[read_file: truncated; next offset=3]"},
+		{name: "empty file", args: `{"path":"empty.txt"}`, want: ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,37 +129,5 @@ func TestScopedReadFileNumberedWindowAndLongLine(t *testing.T) {
 		t.Fatal("expected error when offset exceeds file length")
 	} else if !strings.Contains(err.Error(), "offset 99 exceeds file length 4") {
 		t.Fatalf("offset overflow error = %q", err.Error())
-	}
-}
-
-func TestScopedReadFileBatchPreservesOrderAndSource(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("a1\na2\na3\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "b.txt"), []byte("b1\nb2\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	router := NewRouter(Deps{ReadFileMaxBytes: 1 << 20})
-	ctx := dto.WithSceneScope(context.Background(), dto.SceneScope{
-		SceneID: "rf-batch", Role: model.RoleSubAgent, BranchID: "rf-batch", WorkspaceID: root,
-	})
-
-	got, err := router.scopedReadFile(ctx, `{"reads":[{"path":"a.txt","offset":1,"limit":2},{"path":"b.txt","offset":2}]}`)
-	if err != nil {
-		t.Fatalf("batch read error: %v", err)
-	}
-	want := "=== a.txt:1-2 ===\n1\ta1\n2\ta2\n[read_file: truncated; next offset=3]\n=== b.txt:2-2 ===\n2\tb2"
-	if got != want {
-		t.Fatalf("batch output = %q, want %q", got, want)
-	}
-	if _, err := router.scopedReadFile(ctx, `{"path":"a.txt","reads":[{"path":"b.txt"}]}`); err == nil {
-		t.Fatal("path+reads must fail")
-	}
-	if _, err := router.scopedReadFile(ctx, `{"reads":[]}`); err == nil {
-		t.Fatal("empty reads must fail")
-	}
-	if _, err := router.scopedReadFile(ctx, `{"reads":[{"path":"a.txt"},{"path":"missing.txt"}]}`); err == nil {
-		t.Fatal("missing batch item must return error")
 	}
 }

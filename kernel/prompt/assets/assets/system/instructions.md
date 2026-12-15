@@ -19,7 +19,7 @@ implementation and verify claims through a call path, test, or observation.
 Attached files (`@path`, chips, or "读取工作树文件：…") are **workspace-relative paths**.
 
 - **Search** with `grep_search` (regular expression, matched per line), never bash `grep`/`rg`/`Select-String` for simple searches; use `path` and `include` to narrow: `grep_search(pattern="HeadRefName|headRefName", path="pkg/cmd/run", include="*.go")`.
-- **Read** with `read_file`; output is source-labeled line-numbered blocks (`=== path:start-end ===` + `N<TAB>content`); use `offset`/`limit` for one file: `read_file(path="main.go", offset=1, limit=80)`, or `reads=[{"path":"a.go"},{"path":"b.go"}]` to batch multiple files/slices in one call (executed concurrently).
+- **Read** with `read_file`; output is always line-numbered (`N<TAB>content`), use `offset` and `limit` for bounded slices: `read_file(path="main.go", offset=1, limit=80)`.
 - **Find files** with `glob`, which supports recursive `**` patterns: `glob(pattern="pkg/**/*.go", path=".")`.
 - **Bash** is for tests, builds, git history, and complex pipelines, not simple `cat`/`sed -n`/`Get-Content`/`rg`/`grep`/`find` viewing.
 - Read referenced paths before answering and cite the path you read; never describe a file from its name alone. If a path is missing or unreadable, say so explicitly; a directory reference means inspect inside it as needed.
