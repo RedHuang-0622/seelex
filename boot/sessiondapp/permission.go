@@ -135,13 +135,22 @@ func NewPermissionBridge(broker application.ApprovalBroker) toolspermission.Appr
 			summary := planned.Summary
 			executionSummary = &summary
 		}
+		// AlwaysAsk 是工具声明的结构性「必须问一次」（web_search/session_spawn/
+		// im_send/...）：唯一判据是 policy 声明表 LookupToolDecl（静态表已覆盖
+		// 全部 AlwaysAsk 工具；运行时动态工具的保守声明 DynamicToolDecl 的
+		// AlwaysAsk 恒为 false，与 registry.ToolDecl 的"静态优先、动态叠加"口径
+		// 一致）。桥接器只做查表填充，不复制工具名单。
+		alwaysAsk := false
+		if decl, ok := policy.LookupToolDecl(req.ToolName); ok {
+			alwaysAsk = decl.AlwaysAsk
+		}
 		appReq := application.ApprovalRequest{
 			ID: req.ID,
 			// 波 4 approval 会话级归属：权限审批的会话 ID 由 seelebridge
 			// 权限中间件随调度 ctx 填充（registry_state.go）。
 			SessionID: req.SessionID,
 			Question:  question,
-			Options:   host.ConvertPermissionOptions(req.Options),
+			Options:   host.ConvertPermissionOptions(permissionApprovalOptions(req.Options)),
 			Risk:      req.Risk,
 			ToolName:  req.ToolName,
 			Preview:   req.Preview,
@@ -149,6 +158,7 @@ func NewPermissionBridge(broker application.ApprovalBroker) toolspermission.Appr
 			DiffPaths:         approvalDiffPaths(req.Arguments),
 			Timeout:           req.Timeout,
 			PermissionRequest: true,
+			AlwaysAsk:         alwaysAsk,
 			Proposal:          &proposal,
 			Execution:         executionSummary,
 		}
@@ -159,11 +169,37 @@ func NewPermissionBridge(broker application.ApprovalBroker) toolspermission.Appr
 		if err != nil {
 			return nil, err
 		}
-		remember := decision.OptionID == "always"
+		choice := decision.OptionID
+		if choice == "always" {
+			// 旧卡/旧客户端可能仍回 "always"：降级为单次放行，避免 Seele 中间件
+			// 因 Choice=="always" 往共享 Checker 写永久 allow 规则。
+			choice = "allow"
+		}
 		return &toolspermission.ApprovalResponse{
 			RequestID: req.ID,
-			Choice:    decision.OptionID,
-			Remember:  remember,
+			Choice:    choice,
+			// 权限 v2 不提供逐工具持久授权：Remember 恒 false、Scope 不设持久
+			// 范围（零值等价 once），本次只放行一次。会话级全权走 full 模式。
+			Remember: false,
 		}, nil
 	}
+}
+
+// permissionApprovalOptions 从传给审批卡的选项里剔除 key="always"（"始终允许"）：
+// 权限 v2 没有逐工具持久授权实现（Gate 未装配持久提权台账，defaultpolicy.Judge
+// 也不读提权记录），点 always 后仍会再次弹卡，属于误导；会话级可撤销全权改由
+// full 模式提供。其余选项保持原顺序与文案；空输入保持空（默认选项由 Seele 的
+// NewApprovalRequest 在调用桥接器之前填入，桥接器只做过滤）。
+func permissionApprovalOptions(opts []toolspermission.ApproveOption) []toolspermission.ApproveOption {
+	if len(opts) == 0 {
+		return nil
+	}
+	out := make([]toolspermission.ApproveOption, 0, len(opts))
+	for _, opt := range opts {
+		if opt.Key == "always" {
+			continue
+		}
+		out = append(out, opt)
+	}
+	return out
 }

@@ -117,7 +117,7 @@ func (port Port) WriteFile(root, relPath string, content []byte) (dto.FileWriteR
 func (port Port) adapt(item workspace.Info) model.WorkspaceInfo {
 	out := model.WorkspaceInfo{
 		ID:        item.ID,
-		Name:      displayName(item.RootPath, item.Name),
+		Name:      displayName(item.Name, item.RootPath),
 		RootPath:  item.RootPath,
 		GitRemote: item.GitRemote,
 	}
@@ -165,11 +165,14 @@ func adaptConnection(conn workspace.Connection) model.WorkspaceConnection {
 	return out
 }
 
-func displayName(rootPath, fallback string) string {
-	cleaned := filepath.Clean(strings.TrimSpace(rootPath))
-	name := strings.TrimSpace(filepath.Base(cleaned))
-	if name == "" || name == "." || name == string(filepath.Separator) || name == "/" || name == `\` {
-		return strings.TrimSpace(fallback)
+func displayName(name, rootPath string) string {
+	if custom := strings.TrimSpace(name); custom != "" {
+		return custom
 	}
-	return name
+	cleaned := filepath.Clean(strings.TrimSpace(rootPath))
+	base := strings.TrimSpace(filepath.Base(cleaned))
+	if base == "" || base == "." || base == string(filepath.Separator) || base == "/" || base == `\` {
+		return ""
+	}
+	return base
 }

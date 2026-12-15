@@ -540,16 +540,26 @@ func (c *connState) setPendingSubscription(subscription *apphub.Subscription) {
 }
 
 // clearPush 清掉推送运行态（推送循环自退场时调用）。
-func (c *connState) clearPush() {
+//
+// owner 是调用方那条推送循环持有的订阅：只有它仍是当前订阅时才清。同一条
+// 连接可以"注销旧观察者 → 立即注册新观察者"（GUI 切会话），旧循环的延迟
+// 退场不得把新观察者的 pushSubscription/pushObserverID 抹掉——否则新观察者
+// 后续 observer.unregister 会被判成「不在本连接名下」并恢复本地身份，
+// 下一次 observer.register 就撞 ErrObserverTaken，事件通道永久停在死流。
+func (c *connState) clearPush(owner *apphub.Subscription) bool {
 	if c == nil {
-		return
+		return false
 	}
 	c.pushMu.Lock()
+	defer c.pushMu.Unlock()
+	if owner != nil && c.pushSubscription != owner {
+		return false
+	}
 	c.pushSubscription = nil
 	c.pushObserverID = ""
 	c.pushCancel = nil
 	c.pushDone = nil
-	c.pushMu.Unlock()
+	return true
 }
 
 // hostConnState 返回 nil 安全的连接身份（处理器拿不到连接时按"无路由"处理）。

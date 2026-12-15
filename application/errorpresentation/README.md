@@ -22,6 +22,10 @@ Application、Middle 与 Backend 都只能依赖契约层的错误判据，
 
 - 按**固定优先级**把错误分类成 `Presented`：结构化 code → 取消 → 上下文耗尽 → 空内容 →
   计划预检 → 执行预算 → result_ref → provider 超时/服务端故障 → 结构化字段回退 → 兜底；
+- 细化工具失败原因码：串行预算拒绝（`serial_budget_rejected`）、命令超时（`command_timeout`，
+  与普通 `exit status` 失败区分）、权限拒绝原因（`permission_denied[sandbox_escape]` /
+  `permission_denied[outside_roots]` / `permission_denied[always_ask]`，未知原因码保留在
+  `access_denied:<reason>` 中），便于模型选择 `bash_bg` / `edit_file` / 请求人工确认；
 - 给错误挂结构化信封（`Wrap`）与读取信封上的码（`StructuredCode`）；
 - 保证呈现文本**不含** provider 状态码、request_id 与原始传输载荷（诊断细节只留在原始错误里）。
 
@@ -46,7 +50,9 @@ Application、Middle 与 Backend 都只能依赖契约层的错误判据，
 - `func Classify(err error) Presented`：**唯一分类判据**。判据顺序即优先级，逐条与迁移前一致
   （迁移是纯归位，不改分类语义）。
 - `func PresentToolError(toolName string, err error) string`：工具错误出口。若分类落到"代理运行时"
-  兜底，则改写成"工具执行"四段（保留 `handleToolComplete(<tool>)` 方法名，工具名经 `safeToolName` 兜底）。
+  兜底，则改写成"工具执行"四段（保留 `handleToolComplete(<tool>)` 方法名，工具名经 `safeToolName` 兜底）；
+  工具失败细节由 `classifyToolFailure` 按固定优先级匹配（句柄表/锚点/文件上限/入参/串行预算/
+  权限原因/超时/退出码/通用拒绝），权限原因码来自上游拒绝文案末尾的 `: <reason>`。
 - `func Wrap(err error, code string) error` / `func StructuredCode(err error) string`：结构化信封的
   写入与读取（`Seele/errors` 的 `Wrap`/`From`）。包装后 `err.Error()` 保留原始消息，
   字符串匹配仍可回退（过渡期语义，未变）。

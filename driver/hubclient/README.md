@@ -69,7 +69,7 @@ boot.DialDriver: 拨号 + 拆双工 ─> Link ─> hubclient.Dial
 
 ## 并发与错误语义
 
-- 一条连接只允许注册一个观察者（`ErrObserverTaken`）；需要多个观察者就开多条连接。上层据此判断"回执落后时不存在可同步补取的窗口"（`ReplaySince` 注册失败按 `Covered` 降级，不判成丢帧）。
+- 一条连接只允许注册一个观察者（`ErrObserverTaken`）；需要多个观察者就开多条连接。上层据此判断"回执落后时不存在可同步补取的窗口"（`ReplaySince` 注册失败按 `Covered` 降级，不判成丢帧）。同一连接上的 `Observe` 与 `Unobserve` 生命周期串行执行：注销在途时新的 `Observe` 会等注销完成，不会在空窗里抢先注册。
 - 推送队列满时**不阻塞读循环**：读循环一堵，板子那边会因为写超时判「对端不读」而摘订阅（P3 的背压判据）。丢弃条数由 `Dropped()` 暴露。
 - 断链是**暂时态**：在途调用与断链期间的调用都快速失败为 `ErrLinkLost`（可重试）；推送通道保持打开，重拨成功后继续投递。`ErrClosed` 只表示调用方 `Close` 或协议不符等终态。`Close` 幂等，先尽力 `observer.unregister`。
 

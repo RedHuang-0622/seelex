@@ -155,27 +155,90 @@ func classifyToolFailure(toolName string, err error) (Presented, bool) {
 			summary: "失败原因 [invalid_arguments]：工具入参校验未通过或行号超出文件范围。",
 			next:    "请检查必填字段与行号边界后重新调用该工具。",
 		}, true
-	case strings.Contains(msg, "exit status") || strings.Contains(msg, "exited with") ||
-		strings.Contains(msg, "command failed") || strings.Contains(msg, "timed out") ||
+	case strings.Contains(msg, "超过串行预算") || strings.Contains(msg, "serial budget"):
+		return Presented{
+			module:  "工具执行",
+			method:  method,
+			summary: "失败原因 [serial_budget_rejected]：声明的 timeout 超过串行命令预算，命令未执行。",
+			next:    "预期超过 2 分钟的命令改用 bash_bg 派发；先用更窄包/定向测试缩小串行命令耗时。",
+		}, true
+	case strings.Contains(msg, "sandbox_escape"):
+		return Presented{
+			module:  "工具执行",
+			method:  method,
+			summary: "失败原因 permission_denied[sandbox_escape]：内联解释器或逃逸构造被权限策略禁止。",
+			next:    "perl -e/-pi 等内联解释器被策略禁止，优先使用 edit_file/write_file 精确修改；确需脚本时先把脚本写入项目文件后执行并清理。",
+		}, true
+	case strings.Contains(msg, "outside_roots"):
+		return Presented{
+			module:  "工具执行",
+			method:  method,
+			summary: "失败原因 permission_denied[outside_roots]：目标路径越界，不在绑定项目的可写根内。",
+			next:    "请确认目标路径位于绑定项目根目录内；不要读写绑定项目之外的路径。",
+		}, true
+	case strings.Contains(msg, "always_ask"):
+		return Presented{
+			module:  "工具执行",
+			method:  method,
+			summary: "失败原因 permission_denied[always_ask]：该操作需人工确认，当前拒绝执行。",
+			next:    "请先向用户说明操作目的与影响并请求确认；获批后再重试，不要绕过权限门控。",
+		}, true
+	case strings.Contains(msg, "timeout after") || strings.Contains(msg, "timed out") ||
 		strings.Contains(msg, "deadline exceeded"):
 		return Presented{
 			module:  "工具执行",
 			method:  method,
-			summary: "失败原因 [command_failed]：命令执行非零退出或超时。",
+			summary: "失败原因 [command_timeout]：命令执行超时。",
+			next:    "请缩小测试/命令范围，或改用 bash_bg 派发后在后台等待并读取输出。",
+		}, true
+	case strings.Contains(msg, "exit status") || strings.Contains(msg, "exited with") ||
+		strings.Contains(msg, "command failed"):
+		return Presented{
+			module:  "工具执行",
+			method:  method,
+			summary: "失败原因 [command_failed]：命令执行非零退出。",
 			next:    "请根据输出缩小测试/命令范围，或排查编译与断言错误后重试。",
 		}, true
 	case strings.Contains(msg, "escapes") || strings.Contains(msg, "outside") ||
 		strings.Contains(msg, "permission") || strings.Contains(msg, "denied") ||
 		strings.Contains(msg, "not allowed"):
+		summary := "失败原因 [access_denied]：路径越界或权限门控拒绝了本次操作。"
+		if reason := permissionReasonFromMessage(msg); reason != "" {
+			summary = "失败原因 [access_denied:" + reason + "]：权限门控拒绝了本次操作。"
+		}
 		return Presented{
 			module:  "工具执行",
 			method:  method,
-			summary: "失败原因 [access_denied]：路径越界或权限门控拒绝了本次操作。",
+			summary: summary,
 			next:    "请确认目标路径位于绑定项目根目录内且符合当前权限模式。",
 		}, true
 	default:
 		return Presented{}, false
 	}
+}
+
+// permissionReasonFromMessage 从权限拒绝文案末尾提取稳定原因码（形如
+// `... invocation of tool "bash": sandbox_escape`）。只接受小写标识符，避免把
+// 自由文本误当原因码；没有可识别原因码时返回空串。
+func permissionReasonFromMessage(msg string) string {
+	const marker = `": `
+	idx := strings.LastIndex(msg, marker)
+	if idx < 0 {
+		return ""
+	}
+	candidate := strings.TrimSpace(msg[idx+len(marker):])
+	if candidate == "" || len(candidate) > 64 {
+		return ""
+	}
+	for i, r := range candidate {
+		switch {
+		case r >= 'a' && r <= 'z', r == '_':
+		case i > 0 && r >= '0' && r <= '9':
+		default:
+			return ""
+		}
+	}
+	return candidate
 }
 
 func safeToolName(name string) string {

@@ -117,7 +117,7 @@ func (r *Router) Register() {
 	// 名字用本包的常量（与 ProjectScopedToolName 同一份名单）：注册面与"项目作用域已占位"
 	// 这条判据必须同源，否则增删一个工具会让两边漂移（见 scoped_names.go）。
 	r.deps.RegisterTool(ReadFileToolName, readFileDescription(), readFileSchema(), r.scopedReadFile)
-	r.deps.RegisterTool(GrepSearchToolName, "Search file contents inside the bound project.", grepSchema(), r.scopedGrep)
+	r.deps.RegisterTool(GrepSearchToolName, grepDescription(), grepSchema(), r.scopedGrep)
 	r.deps.RegisterTool(GlobToolName, "Find matching files inside the bound project.", globSchema(), r.scopedGlob)
 	r.deps.RegisterTool(WriteFileToolName, "Write a file inside the bound project.", writeFileSchema(), r.scopedWriteFile)
 	r.deps.RegisterTool(EditFileToolName, "Edit a file inside the bound project.", editFileSchema(), r.scopedEditFile)
@@ -267,84 +267,6 @@ func windowLines(content string, startLine, endLine int) (string, int, error) {
 		end = endLine
 	}
 	return strings.Join(lines[start:end], "\n"), len(lines), nil
-}
-
-type scopedGrepInput struct {
-	Pattern    string `json:"pattern"`
-	Path       string `json:"path,omitempty"`
-	Glob       string `json:"glob,omitempty"`
-	MaxResults int    `json:"max_results,omitempty"`
-}
-type scopedGrepResult struct {
-	Path    string `json:"path"`
-	LineNum int    `json:"line_num"`
-	Content string `json:"content"`
-}
-
-func (r *Router) scopedGrep(ctx context.Context, argsJSON string) (string, error) {
-	var input scopedGrepInput
-	if err := json.Unmarshal([]byte(argsJSON), &input); err != nil {
-		return "", fmt.Errorf("grep_search: invalid args: %w", err)
-	}
-	if input.Pattern == "" {
-		return "[]", nil
-	}
-	root, err := r.resolveNodePath(ctx, input.Path, false)
-	if err != nil {
-		return "", err
-	}
-	if input.MaxResults <= 0 {
-		input.MaxResults = r.deps.GrepMaxResults // limits.grep_max_results（默认 20）
-	}
-	walkCtx, cancelWalk := walkContext(ctx, r.walkTimeout())
-	defer cancelWalk()
-	results := make([]scopedGrepResult, 0)
-	err = filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil {
-			return nil
-		}
-		if info.IsDir() {
-			if (strings.HasPrefix(info.Name(), ".") || heavyDirNames[info.Name()]) && path != root {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if input.Glob != "" {
-			matched, matchErr := filepath.Match(input.Glob, info.Name())
-			if matchErr != nil || !matched {
-				return nil
-			}
-		}
-		select {
-		case <-walkCtx.Done():
-			return filepath.SkipAll // 超时 = 另一种截断，返回已收集结果
-		default:
-		}
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return nil
-		}
-		for index, line := range strings.Split(string(data), "\n") {
-			if strings.Contains(line, input.Pattern) {
-				display, _ := r.deps.ProjectScope.RelativeFor(r.sessionKey(ctx), path)
-				results = append(results, scopedGrepResult{Path: display, LineNum: index + 1, Content: strings.TrimSpace(line)})
-				if len(results) >= input.MaxResults {
-					return filepath.SkipAll
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil && len(results) == 0 {
-		return "", fmt.Errorf("grep_search: walk: %w", err)
-	}
-	// 遍历超时：与 MaxResults 同语义的另一种截断——返回已收集的部分
-	// 结果（契约保持数组；模型可从数量感知不完整）。
-	output, err := json.Marshal(results)
-	if err != nil {
-		return "", fmt.Errorf("grep_search: marshal: %w", err)
-	}
-	return string(output), nil
 }
 
 type scopedGlobInput struct {
@@ -722,7 +644,7 @@ func (r *Router) scopedToolTimeout(requestedSeconds int) time.Duration {
 }
 
 func readFileDescription() string {
-	return "Read a file inside the bound project. Supports full-file reading (when both start_line and end_line are omitted) or 1-based inclusive line-range reading via optional start_line and/or end_line (specify neither, either, or both). Files exceeding the configured read_file_max_bytes size limit fail before reading; use read_tool_result to inspect archived large tool outputs."
+	return "Read a file inside the bound project. Supports full-file reading (when both start_line and end_line are omitted) or 1-based inclusive line-range reading via optional start_line and/or end_line (specify neither, either, or both). To inspect source code or tests, prefer read_file(path,start_line,end_line) over shelling out to `bash` commands such as `sed -n` or PowerShell `Get-Content` for line slices, especially on Windows. Files exceeding the configured read_file_max_bytes size limit fail before reading; use read_tool_result to inspect archived large tool outputs."
 }
 
 func readFileSchema() map[string]interface{} {
@@ -744,9 +666,6 @@ func readFileSchema() map[string]interface{} {
 		},
 		"required": []string{"path"},
 	}
-}
-func grepSchema() map[string]interface{} {
-	return map[string]interface{}{"type": "object", "properties": map[string]interface{}{"pattern": map[string]interface{}{"type": "string"}, "path": map[string]interface{}{"type": "string"}, "glob": map[string]interface{}{"type": "string"}, "max_results": map[string]interface{}{"type": "integer"}}, "required": []string{"pattern"}}
 }
 func globSchema() map[string]interface{} {
 	return map[string]interface{}{"type": "object", "properties": map[string]interface{}{"pattern": map[string]interface{}{"type": "string"}, "path": map[string]interface{}{"type": "string"}}, "required": []string{"pattern"}}

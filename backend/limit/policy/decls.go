@@ -89,10 +89,21 @@ var toolDeclRows = []ToolDeclRow{
 		},
 	},
 	{
-		// job_* 观测/取回/终止**本会话的作业**：管的是进程，不创建进程，
-		// 也不写项目文件。
+		// job_* 只读观测面：读取**本会话作业**的状态与输出（job_output 消费游标
+		// 属于会话内读取），不创建也不终止进程、不写项目文件。按 FSRead 声明，
+		// 使 confirm / auto_high 下不弹审批卡、plan 下仍可观测。
 		Package: "backend/tool/registry",
-		Tools:   []string{"job_list", "job_output", "job_kill", "job_close"},
+		Tools:   []string{"job_list", "job_output"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSRead,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		// job_* 控制面：终止进程树（job_kill）或销项并 GC 产出（job_close），
+		// 仍按 Proc 声明，confirm 档审批门槛不变。
+		Package: "backend/tool/registry",
+		Tools:   []string{"job_kill", "job_close"},
 		Decl: defaultpolicy.Decl{
 			Effect: defaultpolicy.Proc,
 			Risk:   defaultpolicy.Routine,

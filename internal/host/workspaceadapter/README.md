@@ -59,7 +59,7 @@ go build ./...
 - `func (port Port) WorkspaceConnection(id string) (model.WorkspaceConnection, error)`
 - `func (port Port) SetWorkspaceConnection(id string, change model.WorkspaceConnectionChange) (model.WorkspaceConnection, error)`
 - `func adaptConnection(conn workspace.Connection) model.WorkspaceConnection`
-- `func displayName(rootPath, fallback string) string`
+- `func displayName(name, rootPath string) string`
 
 ### workspace_test.go
 

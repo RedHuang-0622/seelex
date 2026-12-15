@@ -317,7 +317,9 @@ func (s *Server) startPendingPush(state *connState) {
 		s.mu.Unlock()
 		cancel()
 		_ = subscription.Close()
-		state.clearPush()
+		if state.clearPush(subscription) {
+			s.forgetFrontend(subscription.ObserverID())
+		}
 		return
 	}
 	s.pushWG.Add(1)
@@ -344,8 +346,14 @@ func (s *Server) runPushLoop(ctx context.Context, state *connState, subscription
 	defer s.forgetLoop(state)
 	observerID := subscription.ObserverID()
 	// 连接消失 / 流结束 = 这个前端实例不在了：登记行随之消失（P0）。
+	// 只在"我仍是当前订阅"时清理：旧订阅延迟退场不能抹掉同连接的新观察者
+	// （同一 observer_id 复用；clearPush 用订阅身份判断归属）。
 	// 与 liveness 无关：前端本来就可以随时死，死的表现就是"这一行不在了"。
-	defer s.forgetFrontend(observerID)
+	defer func() {
+		if state.clearPush(subscription) {
+			s.forgetFrontend(observerID)
+		}
+	}()
 	for {
 		pushFrame, err := subscription.Next(ctx)
 		if err != nil {
@@ -353,7 +361,6 @@ func (s *Server) runPushLoop(ctx context.Context, state *connState, subscription
 			if !errors.Is(err, apphub.ErrObserverClosed) && !errors.Is(err, context.Canceled) {
 				s.logf("push: observer=%s 流结束: %v", observerID, err)
 			}
-			state.clearPush()
 			return
 		}
 		// 推送帧的 id 留空：它是"板 → 驱动"的通知，不是命令，驱动不得回执。
@@ -362,7 +369,6 @@ func (s *Server) runPushLoop(ctx context.Context, state *connState, subscription
 		if err != nil {
 			s.logf("push: observer=%s 帧编码失败 method=%s: %v", observerID, pushFrame.Method, err)
 			_ = subscription.Close()
-			state.clearPush()
 			return
 		}
 		writeStarted := time.Now()
@@ -376,7 +382,6 @@ func (s *Server) runPushLoop(ctx context.Context, state *connState, subscription
 				s.notePushWriteTimeout(observerID, pushFrame, time.Since(writeStarted), err)
 			}
 			_ = subscription.Close()
-			state.clearPush()
 			s.closeConn(state)
 			return
 		}

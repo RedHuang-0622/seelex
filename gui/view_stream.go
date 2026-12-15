@@ -21,6 +21,7 @@ package gui
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"sync"
 	"time"
 
@@ -75,6 +76,12 @@ type frameViewStream struct {
 	// closeOnce 保证底层 pump 只被取消一次（relay 换代与 Bridge.Stop 可能都调 Close）。
 	closeOnce sync.Once
 	cancel    context.CancelFunc
+	// opsMu 串行化"关闭旧流"与 ReplaySince 的一次性补取注册：单观察者传输上，
+	// 旧流 Close 注销观察者的空窗里若被 ReplaySince 抢先注册，主订阅的 Observe
+	// 就会被 ErrObserverTaken 拒绝，界面从此停在死流。closed 在 Close 开始时置位，
+	// 关闭后的 ReplaySince 不再尝试注册。
+	opsMu  sync.Mutex
+	closed bool
 	// lastSessionID 是最近一条交给上层的事件所属会话：`observer.ack` 的游标是
 	// **按会话**记的，所以 ack 用它而不是注册时的筛选值（草稿期筛选值是空串）。
 	lastSessionID string
@@ -153,6 +160,9 @@ func (stream *frameViewStream) Cursor() (string, uint64) {
 func (stream *frameViewStream) Close() {
 	stream.closeOnce.Do(func() {
 		stream.cancel()
+		stream.opsMu.Lock()
+		stream.closed = true
+		stream.opsMu.Unlock()
 		// hubclient 一条连接只允许一个观察者。视图切换必须先注销旧 filter，
 		// 否则下一次 observer.register 会被 ErrObserverTaken 拒绝，新订阅永远
 		// 不会建立，界面只能停留在最后一次快照。
@@ -164,7 +174,9 @@ func (stream *frameViewStream) Close() {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), observerReleaseBudget)
 		defer cancel()
-		_ = releaser.Unobserve(ctx)
+		if err := releaser.Unobserve(ctx); err != nil {
+			log.Printf("seelex: observer.unregister 失败：%v", err)
+		}
 	})
 }
 
@@ -181,7 +193,13 @@ func (stream *frameViewStream) ReplaySince(sinceSeq uint64) protocol.ReplayResul
 	// 也不让这条补偿路径把 Wails 调用挂住）。
 	ctx, cancel := context.WithTimeout(context.Background(), replayRegistrationBudget)
 	defer cancel()
+	stream.opsMu.Lock()
+	if stream.closed {
+		stream.opsMu.Unlock()
+		return protocol.ReplayResult{Covered: true}
+	}
 	pushes, err := stream.observations.Observe(ctx, options)
+	stream.opsMu.Unlock()
 	if err != nil {
 		// 补取注册失败 ≠ 丢帧。真实传输一条连接只允许一个观察者（hubclient
 		// 本地就拒绝第二次 `observer.register`），主观察者健在时**不存在可同步
@@ -201,15 +219,11 @@ func (stream *frameViewStream) ReplaySince(sinceSeq uint64) protocol.ReplayResul
 			return protocol.ReplayResult{}
 		case port.PushSynced:
 			return result
-		case port.PushEvent:
-			if envelope, ok := eventOfPush(push); ok {
-				result.Events = append(result.Events, envelope)
-			}
-		case port.PushReplay:
+		case port.PushEvent, port.PushBoardEvent, port.PushReplay:
 			// 板侧补播是一**批**事件：不展开就等于把"重放观察者"做成了空操作
-			// （重拨/切会话后的补播事件全部丢失）。逐条走 eventOfPush，与实时
-			// 路径同一份投影。
-			result.Events = append(result.Events, replayEventsOf(push)...)
+			// （重拨/切会话后的补播事件全部丢失）。实时帧与重放条目共用
+			// eventsOfPush 这一份投影。
+			result.Events = append(result.Events, eventsOfPush(push)...)
 		}
 		if ctx.Err() != nil {
 			return protocol.ReplayResult{}
@@ -241,22 +255,8 @@ func (stream *frameViewStream) pump(ctx context.Context) {
 				})
 				continue
 			}
-			switch push.Method {
-			case port.PushEvent:
-				if envelope, ok := eventOfPush(push); ok {
-					stream.emit(envelope)
-				}
-			case port.PushReplay:
-				// 重连/切会话后的板侧补播：逐条展开，缺了它事件流只恢复了连接。
-				for _, envelope := range replayEventsOf(push) {
-					stream.emit(envelope)
-				}
-			case port.PushBoardEvent:
-				// 板级事实（deleted/evicted/resumed）透传给渲染层；seq 是 @board
-				// 流自己的单调序号，游标记忆按 sessionID="@board" 单独记。
-				if envelope, ok := boardEventOfPush(push); ok {
-					stream.emit(envelope)
-				}
+			for _, envelope := range eventsOfPush(push) {
+				stream.emit(envelope)
 			}
 		}
 	}
@@ -286,7 +286,7 @@ func (stream *frameViewStream) emit(envelope protocol.Event) {
 // 带着错误 FromCursor 回板，渲染层回执被当成重复吞掉——多会话运行一段时间后
 // 前端不再更新。它们只透传给渲染层触发重读快照，不参与会话游标/回执。
 func (stream *frameViewStream) advanceCursor(envelope protocol.Event) {
-	if envelope.Kind == protocol.EventBoardEvent {
+	if envelope.Kind == protocol.EventBoardEvent || envelope.SessionID == boardStreamID {
 		return
 	}
 	stream.cursorMu.Lock()
@@ -320,12 +320,33 @@ func eventOfPush(push port.Push) (protocol.Event, bool) {
 	}, true
 }
 
+// eventsOfPush 把一条推送帧投影成前端事件（**唯一**投影点）。
+//
+// 实时 pump 与 replay 展开共用它：重放条目携带的就是原始 EventParams 的
+// Kind（push 种类：event / board_event / …）与 Payload，必须按原 push 方法
+// 走同一份投影，绝不能把 push 种类直接当成宿主事件 kind。
+func eventsOfPush(push port.Push) []protocol.Event {
+	switch push.Method {
+	case port.PushEvent:
+		if envelope, ok := eventOfPush(push); ok {
+			return []protocol.Event{envelope}
+		}
+	case port.PushBoardEvent:
+		if envelope, ok := boardEventOfPush(push); ok {
+			return []protocol.Event{envelope}
+		}
+	case port.PushReplay:
+		return replayEventsOf(push)
+	}
+	return nil
+}
+
 // replayEventsOf 把一条 `replay` 帧展开成逐条应用事件。
 //
-// 载荷形状是扇出器的 `ReplayParams`：`events` 是**扁平的** EventParams（kind/
-// payload 在每条上），与实时 `event` 帧的嵌套 HostEventView 不同。这里把每条
-// 还原成 event 帧的形状再交给 `eventOfPush`——投影仍只有那一份，避免 replay
-// 路径长出第二套 payload 解释（application 信封的解包也一样）。
+// 载荷形状是扇出器的 `ReplayParams`：`events` 是**扁平的** EventParams（kind
+// 是 push 种类、payload 是该种类推送的原始载荷）。把每条还原成与实时帧同形的
+// Push 后交给 eventsOfPush——投影仍只有那一份，避免 replay 路径长出第二套
+// payload 解释（application 信封的解包、板级事件的 @board 剥离都一样）。
 func replayEventsOf(push port.Push) []protocol.Event {
 	var params struct {
 		SessionID string `json:"session_id"`
@@ -346,16 +367,13 @@ func replayEventsOf(push port.Push) []protocol.Event {
 			sessionID = params.SessionID
 		}
 		body, err := json.Marshal(struct {
-			Payload port.HostEventView `json:"payload"`
-		}{Payload: port.HostEventView{Kind: entry.Kind, Payload: entry.Payload}})
+			Payload json.RawMessage `json:"payload"`
+		}{Payload: entry.Payload})
 		if err != nil {
 			continue
 		}
-		if envelope, ok := eventOfPush(port.Push{
-			Method: port.PushEvent, SessionID: sessionID, Seq: entry.Seq, Params: body,
-		}); ok {
-			events = append(events, envelope)
-		}
+		replayed := port.Push{Method: entry.Kind, SessionID: sessionID, Seq: entry.Seq, Params: body}
+		events = append(events, eventsOfPush(replayed)...)
 	}
 	return events
 }

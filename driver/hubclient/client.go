@@ -97,6 +97,12 @@ type Client struct {
 	nextID  uint64
 	pending map[string]chan callReply
 
+	// observeMu 串行化同一连接上的观察者注册/注销生命周期：状态（observerID）
+	// 与线上 register/unregister 必须是一段原子转换。否则注销在途时并发的
+	// Observe 会看到空 observerID 抢先注册，随后主订阅的 Observe 撞上
+	// ErrObserverTaken，界面退化为死流。
+	observeMu sync.Mutex
+
 	pushes chan port.Push
 	done   chan struct{}
 
@@ -590,6 +596,8 @@ func (c *Client) Observe(ctx context.Context, options port.ObservationOptions) (
 	if options.ObserverID == "" || options.DriverID == "" || options.Kind == "" {
 		return nil, errors.New("hubclient: observer_id / driver_id / kind 都是必填（板子会拒绝空值）")
 	}
+	c.observeMu.Lock()
+	defer c.observeMu.Unlock()
 	c.obsMu.Lock()
 	if c.observerID != "" {
 		c.obsMu.Unlock()
@@ -631,6 +639,8 @@ func (c *Client) Ack(ctx context.Context, cursors map[string]uint64) error {
 // observer.register 的 filter。先注销再注册是唯一不换连接的合法做法；直接再次
 // Observe 会被本地 ErrObserverTaken 拒绝，旧推送流随后关闭，界面就只能停在快照。
 func (c *Client) Unobserve(ctx context.Context) error {
+	c.observeMu.Lock()
+	defer c.observeMu.Unlock()
 	c.obsMu.Lock()
 	observerID := c.observerID
 	c.observerID = ""

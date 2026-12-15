@@ -362,7 +362,7 @@ func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter,
 				// 会话键漂移（草稿物化 / legacy 引擎回退 StartSession 另发
 				// ID）：视图会话已切到 event.SessionID，重建订阅后旧 relay
 				// 退出，触发事件本身已先交给渲染层。
-				if event.SessionID != "" && bridge.subscribedIDLocked() != event.SessionID {
+				if event.SessionID != "" && event.SessionID != boardStreamID && bridge.subscribedIDLocked() != event.SessionID {
 					bridge.resubscribe()
 					return
 				}

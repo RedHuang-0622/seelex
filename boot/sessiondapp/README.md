@@ -87,6 +87,15 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   `runtime.ValidateToolDeclarations()`；任一已注册工具缺 `defaultpolicy.Decl`（Effect / Risk /
   AlwaysAsk / PathArgs）即装配失败并点名工具（fail-closed，不做运行期降级）。MCP 等运行时
   注册的工具在挂载适配器里登记保守声明（`Proc` / `Dangerous`）并打一条日志。
+- 权限门桥接（`permission.go` 的 `NewPermissionBridge`）：构造 `application.ApprovalRequest`
+  时用 `policy.LookupToolDecl(req.ToolName)` 的唯一声明表判据填入 `AlwaysAsk = decl.AlwaysAsk`
+  （不复制工具名单；动态工具的保守声明恒为 false，与 `RegistryState.ToolDecl` 静态优先口径一致），
+  使 `web_search` / `session_spawn` / `im_send` 等结构性必须询问的工具在 full 档下仍开卡等用户决议；
+  普通工具（`write_file` 等）的 `AlwaysAsk` 为 false，full 档下照常由 broker 自动放行。
+- 权限 v2 不提供逐工具 `always`（持久记住）：桥接器传给审批卡的 `Options` 会剔除
+  key `always`，只保留 allow/deny 等其余选项（原顺序与文案不变）；回执 `Remember`
+  恒为 `false`、不设持久 `Scope`，旧 `always` 决议降级为单次 `allow`。会话级可撤销
+  全权走 full 模式开关，不靠审批卡记住选择。
 - `SessiondHost` 的写权只认租约与 epoch；收到 `EPOCH_STALE` 或 `lease_revoked` 后停止写入。
 - 急停（`host.interrupt`，2026-12-03 重构）：**只暂停、不杀**。宿主先经 `StopTurn`
   端口让应用层落定队列两阶段（第一次 hold、第二次丢弃）与暂停位，再取消本轮 ctx；

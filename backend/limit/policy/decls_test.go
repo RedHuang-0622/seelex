@@ -1,9 +1,11 @@
 package policy
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
 	"github.com/RedHuang-0622/Seele/tools/permission/defaultpolicy"
 )
 
@@ -82,6 +84,97 @@ func TestDynamicToolDeclIsConservative(t *testing.T) {
 	}
 	if decl.Risk < defaultpolicy.Dangerous {
 		t.Errorf("动态工具至少按 Dangerous 定级，实际 Risk=%d", decl.Risk)
+	}
+}
+
+// TestJobToolsDeclSplitObservationVsControl 钉住 job_* 声明按副作用拆成两行：
+//   - job_list / job_output 是只读观测面：读取本会话作业状态/输出（job_output 的
+//     消费游标属于会话内读取），不创建也不终止外部进程，所以 Effect=FSRead；
+//   - job_kill / job_close 是控制面：终止进程树 / 销项并 GC 产出，Effect=Proc，
+//     confirm 档的审批门槛保持不变。
+func TestJobToolsDeclSplitObservationVsControl(t *testing.T) {
+	for _, name := range []string{"job_list", "job_output"} {
+		decl, ok := LookupToolDecl(name)
+		if !ok {
+			t.Fatalf("%s 必须有声明", name)
+		}
+		if decl.Effect != defaultpolicy.FSRead {
+			t.Errorf("%s 是只读观测面，Effect 必须为 FSRead，实际 %#v", name, decl)
+		}
+		if decl.Effect&defaultpolicy.Proc != 0 {
+			t.Errorf("%s 不创建/终止进程，不得声明 Proc，实际 %#v", name, decl)
+		}
+		if decl.Risk != defaultpolicy.Routine {
+			t.Errorf("%s 风险应保持 Routine，实际 %#v", name, decl)
+		}
+	}
+	for _, name := range []string{"job_kill", "job_close"} {
+		decl, ok := LookupToolDecl(name)
+		if !ok {
+			t.Fatalf("%s 必须有声明", name)
+		}
+		if decl.Effect != defaultpolicy.Proc {
+			t.Errorf("%s 是控制面，Effect 必须为 Proc，实际 %#v", name, decl)
+		}
+		if decl.Risk != defaultpolicy.Routine {
+			t.Errorf("%s 风险应保持 Routine，实际 %#v", name, decl)
+		}
+	}
+}
+
+// TestJobToolsApprovalBehaviorByMode 用上游 Judge + 本包声明表钉住拆分后的审批行为：
+// confirm 下只读观测面（FSRead）直接 allow、不弹审批卡；控制面（Proc）仍 ask。
+// 同时钉住既有策略：plan 下观测面可读、控制面被沙箱拒绝；full 下两者均 allow；
+// auto_high 下控制面按"目标不可知"仍 ask。
+func TestJobToolsApprovalBehaviorByMode(t *testing.T) {
+	cases := []struct {
+		name string
+		mode defaultpolicy.Mode
+		want toolspermission.Action
+	}{
+		{name: "job_list", mode: defaultpolicy.ModeConfirm, want: toolspermission.ActionAllow},
+		{name: "job_output", mode: defaultpolicy.ModeConfirm, want: toolspermission.ActionAllow},
+		{name: "job_kill", mode: defaultpolicy.ModeConfirm, want: toolspermission.ActionAsk},
+		{name: "job_close", mode: defaultpolicy.ModeConfirm, want: toolspermission.ActionAsk},
+
+		{name: "job_list", mode: defaultpolicy.ModePlan, want: toolspermission.ActionAllow},
+		{name: "job_output", mode: defaultpolicy.ModePlan, want: toolspermission.ActionAllow},
+		{name: "job_kill", mode: defaultpolicy.ModePlan, want: toolspermission.ActionDeny},
+		{name: "job_close", mode: defaultpolicy.ModePlan, want: toolspermission.ActionDeny},
+
+		{name: "job_list", mode: defaultpolicy.ModeAutoHigh, want: toolspermission.ActionAllow},
+		{name: "job_output", mode: defaultpolicy.ModeAutoHigh, want: toolspermission.ActionAllow},
+		{name: "job_kill", mode: defaultpolicy.ModeAutoHigh, want: toolspermission.ActionAsk},
+		{name: "job_close", mode: defaultpolicy.ModeAutoHigh, want: toolspermission.ActionAsk},
+
+		{name: "job_list", mode: defaultpolicy.ModeFull, want: toolspermission.ActionAllow},
+		{name: "job_kill", mode: defaultpolicy.ModeFull, want: toolspermission.ActionAllow},
+	}
+
+	for _, tc := range cases {
+		preset, err := defaultpolicy.PresetFor(tc.mode)
+		if err != nil {
+			t.Fatalf("PresetFor(%s): %v", tc.mode, err)
+		}
+		decl, ok := LookupToolDecl(tc.name)
+		if !ok {
+			t.Fatalf("%s 必须有声明", tc.name)
+		}
+		// 与 backend/tool/registry 的 judgeEnv 同一口径：无 PathArgs 且触碰
+		// FSWrite/Proc 的目标不可知。
+		env := defaultpolicy.Env{
+			Sandbox:  preset.Sandbox,
+			Approval: preset.Approval,
+			Opaque:   len(decl.PathArgs) == 0 && decl.Effect&(defaultpolicy.FSWrite|defaultpolicy.Proc) != 0,
+		}
+		judge := defaultpolicy.Judge{
+			Decl: LookupToolDecl,
+			Env:  func(context.Context, toolspermission.Call) defaultpolicy.Env { return env },
+		}
+		got := judge.Decide(context.Background(), toolspermission.Call{Name: tc.name})
+		if got.Outcome != tc.want {
+			t.Errorf("[%s] %s 判定=%s（reason=%q），want %s", tc.mode, tc.name, got.Outcome, got.Reason, tc.want)
+		}
 	}
 }
 

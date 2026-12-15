@@ -147,6 +147,9 @@ hello 上报的 PID。`board.shutdown(wait=true)` 的全局顺序固定为在线
 
 - **一条连接一个观察者**：两个观察者共用一条管道会让回执流与推送流互相串味，注销/ack 的
   归属也就没有唯一答案；
+- **推送循环按订阅身份清理**：连接可先注销旧观察者再立即注册新观察者（GUI 切会话复用
+  `observer_id`）；旧循环延迟退场时只在它仍是当前订阅时清 `pushSubscription/pushObserverID`
+  并摘前端登记，不得抹掉新观察者的运行态；
 - 连接结束（EOF / 写错 / Shutdown 打断）在 `serveConn` 的 defer 里 `signalPushStop`：
   残留观察者会让板一直往没人读的队列里丢事件，观察者表也永远不归零；
 - `Close()` 的顺序是「置 closed（不再接新连接/新循环）→ **先停所有推送循环** → 关监听端 →

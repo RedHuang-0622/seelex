@@ -23,11 +23,20 @@ func replayPush(t *testing.T, sessionID string, seqs ...uint64) port.Push {
 	t.Helper()
 	events := make([]map[string]any, 0, len(seqs))
 	for _, seq := range seqs {
+		// 板侧 EventParams 的 kind 是 push 种类（"event"），payload 才是宿主事件
+		// 信封（HostEvent）；与 Fanout.buildBacklogLocked 的输出逐字一致。
+		hostEvent, err := json.Marshal(map[string]any{
+			"kind":    string(application.EventMessageAdded),
+			"payload": map[string]any{"n": seq},
+		})
+		if err != nil {
+			t.Fatalf("构造 HostEvent 失败: %v", err)
+		}
 		events = append(events, map[string]any{
 			"session_id": sessionID,
 			"seq":        seq,
-			"kind":       string(application.EventMessageAdded),
-			"payload":    map[string]any{"n": seq},
+			"kind":       port.PushEvent,
+			"payload":    json.RawMessage(hostEvent),
 		})
 	}
 	params, err := json.Marshal(map[string]any{

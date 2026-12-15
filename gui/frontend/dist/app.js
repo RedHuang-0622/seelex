@@ -290,8 +290,8 @@ const elements = Object.fromEntries([
   "perm-selector", "perm-selector-trigger", "perm-selector-label", "perm-selector-desktop-dot", "perm-selector-popover",
   "perm-profile-group", "allow-desktop", "perm-plan-hint",
   "load-history", "latest-history", "interaction-modal", "interaction-risk", "interaction-title",
-  "new-session-modal", "new-session-close", "new-session-task", "new-session-workspace", "new-session-back", "new-session-workspace-list", "new-session-pick-folder", "new-session-step-1", "new-session-step-2", "new-project-drafts", "new-project-create",
-  "dot-workspace-picker-modal", "dot-ws-picker-close", "dot-ws-picker-folder", "dot-ws-picker-list",
+  "new-session-modal", "new-session-close", "new-session-task", "new-session-workspace", "new-session-back", "new-session-workspace-list", "new-session-pick-folder", "new-session-step-1", "new-session-step-2", "new-project-drafts", "new-project-create", "new-project-path-form", "new-project-path-input", "new-project-path-add",
+  "dot-workspace-picker-modal", "dot-ws-picker-close", "dot-ws-picker-folder", "dot-ws-picker-list", "dot-ws-picker-path-form", "dot-ws-picker-path-input", "dot-ws-picker-path-add",
   "interaction-question", "interaction-preview", "interaction-diff", "interaction-options",
   // 改动弹层（H1）：review chip 与审批卡共用的 diff 落点之一（另一个是卡片内联的
   // #interaction-diff）。两个落点、**一个**渲染器（diff-view.js）。
@@ -5550,8 +5550,76 @@ function closeDiffModal() {
 // 上一张渲染过的审批卡签名（interactionRenderSignature）：整页快照每帧都会
 // 调 renderInteraction，卡没变时不能重写卡片、重拉 diff、重绑选项监听（D1）。
 let lastInteractionSignature = "";
+// renderedInteractionID 是当前 DOM 里这张审批卡的 id；委托点击据此核对发卡对象。
+let renderedInteractionID = "";
+// interactionResolvingID 是已提交、等待卡片结案/换人的 interaction id 锁：
+// 同一 id 只准提交一次（在飞期间与成功后卡尚未被新快照收走时都挡住第二次点击）。
+// 锁随 renderInteraction 收到不同 id / null 释放，换卡后旧请求不会锁住新卡。
+let interactionResolvingID = "";
+let interactionOptionsClickBound = false;
+
+// 审批选项点击只用容器委托绑定一次：不能每次 renderInteraction 都逐按钮
+// addEventListener——签名变化但按钮 HTML 不变时 writePanelHTML 不替换节点，
+// 重复绑定会让一次真实点击发出两条 ResolveInteraction（pass5 重复 answer）。
+function bindInteractionOptionsClick() {
+  const host = elements["interaction-options"];
+  if (!host || interactionOptionsClickBound) return;
+  interactionOptionsClickBound = true;
+  host.addEventListener("click", onInteractionOptionClick);
+}
+
+async function onInteractionOptionClick(event) {
+  const host = elements["interaction-options"];
+  const button = event.target?.closest?.("button[data-option]");
+  if (!host || !button || !host.contains(button) || button.disabled) return;
+  // 残卡卫兵（2026-11-14 QA run3 SESSION_NOT_FOUND）：点击前先对**当前
+  // 客户端快照**核对这张卡还是不是待决项——审批可能已超时结案（broker
+  // 超时不等下一帧快照），残卡上的按钮不能再把一笔已结案的裁决发给板子
+  // （那会弹"没有待决项（可能已经结案）"的报错 toast）。卡已不在待决
+  // 位 → 关卡 + 一句状态说明，不发起调用。
+  const interaction = { id: renderedInteractionID };
+  const currentInteraction = client.current()?.interaction;
+  if (!currentInteraction || currentInteraction.id !== interaction.id) {
+    renderInteraction(null);
+    showToast("该审批已结束（可能已超时或已在别处处理），无需再操作");
+    return;
+  }
+  if (interactionResolvingID === interaction.id) return;
+  interactionResolvingID = interaction.id;
+  setInteractionOptionsDisabled(true);
+  try {
+    await invoke("ResolveInteraction", interaction.id, button.dataset.option);
+    await refresh({ scroll: false });
+    // 成功不在这里解锁：快照尚未收走同一张卡时再点会重复提交；锁随
+    // renderInteraction 收到不同 id / null 释放。
+  } catch (error) {
+    if (interactionResolvingID === interaction.id) interactionResolvingID = "";
+    if (renderedInteractionID === interaction.id) setInteractionOptionsDisabled(false);
+    // 板子明确说"没有待决项"（结案竞态：点击与超时结案同时发生）——
+    // 这是状态说明不是故障：关卡 + 一句话，不再以报错 toast 吓人。
+    // 板子显式拒绝的语义原样保留（绝不静默当成"已同意"）。
+    const message = String(error?.message || error || "");
+    if (message.includes("没有待决项")) {
+      renderInteraction(null);
+      showToast("该审批已结束（可能已超时或已在别处处理），无需再操作");
+      return;
+    }
+    showToast(error);
+  }
+}
+
+function setInteractionOptionsDisabled(disabled) {
+  elements["interaction-options"]?.querySelectorAll("button[data-option]").forEach(button => {
+    button.disabled = disabled;
+  });
+}
 
 function renderInteraction(interaction) {
+  const nextID = interaction?.id || "";
+  if (nextID !== renderedInteractionID) {
+    renderedInteractionID = nextID;
+    if (interactionResolvingID !== nextID) interactionResolvingID = "";
+  }
   elements["interaction-modal"].classList.toggle("hidden", !interaction);
   if (!interaction) {
     lastInteractionSignature = "";
@@ -5590,37 +5658,14 @@ function renderInteraction(interaction) {
     (interaction.options || []).map(option =>
       `<button data-option="${escapeHtml(option.id)}" class="${escapeHtml(option.style || "")}">${escapeHtml(option.label)}</button>`
     ).join(""));
+  bindInteractionOptionsClick();
+  const isResolving = interactionResolvingID === interaction.id;
   elements["interaction-options"].querySelectorAll("button").forEach(button => {
-    button.addEventListener("click", async () => {
-      // 残卡卫兵（2026-11-14 QA run3 SESSION_NOT_FOUND）：点击前先对**当前
-      // 客户端快照**核对这张卡还是不是待决项——审批可能已超时结案（broker
-      // 超时不等下一帧快照），残卡上的按钮不能再把一笔已结案的裁决发给板子
-      // （那会弹"没有待决项（可能已经结案）"的报错 toast）。卡已不在待决
-      // 位 → 关卡 + 一句状态说明，不发起调用。
-      const currentInteraction = client.current()?.interaction;
-      if (!currentInteraction || currentInteraction.id !== interaction.id) {
-        renderInteraction(null);
-        showToast("该审批已结束（可能已超时或已在别处处理），无需再操作");
-        return;
-      }
-      try { await invoke("ResolveInteraction", interaction.id, button.dataset.option); await refresh({ scroll: false }); }
-      catch (error) {
-        // 板子明确说"没有待决项"（结案竞态：点击与超时结案同时发生）——
-        // 这是状态说明不是故障：关卡 + 一句话，不再以报错 toast 吓人。
-        // 板子显式拒绝的语义原样保留（绝不静默当成"已同意"）。
-        const message = String(error?.message || error || "");
-        if (message.includes("没有待决项")) {
-          renderInteraction(null);
-          showToast("该审批已结束（可能已超时或已在别处处理），无需再操作");
-          return;
-        }
-        showToast(error);
-      }
-    });
+    button.disabled = isResolving;
   });
   // 弹窗打开时聚焦首个选项按钮（审批等待中强制可见交互入口）。
   const firstOption = elements["interaction-options"].querySelector("button");
-  if (firstOption) setTimeout(() => firstOption.focus(), 0);
+  if (firstOption && !isResolving) setTimeout(() => firstOption.focus(), 0);
 }
 
 // setModal 统一弹窗开合：打开时摘掉收起态、移除 .hidden；关闭时先挂 .is-closing
@@ -7155,6 +7200,24 @@ function newProjectNameFromPath(path) {
   return String(path || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "project";
 }
 
+// addProjectPathFromInput 是「手动输入本地路径」两个入口（新建项目 / Dot 项目管理）共用的
+// 读值与空值判据；路径合法性与重复判据分别由 addNewProjectDraft / appendDotRouteToDOM
+// 持有，这里不复制第二套路径校验。
+function readProjectPathInput(input) {
+  const value = String(input?.value || "").trim();
+  if (!value) {
+    showToast({ message: "请输入本地目录的绝对路径" });
+    input?.focus?.();
+    return "";
+  }
+  return value;
+}
+
+function clearProjectPathInput(input) {
+  if (input) input.value = "";
+  input?.focus?.();
+}
+
 function addNewProjectDraft(rootPath) {
   const path = String(rootPath || "").trim();
   if (!path) return false;
@@ -7321,6 +7384,21 @@ elements["new-session-pick-folder"].addEventListener("click", async () => {
     if (!dir) return;
     if (!addNewProjectDraft(dir)) showToast("这个文件夹已在待创建列表中");
   } catch (error) { showToast(error); }
+});
+
+// 非桌面（gui-web）构建没有原生目录对话框：允许直接输入本地绝对路径进入同一个
+// temp list，仍由最后的「创建项目」批量提交，不在这里触发任何写入。
+elements["new-project-path-form"]?.addEventListener("submit", event => {
+  event.preventDefault();
+  const input = elements["new-project-path-input"];
+  const path = readProjectPathInput(input);
+  if (!path) return;
+  if (!addNewProjectDraft(path)) {
+    showToast({ message: "这个文件夹已在待创建列表中" });
+    input?.focus?.();
+    return;
+  }
+  clearProjectPathInput(input);
 });
 
 elements["runtime-close"].addEventListener("click", closeRuntime);
@@ -10207,6 +10285,27 @@ elements["dot-ws-picker-folder"]?.addEventListener("click", async () => {
   } catch (error) {
     showToast(error);
   }
+});
+
+// 与原生「选择文件夹…」走同一个 appendDotRouteToDOM（路径规范化与去重只有一份），
+// 让 gui-web 构建也能在 Dot 项目管理里登记本地目录。
+elements["dot-ws-picker-path-form"]?.addEventListener("submit", event => {
+  event.preventDefault();
+  const input = elements["dot-ws-picker-path-input"];
+  const path = readProjectPathInput(input);
+  if (!path) return;
+  const inserted = appendDotRouteToDOM({
+    project_name: newProjectNameFromPath(path),
+    root_path: path,
+    responsibility_note: ""
+  });
+  if (!inserted) {
+    showToast({ message: "该工作区文件夹已在管辖列表中" });
+    input?.focus?.();
+    return;
+  }
+  clearProjectPathInput(input);
+  closeDotWorkspacePickerModal();
 });
 
 elements["dot-ws-picker-list"]?.addEventListener("click", event => {

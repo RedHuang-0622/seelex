@@ -43,6 +43,12 @@ type ApprovalRequest struct {
 	DiffPaths         []string
 	Timeout           time.Duration
 	PermissionRequest bool
+	// AlwaysAsk 是工具声明的结构性「每次都必须问一次」标记（来源：
+	// backend/limit/policy decls.go 的 Decl.AlwaysAsk，由权限门桥接器填充）。
+	// 它覆盖 full 权限档的自动放行：full 只放行 !AlwaysAsk 的权限请求，
+	// AlwaysAsk 必须照常开卡等用户决议——即使 Judge 在 ApprovalNever 下
+	// 也会返回 ask（见 docs/arch/permission-model-v2.md）。
+	AlwaysAsk bool
 	// Execution 是本次调用的**计划执行面**摘要（2026-11-20 沙箱改造 M5）：
 	// 进程类工具经沙箱网关执行，卡片显示"批准的是命令 + 沙箱组合"。
 	// nil = 非进程类调用（或老调用方没带），读面不渲染执行面行。

@@ -4656,6 +4656,11 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   max-height: calc(100vh - 48px);
   overflow: hidden;
 }
+/* 审批卡是会话级待处理交互，不是全局模态：遮罩只做视觉压暗、不吞指针事件，
+   侧栏会话行仍能收真实点击以切换会话；卡片本体保持 auto，按钮与键盘操作照旧。
+   作用域限定在 #interaction-modal，其它 .modal 的模态阻断语义不变。 */
+#interaction-modal { pointer-events: none; }
+#interaction-modal .interaction-modal-card { pointer-events: auto; }
 .interaction-modal-scroll {
   min-height: 0;
   overflow: auto;
@@ -5722,6 +5727,9 @@ input[type="checkbox"].ui-switch:disabled {
 .new-project-composer-head small,
 .new-project-existing-head small { color: var(--faint); font-size: 12px; line-height: 1.45; }
 .new-project-composer-head .primary { flex: none; min-height: 30px; padding: 0 12px; font-size: 12px; }
+.new-project-path-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.new-project-path-input { width: 100%; min-width: 0; font-family: var(--font-mono); }
+.new-project-path-add { min-height: var(--control-h); font-size: 12px; white-space: nowrap; }
 .new-project-drafts { display: grid; gap: 5px; max-height: 230px; overflow-y: auto; }
 .new-project-empty { padding: 12px 8px; border: 1px dashed var(--border-strong); border-radius: var(--r-md); color: var(--faint); font-size: 12px; text-align: center; }
 .new-project-draft-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) 24px; gap: 8px; align-items: center; min-width: 0; padding: 7px 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }

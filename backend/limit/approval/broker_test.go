@@ -160,6 +160,60 @@ func TestPermissionAutoApprovalClosesFullAccessEnqueueRace(t *testing.T) {
 	}
 }
 
+// TestAlwaysAskPermissionRequestNeverAutoApproved：AlwaysAsk 权限请求在 full 档下仍必须开卡等用户决议。
+// full 自动放行只覆盖 !AlwaysAsk 的权限请求；AlwaysAsk（web_search/session_spawn/...）结构性必须
+// 开卡等用户决议，也不能被 ResolveAllFor 顺手结掉。
+func TestAlwaysAskPermissionRequestNeverAutoApproved(t *testing.T) {
+	broker := NewApprovalBroker(nil)
+	defer broker.Shutdown()
+	broker.SetPermissionAutoApprovalFor("session-a", true)
+
+	result := make(chan ApprovalDecision, 1)
+	go func() {
+		decision, err := broker.Request(context.Background(), ApprovalRequest{
+			ID: "perm-always-ask", SessionID: "session-a",
+			PermissionRequest: true, AlwaysAsk: true,
+		})
+		if err == nil {
+			result <- decision
+		}
+	}()
+
+	waitApprovalPending(t, broker, "session-a", 1)
+	select {
+	case decision := <-result:
+		t.Fatalf("AlwaysAsk 权限请求被 full 自动放行：%#v", decision)
+	case <-time.After(30 * time.Millisecond):
+	}
+	if count := broker.ResolveAllFor("session-a", ApprovalDecision{OptionID: "allow"}); count != 0 {
+		t.Fatalf("ResolveAllFor 结掉了 %d 笔 AlwaysAsk 待批，want 0", count)
+	}
+	select {
+	case decision := <-result:
+		t.Fatalf("AlwaysAsk 待批被 ResolveAllFor 放行：%#v", decision)
+	default:
+	}
+	if err := broker.Resolve("perm-always-ask", ApprovalDecision{OptionID: "allow"}); err != nil {
+		t.Fatalf("Resolve(AlwaysAsk): %v", err)
+	}
+	select {
+	case decision := <-result:
+		if decision.OptionID != "allow" {
+			t.Fatalf("用户显式 allow 后的决议 = %#v", decision)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("AlwaysAsk 待批在用户显式 resolve 后未返回")
+	}
+
+	// 对照：非 AlwaysAsk 的权限请求在 full 下仍自动放行。
+	decision, err := broker.Request(context.Background(), ApprovalRequest{
+		ID: "perm-normal", SessionID: "session-a", PermissionRequest: true,
+	})
+	if err != nil || decision.OptionID != "allow" {
+		t.Fatalf("普通权限请求 full 自动放行 = %#v, err=%v", decision, err)
+	}
+}
+
 func TestApprovalSessionAttributionAndPendingQueries(t *testing.T) {
 	broker := NewApprovalBroker(nil)
 	events := make(chan string, 8)

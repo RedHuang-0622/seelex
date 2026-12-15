@@ -45,7 +45,7 @@ S3 分层删除。仍在的遗留面：
 
 | 文件 | 职责 |
 |---|---|
-| [`decls.go`](decls.go) | 权限 v2 的**工具事实声明表**（判定的唯一事实来源）：按注册包聚合的 `defaultpolicy.Decl`（Effect/Risk/AlwaysAsk/PathArgs）、静态查表、动态工具保守声明、缺失声明错误文案。委派点（`subagents_dispatch` / `goal_plan` / `subagent_dispatch`）带 `AlwaysAsk` |
+| [`decls.go`](decls.go) | 权限 v2 的**工具事实声明表**（判定的唯一事实来源）：按注册包聚合的 `defaultpolicy.Decl`（Effect/Risk/AlwaysAsk/PathArgs）、静态查表、动态工具保守声明、缺失声明错误文案。`job_list` / `job_output` 按只读观测面声明为 `FSRead/Routine`，`job_kill` / `job_close` 按控制面声明为 `Proc/Routine`。委派点（`subagents_dispatch` / `goal_plan` / `subagent_dispatch`）带 `AlwaysAsk` |
 | [`policy.go`](policy.go) | 路由组名与位常量（dto alias）、路由组目录表（LMRW）、按名字路由、glob 匹配；表只服务目录/分类，不是判据 |
 | [`policy_shell.go`](policy_shell.go) | 委派面名单（`DelegationAskTools`）与默认配置装配（规则表层已随 S3b 删除） |
 | [`profile_migrate.go`](profile_migrate.go) | 旧档位 → 四模式的**唯一映射**（`ProfileForLegacyTier` / `ProfileForLegacyTierMode` / `ProfileValueMode` / `ResolveProfileValue`；未知值 fail-closed 到 confirm） |
@@ -195,6 +195,8 @@ go test ./test/ -run 'TestEveryRegisteredToolIsRouted|TestEveryRegisteredToolHas
 - `func TestToolDeclTableIsWellFormed(t *testing.T)` — TestToolDeclTableIsWellFormed 钉住声明表本体（权限 v2 S1）：
 - `func TestDeclaredToolsAreRouted(t *testing.T)` — TestDeclaredToolsAreRouted 钉住"声明表与路由组表同源"：
 - `func TestEveryRoutedToolNameIsDeclared(t *testing.T)` — TestEveryRoutedToolNameIsDeclared 是上一条的反向：路由组表里的每个精确工具名
+- `func TestJobToolsDeclSplitObservationVsControl(t *testing.T)` — TestJobToolsDeclSplitObservationVsControl 钉住 job_* 声明按副作用拆成两行：
+- `func TestJobToolsApprovalBehaviorByMode(t *testing.T)` — TestJobToolsApprovalBehaviorByMode 用上游 Judge + 本包声明表钉住拆分后的审批行为：
 - `func TestDynamicToolDeclIsConservative(t *testing.T)` — TestDynamicToolDeclIsConservative 钉住动态工具的保守口径：
 - `func TestLookupToolDeclReturnsCopy(t *testing.T)` — TestLookupToolDeclReturnsCopy 钉住读面不泄露表本体：调用方改 PathArgs
 

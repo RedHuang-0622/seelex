@@ -41,6 +41,7 @@ const (
 type approvalPending struct {
 	interaction model.Interaction
 	sessionID   string
+	alwaysAsk   bool
 	result      chan ApprovalDecision
 }
 
@@ -176,9 +177,13 @@ func (broker *ApprovalBroker) Request(ctx context.Context, request ApprovalReque
 		request.ID = fmt.Sprintf("approval-%d", time.Now().UnixNano())
 	}
 	interaction := Interaction{ID: request.ID, SessionID: request.SessionID, Kind: "approval", Title: "操作审批", Question: request.Question, Risk: request.Risk, ToolName: request.ToolName, Preview: request.Preview, DiffPaths: append([]string(nil), request.DiffPaths...), Options: append([]InteractionOption(nil), request.Options...), OpenedAt: time.Now(), Timeout: request.Timeout, Proposal: request.Proposal, Execution: request.Execution}
-	pending := &approvalPending{interaction: interaction, sessionID: request.SessionID, result: make(chan ApprovalDecision, 1)}
+	pending := &approvalPending{interaction: interaction, sessionID: request.SessionID, alwaysAsk: request.AlwaysAsk, result: make(chan ApprovalDecision, 1)}
 	broker.mu.Lock()
-	if request.PermissionRequest && broker.permissionAutoApprovedLocked(request.SessionID) {
+	// full 档自动放行只覆盖普通权限请求；AlwaysAsk 是工具声明的结构性
+	// "必须问一次"（web_search/session_spawn/im_send/...），即使 full 也必须
+	// 开卡等用户决议——Judge 在 ApprovalNever 下也会先返回 ask，卡不能在这里
+	// 被自动吞掉。
+	if request.PermissionRequest && !request.AlwaysAsk && broker.permissionAutoApprovedLocked(request.SessionID) {
 		broker.mu.Unlock()
 		// 自动放行返回 "allow"（**不**返回 "always"）：全权是会话级、可撤销
 		// 的模式，不能顺手往共享 checker 里写一条永久 allow 规则——那会让
@@ -245,11 +250,12 @@ func (broker *ApprovalBroker) ResolveAll(decision ApprovalDecision) int {
 
 // ResolveAllFor 结掉指定会话（空 = 进程级/无归属）当前全部待批审批，返回
 // 结案笔数。归属严格相等：别的会话的待批不在此列（跨会话放行是污染）。
+// AlwaysAsk 结构性必须询问，不能随 full 档一起被批量放行，留在待批等用户决议。
 func (broker *ApprovalBroker) ResolveAllFor(sessionID string, decision ApprovalDecision) int {
 	broker.mu.Lock()
 	matched := make(map[string]*approvalPending)
 	for id, request := range broker.pending {
-		if request.sessionID != sessionID {
+		if request.sessionID != sessionID || request.alwaysAsk {
 			continue
 		}
 		matched[id] = request

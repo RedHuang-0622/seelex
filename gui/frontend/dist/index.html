@@ -1001,7 +1001,8 @@
     </div>
   </div>
 
-  <div id="interaction-modal" class="modal hidden" role="dialog" aria-modal="true">
+  <!-- 审批卡是会话级非模态对话框：不阻断侧栏切换，因此 aria-modal=false（背景仍可交互）。 -->
+  <div id="interaction-modal" class="modal hidden" role="dialog" aria-modal="false" aria-labelledby="interaction-title">
     <div class="modal-card interaction-modal-card">
       <div class="interaction-modal-scroll">
         <div class="risk-label" id="interaction-risk">approval</div>
@@ -1079,6 +1080,11 @@
             <div><strong>新建项目</strong><small>先加入待创建列表，最后一次性登记；不会立刻切换当前任务。</small></div>
             <button id="new-project-create" class="primary" type="button" disabled>创建项目</button>
           </div>
+          <form id="new-project-path-form" class="new-project-path-form" novalidate>
+            <label class="sr-only" for="new-project-path-input">本地项目目录绝对路径</label>
+            <input id="new-project-path-input" class="new-project-path-input" type="text" name="path" placeholder="输入本地目录绝对路径，例如 D:\work\my-project" autocomplete="off" spellcheck="false">
+            <button id="new-project-path-add" class="secondary new-project-path-add" type="submit">加入待创建列表</button>
+          </form>
           <div id="new-project-drafts" class="new-project-drafts" aria-live="polite">
             <div class="new-project-empty">尚未加入项目文件夹</div>
           </div>
@@ -1101,9 +1107,14 @@
       <div class="new-session-step">
         <div class="new-project-composer">
           <div class="new-project-composer-head">
-            <div><strong>本地文件夹</strong><small>选择任意本地目录加入当前 Dot 的项目管理表。</small></div>
+            <div><strong>本地文件夹</strong><small>输入本地目录绝对路径，或选择任意本地目录加入当前 Dot 的项目管理表。</small></div>
             <button id="dot-ws-picker-folder" class="primary" type="button">选择文件夹…</button>
           </div>
+          <form id="dot-ws-picker-path-form" class="new-project-path-form" novalidate>
+            <label class="sr-only" for="dot-ws-picker-path-input">本地文件夹绝对路径</label>
+            <input id="dot-ws-picker-path-input" class="new-project-path-input" type="text" name="path" placeholder="输入本地目录绝对路径，例如 D:\work\my-project" autocomplete="off" spellcheck="false">
+            <button id="dot-ws-picker-path-add" class="secondary new-project-path-add" type="submit">加入项目管理</button>
+          </form>
         </div>
         <div class="new-project-existing-head"><strong>已有项目</strong><small>点击已有工作区直接加入项目管理表。</small></div>
         <div id="dot-ws-picker-list" class="stack-list"></div>

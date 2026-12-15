@@ -1388,7 +1388,10 @@ deps, view := gui.DriverDependencies(gui.DriverPortSet{
   （interaction.answer）、`Resume`（session.resume）、`Meta` 的置顶位（session.pin）、
   `Observations`、`Residency`、`Draft`（session.create + session.resume）。观察者注册由
   装配器补 `observer_id/driver_id`；视图会话切换时先 `observer.unregister` 再注册新
-  `filter`，否则同一连接的第二观察者会被 hubclient 拒绝，界面退化成只读一次快照；
+  `filter`，否则同一连接的第二观察者会被 hubclient 拒绝，界面退化成只读一次快照。
+  `replay` 帧里的条目与实时帧共用同一份 push 投影（`board_event` 保持 `board.event`，
+  不把 `@board` 保留流当会话键）；旧流关闭后的 `ReplaySince` 不再尝试注册，避免与下一条
+  主订阅争抢同一连接的唯一观察者槽位；
 - **部分接**：`Turn` 的另外四格是本进程语义（split 下没有本进程回合），`Meta` 的别名/
   排序位没有线上方法；`SessionCatalog` 的 `GetSessionTranscript` / `SessionInputIndex` /
   `WaitCatalogRefresh` 明说未接线；
