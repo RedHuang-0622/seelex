@@ -11,7 +11,7 @@ import (
 	"github.com/RedHuang-0622/seelex/internal/model"
 )
 
-func TestReadFileDescriptionAndSchemaDeclareLineRanges(t *testing.T) {
+func TestReadFileDescriptionAndSchemaDeclareOffsetLimit(t *testing.T) {
 	var gotDesc string
 	var gotSchema map[string]interface{}
 	router := NewRouter(Deps{
@@ -24,7 +24,7 @@ func TestReadFileDescriptionAndSchemaDeclareLineRanges(t *testing.T) {
 	})
 	router.Register()
 
-	for _, needle := range []string{"start_line", "end_line", "read_tool_result"} {
+	for _, needle := range []string{"offset", "limit", "line numbers", "read_tool_result"} {
 		if !strings.Contains(gotDesc, needle) {
 			t.Fatalf("read_file description %q missing %q", gotDesc, needle)
 		}
@@ -33,7 +33,10 @@ func TestReadFileDescriptionAndSchemaDeclareLineRanges(t *testing.T) {
 	if !ok {
 		t.Fatalf("read_file schema missing properties: %#v", gotSchema)
 	}
-	for _, field := range []string{"path", "start_line", "end_line"} {
+	if len(props) != 3 {
+		t.Fatalf("read_file schema should expose exactly path/offset/limit, got %v", props)
+	}
+	for _, field := range []string{"path", "offset", "limit"} {
 		prop, ok := props[field].(map[string]interface{})
 		if !ok {
 			t.Fatalf("read_file schema missing property %q", field)
@@ -71,12 +74,13 @@ func TestScopedReadFileSizeLimitGate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("small file within limit failed: %v", err)
 	}
-	if got != smallContent {
-		t.Fatalf("small file = %q, want %q", got, smallContent)
+	want := "1\tline1\n2\tline2"
+	if got != want {
+		t.Fatalf("small file = %q, want %q", got, want)
 	}
 }
 
-func TestScopedReadFileLineRangeMatrixAndLongLine(t *testing.T) {
+func TestScopedReadFileNumberedWindowAndLongLine(t *testing.T) {
 	root := t.TempDir()
 	longLine := strings.Repeat("x", 128*1024)
 	content := "alpha\n" + longLine + "\ngamma\ndelta"
@@ -101,13 +105,12 @@ func TestScopedReadFileLineRangeMatrixAndLongLine(t *testing.T) {
 		args string
 		want string
 	}{
-		{name: "full file omitted", args: `{"path":"matrix.txt"}`, want: content},
-		{name: "only start_line", args: `{"path":"matrix.txt","start_line":3}`, want: "gamma\ndelta"},
-		{name: "only end_line", args: `{"path":"matrix.txt","end_line":2}`, want: "alpha\n" + longLine},
-		{name: "both start and end", args: `{"path":"matrix.txt","start_line":2,"end_line":3}`, want: longLine + "\ngamma"},
-		{name: "trailing nl full", args: `{"path":"trailing.txt"}`, want: trailingNL},
-		{name: "trailing nl start_line to eof", args: `{"path":"trailing.txt","start_line":2}`, want: "two\nthree\n"},
-		{name: "trailing nl range", args: `{"path":"trailing.txt","start_line":1,"end_line":2}`, want: "one\ntwo"},
+		{name: "full file omitted", args: `{"path":"matrix.txt"}`, want: "1\talpha\n2\t" + longLine + "\n3\tgamma\n4\tdelta"},
+		{name: "offset to eof", args: `{"path":"matrix.txt","offset":3}`, want: "3\tgamma\n4\tdelta"},
+		{name: "offset and limit", args: `{"path":"matrix.txt","offset":2,"limit":2}`, want: "2\t" + longLine + "\n3\tgamma\n[read_file: truncated; next offset=4]"},
+		{name: "trailing nl full", args: `{"path":"trailing.txt"}`, want: "1\tone\n2\ttwo\n3\tthree"},
+		{name: "trailing nl offset", args: `{"path":"trailing.txt","offset":2}`, want: "2\ttwo\n3\tthree"},
+		{name: "truncation notice", args: `{"path":"trailing.txt","limit":2}`, want: "1\tone\n2\ttwo\n[read_file: truncated; next offset=3]"},
 		{name: "empty file", args: `{"path":"empty.txt"}`, want: ""},
 	}
 	for _, tc := range cases {
@@ -122,7 +125,9 @@ func TestScopedReadFileLineRangeMatrixAndLongLine(t *testing.T) {
 		})
 	}
 
-	if _, err := router.scopedReadFile(ctx, `{"path":"matrix.txt","start_line":99}`); err == nil {
-		t.Fatal("expected error when start_line exceeds file length")
+	if _, err := router.scopedReadFile(ctx, `{"path":"matrix.txt","offset":99}`); err == nil {
+		t.Fatal("expected error when offset exceeds file length")
+	} else if !strings.Contains(err.Error(), "offset 99 exceeds file length 4") {
+		t.Fatalf("offset overflow error = %q", err.Error())
 	}
 }

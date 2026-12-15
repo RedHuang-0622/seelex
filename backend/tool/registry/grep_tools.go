@@ -10,31 +10,21 @@ import (
 	"strings"
 )
 
+// grepInlineLimit 对齐 DSH grep 的内联上限：最多返回 250 条命中，超出时在末尾
+// 输出一行截断提示并保留前 250 条；不再把上限做成模型参数，减少调用形状负担。
+const grepInlineLimit = 250
+
 type scopedGrepInput struct {
-	Pattern    string `json:"pattern"`
-	Path       string `json:"path,omitempty"`
-	Glob       string `json:"glob,omitempty"`
-	MaxResults int    `json:"max_results,omitempty"`
-	Regex      bool   `json:"regex,omitempty"`
+	Pattern string `json:"pattern"`
+	Path    string `json:"path,omitempty"`
+	Include string `json:"include,omitempty"`
 }
 
-type scopedGrepResult struct {
-	Path    string `json:"path"`
-	LineNum int    `json:"line_num"`
-	Content string `json:"content"`
-}
-
-// lineMatcher 是 grep_search 的行匹配判据：默认字面包含，regex:true 时按 Go
-// 正则逐行匹配。判据只在 newLineMatcher 一处构造，避免"编译一次"与"逐行匹配"
-// 两处漂移。
+// lineMatcher 是 grep_search 的行匹配判据：按 Go 正则逐行匹配。
+// 判据只在 newLineMatcher 一处构造，避免"编译一次"与"逐行匹配"两处漂移。
 type lineMatcher func(line string) bool
 
-func newLineMatcher(pattern string, useRegex bool) (lineMatcher, error) {
-	if !useRegex {
-		return func(line string) bool {
-			return strings.Contains(line, pattern)
-		}, nil
-	}
+func newLineMatcher(pattern string) (lineMatcher, error) {
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return nil, fmt.Errorf("grep_search: invalid args: invalid regex: %w", err)
@@ -48,9 +38,9 @@ func (r *Router) scopedGrep(ctx context.Context, argsJSON string) (string, error
 		return "", fmt.Errorf("grep_search: invalid args: %w", err)
 	}
 	if input.Pattern == "" {
-		return "[]", nil
+		return "", fmt.Errorf("grep_search: pattern is required")
 	}
-	matches, err := newLineMatcher(input.Pattern, input.Regex)
+	matches, err := newLineMatcher(input.Pattern)
 	if err != nil {
 		return "", err
 	}
@@ -58,12 +48,10 @@ func (r *Router) scopedGrep(ctx context.Context, argsJSON string) (string, error
 	if err != nil {
 		return "", err
 	}
-	if input.MaxResults <= 0 {
-		input.MaxResults = r.deps.GrepMaxResults // limits.grep_max_results（默认 20）
-	}
 	walkCtx, cancelWalk := walkContext(ctx, r.walkTimeout())
 	defer cancelWalk()
-	results := make([]scopedGrepResult, 0)
+	lines := make([]string, 0, 16)
+	truncated := false
 	err = filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
 			return nil
@@ -74,54 +62,65 @@ func (r *Router) scopedGrep(ctx context.Context, argsJSON string) (string, error
 			}
 			return nil
 		}
-		if input.Glob != "" {
-			matched, matchErr := filepath.Match(input.Glob, info.Name())
-			if matchErr != nil || !matched {
-				return nil
-			}
+		if input.Include != "" && !grepIncludeMatches(input.Include, root, path) {
+			return nil
 		}
 		select {
 		case <-walkCtx.Done():
-			return filepath.SkipAll // 超时 = 另一种截断，返回已收集结果
+			truncated = true
+			return filepath.SkipAll
 		default:
 		}
 		data, readErr := os.ReadFile(path)
 		if readErr != nil {
 			return nil
 		}
+		display, _ := r.deps.ProjectScope.RelativeFor(r.sessionKey(ctx), path)
+		display = filepath.ToSlash(display)
 		for index, line := range strings.Split(string(data), "\n") {
-			if matches(line) {
-				display, _ := r.deps.ProjectScope.RelativeFor(r.sessionKey(ctx), path)
-				results = append(results, scopedGrepResult{Path: display, LineNum: index + 1, Content: strings.TrimSpace(line)})
-				if len(results) >= input.MaxResults {
-					return filepath.SkipAll
-				}
+			if !matches(line) {
+				continue
 			}
+			if len(lines) >= grepInlineLimit {
+				truncated = true
+				return filepath.SkipAll
+			}
+			lines = append(lines, fmt.Sprintf("%s:%d:%s", display, index+1, strings.TrimSuffix(line, "\r")))
 		}
 		return nil
 	})
-	if err != nil && len(results) == 0 {
+	if err != nil && len(lines) == 0 {
 		return "", fmt.Errorf("grep_search: walk: %w", err)
 	}
-	// 遍历超时：与 MaxResults 同语义的另一种截断——返回已收集的部分
-	// 结果（契约保持数组；模型可从数量感知不完整）。
-	output, err := json.Marshal(results)
-	if err != nil {
-		return "", fmt.Errorf("grep_search: marshal: %w", err)
+	if truncated {
+		lines = append(lines, fmt.Sprintf("[grep_search: truncated at %d matches; narrow path or include]", grepInlineLimit))
 	}
-	return string(output), nil
+	if len(lines) == 0 {
+		return "No matches found.", nil
+	}
+	return strings.Join(lines, "\n"), nil
 }
 
-// grepDescription 说明 grep_search 的匹配语义：默认字面包含，regex:true 才按
-// Go 正则逐行匹配；含 `|` / 锚点 / 字符类等写法必须显式打开，否则会按字面匹配
-// 并可能返回空数组。
+// grepIncludeMatches 用 slash 相对路径或 basename 匹配单个 include glob
+// （复用 glob_match.go 的 matchGlobPattern，支持 **；`*.go` 仍按文件名匹配）。
+func grepIncludeMatches(include, root, path string) bool {
+	if rel, err := filepath.Rel(root, path); err == nil {
+		if matchGlobPattern(include, filepath.ToSlash(rel)) {
+			return true
+		}
+	}
+	return matchGlobPattern(include, filepath.Base(path))
+}
+
+// grepDescription 说明 grep_search 的极简契约：正则匹配、path/include 可选、
+// 紧凑 path:line:content 文本输出、固定 250 条内联上限与截断提示。
 func grepDescription() string {
-	return "Search file contents inside the bound project. Matching is literal " +
-		"substring by default; set regex:true to treat pattern as a Go regular " +
-		"expression matched per line (alternation like `a|b`, anchors, and " +
-		"character classes require regex:true; without it they match literally and " +
-		"may return no results). Returns a JSON array of {path, line_num, content}, " +
-		"truncated at max_results."
+	return "Search file contents inside the bound project with a Go regular expression " +
+		"(matched per line). Optional `path` narrows to a file or directory; optional " +
+		"`include` is a single glob filter supporting ** (e.g. `*.go`, `pkg/**/*.go`). " +
+		"Returns up to 250 matches as compact `path:line:content` lines with original " +
+		"indentation preserved; if the limit is exceeded a final truncation notice line " +
+		"is appended. Returns `No matches found.` when nothing matches."
 }
 
 func grepSchema() map[string]interface{} {
@@ -129,28 +128,16 @@ func grepSchema() map[string]interface{} {
 		"type": "object",
 		"properties": map[string]interface{}{
 			"pattern": map[string]interface{}{
-				"type": "string",
-				"description": "Text to search for in each line. Literal substring by default; " +
-					"when regex is true, a Go regular expression (e.g. `a|b`, `^func `).",
+				"type":        "string",
+				"description": "Go regular expression to search for, matched per line (e.g. `HeadRefName|headRefName`).",
 			},
 			"path": map[string]interface{}{
 				"type":        "string",
-				"description": "Optional relative directory or file inside the bound project to search (default: project root).",
+				"description": "Optional file or directory relative to the bound project (default: project root).",
 			},
-			"glob": map[string]interface{}{
+			"include": map[string]interface{}{
 				"type":        "string",
-				"description": "Optional filename glob filter matched against the file's base name, e.g. `*.go`.",
-			},
-			"max_results": map[string]interface{}{
-				"type": "integer",
-				"description": "Optional maximum number of matching lines to return " +
-					"(default: configured grep_max_results, 20). Results beyond the limit are truncated.",
-			},
-			"regex": map[string]interface{}{
-				"type": "boolean",
-				"description": "Optional, default false. When true, pattern is compiled as a Go regular " +
-					"expression and matched per line; invalid syntax returns an error. Use true for " +
-					"alternation (`|`), anchors, or classes.",
+				"description": "Optional single glob filter for file paths, supporting ** (e.g. `*.go`, `pkg/**/*.go`).",
 			},
 		},
 		"required": []string{"pattern"},

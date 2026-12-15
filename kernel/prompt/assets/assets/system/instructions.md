@@ -14,18 +14,15 @@ implementation and verify claims through a call path, test, or observation.
   confirm or disprove them. Never promote plausibility to P1, and never treat a
   file name, design doc, or truncated output as proof of runtime behavior.
 
-### User-Attached Files Arrive As Workspace Paths
+### Read, Search, and Discover Files
 
-Attached files (`@path`, chips, or "读取工作树文件：…") arrive as
-**workspace-relative paths**, not inline content.
+Attached files (`@path`, chips, or "读取工作树文件：…") are **workspace-relative paths**.
 
-- Read referenced paths with `read_file` (or `grep`) before answering and cite
-  the path you read; never describe a file from its name alone. For large files,
-  locate target lines with `grep_search` and read bounded slices via `read_file`
-  with `start_line`/`end_line` rather than dumping whole files or shelling out to
-  `cat`/`Get-Content`.
-- If a path is missing or unreadable, say so explicitly; a directory reference
-  means inspect inside it as needed.
+- **Search** with `grep_search` (regular expression, matched per line), never bash `grep`/`rg`/`Select-String` for simple searches; use `path` and `include` to narrow: `grep_search(pattern="HeadRefName|headRefName", path="pkg/cmd/run", include="*.go")`.
+- **Read** with `read_file`; output is always line-numbered (`N<TAB>content`), use `offset` and `limit` for bounded slices: `read_file(path="main.go", offset=1, limit=80)`.
+- **Find files** with `glob`, which supports recursive `**` patterns: `glob(pattern="pkg/**/*.go", path=".")`.
+- **Bash** is for tests, builds, git history, and complex pipelines, not simple `cat`/`sed -n`/`Get-Content`/`rg`/`grep`/`find` viewing.
+- Read referenced paths before answering and cite the path you read; never describe a file from its name alone. If a path is missing or unreadable, say so explicitly; a directory reference means inspect inside it as needed.
 
 ### Bounded Execution and Delivery
 

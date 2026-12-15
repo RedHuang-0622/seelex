@@ -313,8 +313,9 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
   它会立刻杀掉刚起的命令。硬超时合成 `exit=124`、被杀合成 `exit=137`，两者都把注记写进
   输出文件（否则模型只看到"命令突然结束"）；正常退出、硬超时、被杀、执行体 panic 四条路
   都必须落到 `finish` 恰好一次。
-- `read_file`：支持读取前 `os.Stat` 文件大小前置门禁（`Deps.ReadFileMaxBytes`，来自 `limits.read_file_max_bytes`，默认 1 MiB；超限报错并引导 `read_tool_result`）；上限内兼容全文件读取（省略 `start_line` / `end_line`）与 1-based 闭区间流式行范围读取（`streamWindowLines`，支持 `start_line`、`end_line` 四种组合与超长单行）。工具描述引导查看源码/测试优先使用 `read_file(path,start_line,end_line)`，避免在 Windows 下用 `bash` 的 `sed -n` / `Get-Content` 分段读取。
-- `grep_search`：默认按字面 `strings.Contains` 逐行匹配；可选 `regex: true` 时按 Go `regexp` 逐行匹配（含 `|`、锚点、字符类等必须显式打开），非法正则返回 `grep_search: invalid args: invalid regex: ...` 而不是空数组。`glob`、`max_results`、隐藏目录跳过与遍历超时截断语义保持不变；匹配判据集中在 `grep_tools.go` 的 `newLineMatcher`。
+- `read_file`：极简单协议 `path`（必填）+ `offset`（1-based 首行，默认 1）+ `limit`（最多返回行数，默认 2000）；始终返回带 1-based 行号的文本行 `N\t<content>`（单一输出格式，无 `line_numbers` 开关）；截断时末尾追加 `[read_file: truncated; next offset=X]`；空文件返回空串；`offset` 越界显式报错。保留读取前 `os.Stat` 大小门禁（`Deps.ReadFileMaxBytes`，来自 `limits.read_file_max_bytes`，默认 1 MiB；超限报错并引导 `read_tool_result`）；旧 `streamWindowLines`/`windowLines` 及 `start_line`/`end_line`/`line_numbers` 已删除。描述引导优先 `read_file(path,offset,limit)`，避免在 Windows 下用 `bash` 的 `sed -n` / `Get-Content`。
+- `grep_search`：极简三字段 schema `pattern`（必填，Go 正则逐行匹配）+ `path`（可选，文件或目录）+ `include`（可选单个 glob，支持 `**`，按相对路径或 basename 匹配）；非法正则返回 `grep_search: invalid args: invalid regex: ...`；空 pattern 显式报错。输出为紧凑文本 `path:line:content`（保留原始缩进，仅去行尾 `\r`）；固定内联上限 250 条（`grepInlineLimit`），超限时末尾追加一行 `[grep_search: truncated at 250 matches; narrow path or include]`；无命中返回 `No matches found.`。匹配判据集中在 `grep_tools.go` 的 `newLineMatcher`；隐藏目录/重目录跳过与遍历超时截断语义保留。
+- `glob`：`pattern` + `path`；递归匹配复用 `matchGlobPattern`，按相对路径（slash）或 basename 匹配并支持 `**`（如 `pkg/**/*.go`）；跳过隐藏目录与 `heavyDirNames` 重目录。
 - **进程树终止靠 `security.ProcessTree`（Windows = Job Object，POSIX = 进程组）**：
   `exec.CommandContext` 到点只杀直接子进程（bash），`taskkill /T` 也杀不到——MSYS2/Git Bash
   的 fork 子 shell 不一定挂在直接父进程下，实测 `bash -c "(sleep 0.5; echo GRANDCHILD) &
@@ -686,18 +687,23 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 
 ### grep_tools.go
 
-- `func newLineMatcher(pattern string, useRegex bool) (lineMatcher, error)` — newLineMatcher 构造 grep_search 的行匹配判据：默认字面包含，regex:true 时编译 Go 正则。
+- `func newLineMatcher(pattern string) (lineMatcher, error)` — newLineMatcher 构造 grep_search 的唯一行匹配判据：始终按 Go 正则逐行匹配。
 - `func (r *Router) scopedGrep(ctx context.Context, argsJSON string) (string, error)`
-- `func grepDescription() string` — grepDescription 说明 grep_search 默认字面、regex:true 才按正则匹配。
+- `func grepIncludeMatches(include, root, path string) bool` — grepIncludeMatches 用 slash 相对路径或 basename 匹配单个 include glob（复用 matchGlobPattern，支持 **）。
+- `func grepDescription() string` — grepDescription 说明 grep_search 的正则、path/include、紧凑输出与 250 截断语义。
 - `func grepSchema() map[string]interface`
 
 ### grep_tools_test.go
 
-- `func TestGrepSchemaDeclaresRegexAndFieldDescriptions(t *testing.T)` — 校验 grep_search 描述与 schema 补全 regex 及字段说明。
-- `func TestReadFileDescriptionSteersAwayFromShellOnWindows(t *testing.T)` — 校验 read_file 描述引导优先用行范围读取而非 shell 分段。
-- `func TestScopedGrepLiteralDefaultVsRegex(t *testing.T)` — 默认字面不匹配 `a|b`，regex:true 同时匹配两者。
-- `func TestScopedGrepInvalidRegexReturnsExplicitError(t *testing.T)` — 非法正则返回明确错误而非空数组。
-- `func TestScopedGrepGlobAndMaxResultsCompatibility(t *testing.T)` — 校验 glob、max_results 与隐藏文件跳过语义。
+- `func TestGrepSchemaDeclaresMinimalFields(t *testing.T)` — 断言 grep_search 描述与极简 schema（恰好 pattern/path/include）。
+- `func TestReadFileDescriptionSteersAwayFromShellOnWindows(t *testing.T)` — 断言 read_file 描述含 offset/limit 并引导优先于 shell 分段。
+- `func TestScopedGrepRegexAndCompactOutput(t *testing.T)` — 默认正则命中、紧凑 `path:line:content` 保留缩进、无命中固定文本。
+- `func TestScopedGrepInvalidRegexReturnsExplicitError(t *testing.T)` — 非法/空 pattern 返回明确错误。
+- `func TestScopedGrepIncludeAndCap(t *testing.T)` — include 递归 glob 过滤与 250 条上限截断提示。
+
+### glob_recursive_test.go
+
+- `func TestScopedGlobRecursiveDoubleStar(t *testing.T)` — 断言 `pkg/**/*.go` 与 `**/*.go` 递归 glob 命中。
 
 ### glob_match.go
 
@@ -966,8 +972,9 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func (r *Router) sessionKey(ctx context.Context) string` — sessionKey 返回执行 ctx 的会话键；未注入解析面时返回空键（进程默认根）。
 - `func (r *Router) Register()` — registerProjectScopedTools overrides the Seele builtin filesystem tools.
 - `func (r *Router) scopedReadFile(ctx context.Context, argsJSON string) (string, error)`
-- `func windowLines(content string, startLine, endLine int) (string, int, error)` — windowLines 是 read_file 的**行窗口判据**。
+- `func logicalLines(content string) []string` — logicalLines 把文件内容拆成逻辑行：末尾换行不产生额外空行，空文件返回 nil。
 - `func (r *Router) scopedGlob(ctx context.Context, argsJSON string) (string, error)`
+- `func globDescription() string` — globDescription 说明 glob 支持递归 `**` 并跳过隐藏/重目录。
 - `func (r *Router) walkTimeout() time.Duration` — walkTimeout 返回 glob/grep 目录遍历超时（limits.walk_timeout，默认 30s；
 - `func walkContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc)` — walkContext 构造遍历上下文：超时 >0 时包 WithTimeout；0 = 不限制
 - `func (r *Router) scopedWriteFile(ctx context.Context, argsJSON string) (string, error)`

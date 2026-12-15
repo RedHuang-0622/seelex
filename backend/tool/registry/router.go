@@ -1,7 +1,6 @@
 package registry
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -118,7 +117,7 @@ func (r *Router) Register() {
 	// 这条判据必须同源，否则增删一个工具会让两边漂移（见 scoped_names.go）。
 	r.deps.RegisterTool(ReadFileToolName, readFileDescription(), readFileSchema(), r.scopedReadFile)
 	r.deps.RegisterTool(GrepSearchToolName, grepDescription(), grepSchema(), r.scopedGrep)
-	r.deps.RegisterTool(GlobToolName, "Find matching files inside the bound project.", globSchema(), r.scopedGlob)
+	r.deps.RegisterTool(GlobToolName, globDescription(), globSchema(), r.scopedGlob)
 	r.deps.RegisterTool(WriteFileToolName, "Write a file inside the bound project.", writeFileSchema(), r.scopedWriteFile)
 	r.deps.RegisterTool(EditFileToolName, "Edit a file inside the bound project.", editFileSchema(), r.scopedEditFile)
 	allowBackground := r.asyncEnabled()
@@ -151,12 +150,18 @@ func (r *Router) Register() {
 	}
 }
 
+// readFileDefaultLimit 对齐 DSH read 的默认窗口：不传 limit 时最多返回 2000 行。
+const readFileDefaultLimit = 2000
+
 type scopedReadFileInput struct {
-	Path      string `json:"path"`
-	StartLine int    `json:"start_line,omitempty"`
-	EndLine   int    `json:"end_line,omitempty"`
+	Path   string `json:"path"`
+	Offset int    `json:"offset,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
 }
 
+// scopedReadFile 是收束后的单一读协议：始终输出带 1-based 行号的文本行
+// （N\t<content>），用 offset（默认 1）与 limit（默认 2000）控制窗口；
+// 不再维护"裸文本 / 行号文本"两套输出，也不再把行范围与行号做成两组参数。
 func (r *Router) scopedReadFile(ctx context.Context, argsJSON string) (string, error) {
 	var input scopedReadFileInput
 	if err := json.Unmarshal([]byte(argsJSON), &input); err != nil {
@@ -176,97 +181,50 @@ func (r *Router) scopedReadFile(ctx context.Context, argsJSON string) (string, e
 	if maxBytes := r.deps.ReadFileMaxBytes; maxBytes > 0 && info.Size() > maxBytes {
 		return "", fmt.Errorf("read_file: file %q size (%d bytes) exceeds configured limit (%d bytes); use read_tool_result to inspect archived large outputs or narrow the target file", input.Path, info.Size(), maxBytes)
 	}
-	if input.StartLine <= 0 && input.EndLine <= 0 {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return "", fmt.Errorf("read_file: read %q: %w", input.Path, err)
-		}
-		return string(data), nil
-	}
-	content, err := streamWindowLines(path, input.StartLine, input.EndLine)
+	data, err := os.ReadFile(path)
 	if err != nil {
-		if strings.HasPrefix(err.Error(), "read_file:") {
-			return "", err
-		}
 		return "", fmt.Errorf("read_file: read %q: %w", input.Path, err)
 	}
-	return content, nil
+	lines := logicalLines(string(data))
+	total := len(lines)
+	if total == 0 {
+		return "", nil
+	}
+	offset := input.Offset
+	if offset <= 0 {
+		offset = 1
+	}
+	limit := input.Limit
+	if limit <= 0 {
+		limit = readFileDefaultLimit
+	}
+	if offset > total {
+		return "", fmt.Errorf("read_file: offset %d exceeds file length %d", offset, total)
+	}
+	end := offset + limit - 1
+	if end > total {
+		end = total
+	}
+	out := make([]string, 0, end-offset+2)
+	for i := offset; i <= end; i++ {
+		out = append(out, fmt.Sprintf("%d\t%s", i, strings.TrimSuffix(lines[i-1], "\r")))
+	}
+	if end < total {
+		out = append(out, fmt.Sprintf("[read_file: truncated; next offset=%d]", end+1))
+	}
+	return strings.Join(out, "\n"), nil
 }
 
-// streamWindowLines 以流式按行读取的方式截取 1-based 闭区间 [startLine, endLine]，
-// 语义与 windowLines 逐字节一致（支持超长单行，不预先把整个文件读进内存）。
-func streamWindowLines(path string, startLine, endLine int) (string, error) {
-	if startLine <= 0 {
-		startLine = 1
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-
-	reader := bufio.NewReader(file)
-	effectiveEnd := 0
-	if endLine > 0 && endLine >= startLine {
-		effectiveEnd = endLine
-	}
-
-	var selected []string
-	lineNum := 0
-	endedWithNewline := false
-	for {
-		chunk, readErr := reader.ReadBytes('\n')
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return "", readErr
-		}
-		if len(chunk) > 0 {
-			lineNum++
-			hasNL := chunk[len(chunk)-1] == '\n'
-			if hasNL {
-				chunk = chunk[:len(chunk)-1]
-			}
-			endedWithNewline = hasNL
-			if lineNum >= startLine && (effectiveEnd == 0 || lineNum <= effectiveEnd) {
-				selected = append(selected, string(chunk))
-			}
-			if effectiveEnd > 0 && lineNum >= effectiveEnd {
-				return strings.Join(selected, "\n"), nil
-			}
-		}
-		if errors.Is(readErr, io.EOF) {
-			if lineNum == 0 || endedWithNewline {
-				lineNum++
-				if lineNum >= startLine && (effectiveEnd == 0 || lineNum <= effectiveEnd) {
-					selected = append(selected, "")
-				}
-			}
-			break
-		}
-	}
-	if startLine > lineNum {
-		return "", fmt.Errorf("read_file: start_line %d exceeds file length %d", startLine, lineNum)
-	}
-	return strings.Join(selected, "\n"), nil
-}
-
-// windowLines 是 read_file 的**行窗口判据**（本地面与远端面同一份）。
-//
-// 行号 1 起、区间左闭右开；end_line 只在"给了、不小于 start、且小于总行数"时收窄
-// （与历史行为逐字一致：end_line 超出总行数等于读到底）。
-func windowLines(content string, startLine, endLine int) (string, int, error) {
-	if startLine <= 0 {
-		startLine = 1
+// logicalLines 把文件内容拆成逻辑行：末尾换行不产生额外空行，空文件返回 nil。
+func logicalLines(content string) []string {
+	if content == "" {
+		return nil
 	}
 	lines := strings.Split(content, "\n")
-	start := startLine - 1
-	if start >= len(lines) {
-		return "", len(lines), fmt.Errorf("read_file: start_line %d exceeds file length %d", startLine, len(lines))
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
 	}
-	end := len(lines)
-	if endLine > 0 && endLine >= startLine && endLine < end {
-		end = endLine
-	}
-	return strings.Join(lines[start:end], "\n"), len(lines), nil
+	return lines
 }
 
 type scopedGlobInput struct {
@@ -306,8 +264,8 @@ func (r *Router) scopedGlob(ctx context.Context, argsJSON string) (string, error
 			return filepath.SkipAll // 超时 = 另一种截断，返回已收集结果
 		default:
 		}
-		if matchGlobPattern(input.Pattern, path) || matchGlobPattern(input.Pattern, info.Name()) {
-			display, _ := r.deps.ProjectScope.RelativeFor(r.sessionKey(ctx), path)
+		display, _ := r.deps.ProjectScope.RelativeFor(r.sessionKey(ctx), path)
+		if matchGlobPattern(input.Pattern, filepath.ToSlash(display)) || matchGlobPattern(input.Pattern, info.Name()) {
 			results = append(results, display)
 		}
 		return nil
@@ -644,7 +602,7 @@ func (r *Router) scopedToolTimeout(requestedSeconds int) time.Duration {
 }
 
 func readFileDescription() string {
-	return "Read a file inside the bound project. Supports full-file reading (when both start_line and end_line are omitted) or 1-based inclusive line-range reading via optional start_line and/or end_line (specify neither, either, or both). To inspect source code or tests, prefer read_file(path,start_line,end_line) over shelling out to `bash` commands such as `sed -n` or PowerShell `Get-Content` for line slices, especially on Windows. Files exceeding the configured read_file_max_bytes size limit fail before reading; use read_tool_result to inspect archived large tool outputs."
+	return "Read a file inside the bound project and return lines prefixed with their 1-based line numbers (`N<TAB>content`). `path` is required; optional `offset` is the 1-based first line (default 1) and optional `limit` is the maximum number of lines to return (default 2000). If more lines remain, a final `[read_file: truncated; next offset=X]` line tells you where to continue. Prefer read_file over shelling out to `bash` commands such as `sed -n` or PowerShell `Get-Content`, especially on Windows. Files exceeding the configured read_file_max_bytes size limit fail before reading; use read_tool_result to inspect archived large tool outputs."
 }
 
 func readFileSchema() map[string]interface{} {
@@ -655,18 +613,23 @@ func readFileSchema() map[string]interface{} {
 				"type":        "string",
 				"description": "Relative path to the file inside the bound project.",
 			},
-			"start_line": map[string]interface{}{
+			"offset": map[string]interface{}{
 				"type":        "integer",
-				"description": "Optional 1-based inclusive start line (omit to start from line 1).",
+				"description": "Optional 1-based first line to return (default 1).",
 			},
-			"end_line": map[string]interface{}{
+			"limit": map[string]interface{}{
 				"type":        "integer",
-				"description": "Optional 1-based inclusive end line (omit to read through end of file).",
+				"description": "Optional maximum number of lines to return (default 2000).",
 			},
 		},
 		"required": []string{"path"},
 	}
 }
+
+func globDescription() string {
+	return "Find matching files inside the bound project. Supports recursive `**` patterns (e.g. `**/*.go`, `pkg/**/*.go`); hidden directories and heavy directories such as node_modules, vendor, build and dist are skipped."
+}
+
 func globSchema() map[string]interface{} {
 	return map[string]interface{}{"type": "object", "properties": map[string]interface{}{"pattern": map[string]interface{}{"type": "string"}, "path": map[string]interface{}{"type": "string"}}, "required": []string{"pattern"}}
 }
