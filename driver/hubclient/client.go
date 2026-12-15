@@ -82,7 +82,8 @@ type Client struct {
 	opts   Options
 	reader *contracthub.FrameReader
 	writer *contracthub.FrameWriter
-	// 帧字节交错由 contract/hub.FrameWriter 自带的写锁串行化（每帧一行原子写出）。
+	// writeMu 让 call 与 Respond 不会把两帧的字节交错。
+	writeMu sync.Mutex
 
 	// connMu 保护 reader/writer/link 与连接状态机：重拨会整体换掉这三样，
 	// 读循环按代际（linkGen）判断自己是否还活着（见 reconnect.go）。
@@ -309,12 +310,17 @@ func (c *Client) callWithTimeout(ctx context.Context, method string, params any,
 // 板下发 invoke 时，宿主必须能在同一个连接上回一条 result/error 帧——协议帧本身支持
 // （id + result/error），缺的只是客户端侧的写入口。
 //
-// 写入与 call 共用一条连接：FrameWriter 的写锁保证每帧一行原子写出，不会交错。
+// 写入与 call 共用一条连接，因此要拿写锁：两条 goroutine 同时写会把帧字节交错，
+// 对端读到的就是半条 JSON。
 func (c *Client) Respond(id string, result any) error {
 	if id == "" {
 		return fmt.Errorf("hubclient: Respond 需要请求 id")
 	}
-	return c.writeResult(id, result)
+	frame, err := contracthub.NewResultFrame(id, result)
+	if err != nil {
+		return fmt.Errorf("hubclient: 回执编码失败: %w", err)
+	}
+	return c.writeFrame(frame)
 }
 
 // RespondError 用错误帧回答一条对端请求（拒绝时不编造成功结果）。
@@ -325,54 +331,28 @@ func (c *Client) RespondError(id string, protocol *contracthub.ProtocolError) er
 	return c.writeFrame(contracthub.NewErrorFrame(id, protocol))
 }
 
-// currentWriter 取当前连接代际的写口；断链/关闭期间直接回哨兵错误。
-func (c *Client) currentWriter() (*contracthub.FrameWriter, uint64, error) {
-	c.connMu.Lock()
-	defer c.connMu.Unlock()
-	if c.closing {
-		return nil, 0, ErrClosed
-	}
-	if c.linkState != linkUp {
-		return nil, 0, ErrLinkLost
-	}
-	return c.writer, c.linkGen, nil
-}
-
-// writeFrame 在**当前连接代际**上写一帧（RespondError 的写口）。
+// writeFrame 在**当前连接代际**上写一帧（Respond/RespondError 的唯一写口）。
 //
-// 与 callRaw 同一条判据：写失败（帧超限/编码失败除外）就是断链，交给 markLost 收尾；
+// 与 callRaw 同一条判据：写失败（帧超限除外）就是断链，交给 markLost 收尾；
 // 断链期间直接回 ErrLinkLost，不往旧句柄上继续写。
 func (c *Client) writeFrame(frame contracthub.Frame) error {
-	writer, gen, err := c.currentWriter()
-	if err != nil {
-		return err
+	c.connMu.Lock()
+	if c.closing {
+		c.connMu.Unlock()
+		return ErrClosed
 	}
-	err = writer.WriteFrame(frame)
-	if err == nil {
-		return nil
+	if c.linkState != linkUp {
+		c.connMu.Unlock()
+		return ErrLinkLost
 	}
-	if contracthub.IsEncodeError(err) {
-		return fmt.Errorf("hubclient: 写回执失败: %w", err)
-	}
-	if errors.Is(err, contracthub.ErrFrameTooLarge) {
-		return fmt.Errorf("hubclient: 写回执失败: %w", err)
-	}
-	c.markLost(gen, err)
-	return fmt.Errorf("hubclient: 写回执失败: %w", err)
-}
+	writer, gen := c.writer, c.linkGen
+	c.connMu.Unlock()
 
-// writeResult 走直接编码路径写一条成功回执（不经 RawMessage 二次编码）。
-func (c *Client) writeResult(id string, result any) error {
-	writer, gen, err := c.currentWriter()
-	if err != nil {
-		return err
-	}
-	err = writer.WriteResultFrame(id, result)
+	c.writeMu.Lock()
+	err := writer.WriteFrame(frame)
+	c.writeMu.Unlock()
 	if err == nil {
 		return nil
-	}
-	if contracthub.IsEncodeError(err) {
-		return fmt.Errorf("hubclient: 回执编码失败: %w", err)
 	}
 	if errors.Is(err, contracthub.ErrFrameTooLarge) {
 		return fmt.Errorf("hubclient: 写回执失败: %w", err)
@@ -458,9 +438,7 @@ func (c *Client) sendPush(push port.Push) bool {
 // deliverPush 把一条推送帧投进驱动队列：先去重（D15 至少一次），再按
 // 「满则丢最新」处理——丢最旧会在流中间挖洞，而洞是驱动无法察觉的。
 func (c *Client) deliverPush(frame contracthub.Frame) {
-	// frame.Params 是 DecodeFrame 拷贝出的独立字节（不别名读缓冲，读循环随后丢弃
-	// 该帧），直接交接给推送队列，不再多拷一份大 payload。
-	push := port.Push{Method: frame.Method, Params: frame.Params}
+	push := port.Push{Method: frame.Method, Params: append(json.RawMessage(nil), frame.Params...)}
 	var meta struct {
 		SessionID string `json:"session_id"`
 		Seq       uint64 `json:"seq"`

@@ -31,9 +31,7 @@
 | `hostevents.go` | 宿主事件词表与 `HostEvent` 形状；F4 增三种**板消费型**观察：`session.status`（`SessionStatusObservation`）、`session.status.viewed`、`session.status.forget`——它们进状态账本，不进会话时间线 |
 | `errors.go` | 13 个协议错误码 + `ProtocolError{code,message,remedy,data}`；本地拒绝码 `UNKNOWN_METHOD` 不在 13 个之内 |
 | `methods.go` | §3 四张表的方法常量与方向查询（驱动↔板、宿主↔板，v35 起方法总数为 107），未知方法一律拒绝 |
-| `frame.go` | 一行一条 JSON：`v/id/method/params/result/error`；未知字段忽略、未知方法显式拒绝、`MaxFrameBytes = 4MiB`；`Frame` 类型与 `New*Frame` 构造、`FrameWriter`（在写锁外完成编码，锁内只 write+Flush；提供 `WriteRequestFrame` / `WriteResultFrame` 直接编码路径）、`FrameReader`（单块整行直接解码、跨块按上限拼接）；写/编码错误携带字节数（`FrameWireBytes`），不再为分类重新编码整帧 |
-| `frame_encode.go` | `AppendFrame` / `AppendRequestFrame` / `AppendResultFrame` 字节兼容编码器：按字段顺序直写、复用已编码 `RawMessage`（只在旧 compact 会改写字节时回退 `json.Marshal`）、`json.Encoder` 经追加式 writer 直写帧缓冲（池化、归还上限 256KiB） |
-| `frame_decode.go` | `DecodeFrame` 快速解码：一次 `json.Valid` + 顶层字段扫描，`params`/`result` 各只拷贝一次；与 `encoding/json` 语义对齐（重复键、null no-op、未知字段忽略、转义键、版本/方法/超限校验） |
+| `frame.go` | 一行一条 JSON：`v/id/method/params/result/error`；未知字段忽略、未知方法显式拒绝、`MaxFrameBytes = 4MiB` |
 
 ## 判据（`go test ./contract/hub/...`）
 
@@ -43,14 +41,6 @@
 - `TestErrorCodesMatchSpecTable`：13 个错误码与 §3 逐字一致（表驱动，顺序也一致）；
 - `TestVersionHistoryIsSingleTruth`：版本史的每个版本号只一条、`ProtoVersion` 等于最大版本号、版本号从 1 起连续无跳号（两个 Work Item 并发各自把上一版升到同一个号时立刻红）。
 - `TestFrameJSONLRoundTrip`：中文与 64KB 长字段往返一致；
-- `TestGoldenFrameWireBytes` / `TestDirectFrameEncodingMatchesLegacyPaths` / `TestDirectAppendEncodeErrors`（`frame_codec_test.go`）：
-  golden wire 字节与旧 `json.Marshal` 路径逐字一致，直接编码（params/result 不经 RawMessage）与旧路径等字节，
-  编码失败/超限显式分类；
-- `TestDecodeFrameSemanticsMatchEncodingJSON` / `TestFrameReaderSingleChunkAndBoundaries`：快速解码与
-  `encoding/json` 语义一致（重复键、null、未知字段/转义键、非法帧、版本/方法/超限边界、无换行尾帧）；
-- `TestFrameWriterConcurrentOrderingAndAtomicLines` / `TestWriteFrameEncodesOutsideWriteLock`：
-  并发写帧行原子且单写者顺序保持；底层写阻塞持锁时非法帧仍在锁外立即编码失败；
-- `TestDirectResultWriteAllocationBudget`：直接写回执不再为每帧分配一份 payload 大小的 RawMessage；
 - `TestMethodTablesMatchSpec` / `TestSessionEntryVocabularyAndValidation` / `TestLeaseValidation`：词表与自身一致性。
 - `TestProtoVersionRejectsOldClientsWithVersionUnsupported`：当前帧可用、**上一档也必须被拒**（按常量推导历史版本，不写死列表）；
 - `TestV33LineageFieldsAreRetired` / `TestSessionCreateParamsCarryChildLaunch` / `TestSubagentListEntriesCarryBoardFields` / `TestProtoVersionIs35` / `TestFramesWithRetiredKeysStillDecode` / `TestSessionStatusPendingExists`（v34–v35，`lineage_retired_test.go`）：v33 四字段已删、`child` 建档段七格齐全、`SubsessionSummary` 的 board 读数、版本为 35、带旧键的帧仍能解码、`pending` 在唯一的会话状态词表里；
@@ -142,11 +132,6 @@
 - `func (e SessionEntry) Busy() bool` — Busy 判断索引行当前是否不可淘汰（任一 busy 理由或任一 pin 理由）。
 - `func (e SessionEntry) Clone() SessionEntry` — Clone 深拷贝索引行（切片），供实现方在锁外返回。
 
-### browser.go
-
-- `func (p ToolCapabilitiesSetParams) Validate() error`
-- `func (p BrowserActionParams) Validate() error`
-
 ### document.go
 
 - `func (p MediaAttachDocumentParams) Validate() error` — Validate 校验文档分片：必填、非负 offset、固定 Kind、单帧上限与**按大小**的
@@ -230,15 +215,6 @@
 
 ### frame.go
 
-- `func (e *encodeError) Error() string`
-- `func (e *encodeError) Unwrap() error`
-- `func wrapEncodeError(err error) error`
-- `func IsEncodeError(err error) bool` — IsEncodeError 报告错误是否发生在帧的**本地编码阶段**（校验/JSON 序列化），
-- `func (e *FrameTooLargeError) Error() string` — Error 与既有的 EncodeFrame 超限文案逐字一致。
-- `func (e *FrameTooLargeError) Unwrap() error` — Unwrap 让 errors.Is(err, ErrFrameTooLarge) 成立。
-- `func (e *frameWriteError) Error() string`
-- `func (e *frameWriteError) Unwrap() error`
-- `func FrameWireBytes(err error) int` — FrameWireBytes 返回一个帧错误携带的线上字节数（含换行）；
 - `func (f Frame) IsRequest() bool` — IsRequest 判断这是否是一条命令/通知（有 method）。
 - `func (f Frame) IsResponse() bool` — IsResponse 判断这是否是一条回执（有 error 或 result，且无 method）。
 - `func (f Frame) Failed() bool` — Failed 判断回执是否携带错误。
@@ -248,82 +224,17 @@
 - `func (e *UnknownMethodError) Unwrap() error` — Unwrap 让 errors.Is(err, ErrUnknownMethod) 成立。
 - `func (e *UnknownMethodError) ProtocolError() *ProtocolError` — ProtocolError 把未知方法转成可回给对端的 error 对象。
 - `func IsUnknownMethod(err error) bool` — IsUnknownMethod 判断错误链上是否是"未知方法"。
-- `func validateFrameForEncode(frame *Frame) error`
 - `func EncodeFrame(frame Frame) ([]byte, error)` — EncodeFrame 把一帧编成一行 JSON（**不带**换行；换行由 FrameWriter 补）。
+- `func DecodeFrame(line []byte) (Frame, error)` — DecodeFrame 解析一行 JSON。
 - `func NewRequestFrame(id, method string, params any) (Frame, error)` — NewRequestFrame 构造一条命令帧（params 为 nil 时不写 params 字段）。
 - `func NewResultFrame(id string, result any) (Frame, error)` — NewResultFrame 构造一条成功回执。
 - `func NewErrorFrame(id string, protocol *ProtocolError) Frame` — NewErrorFrame 构造一条失败回执。
 - `func NewFrameWriter(w io.Writer) *FrameWriter` — NewFrameWriter 包一层缓冲写（关闭/结束时必须 Flush）。
 - `func (w *FrameWriter) WriteFrame(frame Frame) error` — WriteFrame 编码并写出一帧（含换行），随后立即 Flush——
-- `func (w *FrameWriter) WriteRequestFrame(id, method string, params any) error` — WriteRequestFrame 直接编码并写出一条命令帧（不经 RawMessage 二次编码）。
-- `func (w *FrameWriter) WriteResultFrame(id string, result any) error` — WriteResultFrame 直接编码并写出一条成功回执（不经 RawMessage 二次编码）。
-- `func (w *FrameWriter) writeAppended(encode func([]byte) ([]byte, error)) error`
-- `func releaseFrameBuf(bufPtr *[]byte, line []byte)`
 - `func (w *FrameWriter) Flush() error` — Flush 把缓冲刷到底层写。
 - `func NewFrameReader(r io.Reader) *FrameReader` — NewFrameReader 包一层缓冲读。
 - `func (r *FrameReader) ReadFrame() (Frame, error)` — ReadFrame 读下一帧。行尾 EOF 也照常交付最后一帧；完全没有内容才返回 io.EOF。
 - `func (r *FrameReader) readLine() ([]byte, error)`
-
-### frame_codec_test.go
-
-- `func goldenRequestFrame(t *testing.T) hub.Frame`
-- `func goldenResultFrame(t *testing.T) hub.Frame`
-- `func TestGoldenFrameWireBytes(t *testing.T)`
-- `func TestDirectFrameEncodingMatchesLegacyPaths(t *testing.T)`
-- `func TestDirectAppendEncodeErrors(t *testing.T)`
-- `func TestDecodeFrameSemanticsMatchEncodingJSON(t *testing.T)`
-- `func rawJSONEqual(a, b json.RawMessage) bool`
-- `func compactJSON(raw []byte) ([]byte, error)`
-- `func TestFrameReaderSingleChunkAndBoundaries(t *testing.T)`
-- `func TestFrameWriterConcurrentOrderingAndAtomicLines(t *testing.T)`
-- `func (w *blockingFrameWriter) Write(p []byte) (int, error)`
-- `func TestWriteFrameEncodesOutsideWriteLock(t *testing.T)` — TestWriteFrameEncodesOutsideWriteLock 钉住 P2：校验/编码在写锁之外完成。
-- `func TestDirectResultWriteAllocationBudget(t *testing.T)` — TestDirectResultWriteAllocationBudget 验证直接编码路径不再为每帧复制一份
-- `func BenchmarkResultWriteLegacy(b *testing.B)`
-- `func BenchmarkResultWriteDirect(b *testing.B)`
-- `func BenchmarkFrameRawLegacy(b *testing.B)`
-- `func BenchmarkFrameRawDirect(b *testing.B)`
-- `func BenchmarkDecodeLargeLegacy(b *testing.B)`
-- `func BenchmarkDecodeLargeFast(b *testing.B)`
-- `func BenchmarkReadSmallLegacy(b *testing.B)`
-- `func BenchmarkReadSmallDirect(b *testing.B)`
-- `func benchResultPayload() any`
-- `func benchResultWriteLegacy(b *testing.B)`
-- `func benchResultWriteDirect(b *testing.B)`
-- `func benchRawFrame() hub.Frame`
-- `func benchFrameRawLegacy(b *testing.B)`
-- `func benchFrameRawDirect(b *testing.B)`
-- `func benchDecodeLine() []byte`
-- `func benchDecodeLargeLegacy(b *testing.B)`
-- `func benchDecodeLargeFast(b *testing.B)`
-- `func benchSmallStream() []byte`
-- `func benchReadSmallLegacy(b *testing.B)`
-- `func benchReadSmallDirect(b *testing.B)`
-- `func legacyReadLine(r interface { ReadSlice(byte) ([]byte, error) }) ([]byte, error)` — 旧 readLine 行为的最小参考实现（仅用于 A/B 基准，不进生产路径）。
-
-### frame_decode.go
-
-- `func DecodeFrame(line []byte) (Frame, error)` — DecodeFrame 解析一行 JSON。
-- `func decodeFrameJSON(b []byte) (Frame, error)`
-- `func skipJSONSpace(b []byte, i int) int`
-- `func isJSONNull(val []byte) bool`
-- `func scanJSONStringEnd(b []byte, start int) int` — scanJSONStringEnd 返回从 start（开引号）开始的 JSON 字符串的闭引号下标。
-- `func scanJSONValueEnd(b []byte, start int) int` — scanJSONValueEnd 返回从 start 开始的 JSON 值结束后的下标（不含）。
-- `func decodeFrameString(val []byte) (string, error)`
-- `func decodeFrameInt(val []byte, out *int) error`
-
-### frame_encode.go
-
-- `func AppendFrame(dst []byte, frame Frame) ([]byte, error)` — AppendFrame 把一帧编码并追加到 dst（**不带**换行）。
-- `func AppendRequestFrame(dst []byte, id, method string, params any) ([]byte, error)` — AppendRequestFrame 直接编码一条命令帧（params 为 nil 时不写 params 字段），
-- `func AppendResultFrame(dst []byte, id string, result any) ([]byte, error)` — AppendResultFrame 直接编码一条成功回执（result 为 nil 时写 "result":null），
-- `func checkEncodedSize(startLen, endLen int) error`
-- `func appendFrameStart(dst []byte, v int, id, method string) []byte`
-- `func appendRawJSON(dst []byte, raw json.RawMessage) ([]byte, error)` — appendRawJSON 追加一段已经是 JSON 的字节。语法非法显式报错；
-- `func rawNeedsRewrite(raw []byte) bool` — rawNeedsRewrite 报告 json.Marshal(RawMessage)（内部走 escapeHTML 的 compact）
-- `func appendValueJSON(dst []byte, v any) ([]byte, error)` — appendValueJSON 把一个 Go 值按 json.Marshal 的规则（escapeHTML=true）追加到 dst。
-- `func (w *valueAppendWriter) Write(p []byte) (int, error)`
-- `func appendJSONString(dst []byte, s string) []byte` — appendJSONString 按 encoding/json（escapeHTML=true）的规则转义并追加 JSON 字符串。
 
 ### goal.go
 
@@ -377,8 +288,6 @@
 - `func TestSessionEntrySubsessionProjection(t *testing.T)` — 判据 H：索引行的 `subsessions` 是可选投影——空 = 老数据必须合法，
 - `func TestSubsessionSummaryUpdatedAtOmitsNilKey(t *testing.T)` — 判据 I（v6，`wi-m5-version`）：`SubsessionSummary.UpdatedAt` 是 `*time.Time`——
 - `func TestSessionEntryCloneCopiesSubsessionUpdatedAt(t *testing.T)` — 判据 J（v6）：`SessionEntry.Clone` 对指针字段也必须是深拷贝——clone 与原行不许
-- `func TestWriteFrameMatchesEncodeFrameAndEnforcesMaxSize(t *testing.T)`
-- `func TestMethodDirectionLookupZeroAllocAndMutationSafe(t *testing.T)`
 
 ### identity.go
 
@@ -425,7 +334,6 @@
 
 ### methods.go
 
-- `func buildMethodDirectionIndex() map[string]MethodDirection`
 - `func DriverToBoardMethods() []string` — DriverToBoardMethods 返回驱动 → 板的全部方法（§3 表二）。
 - `func BoardToDriverMethods() []string` — BoardToDriverMethods 返回板 → 驱动的全部推送方法（§3 表二右列）。
 - `func HostToBoardMethods() []string` — HostToBoardMethods 返回宿主 → 板的全部方法（§3 表三）。

@@ -89,45 +89,12 @@ func rawFrameBytes(frame contracthub.Frame) int {
 	return len(raw) + 1
 }
 
-// classifyWriteFailureCause 直接从错误判定类别：用于**直接编码写路径**
-// （WriteResultFrame 等，失败时没有已构造的 Frame）。字节数由错误携带
-// （FrameWireBytes），不把整帧重新编码一遍。
-func classifyWriteFailureCause(cause error) writeFailure {
-	wireBytes := contracthub.FrameWireBytes(cause)
-	if errors.Is(cause, contracthub.ErrFrameTooLarge) {
-		return writeFailure{
-			Class: writeFailureFrameTooLarge,
-			Bytes: wireBytes,
-			Limit: contracthub.MaxFrameBytes,
-			Cause: cause,
-		}
-	}
-	if contracthub.IsEncodeError(cause) {
-		return writeFailure{Class: writeFailureEncode, Bytes: wireBytes, Cause: cause}
-	}
-	failure := writeFailure{Bytes: wireBytes, Cause: cause}
-	if isWriteTimeout(cause) {
-		failure.Class = writeFailureTimeout
-		return failure
-	}
-	failure.Class = writeFailurePeerClosed
-	return failure
-}
-
 // logWriteFailure 落一行可判定的写失败日志（字段固定，便于 grep/巡检）。
 //
 // where 说明是哪条路径（reply / push），method 是**请求**的方法名（回执帧自身
 // 没有 method），bytes 是线上字节数。
 func (s *Server) logWriteFailure(where, method string, frame contracthub.Frame, cause error) writeFailure {
-	return s.logWriteFailureFields(where, method, classifyWriteFailure(frame, cause))
-}
-
-// logWriteFailureCause 是直接编码写路径的日志入口（分类见 classifyWriteFailureCause）。
-func (s *Server) logWriteFailureCause(where, method string, cause error) writeFailure {
-	return s.logWriteFailureFields(where, method, classifyWriteFailureCause(cause))
-}
-
-func (s *Server) logWriteFailureFields(where, method string, failure writeFailure) writeFailure {
+	failure := classifyWriteFailure(frame, cause)
 	if s == nil {
 		return failure
 	}

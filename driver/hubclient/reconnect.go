@@ -328,13 +328,13 @@ func (c *Client) callRaw(
 	c.pending[id] = waiter
 	c.mu.Unlock()
 
-	// 直接编码请求帧（params/result 不经 RawMessage 二次编码）；编码阶段的
-	// 错误（未知方法/参数不可序列化）不是连接问题，原样返回、不触发重拨。
-	if err := writer.WriteRequestFrame(id, method, params); err != nil {
+	frame, err := contracthub.NewRequestFrame(id, method, params)
+	if err != nil {
 		c.forget(id)
-		if contracthub.IsEncodeError(err) {
-			return contracthub.Frame{}, err
-		}
+		return contracthub.Frame{}, err
+	}
+	if err := writer.WriteFrame(frame); err != nil {
+		c.forget(id)
 		if errors.Is(err, contracthub.ErrFrameTooLarge) {
 			// 帧自己编不出来：不是连接问题，不触发重拨。
 			return contracthub.Frame{}, fmt.Errorf("写 %s 失败: %w", method, err)

@@ -211,11 +211,12 @@ func (s *Server) sendHostFrame(sessionID, method string, params any) *contracthu
 			fmt.Sprintf("会话 %q 当前没有已注册的宿主连接", sessionID),
 			"先 host.register（宿主进程可能已经退出；租约到期后由 P2 接管流程重新拉起）")
 	}
-	if err := conn.writer.WriteRequestFrame("", method, params); err != nil {
-		if contracthub.IsEncodeError(err) {
-			return protocolError(LocalCodeBadFrame, method+" 编码失败: "+err.Error(),
-				"参数形状是本进程拼的，编码失败属于本进程 bug，请上报")
-		}
+	frame, err := contracthub.NewRequestFrame("", method, params)
+	if err != nil {
+		return protocolError(LocalCodeBadFrame, method+" 编码失败: "+err.Error(),
+			"参数形状是本进程拼的，编码失败属于本进程 bug，请上报")
+	}
+	if err := conn.writer.WriteFrame(frame); err != nil {
 		// 写不进去的连接不能再当宿主：摘掉路由，让下一次调用立刻得到
 		// HOST_UNREACHABLE（而不是一条条帧写进虚空）。
 		s.dropHost(conn)
@@ -236,7 +237,11 @@ func (s *Server) DeliverTurn(sessionID, turnID, clientMsgID string, input contra
 		return apphub.ErrHostNotBound
 	}
 	params := contracthub.HostDeliverParams{UPID: upid, TurnID: turnID, ClientMsgID: clientMsgID, Input: input}
-	if err := conn.writer.WriteRequestFrame("", contracthub.MethodHostDeliver, params); err != nil {
+	frame, err := contracthub.NewRequestFrame("", contracthub.MethodHostDeliver, params)
+	if err != nil {
+		return err
+	}
+	if err := conn.writer.WriteFrame(frame); err != nil {
 		s.dropHost(conn)
 		return fmt.Errorf("hub: deliver 写帧失败: %w", err)
 	}
