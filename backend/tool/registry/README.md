@@ -313,7 +313,7 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
   它会立刻杀掉刚起的命令。硬超时合成 `exit=124`、被杀合成 `exit=137`，两者都把注记写进
   输出文件（否则模型只看到"命令突然结束"）；正常退出、硬超时、被杀、执行体 panic 四条路
   都必须落到 `finish` 恰好一次。
-- `read_file`：极简单协议 `path`（必填）+ `offset`（1-based 首行，默认 1）+ `limit`（最多返回行数，默认 2000）；始终返回带 1-based 行号的文本行 `N\t<content>`（单一输出格式，无 `line_numbers` 开关）；截断时末尾追加 `[read_file: truncated; next offset=X]`；空文件返回空串；`offset` 越界显式报错。保留读取前 `os.Stat` 大小门禁（`Deps.ReadFileMaxBytes`，来自 `limits.read_file_max_bytes`，默认 1 MiB；超限报错并引导 `read_tool_result`）；旧 `streamWindowLines`/`windowLines` 及 `start_line`/`end_line`/`line_numbers` 已删除。描述引导优先 `read_file(path,offset,limit)`，避免在 Windows 下用 `bash` 的 `sed -n` / `Get-Content`。
+- `read_file`：单读入口 `path` + `offset`（1-based 首行，默认 1）+ `limit`（最多返回行数，默认 2000），作为并发为 1 的读操作执行；批量入口 `reads=[{path, offset, limit}, ...]` 把多个独立读操作交给后台 goroutine 并发执行（内部上限 `readFileBatchConcurrency=4`）并按输入顺序输出。`path` 与 `reads` 互斥，二者都给或都不给均显式报错；单个 `reads` 项走同一实现。输出统一为带来源标签的块 `=== path:start-end ===` + 行号文本 `N\t<content>`；块内截断时追加 `[read_file: truncated; next offset=X]`；空文件块头为 `=== path:0-0 ===`；`offset` 越界显式报错。保留读取前 `os.Stat` 大小门禁（`Deps.ReadFileMaxBytes`，来自 `limits.read_file_max_bytes`，默认 1 MiB；超限报错并引导 `read_tool_result`）；旧 `streamWindowLines`/`windowLines` 及 `start_line`/`end_line`/`line_numbers` 已删除。权限/路径门的 `PathArgs` 同时覆盖 `path` 与 `reads[].path`。描述引导优先 `read_file`，避免在 Windows 下用 `bash` 的 `sed -n` / `Get-Content`。
 - `grep_search`：极简三字段 schema `pattern`（必填，Go 正则逐行匹配）+ `path`（可选，文件或目录）+ `include`（可选单个 glob，支持 `**`，按相对路径或 basename 匹配）；非法正则返回 `grep_search: invalid args: invalid regex: ...`；空 pattern 显式报错。输出为紧凑文本 `path:line:content`（保留原始缩进，仅去行尾 `\r`）；固定内联上限 250 条（`grepInlineLimit`），超限时末尾追加一行 `[grep_search: truncated at 250 matches; narrow path or include]`；无命中返回 `No matches found.`。匹配判据集中在 `grep_tools.go` 的 `newLineMatcher`；隐藏目录/重目录跳过与遍历超时截断语义保留。
 - `glob`：`pattern` + `path`；递归匹配复用 `matchGlobPattern`，按相对路径（slash）或 basename 匹配并支持 `**`（如 `pkg/**/*.go`）；跳过隐藏目录与 `heavyDirNames` 重目录。
 - **进程树终止靠 `security.ProcessTree`（Windows = Job Object，POSIX = 进程组）**：
@@ -705,6 +705,12 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 
 - `func TestScopedGlobRecursiveDoubleStar(t *testing.T)` — 断言 `pkg/**/*.go` 与 `**/*.go` 递归 glob 命中。
 
+### read_file_batch_bench_test.go
+
+- `func BenchmarkReadFileBatchGoroutines(b *testing.B)` — 8 个读操作批量并发（内部 goroutine cap 4）。
+- `func BenchmarkReadFileBatchSequential(b *testing.B)` — 同一批读操作逐次单读执行（对照）。
+- `func BenchmarkReadFileShellAggregated(b *testing.B)` — 一条 bash 聚合 `sed -n` 命令（模型原组合方式对照）。
+
 ### glob_match.go
 
 - `func matchGlobPattern(pattern, path string) bool` — matchGlobPattern 是 glob 模式匹配（正斜杠语义，路径统一 ToSlash 后
@@ -972,6 +978,8 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func (r *Router) sessionKey(ctx context.Context) string` — sessionKey 返回执行 ctx 的会话键；未注入解析面时返回空键（进程默认根）。
 - `func (r *Router) Register()` — registerProjectScopedTools overrides the Seele builtin filesystem tools.
 - `func (r *Router) scopedReadFile(ctx context.Context, argsJSON string) (string, error)`
+- `func (r *Router) readOneFile(ctx context.Context, req readFileRequest) (readFileBlock, error)` — readOneFile 执行单个读操作：大小门禁、逻辑行切分、按 offset/limit 取窗口并返回来源块。
+- `func (b readFileBlock) render() string` — render 渲染带来源头的 `=== path:start-end ===` 块与截断续读提示。
 - `func logicalLines(content string) []string` — logicalLines 把文件内容拆成逻辑行：末尾换行不产生额外空行，空文件返回 nil。
 - `func (r *Router) scopedGlob(ctx context.Context, argsJSON string) (string, error)`
 - `func globDescription() string` — globDescription 说明 glob 支持递归 `**` 并跳过隐藏/重目录。

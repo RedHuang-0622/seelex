@@ -46,7 +46,7 @@ func TestScopedToolsUseSessionRoot(t *testing.T) {
 
 	// 读：会话 A 只能读到自己根内的文件。
 	output, err := router.scopedReadFile(ctx, `{"path":"own.txt"}`)
-	if err != nil || output != "1\town" {
+	if err != nil || output != "=== own.txt:1-1 ===\n1\town" {
 		t.Fatalf("会话 A 读 own.txt = %q, err=%v", output, err)
 	}
 	if _, err := router.scopedReadFile(ctx, `{"path":"view.txt"}`); err == nil {

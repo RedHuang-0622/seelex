@@ -52,7 +52,16 @@ var toolDeclRows = []ToolDeclRow{
 	// ── backend/tool/registry：项目作用域文件面与命令执行面 ──
 	{
 		Package: "backend/tool/registry",
-		Tools:   []string{"read_file", "grep_search", "glob"},
+		Tools:   []string{"read_file"},
+		Decl: defaultpolicy.Decl{
+			Effect:   defaultpolicy.FSRead,
+			Risk:     defaultpolicy.Routine,
+			PathArgs: []string{"path", "reads[].path"},
+		},
+	},
+	{
+		Package: "backend/tool/registry",
+		Tools:   []string{"grep_search", "glob"},
 		Decl: defaultpolicy.Decl{
 			Effect:   defaultpolicy.FSRead,
 			Risk:     defaultpolicy.Routine,

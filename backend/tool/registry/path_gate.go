@@ -50,7 +50,9 @@ type pathTarget struct {
 // 命令正文里的路径不在这里猜——那属权限模式表的职责。
 func pathGateTargets(toolName, argsJSON string) []pathTarget {
 	switch toolName {
-	case ReadFileToolName, GrepSearchToolName, GlobToolName:
+	case ReadFileToolName:
+		return pathTargetsForArgs([]string{"path", "reads[].path"}, argsJSON, false)
+	case GrepSearchToolName, GlobToolName:
 		return pathTargetsForArgs([]string{"path"}, argsJSON, false)
 	case WriteFileToolName, EditFileToolName:
 		return pathTargetsForArgs([]string{"path"}, argsJSON, true)

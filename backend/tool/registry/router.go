@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/RedHuang-0622/seelex/backend/limit/gate"
@@ -153,53 +154,129 @@ func (r *Router) Register() {
 // readFileDefaultLimit 对齐 DSH read 的默认窗口：不传 limit 时最多返回 2000 行。
 const readFileDefaultLimit = 2000
 
-type scopedReadFileInput struct {
+// readFileBatchConcurrency 限制批量读的并发度：单读（reads 长度为 1）串行执行；
+// 多读由后台 goroutine 并发执行并保持输入顺序输出。上限是内部常量，不做成模型参数。
+const readFileBatchConcurrency = 4
+
+type readFileRequest struct {
 	Path   string `json:"path"`
 	Offset int    `json:"offset,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
 }
 
-// scopedReadFile 是收束后的单一读协议：始终输出带 1-based 行号的文本行
-// （N\t<content>），用 offset（默认 1）与 limit（默认 2000）控制窗口；
-// 不再维护"裸文本 / 行号文本"两套输出，也不再把行范围与行号做成两组参数。
+type scopedReadFileInput struct {
+	Path   string            `json:"path,omitempty"`
+	Offset int               `json:"offset,omitempty"`
+	Limit  int               `json:"limit,omitempty"`
+	Reads  []readFileRequest `json:"reads,omitempty"`
+}
+
+type readFileBlock struct {
+	source string
+	start  int
+	end    int
+	total  int
+	lines  []string
+	next   int
+}
+
+// scopedReadFile 支持单读（path）与批量读（reads 数组）两种入口：
+//   - 单读：一个并发为 1 的读操作；
+//   - 批量读：每个元素是一个独立读操作，由后台 goroutine 并发执行并按输入顺序输出。
+//
+// 输出统一为带来源标签的块：
+//
+//	=== path:start-end ===
+//	N<TAB><content>
+//
+// 截断时在块内追加 `[read_file: truncated; next offset=X]`。
 func (r *Router) scopedReadFile(ctx context.Context, argsJSON string) (string, error) {
 	var input scopedReadFileInput
 	if err := json.Unmarshal([]byte(argsJSON), &input); err != nil {
 		return "", fmt.Errorf("read_file: invalid args: %w", err)
 	}
-	if input.Path == "" {
-		return "", fmt.Errorf("read_file: path is required")
+	if input.Path != "" && len(input.Reads) > 0 {
+		return "", fmt.Errorf("read_file: use either path or reads, not both")
 	}
-	path, err := r.resolveNodePath(ctx, input.Path, false)
+	reqs := make([]readFileRequest, 0, len(input.Reads)+1)
+	if input.Path != "" {
+		reqs = append(reqs, readFileRequest{Path: input.Path, Offset: input.Offset, Limit: input.Limit})
+	}
+	reqs = append(reqs, input.Reads...)
+	if len(reqs) == 0 {
+		return "", fmt.Errorf("read_file: path or reads is required")
+	}
+	for i, req := range reqs {
+		if req.Path == "" {
+			return "", fmt.Errorf("read_file: reads[%d].path is required", i)
+		}
+	}
+	if len(reqs) == 1 {
+		block, err := r.readOneFile(ctx, reqs[0])
+		if err != nil {
+			return "", err
+		}
+		return block.render(), nil
+	}
+	results := make([]string, len(reqs))
+	errs := make([]error, len(reqs))
+	sem := make(chan struct{}, readFileBatchConcurrency)
+	var wg sync.WaitGroup
+	for i := range reqs {
+		wg.Add(1)
+		go func(index int, req readFileRequest) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			block, err := r.readOneFile(ctx, req)
+			if err != nil {
+				errs[index] = err
+				return
+			}
+			results[index] = block.render()
+		}(i, reqs[i])
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return "", err
+		}
+	}
+	return strings.Join(results, "\n"), nil
+}
+
+func (r *Router) readOneFile(ctx context.Context, req readFileRequest) (readFileBlock, error) {
+	path, err := r.resolveNodePath(ctx, req.Path, false)
 	if err != nil {
-		return "", err
+		return readFileBlock{}, err
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", fmt.Errorf("read_file: read %q: %w", input.Path, err)
+		return readFileBlock{}, fmt.Errorf("read_file: read %q: %w", req.Path, err)
 	}
 	if maxBytes := r.deps.ReadFileMaxBytes; maxBytes > 0 && info.Size() > maxBytes {
-		return "", fmt.Errorf("read_file: file %q size (%d bytes) exceeds configured limit (%d bytes); use read_tool_result to inspect archived large outputs or narrow the target file", input.Path, info.Size(), maxBytes)
+		return readFileBlock{}, fmt.Errorf("read_file: file %q size (%d bytes) exceeds configured limit (%d bytes); use read_tool_result to inspect archived large outputs or narrow the target file", req.Path, info.Size(), maxBytes)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("read_file: read %q: %w", input.Path, err)
+		return readFileBlock{}, fmt.Errorf("read_file: read %q: %w", req.Path, err)
 	}
 	lines := logicalLines(string(data))
 	total := len(lines)
+	source := filepath.ToSlash(req.Path)
 	if total == 0 {
-		return "", nil
+		return readFileBlock{source: source}, nil
 	}
-	offset := input.Offset
+	offset := req.Offset
 	if offset <= 0 {
 		offset = 1
 	}
-	limit := input.Limit
+	limit := req.Limit
 	if limit <= 0 {
 		limit = readFileDefaultLimit
 	}
 	if offset > total {
-		return "", fmt.Errorf("read_file: offset %d exceeds file length %d", offset, total)
+		return readFileBlock{}, fmt.Errorf("read_file: %s: offset %d exceeds file length %d", req.Path, offset, total)
 	}
 	end := offset + limit - 1
 	if end > total {
@@ -209,10 +286,24 @@ func (r *Router) scopedReadFile(ctx context.Context, argsJSON string) (string, e
 	for i := offset; i <= end; i++ {
 		out = append(out, fmt.Sprintf("%d\t%s", i, strings.TrimSuffix(lines[i-1], "\r")))
 	}
+	next := 0
 	if end < total {
-		out = append(out, fmt.Sprintf("[read_file: truncated; next offset=%d]", end+1))
+		next = end + 1
 	}
-	return strings.Join(out, "\n"), nil
+	return readFileBlock{source: source, start: offset, end: end, total: total, lines: out, next: next}, nil
+}
+
+func (b readFileBlock) render() string {
+	if b.total == 0 {
+		return fmt.Sprintf("=== %s:0-0 ===", b.source)
+	}
+	parts := make([]string, 0, len(b.lines)+2)
+	parts = append(parts, fmt.Sprintf("=== %s:%d-%d ===", b.source, b.start, b.end))
+	parts = append(parts, b.lines...)
+	if b.next > 0 {
+		parts = append(parts, fmt.Sprintf("[read_file: truncated; next offset=%d]", b.next))
+	}
+	return strings.Join(parts, "\n")
 }
 
 // logicalLines 把文件内容拆成逻辑行：末尾换行不产生额外空行，空文件返回 nil。
@@ -602,7 +693,7 @@ func (r *Router) scopedToolTimeout(requestedSeconds int) time.Duration {
 }
 
 func readFileDescription() string {
-	return "Read a file inside the bound project and return lines prefixed with their 1-based line numbers (`N<TAB>content`). `path` is required; optional `offset` is the 1-based first line (default 1) and optional `limit` is the maximum number of lines to return (default 2000). If more lines remain, a final `[read_file: truncated; next offset=X]` line tells you where to continue. Prefer read_file over shelling out to `bash` commands such as `sed -n` or PowerShell `Get-Content`, especially on Windows. Files exceeding the configured read_file_max_bytes size limit fail before reading; use read_tool_result to inspect archived large tool outputs."
+	return "Read files inside the bound project. Use `path` + optional `offset` (1-based first line, default 1) and `limit` (max lines, default 2000) for one file, or `reads=[{path, offset, limit}, ...]` to read multiple files/slices in one call (executed concurrently). Each result is a source-labeled block `=== path:start-end ===` followed by lines prefixed with their 1-based line numbers (`N<TAB>content`); a truncated block ends with `[read_file: truncated; next offset=X]`. Prefer read_file over shelling out to `bash` commands such as `sed -n` or PowerShell `Get-Content`, especially on Windows. Files exceeding the configured read_file_max_bytes size limit fail before reading; use read_tool_result to inspect archived large tool outputs."
 }
 
 func readFileSchema() map[string]interface{} {
@@ -611,18 +702,30 @@ func readFileSchema() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"path": map[string]interface{}{
 				"type":        "string",
-				"description": "Relative path to the file inside the bound project.",
+				"description": "Relative path to the file inside the bound project (single read).",
 			},
 			"offset": map[string]interface{}{
 				"type":        "integer",
-				"description": "Optional 1-based first line to return (default 1).",
+				"description": "Optional 1-based first line to return for single read (default 1).",
 			},
 			"limit": map[string]interface{}{
 				"type":        "integer",
-				"description": "Optional maximum number of lines to return (default 2000).",
+				"description": "Optional maximum number of lines to return for single read (default 2000).",
+			},
+			"reads": map[string]interface{}{
+				"type":        "array",
+				"description": "Batch read operations executed concurrently; each item is {path (required), offset (default 1), limit (default 2000)}. Use reads instead of path when reading multiple files or slices in one call.",
+				"items": map[string]interface{}{
+					"type": "object",
+					"properties": map[string]interface{}{
+						"path":   map[string]interface{}{"type": "string"},
+						"offset": map[string]interface{}{"type": "integer"},
+						"limit":  map[string]interface{}{"type": "integer"},
+					},
+					"required": []string{"path"},
+				},
 			},
 		},
-		"required": []string{"path"},
 	}
 }
 

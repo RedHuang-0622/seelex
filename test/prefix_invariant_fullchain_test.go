@@ -386,8 +386,9 @@ func TestFullChainPrefixInvariantOversizedToolResultAcrossTurns(t *testing.T) {
 
 	projectRoot := t.TempDir()
 	probePath := filepath.Join(projectRoot, "oversized_probe.txt")
-	// 远超 max_tool_result_chars（60000），保证走归档 + 省略警告路径。
-	if err := os.WriteFile(probePath, []byte(strings.Repeat("OVERSIZED-PROBE-LINE\n", 10_000)), 0o644); err != nil {
+	// 单次 read_file 默认窗口 2000 行，每行约 58 字符（含行号块头/前缀后
+	// 仍远超 max_tool_result_chars=60000），保证走归档 + 省略警告路径。
+	if err := os.WriteFile(probePath, []byte(strings.Repeat("OVERSIZED-PROBE-LINE-0123456789012345678901234567890123456789\n", 2000)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	provider := newFullChainPrefixServer(t, "read_file", probePath)

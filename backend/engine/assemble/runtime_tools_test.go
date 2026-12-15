@@ -117,17 +117,20 @@ func TestRuntimeProjectScopedToolsUseBoundProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := runtime.Agent().DirectDispatch(context.Background(), "read_file", `{"path":"marker.txt"}`)
-	if err != nil || result != "project-a" {
+	if err != nil || result != "=== marker.txt:1-1 ===\n1\tproject-a" {
 		t.Fatalf("project A read = %q, err=%v", result, err)
 	}
 	if _, err := runtime.Agent().DirectDispatch(context.Background(), "read_file", `{"path":"../marker.txt"}`); err == nil {
 		t.Fatal("read_file traversal must fail")
 	}
+	if _, err := runtime.Agent().DirectDispatch(context.Background(), "read_file", `{"reads":[{"path":"../marker.txt"}]}`); err == nil {
+		t.Fatal("read_file batch traversal must fail")
+	}
 	if err := runtime.BindProjectRoot(projectB); err != nil {
 		t.Fatal(err)
 	}
 	result, err = runtime.Agent().DirectDispatch(context.Background(), "read_file", `{"path":"marker.txt"}`)
-	if err != nil || result != "project-b" {
+	if err != nil || result != "=== marker.txt:1-1 ===\n1\tproject-b" {
 		t.Fatalf("project B read = %q, err=%v", result, err)
 	}
 	result, err = runtime.Agent().DirectDispatch(context.Background(), "bash", `{"command":"pwd && ls -la","timeout":10}`)
