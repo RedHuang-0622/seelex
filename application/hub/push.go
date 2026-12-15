@@ -66,6 +66,9 @@ const (
 	// DefaultReplayCap 是每会话重播环的容量。重播环是**桥**不是存档：
 	// 超过它的历史由 gap(replay_truncated) 明说取不回来，绝不假装补全。
 	DefaultReplayCap = 1024
+	// DefaultReplayBytesCap 是每会话重播环保留事件 payload 的总字节预算。
+	// 条数上限与字节预算同时生效，任一超限都按最旧淘汰。
+	DefaultReplayBytesCap = 4 << 20
 	// MaxOverflowRounds 是"连续超限"阈值：第二轮即关实时流（D15）。
 	MaxOverflowRounds = 2
 )
@@ -197,6 +200,9 @@ type FanoutOptions struct {
 	Registry ObserverRegistry
 	// ReplayCap 是每会话重播环容量；<=0 取 DefaultReplayCap。
 	ReplayCap int
+	// ReplayBytesCap 是每会话重播环保留事件 payload 的总字节预算；
+	// <=0 取 DefaultReplayBytesCap。
+	ReplayBytesCap int
 	// Now 可注入时钟（测试时间戳用）；nil 用 time.Now。
 	Now func() time.Time
 }
@@ -207,9 +213,10 @@ type FanoutOptions struct {
 // 持读锁取出 lane 后只锁该会话。不同会话因此不共享 seq/重播环锁；同一会话
 // 的分配 seq、落环、入队仍在一个 lane 临界区内完成。
 type Fanout struct {
-	registry  ObserverRegistry
-	replayCap int
-	now       func() time.Time
+	registry       ObserverRegistry
+	replayCap      int
+	replayBytesCap int
+	now            func() time.Time
 
 	mu        sync.RWMutex
 	sessions  map[string]*sessionStream
@@ -221,7 +228,8 @@ type sessionStream struct {
 	mu          sync.Mutex
 	next        uint64 // 下一条事件的 seq
 	projectRoot string
-	ring        []Event // 重播环（只保留最近 replayCap 条）
+	ring        []Event // 重播环（同时受 replayCap 条数与 replayBytesCap 字节预算约束）
+	ringBytes   int     // ring 内事件 payload 字节总和
 }
 
 // observerStream 是一个观察者的运行态：重播/同步 backlog + 有界实时队列 + gap 屏障。
@@ -251,15 +259,19 @@ func NewFanout(opts FanoutOptions) *Fanout {
 	if opts.ReplayCap <= 0 {
 		opts.ReplayCap = DefaultReplayCap
 	}
+	if opts.ReplayBytesCap <= 0 {
+		opts.ReplayBytesCap = DefaultReplayBytesCap
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
 	return &Fanout{
-		registry:  opts.Registry,
-		replayCap: opts.ReplayCap,
-		now:       opts.Now,
-		sessions:  make(map[string]*sessionStream),
-		observers: make(map[string]*observerStream),
+		registry:       opts.Registry,
+		replayCap:      opts.ReplayCap,
+		replayBytesCap: opts.ReplayBytesCap,
+		now:            opts.Now,
+		sessions:       make(map[string]*sessionStream),
+		observers:      make(map[string]*observerStream),
 	}
 }
 
@@ -533,7 +545,7 @@ func (f *Fanout) Publish(ctx context.Context, event Event) (Event, error) {
 	if event.At.IsZero() {
 		event.At = f.now().UTC()
 	}
-	log.push(f.replayCap, event)
+	log.push(f.replayCap, f.replayBytesCap, event)
 
 	var eventParams EventParams
 	var paramsReady bool
@@ -565,14 +577,28 @@ func (f *Fanout) Publish(ctx context.Context, event Event) (Event, error) {
 	return event, nil
 }
 
-// push 把事件写进重播环（超出容量丢最旧：重播环是桥，不是账本）。
-func (s *sessionStream) push(capacity int, event Event) {
-	if capacity > 0 && len(s.ring) >= capacity {
-		copy(s.ring, s.ring[1:])
-		s.ring[len(s.ring)-1] = event
+// push 把事件写进重播环（超出容量或 payload 总字节预算时丢最旧：重播环是桥，
+// 不是账本）。条数上限与字节预算同时生效，幂等复用同一套最旧淘汰与后续
+// replay_truncated/Truncated 语义。单条事件本身超过字节预算时仍保留最新一条：
+// 环变空会让最新 seq 在重播时静默丢失，而保留下来的内存仍以该条为界有界。
+func (s *sessionStream) push(countCap, bytesCap int, event Event) {
+	s.ring = append(s.ring, event)
+	s.ringBytes += len(event.Payload)
+	drop := 0
+	for drop < len(s.ring)-1 &&
+		((countCap > 0 && len(s.ring)-drop > countCap) || (bytesCap > 0 && s.ringBytes > bytesCap)) {
+		s.ringBytes -= len(s.ring[drop].Payload)
+		drop++
+	}
+	if drop == 0 {
 		return
 	}
-	s.ring = append(s.ring, event)
+	copy(s.ring, s.ring[drop:])
+	for i := len(s.ring) - drop; i < len(s.ring); i++ {
+		// 清零尾部，避免底层数组继续引用被淘汰事件的 payload 字节。
+		s.ring[i] = Event{}
+	}
+	s.ring = s.ring[:len(s.ring)-drop]
 }
 
 // enqueueLocked 是背压的唯一落点（调用方持有 f.mu）。

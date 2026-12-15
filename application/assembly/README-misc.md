@@ -29,6 +29,7 @@
 - `func (service *Service) publishRuntimeProjections()` — publishRuntimeProjections copies application-owned state under the view lock
 - `func PublishInitialRuntimeProjections(service *Service)`
 - `func viewSnapshot(application *view_state.SnapshotApplication) protocol.Snapshot`
+- `func viewRuntime(application *view_state.SnapshotApplication) (uint64, model.RuntimeState)` — viewRuntime 读取 live 事件发布需要的 revision 与 runtime 只读投影，避免为发布一条事件构建整份前端快照（含会话正文深拷贝与注释/看板阶段）。
 - `func FrontendSnapshot(service *Service) (protocol.Snapshot, error)`
 
 ### snapshot_budget.go

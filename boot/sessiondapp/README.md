@@ -108,7 +108,11 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   不再 `KillAll` 子进程（那是全局退出的事）。暂停是可读事实（`Paused()`），新回合
   被受理时清位；跨进程子宿主的级联 interrupt 由板侧 `InterruptHost` 完成。
 - 会话事件由 Application/message store 落盘；实时通知经 `host.event.publish` 入 lane，
-  hub 不再替宿主持久化事件。
+  hub 不再替宿主持久化事件。事件载荷已在 Application EventHub 编码为 JSON 时，
+  `emitFact` / `publishLive` / `encodeApplicationEvent` 直接复用 `json.RawMessage`
+  原字节（仅校验合法性与保持原字段顺序/omitempty），不再二次 `json.Marshal` /
+  compact；`runtime.changed` 等事件只读取 viewstate 的 revision+runtime 只读投影，
+  不为发一条事件构建整份前端快照（P1-3）。
 - Todo/Task 领域状态由 `store/task` 的 `task-state.jsonl` 恢复；工具边界与
   task changed 都把同一聚合水位交给 Application，不在聊天正文或前端猜任务。
   未绑定项目的会话没有台账归属：task/todo 只存在内存（工作台与工具照常可用），

@@ -473,7 +473,7 @@ func (c *Coordinator) compactSessionContextWithoutEpoch(ctx context.Context, ses
 // 有事件，或引擎历史里有非 system 消息（纯 system 前缀压缩不出任何区间，不算
 // 材料）。
 func (c *Coordinator) hasCompactableSessionContext(sessionID string) bool {
-	if len(c.tasks.TranscriptFor(sessionID)) > 0 {
+	if c.tasks.TranscriptLenFor(sessionID) > 0 {
 		return true
 	}
 	for _, message := range c.sessionHistory(sessionID) {
@@ -699,7 +699,8 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 		recorder.RecordPlanFrameForLocked(sessionID)
 	}
 	world := c.prefixWorld(sessionID)
-	events := append([]model.TranscriptEvent(nil), c.tasks.TranscriptFor(sessionID)...)
+	// TranscriptFor 已返回独立深拷贝，调用方只读消费，不再叠加第二份整切片复制。
+	events := c.tasks.TranscriptFor(sessionID)
 	events = excludeCurrentInputEvent(events, requestID, currentInput)
 	// 累积上下文的绝对起点：上一次压缩已经覆盖的 transcript 前缀不再回填。
 	// 判据、保留窗口与装配都从同一起点往后看——否则每次装配都把已折出的前缀

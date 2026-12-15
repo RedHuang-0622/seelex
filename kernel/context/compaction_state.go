@@ -8,7 +8,6 @@ import (
 
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	"github.com/RedHuang-0622/seelex/contract/protocol"
 	task_context "github.com/RedHuang-0622/seelex/kernel/task"
 )
 
@@ -422,19 +421,22 @@ func (c *Coordinator) asyncSwapGuard(sessionID string, material asyncCompactionM
 	if state.ContextVersion != material.version || state.ContextRetainedFrom != material.retainedFrom {
 		return "", "compaction state advanced (version/retained_from)"
 	}
-	events := c.tasks.TranscriptFor(sessionID)
 	// D14-②③：锚区间身份（append-only 增长合法；缩短或 Seq 变化 = 换代表
-	// ——fork/卸载/重载），baseSeq 越界同理。
-	if material.baseSeq > len(events) {
+	// ——fork/卸载/重载），baseSeq 越界同理。只读锚点长度与首尾 Seq，不再复制
+	// 整份 transcript（含 ToolCalls）。
+	length := c.tasks.TranscriptLenFor(sessionID)
+	if material.baseSeq > length {
 		return "", "transcript shorter than baseSeq"
 	}
-	if material.retainedFrom >= len(events) || material.baseSeq == 0 {
+	if material.retainedFrom >= length || material.baseSeq == 0 {
 		return "", "empty compaction range"
 	}
-	if events[material.retainedFrom].Seq != material.anchorHeadSeq {
+	headSeq, ok := c.tasks.TranscriptSeqAtFor(sessionID, material.retainedFrom)
+	if !ok || headSeq != material.anchorHeadSeq {
 		return "", "anchor head seq mismatch"
 	}
-	if events[material.baseSeq-1].Seq != material.anchorTailSeq {
+	tailSeq, ok := c.tasks.TranscriptSeqAtFor(sessionID, material.baseSeq-1)
+	if !ok || tailSeq != material.anchorTailSeq {
 		return "", "anchor tail seq mismatch"
 	}
 	return "", ""
@@ -474,7 +476,8 @@ func (c *Coordinator) snapshotForAsyncPrepare(sessionID string) (asyncPrepareSna
 		c.ViewMu.Unlock()
 		return asyncPrepareSnapshot{}, false
 	}
-	events := append([]model.TranscriptEvent(nil), c.tasks.TranscriptFor(sessionID)...)
+	// TranscriptFor 已返回独立深拷贝，调用方只读消费，不再叠加第二份整切片复制。
+	events := c.tasks.TranscriptFor(sessionID)
 	retainedFrom := 0
 	if state.ContextRetainedFrom > 0 && state.ContextRetainedFrom <= len(events) {
 		retainedFrom = state.ContextRetainedFrom
@@ -558,7 +561,8 @@ func (c *Coordinator) estimateAsyncCompactionTrigger(sessionID string) (valve, s
 		c.ViewMu.Unlock()
 		return 0, 0, false
 	}
-	events := append([]model.TranscriptEvent(nil), c.tasks.TranscriptFor(sessionID)...)
+	// TranscriptFor 已返回独立深拷贝，调用方只读消费，不再叠加第二份整切片复制。
+	events := c.tasks.TranscriptFor(sessionID)
 	retainedFrom := 0
 	if state.ContextRetainedFrom > 0 && state.ContextRetainedFrom <= len(events) {
 		retainedFrom = state.ContextRetainedFrom

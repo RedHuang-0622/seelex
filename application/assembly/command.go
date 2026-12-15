@@ -100,7 +100,8 @@ func (service *Service) registerBuiltinCommands() error {
 		},
 		Notice: service.components.view.AddNotice, OpenInteraction: service.openInteraction,
 		PublishExit: func() {
-			service.Events.Publish(EventExitRequested, viewSnapshot(service.components.frontendSnapshot).Revision, "", nil)
+			revision, _ := viewRuntime(service.components.frontendSnapshot)
+			service.Events.Publish(EventExitRequested, revision, "", nil)
 		},
 		Tool: inputdispatch.ToolDeps{
 			SessionIDFromContext: task_context.SessionIDFromContext, CurrentSessionID: service.currentViewSessionID,

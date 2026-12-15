@@ -79,9 +79,11 @@ func (application *SnapshotApplication) budget() time.Duration {
 // **静默返回零值快照**——前端收到一份"空会话"并把它当成真事实画出来（C10 禁止的
 // "边缘失败不说"）。现在这条失败是显式的，调用方要么上报，要么在确实没有上报口
 // 的位置留痕后退化成空壳。
+var errSnapshotUnavailable = errors.New("viewstate: snapshot needs the view coordinator")
+
 func (application *SnapshotApplication) Snapshot() (protocol.Snapshot, error) {
 	if application == nil || application.view == nil {
-		return protocol.Snapshot{}, errors.New("viewstate: snapshot needs the view coordinator")
+		return protocol.Snapshot{}, errSnapshotUnavailable
 	}
 	snapshot := application.view.SnapshotView()
 	application.projectLocked(&snapshot)
@@ -96,6 +98,23 @@ func (application *SnapshotApplication) Snapshot() (protocol.Snapshot, error) {
 	}
 	snapshot.Runtime.Boards = application.boardSnapshots(snapshot.Session.ID)
 	return snapshot, nil
+}
+
+// RuntimeView 返回 revision 与 runtime 投影（含 board 快照），不深拷贝会话
+// 正文与目录行、不跑注释阶段。live 事件发布只有 revision/runtime 时用它替代
+// 整份 Snapshot（P1-3 只读投影复用）；与 Snapshot 的 Runtime/Revision 值同源。
+func (application *SnapshotApplication) RuntimeView() (uint64, protocol.RuntimeState, error) {
+	if application == nil || application.view == nil {
+		return 0, protocol.RuntimeState{}, errSnapshotUnavailable
+	}
+	view := application.view
+	view.ViewMu.RLock()
+	revision := view.Snapshot.Revision
+	sessionID := view.Snapshot.Session.ID
+	runtime := protocol.CloneRuntimeState(view.Snapshot.Runtime)
+	view.ViewMu.RUnlock()
+	runtime.Boards = application.boardSnapshots(sessionID)
+	return revision, runtime, nil
 }
 
 // projectLocked 是锁内的内存投影：只调用要求 ViewMu 的 *Locked 依赖。

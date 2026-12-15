@@ -922,7 +922,7 @@ func (h *SessiondHost) emitFact(kind string, payload any) (uint64, error) {
 	if h.isStale() {
 		return 0, ErrLeaseRevoked
 	}
-	raw, err := json.Marshal(payload)
+	raw, err := marshalLivePayload(payload)
 	if err != nil {
 		return 0, err
 	}
@@ -936,10 +936,38 @@ func (h *SessiondHost) emitFact(kind string, payload any) (uint64, error) {
 			return 0, err
 		}
 	}
-	if err := h.publishLive(kind, json.RawMessage(raw), sourceSeq); err != nil {
+	if h.isStale() {
+		return sourceSeq, ErrLeaseRevoked
+	}
+	if err := h.publishLiveEncoded(kind, raw, sourceSeq); err != nil {
 		return sourceSeq, err
 	}
 	return sourceSeq, nil
+}
+
+// marshalLivePayload encodes a live-lane payload. Payloads that are already
+// JSON (json.RawMessage) are reused as-is instead of being marshalled again.
+func marshalLivePayload(payload any) (json.RawMessage, error) {
+	if raw, ok := payload.(json.RawMessage); ok {
+		return reuseRawJSON(raw)
+	}
+	return json.Marshal(payload)
+}
+
+// reuseRawJSON validates an already-encoded JSON payload and returns it without
+// re-encoding or compacting. Error semantics match json.Marshal on
+// json.RawMessage: nil encodes as null, empty/invalid bytes fail.
+func reuseRawJSON(raw json.RawMessage) (json.RawMessage, error) {
+	if raw == nil {
+		return json.RawMessage("null"), nil
+	}
+	if len(raw) == 0 {
+		return nil, errors.New("json: error calling MarshalJSON for type json.RawMessage: unexpected end of JSON input")
+	}
+	if !json.Valid(raw) {
+		return nil, errors.New("json: error calling MarshalJSON for type json.RawMessage: invalid JSON payload")
+	}
+	return raw, nil
 }
 
 // publishLive sends a volatile event through the hub session lane. The hub
@@ -948,10 +976,16 @@ func (h *SessiondHost) publishLive(kind string, payload any, sourceSeq uint64) e
 	if h.isStale() {
 		return ErrLeaseRevoked
 	}
-	raw, err := json.Marshal(payload)
+	raw, err := marshalLivePayload(payload)
 	if err != nil {
 		return err
 	}
+	return h.publishLiveEncoded(kind, raw, sourceSeq)
+}
+
+// publishLiveEncoded submits an already-encoded payload to the hub live lane.
+// Callers own the stale check before encoding so error precedence stays exact.
+func (h *SessiondHost) publishLiveEncoded(kind string, raw json.RawMessage, sourceSeq uint64) error {
 	event := contracthub.HostLiveEvent{
 		Kind: kind, At: h.opts.Now(), SourceSeq: sourceSeq, Payload: raw,
 	}

@@ -188,6 +188,13 @@ sequenceDiagram
 
 ## 并发/安全语义
 
+transcript 读面（2026-12-15 分配优化）：`TranscriptFor` 返回外层切片与 `ToolCalls`
+独立深拷贝，且把所有 `ToolCalls` 合并进一块限 cap 的独立数组（逐段 full-slice，
+调用方 append 不会越界覆盖邻段）；只读判定用 `TranscriptLenFor` /
+`TranscriptSeqAtFor`，避免为读长度/锚点 Seq 复制整份 transcript；草稿快照增量
+落盘用 `TranscriptAfterSeqFor(left)` 只复制 `Seq > left` 的尾部事件。调用方不得
+假设 `TranscriptFor` 返回值可与内部共享底层数组或可就地修改。
+
 `Coordinator` 嵌入内核锁；Locked 方法要求持有 `Core.Mu`。`TaskService` 只
 持有内核（锁 + 只读 Snapshot）与任务状态，不接触其它域；
 `CalibratedTokenCounter` 自持 `mu`。
@@ -564,7 +571,12 @@ go test -race ./kernel/context/draft ./kernel/task -count=1
 - `func (c *Coordinator) _ContinuationSummaryFor(sessionID, requestID string) string`
 - `func (c *Coordinator) Transcript() []model.TranscriptEvent` — Transcript 返回活跃会话 append-only 事件。
 - `func (c *Coordinator) _Transcript() []model.TranscriptEvent`
-- `func (c *Coordinator) TranscriptFor(sessionID string) []model.TranscriptEvent`
+- `func (c *Coordinator) TranscriptFor(sessionID string) []model.TranscriptEvent` — TranscriptFor 返回指定会话 transcript 事件的独立深拷贝（外层切片与
+- `func cloneTranscriptEvents(events []model.TranscriptEvent) []model.TranscriptEvent` — cloneTranscriptEvents 复制 transcript 切片及其可变 ToolCalls 子切片，保证
+- `func (c *Coordinator) TranscriptAfterSeqFor(sessionID string, afterSeq uint64) []model.TranscriptEvent` — TranscriptAfterSeqFor 返回指定会话 transcript 中 Seq > afterSeq 的事件独立
+- `func cloneTranscriptEventsFiltered(events []model.TranscriptEvent, afterSeq uint64, filter bool) []model.TranscriptEvent`
+- `func (c *Coordinator) TranscriptLenFor(sessionID string) int` — TranscriptLenFor 返回指定会话 transcript 事件数量（只读判定，不复制）。
+- `func (c *Coordinator) TranscriptSeqAtFor(sessionID string, index int) (uint64, bool)` — TranscriptSeqAtFor 返回指定会话 transcript 指定下标事件的 Seq；越界返回
 - `func (c *Coordinator) _TranscriptFor(sessionID string) []model.TranscriptEvent`
 - `func (c *Coordinator) StampAssistantRouteFor(sessionID, requestID, configRole, configModel, configProvider string) int` — StampAssistantRouteFor 把本轮请求的实际承接路由（config role / config model /
 - `func (c *Coordinator) PendingToolResults() []model.StoredToolResult`

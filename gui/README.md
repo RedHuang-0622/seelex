@@ -147,7 +147,10 @@ sequenceDiagram
 
 `CreateWorkspaces` 是项目 temp list 的批量提交口：它只登记 workspace，不绑定当前会话。
 前端确认多个目录后一次调用，随后用户从刷新后的项目列表选择一个开始会话；单条
-`CreateWorkspace` 保留“创建并立即绑定当前视图”的既有语义。
+`CreateWorkspace` 保留“创建并立即绑定当前视图”的既有语义。批量创建经当前会话的
+`workspace.write` 路由到归属 sessiond（可能唤醒初始空草稿宿主）；GUI 侧写面代理在
+成功后让该会话恢复项目目录读取，并在切换到新建会话时把旧纯空草稿 `session.evict`
+回收（只释放宿主，不删会话记录）。
 
 受控浏览器桥面：`BrowserProjection(sessionID)` 拉取该会话最新投影帧；
 `BrowserResolveHandoff(sessionID, requestID, action)` 解析人工接管（`resume`/`abort`），
@@ -271,7 +274,7 @@ python scripts/check_gui_ports.py
 
 会改变会话目录的命令（`BeginNewSession`/`DeleteSession`/`ArchiveSession`/`ForkSessionLatest`/`EditUserMessageAndFork`/`SetSessionMeta`）在返回前调用 `settleCatalog()`：等 `Application.WaitCatalogRefresh` 的目录刷新回执（预算 `sessionCatalogSettleTimeout`），使 renderer 紧接着重拉的 `Snapshot()` 已携带权威列表。等待超时不算失败也不向上报错——命令本身已成功，未收敛的列表由 worker 发布的 `snapshot.changed` 补齐，前端不得为此回填旧列表。
 
-启动视图选择（2026-11-12 用户口径修正）：split GUI 启动时视图为空，首帧 `Snapshot` 经 `ensureViewSession` 进入**新草稿会话**——与新会话按钮共用同一份 `driverDraft.Begin`（`session.create` → `session.resume` → `view.Select`），不再按 `LastActiveAt` 自动唤醒最近活跃的历史会话（旧兜底会让"重启总是回到上一次退出时的会话"）。历史会话完整保留在目录里，由用户显式恢复；生命周期端口未装配时保持空视图并上报，快照照常报错。`Begin` 对身份有两条约束（2026-11-13 QA 发现 4"一发两会话"的修复）：**单飞**——同时只允许一个 Begin 在跑，并发快照轮询（启动兜底与 Bridge.Start 同窗）等在同一个 flight 上共享结果；**草稿槽**——铸造只发生在意图落地之前，失败重试复用已铸造的 sid（create 已成功只补 resume，板对重复 `session.create` 显式拒绝），成功进入视图即消费槽（下一次显式 Begin 照旧铸新会话；"已在草稿则幂等"的按钮判定仍由前端 `session.draft` 门负责，不复制第二份）。判据与 sessiond 侧同语义实现对齐（`kernel/sessionpolicy` 的草稿槽：一份进入新草稿的意图 = 一个早分配 SID）。回归钉子：`TestDriverSnapshotStartsDraftSessionWhenViewStartsEmpty`、`TestDriverSnapshotRacesEnterExactlyOneDraftSession`、`TestDriverDraftBeginRetryAfterFailureReusesMintedDraftSlot`（driver_deps_test.go），真进程级 `TestGUIDraftFirstTurnEventsArriveLive`（driver_draft_first_turn_live_test.go：并发快照 vs Bridge.Start 只装配一个宿主 + 草稿首/次回合事件 10s 内到渲染层）。
+启动视图选择（2026-11-12 用户口径修正）：split GUI 启动时视图为空，首帧 `Snapshot` 经 `ensureViewSession` 进入**新草稿会话**——与新会话按钮共用同一份 `driverDraft.Begin`（`session.create` → `view.Select`；M3 lazy spawn 不再 `session.resume`，未物化空草稿的快照跳过会唤醒宿主的附加读面），不再按 `LastActiveAt` 自动唤醒最近活跃的历史会话（旧兜底会让"重启总是回到上一次退出时的会话"）。历史会话完整保留在目录里，由用户显式恢复；生命周期端口未装配时保持空视图并上报，快照照常报错。`Begin` 对身份有两条约束（2026-11-13 QA 发现 4"一发两会话"的修复）：**单飞**——同时只允许一个 Begin 在跑，并发快照轮询（启动兜底与 Bridge.Start 同窗）等在同一个 flight 上共享结果；**草稿槽**——铸造只发生在意图落地之前，失败重试复用已铸造的 sid（create 已成功只补 resume，板对重复 `session.create` 显式拒绝），成功进入视图即消费槽（下一次显式 Begin 照旧铸新会话；"已在草稿则幂等"的按钮判定仍由前端 `session.draft` 门负责，不复制第二份）。判据与 sessiond 侧同语义实现对齐（`kernel/sessionpolicy` 的草稿槽：一份进入新草稿的意图 = 一个早分配 SID）。回归钉子：`TestDriverSnapshotStartsDraftSessionWhenViewStartsEmpty`、`TestDriverSnapshotRacesEnterExactlyOneDraftSession`、`TestDriverDraftBeginRetryAfterFailureReusesMintedDraftSlot`（driver_deps_test.go），真进程级 `TestGUIDraftFirstTurnEventsArriveLive`（driver_draft_first_turn_live_test.go：并发快照 vs Bridge.Start 只装配一个宿主 + 草稿首/次回合事件 10s 内到渲染层）。
 
 一次会话切换（`BeginNewSession` / `ResumeSession` 成功后的订阅对齐）只读一遍视图快照：`syncSubscriptionToView` 读一次权威快照做会话键比较，不一致时把**同一份**快照交给 `resubscribeWithSnapshot`——它同时充当订阅键（G2）与新 relay 首帧 `seelex:ready` 的权威基线（B3c），比较/订阅/基线三处复用，不跨时刻重读拼接（`Start` 与 relay 会话键漂移路径同理：各自只读一次，贯穿订阅建立全程）。回归钉子见 `bridge_snapshot_once_test.go`。
 
@@ -345,7 +348,7 @@ application 在事件投递端判定，Bridge 不保存 `currentSessionID` 副�
 宿主不一致时回执显式 `resync=full`，渲染层整份重装基线。设计事实源见
 [docs/2026-11-07-hot-session-attach/plan.md](../docs/2026-11-07-hot-session-attach/plan.md)。
 
-快照读与书签（B3c-4）：`DriverView.snapshotLocked` 在读面具备 `port.Attacher`
+快照读与书签（B3c-4）：`DriverView.snapshot` 在读面具备 `port.Attacher`
 时一律走 `session.attach`——书签 `(watermark, hostEpoch)` 记在
 `DriverView.bookmarks`（source_seq 坐标，与 `sessionCursors` 的推送 seq 是两条
 坐标轴），基线经既有 `ApplySnapshot` 安装，补读行经 boardview B12 `ExtendTail`
@@ -353,6 +356,31 @@ application 在事件投递端判定，Bridge 不保存 `currentSessionID` 副�
 重装（含丢掉已翻旧页）。书签只推进到**已交付给窗口**的行：补读页
 `HasMore=true` 时停在 `NextAfterSeq`，不跳到水位。旧 `session.snapshot`
 路径只保留给无 Attacher 的替身（删除里程碑见设计文档兼容台账）。
+
+快照锁协议与并发（P0-1）：`DriverView.snapshot` 是三段式——锁内只取当前会话/
+书签快照，释放 `v.mu` 后执行 `Attach`（或旧 `Reads.Snapshot`）RPC，返回后重新
+加锁校验会话与书签代际再写入；RPC 期间 `Select`/`SessionID`/后台书签同步不再在
+`v.mu` 上排队。相同 `(会话, 书签, noWake)` 的并发 Attach 经 `attachWithFlight`
+在途合并（singleflight，等待 done 通道而非 `v.mu`）。Attach 返回时若视图已切到
+别的会话则丢弃旧响应并按当前会话重试；书签在途被推进时同 epoch 且当前水位已覆盖
+则该响应只用于投影不倒退书签，否则按最新书签重试（有界 `snapshotMaxAttempts`）。
+
+空草稿不唤醒宿主（P0-3）：`driverDraft` 铸造的未物化空草稿记录在
+`DriverView.emptyDrafts`（保留回收资格），其中**普通无工作区绑定**的初始草稿还记
+入 `deferredReads`：快照对这类会话跳过 `account.list` / `workspace.read(catalog)`
+等经 hub `invokeOwner→Wake` 拉起 sessiond 的附加读面（`session.attach` 本身由 hub
+`isUnmaterializedEmptyDraft` 短路，不会唤醒宿主）。带 workspaceID 新建的草稿，
+或经 `BindWorkspace` / `CreateWorkspace(s)` 写过的草稿，在首次提交前即移出
+`deferredReads` 正常读取（保证项目 chip/账户目录可见）。离开视图的纯空草稿经
+`lifecycle.EvictSession`（`session.evict`）安全回收宿驻留，不删会话记录/草稿行；
+首条消息提交成功（`noteSessionSubmitted`）、显式恢复（`Resume`）后清除标记并收起
+其它遗留空草稿宿主。新建会话、草稿行与草稿恢复语义不变。
+
+附加只读读面并行与缓存（P1-5）：`accounts` / `sessions` / `workspace` /
+`subagents` 四个附加读面并行加载，单读面失败只经 `report` 发声、不拖垮整份快照；
+成功结果按会话键进入 `DriverView` 缓存（TTL `readSurfaceCacheTTL`），会话切换、
+提交与会话目录/工作区/账号/板级关键事件（`Bridge.invalidateReadCachesForEvent`
+经可选接口 `InvalidateReadCaches`）立即失效，普通流式增量事件不作废缓存。
 
 历史窗口坐标（A）：`projectDriverSnapshot` 产出的 `history_offset` /
 `total_messages` / `has_more_history` 由 `driverWindowFacts` 一处产出，三者同一
@@ -365,7 +393,7 @@ application 在事件投递端判定，Bridge 不保存 `currentSessionID` 副�
 `HOST_UNREACHABLE`；否则被 LRU 淘汰的会话会被轮询唤醒复活，hub 陷入"唤醒↔淘汰"
 死循环），把 watermark 推到最新；失败进 60s 退避，书签表上界 32 按
 lastAttempt LRU 裁剪。**只推进书签、不缓存行数据**：行渲染永远走 attach 基线
-一条投影路径。前台挂接（`snapshotLocked` / `Bridge.AttachSession`，用户回到会话）
+一条投影路径。前台挂接（`DriverView.snapshot` / `Bridge.AttachSession`，用户回到会话）
 保持 `noWake=false`，宿主不在时照常唤醒。淘汰失效不用专门订阅——会话被 LRU
 淘汰后 attach 回 `resync=full` 或 `HOST_UNREACHABLE`（前者就地换书签，后者退避），
 正确性已覆盖；板侧的 `{"kind":"evicted"}` board_event 广播（lru.go 已有）当前
@@ -1427,7 +1455,10 @@ deps, view := gui.DriverDependencies(gui.DriverPortSet{
 在冷恢复、会话切换和权威快照刷新后仍保持同一张卡片，不会退化成裸工具输出正文。
 
 判据：`gui/driver_deps_test.go`（假端口的进程内用例，逐格断言"说出了缺什么"，并钉住
-新会话 create→resume→Submit 的视图连续性、多轮工具行在 ID 漂移下仍保持顺序与工具载荷）
+新会话 create→resume→Submit 的视图连续性、多轮工具行在 ID 漂移下仍保持顺序与工具载荷）、
+`gui/driver_snapshot_concurrency_test.go`（锁不跨 Attach、并发/切换/书签冲突语义、
+普通空草稿不触发唤醒读面、workspace 绑定草稿首次提交前读项目目录、旧初始草稿宿主
+回收、附加读面并行/缓存/失败语义）
 与 `gui/driver_deps_live_test.go`（真 hub +
 真 sessiond + 真驱动连接：列得出会话、读得到快照、observer 注册到 `synced`、发一句话
 真的落到 sessiond 且事件能回推、未接的格报错含端口与 RPC）。hubclient 的

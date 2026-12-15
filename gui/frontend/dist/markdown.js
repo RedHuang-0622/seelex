@@ -41,7 +41,7 @@ function selectBlockRenderer(lines, index) {
   const line = lines[index];
   if (/^ {0,3}(`{3,}|~{3,})/.test(line)) return renderFence;
   if (REASONING_OPEN.test(line)) return renderReasoning;
-  if (/^ {0,3}#{1,6}\s+/.test(line)) return renderHeading;
+  if (parseHeading(line)) return renderHeading;
   if (isHorizontalRule(line)) return renderHorizontalRule;
   if (/^ {0,3}>/.test(line)) return renderQuote;
   if (matchListItem(line)) return renderList;
@@ -187,10 +187,22 @@ function renderReasoning(lines, index, options) {
   };
 }
 
+// parseHeading 是 heading 判定与渲染的唯一判据：selectBlockRenderer 和
+// renderHeading 都走它，避免前者匹配、后者 match 为 null（`# ` 等空标题行进
+// renderHeading 后抛 Cannot read properties of null）。
+const HEADING_PATTERN = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
+
+function parseHeading(line) {
+  const match = HEADING_PATTERN.exec(line);
+  if (!match) return null;
+  return { level: match[1].length, text: match[2] };
+}
+
 function renderHeading(lines, index, options) {
-  const match = lines[index].match(/^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
-  const level = match[1].length;
-  return { html: `<h${level}>${renderInline(match[2], options)}</h${level}>`, next: index + 1 };
+  const heading = parseHeading(lines[index]);
+  if (!heading) return renderParagraph(lines, index, options);
+  const { level, text } = heading;
+  return { html: `<h${level}>${renderInline(text, options)}</h${level}>`, next: index + 1 };
 }
 
 function renderHorizontalRule(_lines, index) {

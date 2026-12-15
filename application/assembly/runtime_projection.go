@@ -41,7 +41,8 @@ func (port serviceRuntimeProjectionPort) CurrentViewSessionID() string {
 }
 
 func (port serviceRuntimeProjectionPort) RuntimeSnapshot() model.RuntimeState {
-	return viewSnapshot(port.service.components.frontendSnapshot).Runtime
+	_, runtime := viewRuntime(port.service.components.frontendSnapshot)
+	return runtime
 }
 
 func (port serviceRuntimeProjectionPort) PublishRuntimeChanged(revision uint64, sessionID string, runtime model.RuntimeState) {
@@ -75,6 +76,17 @@ func viewSnapshot(application *view_state.SnapshotApplication) protocol.Snapshot
 		log.Printf("assembly: 视图快照不可用，零值兜底：%v", err)
 	}
 	return snapshot
+}
+
+// viewRuntime 读取 live 事件发布需要的 revision 与 runtime 只读投影，避免
+// 为发布一条事件构建整份前端快照（含会话正文深拷贝与注释/看板阶段）。
+func viewRuntime(application *view_state.SnapshotApplication) (uint64, model.RuntimeState) {
+	revision, runtime, err := application.RuntimeView()
+	if err != nil {
+		log.Printf("assembly: 视图快照不可用，零值兜底：%v", err)
+		return 0, model.RuntimeState{}
+	}
+	return revision, runtime
 }
 
 func FrontendSnapshot(service *Service) (protocol.Snapshot, error) {

@@ -229,6 +229,27 @@ transcript 的最大 seq，可能含尚未发布的草稿尾，不能直接当�
 `SESSION_NOT_FOUND` 优先于 `HOST_UNREACHABLE` 的错误码判据；前台挂接
 （缺省 false）照常经激活门唤醒。
 
+## 实时事件遥测提取（`telemetry_metrics.go`）
+
+`telemetryMetricsTracker.Observe` 从 live host event 里推导 TTFT 与 prompt cache 命中率：
+`turn.started` 记起点、首次 `item.delta`/`message.delta` 记 TTFT、终态事件清状态；
+缓存命中率由 `extractCacheHitPct` 从 `application.event` 信封内层 payload 或事件 payload 提取
+（顶层或 `usage` / `context_usage` / `metrics` / `runtime.context_usage` 嵌套，支持
+`cache_hit_pct`、`cache_hit_ratio`、`cached_input_tokens`、`cache_read_input_tokens`、
+`cached_tokens`、`actual_prompt`、`input_tokens`、`prompt_tokens`、`total_input_tokens`）。
+
+**预过滤（不改变任何指标语义）**：`extractCacheHitPct` 在 `json.Unmarshal` 成
+`map[string]any` 之前先用 `payloadMayContainCacheMetric` 做零分配字节扫描，只检查
+`cache_hit` / `cached_` / `cache_read_` / `actual_prompt` / `input_tokens` / `prompt_tokens`
+是否作为子串出现；不含任何一个时不可能命中，直接返回 `(0, false)`。含关键词的 payload
+仍走完整的精确 JSON 解析，预过滤不做数字/嵌套判断，因此不会误判文本里的关键词；
+出现 `\u` 转义（Unicode 转义键名是合法 JSON）时回退精确解析，避免假阴性。
+判据：`TestExtractCacheHitPctCompatibilityMatrix`（顶层/嵌套/旧格式/异常 JSON 全矩阵）、
+`TestExtractCacheHitPctSkipsUnmarshalForLargeIrrelevantPayload`（64KiB 无关 payload
+`0 allocs/op`）、`TestExtractCacheHitPctParsesRelevantPayloadPrecisely`；
+基准 `BenchmarkExtractCacheHitPctLargeIrrelevantPayload` /
+`BenchmarkExtractCacheHitPctLargeRelevantPayload`。
+
 ## 租约仲裁（`wi-p1-lease`，决策 D9/D12/D28）
 
 epoch 的真相**只在 store**（`<dataRoot>/sessions-json/lease/session-<hash>/lease_epoch.json`）。
@@ -324,6 +345,7 @@ epoch 的真相**只在 store**（`<dataRoot>/sessions-json/lease/session-<hash>
 | 真装配下"驱动拿到第一条推送" | `boot.TestHubPushesEventsOverPipe` |
 | 归属判据、配额、图遍历与 `pending` / `subsession_alive` | `server/lineage_rpc_test.go`、`application/hub/session_graph_test.go` |
 | live 事件诊断探针：解出身份、损坏不炸、关闭零输出 | `server.TestLiveEventProbeDecodesMessageDelta`、`TestLiveEventProbeCorruptPayloadDoesNotPanic`、`TestLiveEventProbeDisabledPrintsNothing` |
+| 缓存命中提取预过滤：兼容矩阵不变、无关大 payload 零分配 | `server.TestExtractCacheHitPctCompatibilityMatrix`、`TestExtractCacheHitPctSkipsUnmarshalForLargeIrrelevantPayload`、`TestExtractCacheHitPctParsesRelevantPayloadPrecisely` |
 
 ## 背压硬化：连接写超时（`wi-p3-backpressure`）
 

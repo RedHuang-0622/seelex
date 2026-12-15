@@ -411,8 +411,8 @@ func (service *Service) assembleConversationTurnComponents() {
 			}
 		},
 		PublishRuntime: func(sessionID, requestID string) {
-			snapshot := viewSnapshot(service.components.frontendSnapshot)
-			service.publishSessionEvent(event.EventRuntimeChanged, snapshot.Revision, requestID, sessionID, snapshot.Runtime)
+			revision, runtime := viewRuntime(service.components.frontendSnapshot)
+			service.publishSessionEvent(event.EventRuntimeChanged, revision, requestID, sessionID, runtime)
 		},
 		Observe: nil,
 	})

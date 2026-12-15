@@ -62,6 +62,24 @@ test("html embed fence identity is row key + per-message fence index", () => {
   assert.deepEqual([...new Set(keysOf(renderMarkdown("```seelex-html\n<svg/>\n```", { rowKey: "message:m1" })))], ["message:m1#0"]);
 });
 
+// heading 判定与渲染必须共用同一判据：`#{1,6}\s+` 能匹配但没有标题文本的行
+// （`# ` / `#\t` / `#\u00a0`）曾进入 renderHeading 后 match 为 null 导致
+// Cannot read properties of null (reading '1') 抛错、整段会话渲染中断。
+test("empty heading marker lines fall back to paragraph instead of throwing", () => {
+  for (const input of ["# ", "#\t", "#\u00a0", "## "]) {
+    const html = renderMarkdown(input);
+    assert.equal(typeof html, "string");
+    assert.doesNotMatch(html, /<h\d>/, `unexpected heading for ${JSON.stringify(input)}`);
+    assert.match(html, /^<p>/);
+  }
+});
+
+test("heading level and text still render identically for valid ATX headings", () => {
+  assert.equal(renderMarkdown("# Title"), "<h1>Title</h1>");
+  assert.equal(renderMarkdown("###### Deep ##"), "<h6>Deep</h6>");
+  assert.equal(renderMarkdown("#\tTabbed"), "<h1>Tabbed</h1>");
+});
+
 test("renders common block and inline markdown", () => {
   const html = renderMarkdown(`# Title
 

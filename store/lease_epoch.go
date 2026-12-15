@@ -224,6 +224,19 @@ func (store *LeaseEpochStore) Update(sessionID string, mutate func(LeaseEpochRow
 	if mutate == nil {
 		return LeaseEpochRow{}, errors.New("session storage: lease epoch update requires a mutate function")
 	}
+	return store.update(sessionID, func(current LeaseEpochRow) (LeaseEpochRow, bool, error) {
+		next, err := mutate(current)
+		return next, true, err
+	})
+}
+
+// update 是 Update 的临界区实现：mutate 额外返回 persist=false 表示"校验通过且无需
+// 改写磁盘行"。返回行始终是**盘上已持久化的事实**：persist=false 时交回锁内读到的
+// current，绝不把 mutate 未落盘的提案当作已生效结果吐给调用方（Fail-closed）。
+//
+// 这一分支只服务 LeaseArbiter.Renew 的心跳续租合并：剩余租期仍在安全裕度内时
+// 避免每次心跳都 temp+Sync+rename；epoch 分配（Next/Acquire/Release）永远 persist=true。
+func (store *LeaseEpochStore) update(sessionID string, mutate func(LeaseEpochRow) (LeaseEpochRow, bool, error)) (LeaseEpochRow, error) {
 	id := strings.TrimSpace(sessionID)
 	if id == "" {
 		return LeaseEpochRow{}, ErrLeaseEpochSessionRequired
@@ -242,12 +255,20 @@ func (store *LeaseEpochStore) Update(sessionID string, mutate func(LeaseEpochRow
 			// 目录名是哈希，撞了也不该把别人的行当成自己的：显式损坏，不静默改写。
 			return fmt.Errorf("%w: row session %q != %q", ErrLeaseEpochCorrupt, current.SessionID, id)
 		}
-		next, err := mutate(current)
+		next, persist, err := mutate(current)
 		if err != nil {
 			return err
 		}
 		if next.Epoch < current.Epoch {
 			return fmt.Errorf("%w: %d -> %d", ErrLeaseEpochRegressed, current.Epoch, next.Epoch)
+		}
+		if !persist {
+			if !exists {
+				// 没有可返回的持久行就不允许"跳过写"：否则会把空行当成事实。
+				return fmt.Errorf("%w: cannot skip persisting missing lease epoch row", ErrLeaseEpochCorrupt)
+			}
+			published = current
+			return nil
 		}
 		next.SchemaVersion = leaseEpochSchemaVersion
 		next.SessionID = id
@@ -347,8 +368,9 @@ var leaseEpochRenameBackoff = []time.Duration{
 //
 // 为什么不直接复用 `storeroot.WriteAtomic`：那条路不 fsync，口径是"进程崩溃不丢
 // 已写页、掉电丢未落盘页"（模块 head 接受这个口径）。epoch 不接受 —— 少一次自增
-// 就等于两个宿主拿到同一个 epoch。所以这里多一次 `Sync`，代价是每次授予/续租一次
-// 真实 fsync（调用频率个位数每秒，可接受）。
+// 就等于两个宿主拿到同一个 epoch。所以这里多一次 `Sync`。代价是每次授予/接管/需
+// 落盘的续租一次真实 fsync；心跳续租在持久行仍有安全裕度时由 `LeaseArbiter.Renew`
+// 合并，不走到这里（见 lease_epoch_arbiter.go 的 `leaseRenewCoalesceMargin`）。
 func writeLeaseEpochRow(path string, row LeaseEpochRow) error {
 	data, err := json.MarshalIndent(row, "", "  ")
 	if err != nil {

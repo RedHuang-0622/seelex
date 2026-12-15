@@ -337,6 +337,7 @@ func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter,
 				if !bridge.relayIsCurrent(gen) {
 					return
 				}
+				bridge.invalidateReadCachesForEvent(event)
 				// 应用在后台异步改回了权威视图会话（运行中冷恢复失败回退）：
 				// 本订阅仍钉在失败目标会话上，其会话级事件流之后将永远沉默，
 				// 渲染层停在 restoring 空壳（输入区禁用）。该进程级事件不是给
@@ -710,6 +711,29 @@ func (bridge *Bridge) requestContext() context.Context {
 }
 
 func (bridge *Bridge) Info() AppInfo { return bridge.info }
+
+// readCacheInvalidator 是 ViewSnapshot 的可选事件失效面。生产实现
+// （driverViewSnapshot）实现了它；测试替身没有实现时这里静默跳过。
+type readCacheInvalidator interface {
+	InvalidateReadCaches()
+}
+
+// invalidateReadCachesForEvent 在会改变附加只读读面事实（会话目录、工作区、
+// 账号、板级删除/淘汰）的事件到达时作废驱动侧缓存；其它高频流式事件不触发。
+func (bridge *Bridge) invalidateReadCachesForEvent(event protocol.Event) {
+	switch event.Kind {
+	case protocol.EventSnapshotChanged,
+		protocol.EventSessionsChanged,
+		protocol.EventResyncRequired,
+		protocol.EventBoardEvent,
+		protocol.EventViewSessionChanged:
+	default:
+		return
+	}
+	if invalidator, ok := bridge.deps.ViewSnapshot.(readCacheInvalidator); ok {
+		invalidator.InvalidateReadCaches()
+	}
+}
 
 // sessionCatalogSettleTimeout 是"等目录收敛"的预算：超过它就直接返回，让
 // renderer 拿到当时的快照，随后 worker 发布的 snapshot.changed 仍会到达。

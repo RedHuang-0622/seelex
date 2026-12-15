@@ -325,7 +325,7 @@ func (a *SessiondApp) Serve() error {
 			if targetSID == "" || targetSID == "default" {
 				targetSID = sid
 			}
-			raw, err := json.Marshal(payload)
+			raw, err := marshalLivePayload(payload)
 			if err != nil {
 				return
 			}
@@ -736,12 +736,30 @@ func (a *SessiondApp) Shutdown() error {
 // base64 JSON string and the GUI reducer would receive an opaque blob instead
 // of tool/subagent/team events.
 func encodeApplicationEvent(event kernelevent.Event) (json.RawMessage, error) {
-	return json.Marshal(contracthub.ApplicationEventPayload{
+	// 信封前缀直接由契约结构体（不含 payload）编码，字段顺序/omitempty 只有一份
+	// 事实源；载荷拼接已编码字节，避免 json.Marshal 对 RawMessage 再做一次
+	// 校验 + compact 拷贝（P1-3）。空载荷与该结构体的 omitempty 语义一致（省略）。
+	header, err := json.Marshal(contracthub.ApplicationEventPayload{
 		Kind:      string(event.Kind),
 		Revision:  event.Revision,
 		RequestID: event.RequestID,
-		Payload:   json.RawMessage(event.Payload),
 	})
+	if err != nil {
+		return nil, err
+	}
+	if len(event.Payload) == 0 {
+		return header, nil
+	}
+	payload, err := reuseRawJSON(event.Payload)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]byte, 0, len(header)-1+len(`,"payload":`)+len(payload)+1)
+	out = append(out, header[:len(header)-1]...)
+	out = append(out, `,"payload":`...)
+	out = append(out, payload...)
+	out = append(out, '}')
+	return out, nil
 }
 
 func forwardApplicationEventKind(kind kernelevent.EventKind) bool {

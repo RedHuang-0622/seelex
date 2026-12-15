@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	"github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // draftSnapshotInterval 是长任务把内存 transcript 后缀写成可恢复草稿的最小
@@ -65,7 +64,7 @@ func (service *Service) startDraftSnapshotLoop(ctx context.Context, sessionID, r
 // draftSnapshotBaseSeq 找到本回合首条 transcript 事件，返回其前一个 seq。
 // 这样第一份快照只包含本轮内容，不会把冷加载已有的尾部事件重复写盘。
 func (service *Service) draftSnapshotBaseSeq(sessionID, requestID string) (uint64, bool) {
-	for _, event := range service.transcriptSnapshot(sessionID) {
+	for _, event := range service.components.tasks.TranscriptFor(sessionID) {
 		if event.TaskID == requestID && event.Seq > 0 {
 			return event.Seq - 1, true
 		}
@@ -83,14 +82,11 @@ func (service *Service) persistDraftSnapshotSuffix(sessionID string, left uint64
 // persistDraftSnapshotSuffixFact is the single suffix implementation that also
 // returns the store-assigned durable watermark.
 func (service *Service) persistDraftSnapshotSuffixFact(sessionID string, left uint64) (uint64, dto.PersistedFact, bool, error) {
-	events := service.transcriptSnapshot(sessionID)
-	suffix := make([]model.TranscriptEvent, 0)
+	// 只取 Seq > left 的尾部事件独立副本：草稿快照每 5s / 每个工具边界都会跑，
+	// 不再为一条新事件整份复制全量 transcript 与 ToolCalls。
+	suffix := service.components.tasks.TranscriptAfterSeqFor(sessionID, left)
 	right := left
-	for _, event := range events {
-		if event.Seq <= left {
-			continue
-		}
-		suffix = append(suffix, event)
+	for _, event := range suffix {
 		if event.Seq > right {
 			right = event.Seq
 		}
@@ -155,9 +151,4 @@ func (service *Service) draftSnapshotBoundaryError(sessionID string) error {
 		return nil
 	}
 	return service.components.conversationTurn.projection.BoundaryError(sessionID)
-}
-
-func (service *Service) transcriptSnapshot(sessionID string) []model.TranscriptEvent {
-	events := service.components.tasks.TranscriptFor(sessionID)
-	return append([]model.TranscriptEvent(nil), events...)
 }

@@ -40,6 +40,8 @@ type TaskPort interface {
 	EndSessionContextMaintenanceLocked(sessionID, requestID string)
 	Transcript() []model.TranscriptEvent
 	TranscriptFor(sessionID string) []model.TranscriptEvent
+	TranscriptLenFor(sessionID string) int
+	TranscriptSeqAtFor(sessionID string, index int) (uint64, bool)
 	RememberCheckpointLocked(model.TaskCheckpoint)
 	ResultRefsByCallID() map[string]string
 	ResultRefsByCallIDFor(sessionID string) map[string]string

@@ -233,6 +233,10 @@ draft 文件 I/O；流式 chunk、工具步骤等高频动作只更新内存 tra
 如果中途 checkpoint 已发布部分行，下一次草稿追加由存储层跳过已发布 seq；
 不会重复占号。快照失败保持左指针不变并在下个周期重试；能力未装配或回合取消
 时停止循环。回归见 `session_draft_snapshot_test.go`。
+增量读取走 `tasks.TranscriptAfterSeqFor(sessionID, left)`：只复制 `Seq > left`
+的尾部事件独立副本（含 ToolCalls），避免每 5s/每个工具边界整份复制长 transcript；
+base 定位仍只读全量一次/turn。语义（乱序 Seq 过滤、顺序保持、深拷贝隔离）由
+`kernel/task/transcript_query_test.go` 钉住。
 
 ## 历史分页契约（2026-09-11 / 2026-09-25 / 2026-09-29）
 
@@ -398,11 +402,10 @@ draft 文件 I/O；流式 chunk、工具步骤等高频动作只更新内存 tra
 - `func (service *Service) startDraftSnapshotLoop(ctx context.Context, sessionID, requestID string) func()` — startDraftSnapshotLoop 为一次运行中的回合维护 draft 双指针：
 - `func (service *Service) draftSnapshotBaseSeq(sessionID, requestID string) (uint64, bool)` — draftSnapshotBaseSeq 找到本回合首条 transcript 事件，返回其前一个 seq。
 - `func (service *Service) persistDraftSnapshotSuffix(sessionID string, left uint64) (uint64, bool, error)` — persistDraftSnapshotSuffix 把当前 transcript 中 seq > left 的稳定后缀追加
-- `func (service *Service) persistDraftSnapshotSuffixFact(sessionID string, left uint64) (uint64, dto.PersistedFact, bool, error)` — persistDraftSnapshotSuffixFact is the single suffix implementation that also
+- `func (service *Service) persistDraftSnapshotSuffixFact(sessionID string, left uint64) (uint64, dto.PersistedFact, bool, error)` — persistDraftSnapshotSuffixFact 只取 Seq > left 的尾部事件独立副本并追加到草稿尾（不再整份复制 transcript）。
 - `func (service *Service) persistDraftSnapshotTurn(sessionID string) (dto.PersistedFact, bool, error)` — persistDraftSnapshotTurn persists through the active per-session cursor.
 - `func (service *Service) persistDraftSnapshotBoundary( ctx context.Context, sessionID, _ string, ) (dto.PersistedFact, error)` — persistDraftSnapshotBoundary is the synchronous tool-boundary write. The
 - `func (service *Service) draftSnapshotBoundaryError(sessionID string) error` — draftSnapshotBoundaryError reports the tool-boundary persistence barrier
-- `func (service *Service) transcriptSnapshot(sessionID string) []model.TranscriptEvent`
 
 ### session_lifecycle.go
 

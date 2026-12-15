@@ -111,6 +111,16 @@ actor 的 `Annotate` / `Boards` 移到锁外，并各带 `snapshotEnrichBudget`�
 一张 `BoardTodo` 空行 + `payload={"degraded":true,...}`（只用现有可选 wire
 字段，不改契约）。迟到阶段的结果进 1 格缓冲后被丢弃，不污染已返回的快照。
 
+`SnapshotApplication.RuntimeView` 是 live 事件发布（`runtime.changed` 等）的
+只读投影：同一次 `ViewMu` 读锁下取 revision、会话 ID 与 `CloneRuntimeState`，
+锁外补 board 快照；它与整份 `Snapshot` 的 `Revision`/`Runtime` 值同源，但跳过
+会话正文/目录行深拷贝与 `Annotate` 阶段，避免每条工具边界事件都付整份快照的
+分配与等待。
+
+窗口裁剪（2026-12-15 分配优化）：`BoundConversationTail` 用两个阈值（非 system
+后缀 / 最后 N 条 system）一次前向填充替代逐元素 bool 保留表，只分配输出切片；
+保持返回独立切片、不原地修改 `view.Conversation`——`AppendMessage*` 返回元素
+指针，调用方可能在解锁后解引用，复用底层数组会让旧指针失效/竞争。
 ## 扩展与 Review
 
 新增 Snapshot 派生面放本包。Review 重点：revision 单调、窗口裁剪不丢
@@ -169,7 +179,9 @@ system 引导消息、投影应用不覆盖 Plan/Account 指针；新增 `Snapsh
 - `func endBrowsingForNewTurn(view *session.View)` — endBrowsingForNewTurn 结束回看：把可见窗口原地重置为「以即将追加的新消息为尾」。
 - `func (c *Coordinator) boundViewTailLocked(view *session.View)`
 - `func durableConversationCount(messages []model.Message) int`
-- `func BoundConversationTail(messages []model.Message, window int) []model.Message` — BoundConversationTail 保留尾部窗口（system 与普通消息分列计数）。
+- `func conversationTailCutoffs(messages []model.Message, window int) (nonSystemCut, systemCut, kept int)` — conversationTailCutoffs 计算尾部窗口的两个保留阈值：下标 >= 阈值的元素保留。
+- `func keepConversationRow(message model.Message, index, nonSystemCut, systemCut int) bool`
+- `func BoundConversationTail(messages []model.Message, window int) []model.Message` — BoundConversationTail 保留尾部窗口：仅将对话消息（非 system、非工具行）计入
 - `func BoundConversationHead(messages []model.Message, window int) []model.Message` — BoundConversationHead 保留头部窗口（分页加载前置用）。
 - `func (c *Coordinator) BumpLocked() uint64` — BumpLocked 递增快照修订号。
 - `func (c *Coordinator) AddNotice(notice string)` — AddNotice 追加一条系统通知并发布事件。

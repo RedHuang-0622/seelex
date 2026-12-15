@@ -45,6 +45,22 @@ var (
 	ErrLeaseExpiryNotFuture = errors.New("session storage: lease expiry must be in the future")
 )
 
+// 心跳续租合并的判据常量（只用 contract/hub 已声明的租约定参，不复制数值）。
+//
+// 宿主的续租节奏是 HeartbeatInterval（= LeaseTTL/3 = 10s）；TTL 为 30s 时，如果每次
+// 心跳都 temp+Sync+rename 整行，每个活跃会话每 10s 就要一次真实 fsync + rename。
+// 只要盘上持久行的剩余租期 > 一个心跳周期 + 半个心跳周期的抖动余量，就可以安全地
+// 跳过这次写盘并**如实返回盘上已持久化的到期时间**：
+//   - 下一次心跳到来时盘上租期仍至少剩半个心跳周期（不会因调度抖动误判过期）；
+//   - 返回的 ExpiresAt 始终 ≤ 盘上 ExpiresAt，绝不向对端报告未落盘的 TTL；
+//   - 未落盘窗口内到期时刻不前进，争抢者按盘上事实接管，fencing/epoch 单调性不变；
+//   - 标准心跳请求（horizon ≤ LeaseTTL）最多每两个心跳落盘一次，调用方要求超过
+//     标准 TTL 的续租仍立即落盘（不吞掉显式延长）。
+const (
+	leaseRenewCoalesceSlack  = contracthub.HeartbeatInterval / 2
+	leaseRenewCoalesceMargin = contracthub.HeartbeatInterval + leaseRenewCoalesceSlack
+)
+
 // leaseFailure 把 store 判据包装成带协议码的错误（errors.Is 仍能穿透到 cause）。
 func leaseFailure(code, message string, cause error) error {
 	return contracthub.WrapProtocolError(code, message, cause)
@@ -179,28 +195,33 @@ func (arbiter *LeaseArbiter) Renew(_ context.Context, upid contracthub.UPID, exp
 		return contracthub.Lease{}, fmt.Errorf("%w: expires_at=%s now=%s",
 			ErrLeaseExpiryNotFuture, expires.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
 	}
-	row, err := arbiter.epochs.Update(upid.SessionID, func(current LeaseEpochRow) (LeaseEpochRow, error) {
+	row, err := arbiter.epochs.update(upid.SessionID, func(current LeaseEpochRow) (LeaseEpochRow, bool, error) {
 		if current.Epoch == 0 || current.Epoch != upid.Epoch {
-			return current, leaseFailure(contracthub.ErrCodeEpochStale,
+			return current, false, leaseFailure(contracthub.ErrCodeEpochStale,
 				fmt.Sprintf("renew epoch %d, current epoch %d", upid.Epoch, current.Epoch), ErrLeaseStale)
 		}
 		if current.Holder == nil {
-			return current, leaseNoLiveLease("session %q has no lease holder; re-acquire with epoch 0", upid.SessionID)
+			return current, false, leaseNoLiveLease("session %q has no lease holder; re-acquire with epoch 0", upid.SessionID)
 		}
 		if !current.HeldByRun(leaseRunKey(upid)) {
-			return current, leaseFailure(contracthub.ErrCodeLeaseHeld,
+			return current, false, leaseFailure(contracthub.ErrCodeLeaseHeld,
 				"session is held by "+current.Holder.Key, ErrLeaseHeld)
 		}
 		if current.Expired(now) {
-			return current, leaseNoLiveLease("lease of session %q expired at %s; re-acquire with epoch 0",
+			return current, false, leaseNoLiveLease("lease of session %q expired at %s; re-acquire with epoch 0",
 				upid.SessionID, current.ExpiresAt.Format(time.RFC3339Nano))
+		}
+		// 心跳续租合并：判据与安全边界见 leaseRenewCoalesceMargin 的注释。
+		// 合并时不改任何字段，直接返回盘上持久行（ExpiresAt/RenewedAt 保持旧值）。
+		if expires.Sub(now) <= contracthub.LeaseTTL && current.ExpiresAt.Sub(now) > leaseRenewCoalesceMargin {
+			return current, false, nil
 		}
 		current.RenewedAt = now
 		// 到期时间只前进不后退：调用方给的 TTL 变短不该让人提前失去写权。
 		if expires.After(current.ExpiresAt) {
 			current.ExpiresAt = expires
 		}
-		return current, nil
+		return current, true, nil
 	})
 	if err != nil {
 		return contracthub.Lease{}, err

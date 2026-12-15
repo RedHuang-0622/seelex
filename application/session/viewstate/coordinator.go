@@ -881,6 +881,9 @@ func (c *Coordinator) boundViewTailLocked(view *session.View) {
 		window = 1
 	}
 	view.ConversationWindow = window
+	// 注意：不能原地压缩 view.Conversation——AppendMessage 返回元素指针（调用方
+	// 可能在解锁后解引用/改写），复用底层数组会让先前返回的指针指向被搬移/清零
+	// 的槽位。只优化窗口判定与分配容量。
 	view.Conversation = BoundConversationTail(view.Conversation, window)
 	visible := durableConversationCount(view.Conversation)
 	view.SetDurableCount(visible)
@@ -895,36 +898,55 @@ func durableConversationCount(messages []model.Message) int {
 	return DurableConversationCount(messages)
 }
 
-// BoundConversationTail 保留尾部窗口：仅将对话消息（非 system、非工具行）计入
-// window 上限，并完整保留这些对话轮次内部/之间的所有工具消息；system 行独立
-// 计入上限。
-func BoundConversationTail(messages []model.Message, window int) []model.Message {
-	if window <= 0 {
-		return nil
-	}
-	keep := make([]bool, len(messages))
-	dialogue, system, keptCount := 0, 0, 0
+// conversationTailCutoffs 计算尾部窗口的两个保留阈值：下标 >= 阈值的元素保留。
+// 与旧的逐元素 bool 判定表等价：
+//   - 非 system 行：从尾部倒数，保留直到第 window 条对话消息（含）为止的连续后缀
+//     （该对话轮次内部/之间的工具行都落在后缀内）；
+//   - system 行独立计数，只保留最后 window 条。
+//
+// kept 为两类保留数之和，供调用方一次性分配精确容量。
+func conversationTailCutoffs(messages []model.Message, window int) (nonSystemCut, systemCut, kept int) {
+	nonSystemCut, systemCut = len(messages), len(messages)
+	dialogue, system := 0, 0
 	for index := len(messages) - 1; index >= 0; index-- {
 		message := messages[index]
 		if message.Role == "system" {
 			if system < window {
-				keep[index] = true
+				systemCut = index
 				system++
-				keptCount++
+				kept++
 			}
 			continue
 		}
 		if dialogue < window {
-			keep[index] = true
-			keptCount++
+			nonSystemCut = index
+			kept++
 			if IsDialogueMessage(message) {
 				dialogue++
 			}
 		}
 	}
-	bounded := make([]model.Message, 0, keptCount)
+	return nonSystemCut, systemCut, kept
+}
+
+func keepConversationRow(message model.Message, index, nonSystemCut, systemCut int) bool {
+	if message.Role == "system" {
+		return index >= systemCut
+	}
+	return index >= nonSystemCut
+}
+
+// BoundConversationTail 保留尾部窗口：仅将对话消息（非 system、非工具行）计入
+// window 上限，并完整保留这些对话轮次内部/之间的所有工具消息；system 行独立
+// 计入上限。返回独立切片，调用方修改不会影响入参。
+func BoundConversationTail(messages []model.Message, window int) []model.Message {
+	if window <= 0 {
+		return nil
+	}
+	nonSystemCut, systemCut, kept := conversationTailCutoffs(messages, window)
+	bounded := make([]model.Message, 0, kept)
 	for index, message := range messages {
-		if keep[index] {
+		if keepConversationRow(message, index, nonSystemCut, systemCut) {
 			bounded = append(bounded, message)
 		}
 	}

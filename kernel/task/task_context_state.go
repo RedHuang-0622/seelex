@@ -1391,6 +1391,8 @@ func (c *Coordinator) _Transcript() []model.TranscriptEvent {
 	return c.activeSessionLocked().transcript
 }
 
+// TranscriptFor 返回指定会话 transcript 事件的独立深拷贝（外层切片与
+// ToolCalls 均与内部状态隔离；调用方修改不会污染内部状态）。
 func (c *Coordinator) TranscriptFor(sessionID string) []model.TranscriptEvent {
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
@@ -1400,12 +1402,81 @@ func (c *Coordinator) TranscriptFor(sessionID string) []model.TranscriptEvent {
 		sessionID)
 	// 周期快照在另一 goroutine 上读取 transcript；返回独立副本，调用方
 	// 不会与 stateMu 内的流式事件更新共享底层数组。
-	copied := make([]model.TranscriptEvent, len(events))
-	for index, event := range events {
-		copied[index] = event
-		copied[index].ToolCalls = append([]model.TranscriptToolCall(nil), event.ToolCalls...)
+	return cloneTranscriptEvents(events)
+}
+
+// cloneTranscriptEvents 复制 transcript 切片及其可变 ToolCalls 子切片，保证
+// 调用方与 stateMu 内的内部切片相互隔离。所有 ToolCalls 合并进同一块独立底层
+// 数组（每段按 full-slice 表达式限 cap，调用方 append 不会越界覆盖邻段），把
+// 逐事件的小分配收敛为 2 次分配。
+func cloneTranscriptEvents(events []model.TranscriptEvent) []model.TranscriptEvent {
+	if len(events) == 0 {
+		return make([]model.TranscriptEvent, 0)
+	}
+	return cloneTranscriptEventsFiltered(events, 0, false)
+}
+
+// TranscriptAfterSeqFor 返回指定会话 transcript 中 Seq > afterSeq 的事件独立
+// 副本（保持内部顺序）。草稿快照只持久化尚未落盘的尾部事件：按 Seq 过滤后
+// 只复制这几条，不再为一条新事件整份复制全量 transcript 与 ToolCalls。
+func (c *Coordinator) TranscriptAfterSeqFor(sessionID string, afterSeq uint64) []model.TranscriptEvent {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	return cloneTranscriptEventsFiltered(c._TranscriptFor(sessionID), afterSeq, true)
+}
+
+func cloneTranscriptEventsFiltered(events []model.TranscriptEvent, afterSeq uint64, filter bool) []model.TranscriptEvent {
+	eventCount, toolCount := 0, 0
+	for _, event := range events {
+		if filter && event.Seq <= afterSeq {
+			continue
+		}
+		eventCount++
+		toolCount += len(event.ToolCalls)
+	}
+	if eventCount == 0 {
+		return nil
+	}
+	copied := make([]model.TranscriptEvent, 0, eventCount)
+	var tools []model.TranscriptToolCall
+	if toolCount > 0 {
+		tools = make([]model.TranscriptToolCall, toolCount)
+	}
+	offset := 0
+	for _, event := range events {
+		if filter && event.Seq <= afterSeq {
+			continue
+		}
+		out := event
+		if count := len(event.ToolCalls); count > 0 {
+			copy(tools[offset:offset+count], event.ToolCalls)
+			out.ToolCalls = tools[offset : offset+count : offset+count]
+			offset += count
+		} else {
+			out.ToolCalls = nil
+		}
+		copied = append(copied, out)
 	}
 	return copied
+}
+
+// TranscriptLenFor 返回指定会话 transcript 事件数量（只读判定，不复制）。
+func (c *Coordinator) TranscriptLenFor(sessionID string) int {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	return len(c._TranscriptFor(sessionID))
+}
+
+// TranscriptSeqAtFor 返回指定会话 transcript 指定下标事件的 Seq；越界返回
+// ok=false（只读判定，不复制）。append-only 保证已存在下标的事件身份稳定。
+func (c *Coordinator) TranscriptSeqAtFor(sessionID string, index int) (uint64, bool) {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	events := c._TranscriptFor(sessionID)
+	if index < 0 || index >= len(events) {
+		return 0, false
+	}
+	return events[index].Seq, true
 }
 
 func (c *Coordinator) _TranscriptFor(sessionID string) []model.TranscriptEvent {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
 	"sync"
@@ -105,10 +106,46 @@ func (t *telemetryMetricsTracker) Observe(sessionID string, events []contracthub
 	}
 }
 
+// cacheMetricKeyNeedles 是 cacheHitFromMap 可能读取的全部字段名的公共子串
+// （含顶层、usage/context_usage/metrics/runtime.context_usage 嵌套）。payload
+// 不含任何一个子串时不可能命中指标，可在 json.Unmarshal 之前直接返回。
+// 子串只做"是否值得精确解析"的预过滤：命中后仍走完整 JSON 解析，不做值匹配，
+// 因此不会因文本里出现关键词而误判。
+var (
+	cacheMetricKeyNeedles = [][]byte{
+		[]byte("cache_hit"),     // cache_hit_pct, cache_hit_ratio
+		[]byte("cached_"),       // cached_input_tokens, cached_tokens
+		[]byte("cache_read_"),   // cache_read_input_tokens
+		[]byte("actual_prompt"), // actual_prompt
+		[]byte("input_tokens"),  // input_tokens, total_input_tokens
+		[]byte("prompt_tokens"), // prompt_tokens
+	}
+	unicodeEscapeMarker = []byte(`\u`)
+)
+
+func payloadMayContainCacheMetric(raw []byte) bool {
+	// Unicode-escaped 键名（如 cache\u005fhit_pct）是合法 JSON；遇到转义一律回退
+	// 精确解析，避免预过滤产生假阴性。
+	if bytes.Contains(raw, unicodeEscapeMarker) {
+		return true
+	}
+	for _, needle := range cacheMetricKeyNeedles {
+		if bytes.Contains(raw, needle) {
+			return true
+		}
+	}
+	return false
+}
+
 // extractCacheHitPct scans a JSON event payload for prompt cache hit metrics
 // emitted by providers or context usage snapshots.
 func extractCacheHitPct(raw json.RawMessage) (float64, bool) {
 	if len(raw) == 0 {
+		return 0, false
+	}
+	// 轻量字节预过滤：绝大多数 live event payload 不含缓存指标字段，避免为它们
+	// 构造整棵 map[string]any（pprof 中该反序列化占 Observe 分配的大头）。
+	if !payloadMayContainCacheMetric(raw) {
 		return 0, false
 	}
 	var doc map[string]any

@@ -197,6 +197,30 @@ type DriverView struct {
 	// lastWindowIssue 是上一次已经上报过的读面窗口异常签名（mu 保护）。窗口
 	// 出洞/接缝重建只在签名变化时经 report 记一次，不随每次快照刷屏。
 	lastWindowIssue string
+	// attachFlights 是 attach RPC 的 per-(会话,书签,noWake) 在途合并表（mu 保护）。
+	// 锁只保护表，不跨 RPC：相同挂接参数的并发快照/同步共享一次 Attach，等
+	// done 通道而不是等 v.mu。
+	attachFlights map[string]*attachFlight
+	// emptyDrafts 记录由 driverDraft 铸造、尚未提交过任何输入的未物化空草稿
+	// （mu 保护）。它们是可回收的"纯空 draft"：离开视图后由 lifecycle.EvictSession
+	// 安全释放宿主（不删记录），首次提交成功后清除。
+	emptyDrafts map[string]bool
+	// deferredReads 是 emptyDrafts 的子集：快照对它们跳过会经 hub
+	// invokeOwner→Wake 拉起 sessiond 的附加读面（account.list /
+	// workspace.read(catalog)）。初始普通空草稿没有项目可显示，跳过才不会在
+	// 启动时多养空闲宿主；一旦绑定工作区或写过项目（首次提交前就要显示项目
+	// chip），就只保留 emptyDrafts 的回收资格、移出 deferredReads 正常读取。
+	deferredReads map[string]bool
+	// lifecycle 用于回收离开视图的纯空草稿宿主（session.evict，只释放驻留不删
+	// 记录）；由 DriverDependencies 注入，直接构造的测试替身可为 nil。
+	lifecycle port.SessionLifecycle
+
+	// 附加只读读面的结果缓存（P1-5）。cacheMu 独立于 mu：它只保护短临界区，
+	// 不参与 v.mu 的锁序，也绝不在持有它时做 RPC。
+	cacheMu      sync.Mutex
+	cacheGen     uint64
+	cacheEntries map[string]readCacheEntry
+	cacheFlights map[string]*readCacheFlight
 }
 
 // sessionBookmark 是一个会话的挂接书签（字段语义见 DriverView.bookmarks）。
@@ -205,6 +229,228 @@ type sessionBookmark struct {
 	watermark   uint64
 	lastAttempt time.Time
 	failed      bool
+}
+
+// attachFlight 是一次进行中的 attach RPC（单飞）。字段在 close(done) 之前写入，
+// 等待方在 <-done 之后读取，天然有 happens-before。
+type attachFlight struct {
+	done       chan struct{}
+	attachment port.Attachment
+	err        error
+}
+
+type readCacheEntry struct {
+	value any
+	at    time.Time
+}
+
+type readCacheFlight struct {
+	done  chan struct{}
+	value any
+	err   error
+}
+
+// readSurfaceCacheTTL 是附加只读读面结果的 TTL 上界。缓存在会话切换、显式
+// 失效（Bridge 关键事件）与写入后立即作废；TTL 只兜底外部进程引起的漂移。
+var readSurfaceCacheTTL = time.Second
+
+// emptyDraftEvictTimeout 限制回收旧空草稿宿主的 session.evict 预算：它只是
+// 释放空闲驻留，不应把新建/切换会话的响应无限挂住。
+const emptyDraftEvictTimeout = 5 * time.Second
+
+// InvalidateReadCaches 作废附加只读读面缓存（事件/显式失效入口）。在途 load
+// 仍会把结果交给等待它的调用方，但不会再写回缓存（代际已推进）。
+func (v *DriverView) InvalidateReadCaches() {
+	if v == nil {
+		return
+	}
+	v.cacheMu.Lock()
+	v.cacheGen++
+	v.cacheEntries = nil
+	v.cacheFlights = nil
+	v.cacheMu.Unlock()
+}
+
+func (v *DriverView) cachedRead(ctx context.Context, key string, load func() (any, error)) (any, error) {
+	if v == nil {
+		return load()
+	}
+	v.cacheMu.Lock()
+	if entry, ok := v.cacheEntries[key]; ok && time.Since(entry.at) < readSurfaceCacheTTL {
+		value := entry.value
+		v.cacheMu.Unlock()
+		return value, nil
+	}
+	if flight, ok := v.cacheFlights[key]; ok {
+		v.cacheMu.Unlock()
+		select {
+		case <-flight.done:
+			return flight.value, flight.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	gen := v.cacheGen
+	flight := &readCacheFlight{done: make(chan struct{})}
+	if v.cacheFlights == nil {
+		v.cacheFlights = map[string]*readCacheFlight{}
+	}
+	v.cacheFlights[key] = flight
+	v.cacheMu.Unlock()
+
+	value, err := load()
+
+	v.cacheMu.Lock()
+	if v.cacheGen == gen {
+		if err == nil {
+			if v.cacheEntries == nil {
+				v.cacheEntries = map[string]readCacheEntry{}
+			}
+			v.cacheEntries[key] = readCacheEntry{value: value, at: time.Now()}
+		} else {
+			delete(v.cacheEntries, key)
+		}
+	}
+	if v.cacheFlights[key] == flight {
+		delete(v.cacheFlights, key)
+	}
+	flight.value = value
+	flight.err = err
+	v.cacheMu.Unlock()
+	close(flight.done)
+	return value, err
+}
+
+func (v *DriverView) markEmptyDraft(sessionID string) {
+	if v == nil || sessionID == "" {
+		return
+	}
+	v.mu.Lock()
+	if v.emptyDrafts == nil {
+		v.emptyDrafts = map[string]bool{}
+	}
+	v.emptyDrafts[sessionID] = true
+	v.mu.Unlock()
+}
+
+// markDeferredEmptyDraft 记录"普通未绑定空草稿"：既可回收，也跳过会唤醒宿主的
+// 附加读面（启动首帧不得拉起 sessiond）。
+func (v *DriverView) markDeferredEmptyDraft(sessionID string) {
+	if v == nil || sessionID == "" {
+		return
+	}
+	v.mu.Lock()
+	if v.emptyDrafts == nil {
+		v.emptyDrafts = map[string]bool{}
+	}
+	if v.deferredReads == nil {
+		v.deferredReads = map[string]bool{}
+	}
+	v.emptyDrafts[sessionID] = true
+	v.deferredReads[sessionID] = true
+	v.mu.Unlock()
+}
+
+// clearEmptyDraft 把会话从"空草稿"标记里移除（显式恢复/提交成功后）。
+func (v *DriverView) clearEmptyDraft(sessionID string) {
+	if v == nil {
+		return
+	}
+	v.mu.Lock()
+	delete(v.emptyDrafts, sessionID)
+	delete(v.deferredReads, sessionID)
+	v.mu.Unlock()
+}
+
+// clearDeferredReads 让空草稿恢复附加读面读取（绑定工作区/登记项目后需要显示
+// 项目 chip 与账户目录），但仍保留其可回收资格直到首次提交。
+func (v *DriverView) clearDeferredReads(sessionID string) {
+	if v == nil || sessionID == "" {
+		return
+	}
+	v.mu.Lock()
+	delete(v.deferredReads, sessionID)
+	v.mu.Unlock()
+}
+
+// noteSessionSubmitted 在目标会话收到输入/提交成功后调用：它不再是被动空草稿，
+// 附加只读读面恢复读取；会话目录也可能因此变化，缓存一并失效；同时把其它
+// 遗留的纯空草稿宿主安全收起（不删记录）。
+func (v *DriverView) noteSessionSubmitted(ctx context.Context, sessionID string) {
+	if v == nil {
+		return
+	}
+	v.mu.Lock()
+	delete(v.emptyDrafts, sessionID)
+	delete(v.deferredReads, sessionID)
+	v.mu.Unlock()
+	v.InvalidateReadCaches()
+	v.retireOtherEmptyDrafts(ctx, v.lifecycle, sessionID)
+}
+
+func (v *DriverView) isEmptyDraft(sessionID string) bool {
+	if v == nil || sessionID == "" {
+		return false
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.emptyDrafts[sessionID]
+}
+
+// shouldDeferReads 报告该空草稿是否仍处于"跳过唤醒读面"的启动延迟态。
+func (v *DriverView) shouldDeferReads(sessionID string) bool {
+	if v == nil || sessionID == "" {
+		return false
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.deferredReads[sessionID]
+}
+
+// retireEmptyDraft 用 session.evict 释放一个离开视图的纯空草稿宿主：只释放驻留、
+// 不删会话记录（侧栏仍可见）；淘汰成功后才撤掉回收/延迟标记与书签。失败保留标记，
+// 留给下一次切换/提交重试。
+func (v *DriverView) retireEmptyDraft(ctx context.Context, lifecycle port.SessionLifecycle, sessionID string) {
+	if v == nil || lifecycle == nil || sessionID == "" {
+		return
+	}
+	v.mu.Lock()
+	tracked := v.emptyDrafts[sessionID]
+	v.mu.Unlock()
+	if !tracked {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	evictCtx, cancel := context.WithTimeout(ctx, emptyDraftEvictTimeout)
+	defer cancel()
+	if _, err := lifecycle.EvictSession(evictCtx, sessionID); err != nil {
+		return
+	}
+	v.mu.Lock()
+	delete(v.emptyDrafts, sessionID)
+	delete(v.deferredReads, sessionID)
+	delete(v.bookmarks, sessionID)
+	v.mu.Unlock()
+}
+
+// retireOtherEmptyDrafts 收起除 keepSessionID 之外所有仍被跟踪的纯空草稿宿主。
+func (v *DriverView) retireOtherEmptyDrafts(ctx context.Context, lifecycle port.SessionLifecycle, keepSessionID string) {
+	if v == nil || lifecycle == nil {
+		return
+	}
+	v.mu.Lock()
+	candidates := make([]string, 0, len(v.emptyDrafts))
+	for sessionID := range v.emptyDrafts {
+		if sessionID != "" && sessionID != keepSessionID {
+			candidates = append(candidates, sessionID)
+		}
+	}
+	v.mu.Unlock()
+	for _, sessionID := range candidates {
+		v.retireEmptyDraft(ctx, lifecycle, sessionID)
+	}
 }
 
 // SessionID 读当前视图会话（驱动本地状态；回调闭包用）。
@@ -223,8 +469,16 @@ func (v *DriverView) Select(sessionID string) {
 		return
 	}
 	v.mu.Lock()
-	defer v.mu.Unlock()
+	previous := v.view.SessionID()
 	v.view.Select(sessionID)
+	v.mu.Unlock()
+	if previous != sessionID {
+		v.InvalidateReadCaches()
+		// 离开一个纯空草稿：释放它可能已被写操作唤醒的宿主（不删会话记录）。
+		if previous != "" {
+			v.retireEmptyDraft(context.Background(), v.lifecycle, previous)
+		}
+	}
 }
 
 func (v *DriverView) setInputSuggestions(suggestions []dto.Suggestion) {
@@ -245,6 +499,57 @@ func (v *DriverView) InputSuggestions() []dto.Suggestion {
 	return append([]dto.Suggestion(nil), v.inputSuggestions...)
 }
 
+// guiWorkspaceWriteActions 代理工作区写面：写操作成功会改变工作区/绑定事实，
+// 因此作废附加读面缓存；同时把目标会话从"启动延迟读"状态移出，让首次提交前
+// 的快照也能显示项目 chip / 账户目录。只做这一件 GUI 侧衔接，不复制业务逻辑。
+type guiWorkspaceWriteActions struct {
+	port.WorkspaceWriteActions
+	view *DriverView
+}
+
+func (a *guiWorkspaceWriteActions) noteMutation(sessionID string, activateReads bool) {
+	if a.view == nil {
+		return
+	}
+	if activateReads {
+		a.view.clearDeferredReads(sessionID)
+	}
+	a.view.InvalidateReadCaches()
+}
+
+func (a *guiWorkspaceWriteActions) CreateWorkspaceFor(ctx context.Context, sessionID, name, rootPath, gitRemote string) error {
+	if err := a.WorkspaceWriteActions.CreateWorkspaceFor(ctx, sessionID, name, rootPath, gitRemote); err != nil {
+		return err
+	}
+	a.noteMutation(sessionID, true)
+	return nil
+}
+
+func (a *guiWorkspaceWriteActions) BindWorkspaceFor(ctx context.Context, sessionID, workspaceID string) error {
+	if err := a.WorkspaceWriteActions.BindWorkspaceFor(ctx, sessionID, workspaceID); err != nil {
+		return err
+	}
+	a.noteMutation(sessionID, true)
+	return nil
+}
+
+func (a *guiWorkspaceWriteActions) UnbindWorkspaceFor(ctx context.Context, sessionID string) error {
+	if err := a.WorkspaceWriteActions.UnbindWorkspaceFor(ctx, sessionID); err != nil {
+		return err
+	}
+	a.noteMutation(sessionID, false)
+	return nil
+}
+
+func (a *guiWorkspaceWriteActions) CreateWorkspacesFor(ctx context.Context, sessionID string, requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error) {
+	result, err := a.WorkspaceWriteActions.CreateWorkspacesFor(ctx, sessionID, requests)
+	if err != nil {
+		return dto.WorkspaceCreateBatchResult{}, err
+	}
+	a.noteMutation(sessionID, true)
+	return result, nil
+}
+
 // DriverDependencies 把七格端口折成 GUI 的 `Dependencies`。
 //
 // 返回值第二项是驱动侧视图状态（`Select`/`SessionID`）：装配处要把它交给"选中会话"
@@ -259,6 +564,7 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		reads:     ports.Reads,
 		report:    opts.Report,
 		bookmarks: map[string]*sessionBookmark{},
+		lifecycle: ports.Lifecycle,
 	}
 	// Reads 直读口（v26）：面板类读数（Dot 看板）不走 DriverView 的选中会话缓存。
 	var directReads port.Reads = newUnwiredReads()
@@ -288,10 +594,16 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 			view: view, actions: ports.AccountViewActions, writeActions: ports.AccountActions,
 		}
 	}
+	var workspaceWriteActions port.WorkspaceWriteActions
+	if ports.WorkspaceWriteActions != nil {
+		workspaceWriteActions = &guiWorkspaceWriteActions{
+			WorkspaceWriteActions: ports.WorkspaceWriteActions, view: view,
+		}
+	}
 	workspaceCatalog := port.WorkspaceCatalog(newUnwiredWorkspaceCatalog())
 	if ports.WorkspaceReadActions != nil {
 		workspaceCatalog = &driverWorkspaceCatalog{
-			view: view, actions: ports.WorkspaceReadActions, writeActions: ports.WorkspaceWriteActions,
+			view: view, actions: ports.WorkspaceReadActions, writeActions: workspaceWriteActions,
 		}
 	}
 	queue := port.Queue(newUnwiredQueue())
@@ -321,8 +633,8 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		roleSettings = ports.RoleSettings
 	}
 	workspaceActions := port.WorkspaceActions(newUnwiredWorkspaceActions())
-	if ports.WorkspaceWriteActions != nil {
-		workspaceActions = &driverWorkspaceActions{view: view, actions: ports.WorkspaceWriteActions}
+	if workspaceWriteActions != nil {
+		workspaceActions = &driverWorkspaceActions{view: view, actions: workspaceWriteActions}
 	}
 	composer := port.ComposerMedia(newUnwiredComposerMedia())
 	if ports.MediaActions != nil {
@@ -521,48 +833,178 @@ type driverViewSnapshot struct {
 
 var _ ViewSnapshot = (*driverViewSnapshot)(nil)
 
+// InvalidateReadCaches 是事件失效入口（Bridge relay 在目录/工作区/账号类关键
+// 事件到达时经可选接口调用）：附加读面缓存必须作废，下一次快照重新读取。
+func (a *driverViewSnapshot) InvalidateReadCaches() {
+	if a != nil && a.view != nil {
+		a.view.InvalidateReadCaches()
+	}
+}
+
 func (a *driverViewSnapshot) Snapshot(ctx context.Context) (protocol.Snapshot, error) {
 	if a.view == nil || a.view.reads == nil {
 		return protocol.Snapshot{}, errors.New("gui: split 形态下没有 session.snapshot 读面（端口缺失）")
 	}
 	a.ensureViewSession(ctx)
-	snapshot, err := a.view.snapshot(ctx)
+	snapshot, sessionID, err := a.view.snapshotWithSession(ctx)
 	if err != nil {
 		return protocol.Snapshot{}, err
 	}
-	if a.accounts != nil {
-		sessionID := a.view.SessionID()
-		accounts, accountErr := a.accounts.ListAccountsFor(ctx, sessionID)
-		if accountErr != nil {
+	// 普通未绑定空草稿仍处于"启动延迟读"态：account.list / workspace.read(catalog)
+	// 走 hub.invokeOwner→Wake，会在 GUI 启动时多拉起一个空闲 sessiond 宿主，因此
+	// 跳过会唤醒宿主的附加读面。带 workspace 绑定或写过项目的草稿需要首次提交前
+	// 就显示项目 chip/账户目录，不在 deferredReads 里，照常读取。
+	deferReads := a.view.shouldDeferReads(sessionID)
+
+	var wg sync.WaitGroup
+	var accountsResult struct {
+		value []protocol.AccountInfo
+		err   error
+	}
+	var sessionsResult struct {
+		value []protocol.SessionInfo
+		err   error
+	}
+	var workspaceResult struct {
+		value port.WorkspaceCatalogSnapshot
+		err   error
+	}
+	var subagentsResult struct {
+		lists   []json.RawMessage
+		reports []string
+	}
+	if a.accounts != nil && !deferReads {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			accountsResult.value, accountsResult.err = a.loadAccounts(ctx, sessionID)
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		sessionsResult.value, sessionsResult.err = a.loadSessions(ctx)
+	}()
+	if a.workspace != nil && !deferReads {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			workspaceResult.value, workspaceResult.err = a.loadWorkspaceCatalog(ctx, sessionID)
+		}()
+	}
+	if a.subagents != nil && strings.TrimSpace(sessionID) != "" && !deferReads {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			subagentsResult.lists, subagentsResult.reports = a.loadSubagentLists(ctx, sessionID)
+		}()
+	}
+	wg.Wait()
+
+	// 下面按固定顺序写回与上报：report 通道不要求并发安全，失败文案与既有顺序一致。
+	if a.accounts != nil && !deferReads {
+		if accountsResult.err != nil {
 			if a.view.report != nil {
-				a.view.report("account.list 失败（账户面板按空处理，不代表没有账户）：" + accountErr.Error())
+				a.view.report("account.list 失败（账户面板按空处理，不代表没有账户）：" + accountsResult.err.Error())
 			}
 		} else {
-			snapshot.Runtime.Accounts = accounts
+			snapshot.Runtime.Accounts = accountsResult.value
 		}
 	}
 	// The desktop snapshot is the single rendering baseline. Split reads the
 	// conversation through session.snapshot, while the session tree comes from
 	// session.list; both must be assembled here before the renderer receives its
 	// first snapshot or the sidebar renders an empty tree.
-	snapshot.Sessions = (&driverSessionCatalog{view: a.view, catalog: a.catalog}).ListSessions(ctx)
-	if a.workspace != nil {
-		catalog, err := a.workspace.WorkspaceCatalogFor(ctx, a.view.SessionID())
-		if err != nil {
+	if sessionsResult.err != nil {
+		if a.view.report != nil {
+			a.view.report("session.list 失败（目录按空处理，不代表板上没有会话）：" + sessionsResult.err.Error())
+		}
+	} else {
+		snapshot.Sessions = sessionsResult.value
+	}
+	if a.workspace != nil && !deferReads {
+		if workspaceResult.err != nil {
 			if a.view.report != nil {
-				a.view.report("workspace.read(catalog) 失败（工作区面板按空处理，不代表没有项目）：" + err.Error())
+				a.view.report("workspace.read(catalog) 失败（工作区面板按空处理，不代表没有项目）：" + workspaceResult.err.Error())
 			}
 		} else {
-			snapshot.Workspaces = catalog.Workspaces
-			snapshot.SessionWorkspaces = catalog.SessionWorkspaces
-			snapshot.CurrentWorkspace = catalog.CurrentWorkspace
+			snapshot.Workspaces = workspaceResult.value.Workspaces
+			snapshot.SessionWorkspaces = workspaceResult.value.SessionWorkspaces
+			snapshot.CurrentWorkspace = workspaceResult.value.CurrentWorkspace
 		}
 	}
 	a.view.setInputSuggestions(snapshot.Runtime.InputSuggestions)
 	// 代理树是**派生读面**：它读失败不能拖垮整份快照（否则一次子代理读抖动会把
-	// 整个界面打成空白）。collectSubagentLists 内部逐层上报并保留已有回执。
-	snapshot.Runtime.SubagentLists = a.collectSubagentLists(ctx, a.view.SessionID())
+	// 整个界面打成空白）。collectSubagentLists 返回逐层上报文案，这里统一交给
+	// report 通道并保留已有回执。
+	if a.subagents != nil && strings.TrimSpace(sessionID) != "" && !deferReads {
+		snapshot.Runtime.SubagentLists = subagentsResult.lists
+		if a.view.report != nil {
+			for _, message := range subagentsResult.reports {
+				a.view.report(message)
+			}
+		}
+	}
 	return snapshot, nil
+}
+
+func (a *driverViewSnapshot) loadAccounts(ctx context.Context, sessionID string) ([]protocol.AccountInfo, error) {
+	value, err := a.view.cachedRead(ctx, "accounts:"+sessionID, func() (any, error) {
+		return a.accounts.ListAccountsFor(ctx, sessionID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	accounts, _ := value.([]protocol.AccountInfo)
+	return append([]protocol.AccountInfo(nil), accounts...), nil
+}
+
+func (a *driverViewSnapshot) loadSessions(ctx context.Context) ([]protocol.SessionInfo, error) {
+	value, err := a.view.cachedRead(ctx, "sessions", func() (any, error) {
+		if a.catalog == nil {
+			return nil, errors.New("session.list 不可用：split 形态下没有 Catalog 端口")
+		}
+		summaries, err := a.catalog.ListSessions(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return projectSessionSummaries(summaries), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sessions, _ := value.([]protocol.SessionInfo)
+	return append([]protocol.SessionInfo(nil), sessions...), nil
+}
+
+func (a *driverViewSnapshot) loadWorkspaceCatalog(ctx context.Context, sessionID string) (port.WorkspaceCatalogSnapshot, error) {
+	value, err := a.view.cachedRead(ctx, "workspace:"+sessionID, func() (any, error) {
+		return a.workspace.WorkspaceCatalogFor(ctx, sessionID)
+	})
+	if err != nil {
+		return port.WorkspaceCatalogSnapshot{}, err
+	}
+	catalog, _ := value.(port.WorkspaceCatalogSnapshot)
+	return catalog, nil
+}
+
+type subagentListCacheValue struct {
+	lists   []json.RawMessage
+	reports []string
+}
+
+func (a *driverViewSnapshot) loadSubagentLists(ctx context.Context, rootSessionID string) ([]json.RawMessage, []string) {
+	value, err := a.view.cachedRead(ctx, "subagents:"+rootSessionID, func() (any, error) {
+		lists, reports := a.collectSubagentLists(ctx, rootSessionID)
+		return subagentListCacheValue{lists: lists, reports: reports}, nil
+	})
+	if err != nil {
+		return nil, []string{fmt.Sprintf(
+			"execution.subagent_list 失败（代理树按已有部分渲染，不代表该会话没有下级）：session=%s：%v",
+			rootSessionID, err)}
+	}
+	result, _ := value.(subagentListCacheValue)
+	return append([]json.RawMessage(nil), result.lists...), append([]string(nil), result.reports...)
 }
 
 // subagentListMaxDepth 是代理树回执的读取层数上限：根会话 1 层 + 两级下级。
@@ -574,33 +1016,30 @@ const subagentListMaxDepth = 3
 //
 // 读法只有一份：`port.Subagents.SubagentList`（hubclient 已上线），本方法只负责
 // 遍历与去重，不复制任何 hub 读逻辑。每一层最多 3 层、同一会话只读一次（visited），
-// 任一调用失败记一行 report 后继续——已取到的回执原样保留。
-func (a *driverViewSnapshot) collectSubagentLists(ctx context.Context, rootSessionID string) []json.RawMessage {
+// 任一调用失败产出一行 report 文案后继续——已取到的回执原样保留。
+func (a *driverViewSnapshot) collectSubagentLists(ctx context.Context, rootSessionID string) ([]json.RawMessage, []string) {
 	if a.subagents == nil || strings.TrimSpace(rootSessionID) == "" {
-		return nil
+		return nil, nil
 	}
 	visited := map[string]bool{rootSessionID: true}
 	frontier := []string{rootSessionID}
 	var lists []json.RawMessage
+	var reports []string
 	for depth := 0; depth < subagentListMaxDepth && len(frontier) > 0; depth++ {
 		var next []string
 		for _, sessionID := range frontier {
 			result, err := a.subagents.SubagentList(ctx, sessionID)
 			if err != nil {
-				if a.view != nil && a.view.report != nil {
-					a.view.report(fmt.Sprintf(
-						"execution.subagent_list 失败（代理树按已有部分渲染，不代表该会话没有下级）：session=%s：%v",
-						sessionID, err))
-				}
+				reports = append(reports, fmt.Sprintf(
+					"execution.subagent_list 失败（代理树按已有部分渲染，不代表该会话没有下级）：session=%s：%v",
+					sessionID, err))
 				continue
 			}
 			raw, marshalErr := json.Marshal(result)
 			if marshalErr != nil {
-				if a.view != nil && a.view.report != nil {
-					a.view.report(fmt.Sprintf(
-						"execution.subagent_list 回执无法序列化（代理树跳过该会话）：session=%s：%v",
-						sessionID, marshalErr))
-				}
+				reports = append(reports, fmt.Sprintf(
+					"execution.subagent_list 回执无法序列化（代理树跳过该会话）：session=%s：%v",
+					sessionID, marshalErr))
 				continue
 			}
 			lists = append(lists, raw)
@@ -615,7 +1054,7 @@ func (a *driverViewSnapshot) collectSubagentLists(ctx context.Context, rootSessi
 		}
 		frontier = next
 	}
-	return lists
+	return lists, reports
 }
 
 // driverCompletion applies the shared input policy to the completion catalog
@@ -661,76 +1100,172 @@ func (a *driverViewSnapshot) ensureViewSession(ctx context.Context) {
 	}
 }
 
+// snapshotMaxAttempts 限制"读取期间视图会话/书签被并发推进"时的重试次数：
+// 正常只跑一轮；重试有界，避免会话被反复切换时无限空转。
+const snapshotMaxAttempts = 4
+
+// attachWithFlight 以 (会话,书签,noWake) 为键做 attach RPC 的在途合并（singleflight）。
+// v.mu 只覆盖表操作，绝不跨 RPC 持有：等待同一次挂接的调用方等 done 通道。
+func (v *DriverView) attachWithFlight(
+	ctx context.Context,
+	attacher port.Attacher,
+	sessionID string,
+	afterSeq, knownEpoch uint64,
+	limit int,
+	noWake bool,
+) (port.Attachment, error) {
+	key := fmt.Sprintf("%s|%d|%d|%d|%t", sessionID, afterSeq, knownEpoch, limit, noWake)
+	v.mu.Lock()
+	if v.attachFlights == nil {
+		v.attachFlights = map[string]*attachFlight{}
+	}
+	if flight := v.attachFlights[key]; flight != nil {
+		v.mu.Unlock()
+		select {
+		case <-flight.done:
+			return flight.attachment, flight.err
+		case <-ctx.Done():
+			return port.Attachment{}, ctx.Err()
+		}
+	}
+	flight := &attachFlight{done: make(chan struct{})}
+	v.attachFlights[key] = flight
+	v.mu.Unlock()
+
+	attachment, err := attacher.Attach(ctx, sessionID, afterSeq, knownEpoch, limit, noWake)
+
+	v.mu.Lock()
+	flight.attachment = attachment
+	flight.err = err
+	if v.attachFlights[key] == flight {
+		delete(v.attachFlights, key)
+	}
+	v.mu.Unlock()
+	close(flight.done)
+	return attachment, err
+}
+
 // snapshot 读一次板上快照，并把 `LoadMoreHistory` 已拼进来的更早页接在前面。
 //
 // 每次调用都重新读板（新内容能看见），但**保留已翻出来的旧页**——否则用户点一次
 // "加载更多"下一页就被下一次刷新抹掉，界面上会表现为"翻不动"。
+//
+// 锁协议（P0-1）：三段式——锁内取当前会话/书签快照，释放 v.mu 执行跨进程 RPC
+// （attacher.Attach / Reads.Snapshot），返回后重新加锁校验会话与书签代际再写入。
+// 旧实现把整段 RPC 包在 v.mu 里，导致并发 Snapshot、Select 与 5s 后台书签同步
+// 全部在锁上排队；现在 RPC 期间 v.mu 可自由获取。
 func (v *DriverView) snapshot(ctx context.Context) (protocol.Snapshot, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return v.snapshotLocked(ctx)
+	projected, _, err := v.snapshotWithSession(ctx)
+	return projected, err
 }
 
-func (v *DriverView) snapshotLocked(ctx context.Context) (protocol.Snapshot, error) {
-	sessionID := v.view.SessionID()
-	if sessionID == "" {
-		return protocol.Snapshot{}, errors.New(
-			"gui: 驱动侧还没有视图会话（视图会话是前端本地状态，split 形态下由 DriverView.Select 给出）")
-	}
-	// B3：读面支持挂接时一律走 `session.attach`——一次带回基线 + 水位 + 补读页 +
-	// 宿主期号，书签（B4）就地推进。旧 `session.snapshot` 只保留给没接 attach 的
-	// 测试替身/旧装配（删除里程碑：读面全部具备 Attacher 后收掉，见
-	// docs/2026-11-07-hot-session-attach/plan.md 兼容台账）。
-	attacher, canAttach := v.reads.(port.Attacher)
-	if !canAttach {
-		snapshot, err := v.reads.Snapshot(ctx, sessionID, 0)
+// snapshotWithSession 与 snapshot 同一份实现，并交回本次投影实际服务的会话 ID：
+// ViewSnapshot 用它对附加读面做同一会话的补齐，避免快照返回后又切会话造成跨会话拼装。
+func (v *DriverView) snapshotWithSession(ctx context.Context) (protocol.Snapshot, string, error) {
+	for attempt := 0; attempt < snapshotMaxAttempts; attempt++ {
+		v.mu.Lock()
+		sessionID := v.view.SessionID()
+		if sessionID == "" {
+			v.mu.Unlock()
+			return protocol.Snapshot{}, "", errors.New(
+				"gui: 驱动侧还没有视图会话（视图会话是前端本地状态，split 形态下由 DriverView.Select 给出）")
+		}
+		reads := v.reads
+		attacher, canAttach := reads.(port.Attacher)
+		if !canAttach {
+			v.mu.Unlock()
+			snapshot, err := reads.Snapshot(ctx, sessionID, 0)
+			if err != nil {
+				return protocol.Snapshot{}, "", err
+			}
+			v.mu.Lock()
+			if v.view.SessionID() != sessionID {
+				v.mu.Unlock()
+				continue
+			}
+			// 最新一页进门、更早段按它裁剪：规则在视图缓存里（boardview B6/B7），与 TUI 同一份。
+			v.view.ApplySnapshot(snapshot)
+			v.reportWindowAnomalyLocked(sessionID)
+			projected := projectDriverSnapshot(snapshot, &v.view)
+			v.mu.Unlock()
+			return projected, sessionID, nil
+		}
+		var afterSeq, knownEpoch uint64
+		hadBookmark := false
+		if bookmark := v.bookmarks[sessionID]; bookmark != nil {
+			afterSeq, knownEpoch = bookmark.watermark, bookmark.hostEpoch
+			hadBookmark = true
+		}
+		v.mu.Unlock()
+
+		// B3：读面支持挂接时一律走 `session.attach`——一次带回基线 + 水位 + 补读页 +
+		// 宿主期号，书签（B4）就地推进。旧 `session.snapshot` 只保留给没接 attach 的
+		// 测试替身/旧装配（删除里程碑：读面全部具备 Attacher 后收掉，见
+		// docs/2026-11-07-hot-session-attach/plan.md 兼容台账）。
+		// 前台快照路径：noWake=false——用户正在看这个会话，宿主不在时必须照常唤醒。
+		attachment, err := v.attachWithFlight(ctx, attacher, sessionID, afterSeq, knownEpoch, 0, false)
 		if err != nil {
-			return protocol.Snapshot{}, err
+			// 会话已删除（hub 删除广播的另一半）：本地书签是派生缓存，随会话退场。
+			// 后台同步与下次误访问都会干净地停在"会话不存在"，不留下永久退避。
+			if errors.Is(err, port.ErrAttachSessionNotFound) {
+				v.mu.Lock()
+				delete(v.bookmarks, sessionID)
+				v.mu.Unlock()
+			}
+			return protocol.Snapshot{}, "", err
+		}
+
+		v.mu.Lock()
+		if v.view.SessionID() != sessionID {
+			// Attach 在途时视图已切到别的会话：旧响应绝不写进新会话的缓存/书签，
+			// 按当前视图会话重试。
+			v.mu.Unlock()
+			continue
+		}
+		currentBookmark := v.bookmarks[sessionID]
+		bookmarkUnchanged := (currentBookmark == nil && !hadBookmark) ||
+			(currentBookmark != nil && hadBookmark &&
+				currentBookmark.hostEpoch == knownEpoch && currentBookmark.watermark == afterSeq)
+		if !bookmarkUnchanged {
+			// 书签在 RPC 期间被推进（并发的写回/同步路径）：只有"同生代且当前
+			// 水位已覆盖本回执"才是可安全复用的等价/陈旧响应，直接返回当前窗口
+			// 投影且不倒退书签；否则按最新书签重试。
+			resultEpoch := attachment.HostEpoch
+			resultWatermark := bookmarkWatermark(attachment)
+			if currentBookmark != nil && attachment.Resync != resyncFull &&
+				currentBookmark.hostEpoch == resultEpoch && currentBookmark.watermark >= resultWatermark {
+				projected := projectDriverSnapshot(attachment.Snapshot, &v.view)
+				v.mu.Unlock()
+				return projected, sessionID, nil
+			}
+			v.mu.Unlock()
+			continue
+		}
+		if attachment.Resync == resyncFull {
+			// 宿主换代：本地缓存（含已翻的旧页）不可核验，整份重装（boardview Select 清段）。
+			v.view.Select(sessionID)
 		}
 		// 最新一页进门、更早段按它裁剪：规则在视图缓存里（boardview B6/B7），与 TUI 同一份。
-		v.view.ApplySnapshot(snapshot)
+		v.view.ApplySnapshot(attachment.Snapshot)
+		// 书签之后的持久行并入窗口（boardview B12）：晚于基线末行的接在尾部，早于
+		// 基线首行的并入更早段——补读页与基线之间的行不能只接一半（C）。
+		v.view.ExtendTail(attachment.CatchupRows)
+		// 读面窗口异常（空洞 / 接缝失效重建）经既有 report 通道发声：判定只在
+		// boardview 一处（WindowContiguous / MergeRebuilt），这里只做去重上报。
 		v.reportWindowAnomalyLocked(sessionID)
-		return projectDriverSnapshot(snapshot, &v.view), nil
-	}
-	var afterSeq, knownEpoch uint64
-	if bookmark := v.bookmarks[sessionID]; bookmark != nil {
-		afterSeq, knownEpoch = bookmark.watermark, bookmark.hostEpoch
-	}
-	// 前台快照路径：noWake=false——用户正在看这个会话，宿主不在时必须照常唤醒。
-	attachment, err := attacher.Attach(ctx, sessionID, afterSeq, knownEpoch, 0, false)
-	if err != nil {
-		// 会话已删除（hub 删除广播的另一半）：本地书签是派生缓存，随会话退场。
-		// 后台同步与下次误访问都会干净地停在"会话不存在"，不留下永久退避。
-		if errors.Is(err, port.ErrAttachSessionNotFound) {
-			delete(v.bookmarks, sessionID)
+		if v.bookmarks == nil {
+			v.bookmarks = map[string]*sessionBookmark{}
 		}
-		return protocol.Snapshot{}, err
+		v.bookmarks[sessionID] = &sessionBookmark{
+			hostEpoch:   attachment.HostEpoch,
+			watermark:   bookmarkWatermark(attachment),
+			lastAttempt: time.Now(),
+		}
+		projected := projectDriverSnapshot(attachment.Snapshot, &v.view)
+		v.mu.Unlock()
+		return projected, sessionID, nil
 	}
-	if bookmark := v.bookmarks[sessionID]; bookmark != nil {
-		bookmark.lastAttempt = time.Now()
-		bookmark.failed = false
-	}
-	if attachment.Resync == resyncFull {
-		// 宿主换代：本地缓存（含已翻的旧页）不可核验，整份重装（boardview Select 清段）。
-		v.view.Select(sessionID)
-	}
-	// 最新一页进门、更早段按它裁剪：规则在视图缓存里（boardview B6/B7），与 TUI 同一份。
-	v.view.ApplySnapshot(attachment.Snapshot)
-	// 书签之后的持久行并入窗口（boardview B12）：晚于基线末行的接在尾部，早于
-	// 基线首行的并入更早段——补读页与基线之间的行不能只接一半（C）。
-	v.view.ExtendTail(attachment.CatchupRows)
-	// 读面窗口异常（空洞 / 接缝失效重建）经既有 report 通道发声：判定只在
-	// boardview 一处（WindowContiguous / MergeRebuilt），这里只做去重上报。
-	v.reportWindowAnomalyLocked(sessionID)
-	if v.bookmarks == nil {
-		v.bookmarks = map[string]*sessionBookmark{}
-	}
-	v.bookmarks[sessionID] = &sessionBookmark{
-		hostEpoch:   attachment.HostEpoch,
-		watermark:   bookmarkWatermark(attachment),
-		lastAttempt: time.Now(),
-	}
-	return projectDriverSnapshot(attachment.Snapshot, &v.view), nil
+	return protocol.Snapshot{}, "", errors.New("gui: 视图会话在读取快照期间反复切换，本次快照已放弃")
 }
 
 // resyncFull 是 contract 层 `ResyncAttachFull` 的本地字面量：本包不 import
@@ -1389,6 +1924,12 @@ func (a *driverSessionCatalog) ListSessions(ctx context.Context) []protocol.Sess
 		a.report(fmt.Sprintf("session.list 失败（目录按空处理，不代表板上没有会话）：%v", err))
 		return nil
 	}
+	return projectSessionSummaries(summaries)
+}
+
+// projectSessionSummaries 是 session.list 摘要到前端目录行的唯一投影点
+// （ListSessions 与 ViewSnapshot 的缓存读共用，不维护第二份字段映射）。
+func projectSessionSummaries(summaries []port.SessionSummary) []protocol.SessionInfo {
 	sessions := make([]protocol.SessionInfo, 0, len(summaries))
 	for _, summary := range summaries {
 		sessions = append(sessions, protocol.SessionInfo{
@@ -1525,13 +2066,18 @@ func (a *driverSessionSubmit) SubmitToSessionWithImagesReceipt(
 			}
 		}
 		if receiptSubmitter, ok := a.raw.(SessionReceiptSubmitter); ok {
-			return receiptSubmitter.SubmitToSessionWithImagesReceipt(
+			receipt, err := receiptSubmitter.SubmitToSessionWithImagesReceipt(
 				ctx, sessionID, text, images, clientMsgID,
 			)
+			if err == nil {
+				a.view.noteSessionSubmitted(ctx, sessionID)
+			}
+			return receipt, err
 		}
 		if err := a.raw.SubmitToSessionWithImages(ctx, sessionID, text, images); err != nil {
 			return dto.ChatReceipt{}, err
 		}
+		a.view.noteSessionSubmitted(ctx, sessionID)
 		return dto.ChatReceipt{
 			Accepted: true, SessionID: sessionID, ClientMsgID: clientMsgID,
 			State: dto.RecoveryLive,
@@ -1548,6 +2094,7 @@ func (a *driverSessionSubmit) SubmitToSessionWithImagesReceipt(
 		if !receipt.Accepted {
 			return dto.ChatReceipt{}, errors.New("gui: conversation.chat 未被受理")
 		}
+		a.view.noteSessionSubmitted(ctx, sessionID)
 		return receipt, nil
 	}
 	if a.turns == nil {
@@ -1556,6 +2103,7 @@ func (a *driverSessionSubmit) SubmitToSessionWithImagesReceipt(
 	if err := a.startTurn(ctx, sessionID, text, clientMsgID); err != nil {
 		return dto.ChatReceipt{}, err
 	}
+	a.view.noteSessionSubmitted(ctx, sessionID)
 	return dto.ChatReceipt{
 		Accepted: true, SessionID: sessionID, ClientMsgID: clientMsgID,
 		State: dto.RecoveryLive,
@@ -1640,6 +2188,7 @@ func (a *driverSessionSubmit) SubmitToSessionWithAttachmentsReceipt(
 	if !receipt.Accepted {
 		return dto.ChatReceipt{}, errors.New("gui: conversation.chat 未被受理")
 	}
+	a.view.noteSessionSubmitted(ctx, sessionID)
 	return receipt, nil
 }
 
@@ -1800,6 +2349,10 @@ func (a *driverResume) Resume(ctx context.Context, sessionID string) error {
 		return err
 	}
 	a.view.Select(sessionID)
+	// 显式恢复已经唤醒宿主：即使原先是空草稿，也恢复附加读面读取并收起其它
+	// 纯空草稿宿主。
+	a.view.clearEmptyDraft(sessionID)
+	a.view.retireOtherEmptyDrafts(ctx, a.lifecycle, sessionID)
 	return nil
 }
 
@@ -1917,6 +2470,17 @@ func (d *driverDraft) runBegin(ctx context.Context, slotSession *string, slotCre
 		*slotCreated = true
 	}
 	d.view.Select(*slotSession)
+	// 新建草稿尚未提交任何输入：保留回收资格。普通空草稿（无 workspace 绑定）
+	// 额外进入 deferredReads（启动阶段跳过会唤醒宿主的附加读面）；带 workspace
+	// 绑定的草稿需要在首次提交前显示项目 chip，不延迟读取。
+	if strings.TrimSpace(workspaceID) == "" {
+		d.view.markDeferredEmptyDraft(*slotSession)
+	} else {
+		d.view.markEmptyDraft(*slotSession)
+	}
+	// 收起除当前草稿外的其它纯空草稿宿主（Select 已对上一个视图会话做过一次；
+	// 这里覆盖直接构造 DriverView 的测试替身）。
+	d.view.retireOtherEmptyDrafts(ctx, d.lifecycle, *slotSession)
 	return nil
 }
 

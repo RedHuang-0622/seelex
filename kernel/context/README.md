@@ -228,6 +228,9 @@ C 段由 `RecordContextCompactionLocked` 按 requestID 自己复核归属（回�
   指令超窗口）或这次压缩没失败 → 照旧返回 `ErrProviderContextBudgetExceeded`。
 
 ## 扩展与 Review
+`TaskPort.TranscriptFor` 已返回独立深拷贝：装配/异步制备调用方只读消费，不得再
+叠加第二份 `append([]model.TranscriptEvent(nil), ...)` 复制；只读判空与压缩锚点
+校验分别走 `TranscriptLenFor` / `TranscriptSeqAtFor`（不复制整份 transcript）。
 
 新增压缩策略改 `fitExecutionHistory`；替换 token 估算走 `TaskPort` 计数面。
 Review 重点：持锁不得调用外部端口、压缩后历史必须保留 system 前缀缓存

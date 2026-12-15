@@ -49,11 +49,20 @@ LRU 只改变索引驻留状态与 sessiond 生命周期，不改变会话列表
 `push.go` 在登记表之上实现**观察者模型**（不是轮询、没有扫描循环、没有后台协程）：
 
 ```go
-fanout := hub.NewFanout(hub.FanoutOptions{ReplayCap: 1024})
+fanout := hub.NewFanout(hub.FanoutOptions{ReplayCap: 1024, ReplayBytesCap: 4 << 20})
 sub, _ := fanout.Register(ctx, contracthub.Observation{ /* ... */ QueueCap: 64, FromCursor: 5 })
 event, _ := fanout.Publish(ctx, hub.Event{SessionID: "s-1", Kind: hub.PushKindEvent, Payload: raw})
 frame, err := sub.Next(ctx) // 阻塞等待（事件驱动），断线时 sub.Close()
 ```
+
+重播环同时受**条数上限**（`ReplayCap`，默认 `DefaultReplayCap=1024`）与**payload 总字节预算**
+（`ReplayBytesCap`，默认 `DefaultReplayBytesCap=4 MiB`/会话）约束：任一超限都按最旧淘汰，
+淘汰后的补播仍走同一套 `gap(replay_truncated)` + `ReplayParams.Truncated` 语义，不新增第二套
+丢失判据。单条事件本身超过字节预算时保留最新一条，避免环变空让最新 `seq` 静默丢失。
+`Event.Params()` 的 payload 仍只读共享，不复制字节。判据
+`TestFanoutReplayRingByteBudgetEvictsOldest`、`TestFanoutReplayRingCountAndByteCapsBothApply`、
+`TestFanoutReplayRingKeepsNewestOversizedEvent`、`TestFanoutReplayByteBudgetKeepsSeqMonotonicAndAck`
+（`push_bytes_test.go`）。
 
 三条承诺，与实施规格 §1 D15 逐字对应：
 

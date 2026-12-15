@@ -42,6 +42,15 @@ Board、聊天正文或 `SessionRecord.Tasks` 当作第二事实源。根 `store
 旧 epoch 复活回 `EPOCH_STALE`，过期即视为无持有者、下一次授予 `epoch+1`（D9/D12）。
 装配处是 `OpenStores` → `Stores.LeaseEpochs` / `Stores.Leases`。
 
+**心跳续租写盘合并（P2）**：`LeaseArbiter.Renew` 对标准心跳续租（请求 `expires_at - now ≤ LeaseTTL`）
+在持久行剩余租期大于 `HeartbeatInterval + HeartbeatInterval/2`（当前定参 = 15s）时跳过
+temp+`Sync`+rename，只做锁内读校验并**返回盘上已持久化的 `ExpiresAt`**（绝不报告未落盘的
+TTL）；剩余不足该裕度、epoch/持有者变化或请求 horizon 超过 `LeaseTTL` 时仍立即落盘，
+`Acquire`/`Release`/`Next` 始终落盘。安全不变量：返回的 `ExpiresAt` 恒等于盘上值、下一次
+心跳到来时盘上租期仍至少剩半个心跳周期、接管只发生在盘上到期之后，fencing 与 epoch
+单调性不变。回归用例见 `lease_epoch_renew_coalesce_test.go`，基准见
+`lease_epoch_renew_bench_test.go`（`go test ./store -run '^$' -bench BenchmarkLeaseArbiterRenewHeartbeat`）。
+
 可见投影规则只存在于 `kernel/session`：正文/reasoning、多 tool call、tool result、
 群聊归属、路由字段与消息 ID 共用一份实现。Store 不再派生 conversation，避免
 冷恢复、fork 与实时视图出现字段保真度不同的第二套规则。
