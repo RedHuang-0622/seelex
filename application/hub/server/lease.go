@@ -773,13 +773,12 @@ func (s *Server) pushLeaseRevoked(revoked []revokedHost, granted contracthub.Lea
 			Remedy:       "停止写入并重新 " + contracthub.MethodHostRegister + "（epoch=0）；带旧 epoch 的任何调用都会被 EPOCH_STALE 拒绝",
 			Holder:       granted,
 		}
-		frame, err := contracthub.NewRequestFrame("", contracthub.MethodHostLeaseRevoked, notice)
-		if err != nil {
-			s.logf("push lease_revoked: 编码失败（session=%s revoked_epoch=%d）: %v",
-				granted.SessionID, notice.RevokedEpoch, err)
-			continue
-		}
-		if err := entry.conn.writer.WriteFrame(frame); err != nil {
+		if err := entry.conn.writer.WriteRequestFrame("", contracthub.MethodHostLeaseRevoked, notice); err != nil {
+			if contracthub.IsEncodeError(err) {
+				s.logf("push lease_revoked: 编码失败（session=%s revoked_epoch=%d）: %v",
+					granted.SessionID, notice.RevokedEpoch, err)
+				continue
+			}
 			s.logf("push lease_revoked: 写帧失败（session=%s revoked_epoch=%d）: %v",
 				granted.SessionID, notice.RevokedEpoch, err)
 		}

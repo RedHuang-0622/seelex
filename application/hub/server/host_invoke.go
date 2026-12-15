@@ -131,15 +131,12 @@ func (s *Server) invokeHost(
 	if hostTimeout <= 0 {
 		hostTimeout = timeout
 	}
-	frame, err := contracthub.NewRequestFrame(id, contracthub.MethodHostInvoke,
+	// 直接编码请求帧（不经 RawMessage 二次编码）。
+	// FrameWriter 内部自带写锁（contract/hub/frame.go），多 goroutine 写同一连接是安全的。
+	writeErr := conn.writer.WriteRequestFrame(id, contracthub.MethodHostInvoke,
 		contracthub.HostInvokeParams{
 			Method: method, Params: raw, Actor: actor, TimeoutMS: hostTimeout.Milliseconds(),
 		})
-	if err != nil {
-		return nil, err
-	}
-	// FrameWriter 内部自带写锁（contract/hub/frame.go），多 goroutine 写同一连接是安全的。
-	writeErr := conn.writer.WriteFrame(frame)
 	if writeErr != nil {
 		s.dropHost(conn)
 		return nil, fmt.Errorf("hub: 往会话 %q 的宿主写 host.invoke(%s) 失败: %w", sessionID, method, writeErr)

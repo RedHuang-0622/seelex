@@ -363,7 +363,10 @@ P1 遗留：`runPushLoop` 的 `WriteFrame` 在管道缓冲写满时**无上界�
 - **写失败分类（`write_failure.go`，唯一判据）**：`classifyWriteFailure` 把一次写失败分成
   `peer_closed` / `write_timeout` / `frame_too_large` / `encode_failed` 四类；回执与推送
   两条路径都走 `logWriteFailure`，日志固定带
-  `class=... method=... bytes=... [limit=...] cause=...`。**帧超限不是连接坏了**：它表示
+  `class=... method=... bytes=... [limit=...] cause=...`。回执走 `WriteResultFrame` 直接编码
+  （不经 RawMessage 二次编码），失败分类由 `classifyWriteFailureCause` 直接从错误携带的字节数判定
+  （`contract/hub.FrameWireBytes`），不再把整帧重新编码一遍；推送/错误帧仍走 `logWriteFailure(frame, cause)`。
+  **帧超限不是连接坏了**：它表示
   这一帧（如 `session.attach` 回执）超过 `contract/hub.MaxFrameBytes`，需要改回执形状/
   分页契约，日志里会同时给出实际字节数与上限。`backpressure_test.go` 与
   `write_failure_class_test.go` 钉住这四类不互相伪装。

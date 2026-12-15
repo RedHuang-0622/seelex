@@ -48,6 +48,9 @@
 - 编译期断言 `_ port.Catalog = (*Client)(nil)` 等多条（v25 起 `SubagentDetailReader` 也在内）：这份实现就是驱动端口的实现，不是另一套形状。
 - `handshake` 先于任何命令：没握过手的连接会被板子按坏帧拒绝并断链；`ErrProtoMismatch` 让版本漂移显式失败（D25）而不是靠字段缺失间接崩。
 - `deliverPush` 先按 `(session_id, seq)` 去重，再「满则丢最新」——丢最旧会在流中间挖洞，而洞是驱动无法察觉的。
+- 命令帧/回执帧走 `FrameWriter.WriteRequestFrame` / `WriteResultFrame` 直接编码（不经 RawMessage 二次编码）；
+  推送帧的 `Params` 直接交接给队列（`DecodeFrame` 已拷贝出独立字节，不再多拷一份大 payload）。
+  帧顺序与整行原子性由 `contract/hub.FrameWriter` 的写锁保证。
 - `fail` / `sendPush` 用 `sendMu` 保护「往通道写」与「关通道」这对操作，避免 `send on closed channel`。
 - `Snapshot` / `History` / `AnswerInteraction` / `DisposeOrphan` 先跑契约的 `Validate()`：本地就能判死的参数不发给板子，否则「驱动写错了」会看起来像「板子坏了」。
 - `SubmitToSessionWithImages` 把已落盘图片的 ref 按顺序写进

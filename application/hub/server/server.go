@@ -673,19 +673,20 @@ func (s *Server) dispatchAndReply(ctx context.Context, state *connState, writer 
 		}
 		return fatal
 	}
-	reply, err := contracthub.NewResultFrame(frame.ID, result)
-	if err != nil {
-		errFrame := contracthub.NewErrorFrame(frame.ID,
-			protocolError(LocalCodeBadFrame, err.Error(), "回执编码失败是本进程 bug，请上报"))
-		if writeErr := writer.WriteFrame(errFrame); writeErr != nil {
-			s.logWriteFailure("reply", frame.Method, errFrame, writeErr)
+	// 直接编码回执（result 不经 RawMessage 二次编码）；编码阶段的失败
+	// （JSON 不可序列化）仍是本进程 bug，回 BAD_FRAME。
+	if err := writer.WriteResultFrame(frame.ID, result); err != nil {
+		if contracthub.IsEncodeError(err) {
+			errFrame := contracthub.NewErrorFrame(frame.ID,
+				protocolError(LocalCodeBadFrame, err.Error(), "回执编码失败是本进程 bug，请上报"))
+			if writeErr := writer.WriteFrame(errFrame); writeErr != nil {
+				s.logWriteFailure("reply", frame.Method, errFrame, writeErr)
+			}
+			return true
 		}
-		return true
-	}
-	if err := writer.WriteFrame(reply); err != nil {
 		// 分类 + method + 字节数：帧超限（回执太大）与对端断开是两种现场事实，
 		// 混成一句会让"该改契约"看起来像"连接坏了"（见 write_failure.go）。
-		s.logWriteFailure("reply", frame.Method, reply, err)
+		s.logWriteFailureCause("reply", frame.Method, err)
 		return true
 	}
 	if closeAfterReply, _ := s.takeCloseAfterReply(state); closeAfterReply {
