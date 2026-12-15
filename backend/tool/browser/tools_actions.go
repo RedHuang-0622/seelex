@@ -21,7 +21,7 @@ func (t *Tools) handlePress(ctx context.Context, rawArgs string) (string, error)
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil || strings.TrimSpace(args.Key) == "" {
 		return "", errors.New("browser_press: 缺少 key")
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID(ctx))
 	if err != nil {
 		return "", err
 	}
@@ -56,7 +56,7 @@ func (t *Tools) handleScroll(ctx context.Context, rawArgs string) (string, error
 	default:
 		dy = args.Amount
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID(ctx))
 	if err != nil {
 		return "", err
 	}
@@ -84,7 +84,7 @@ func (t *Tools) handleWait(ctx context.Context, rawArgs string) (string, error) 
 	if args.MS > 15000 {
 		args.MS = 15000
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID(ctx))
 	if err != nil {
 		return "", err
 	}
@@ -110,7 +110,7 @@ func (t *Tools) handleHandoff(ctx context.Context, rawArgs string) (string, erro
 	if strings.TrimSpace(args.Reason) == "" {
 		args.Reason = "需要人工接管完成登录或安全验证"
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID(ctx))
 	if err != nil {
 		return "", err
 	}

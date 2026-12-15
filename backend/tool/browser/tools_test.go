@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
+	taskcontext "github.com/RedHuang-0622/seelex/kernel/task"
 	"github.com/gorilla/websocket"
 )
 
@@ -163,5 +165,69 @@ func TestBrowserHandoffBlocksAndResumes(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("handleHandoff returned error: %v", err)
+	}
+}
+
+func TestBrowserToolsResolveSessionIDFromContext(t *testing.T) {
+	wsURL := startFakeCDPServer(t)
+	cdp, err := DialCDP(context.Background(), wsURL)
+	if err != nil {
+		t.Fatalf("DialCDP: %v", err)
+	}
+	t.Cleanup(func() { _ = cdp.Close() })
+
+	cases := []struct {
+		name string
+		ctx  context.Context
+		sid  string
+	}{
+		{
+			name: "telemetry ctx",
+			ctx:  seetelemetry.WithSessionID(context.Background(), "sess-real-telemetry"),
+			sid:  "sess-real-telemetry",
+		},
+		{
+			name: "task ctx",
+			ctx:  taskcontext.WithSessionID(context.Background(), "sess-real-task"),
+			sid:  "sess-real-task",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var frames []dto.BrowserProjectionFrame
+			mgr := NewManager(t.TempDir(), func(f dto.BrowserProjectionFrame) {
+				mu.Lock()
+				frames = append(frames, f)
+				mu.Unlock()
+			})
+			mgr.cdp = cdp
+
+			// 模拟生产装配：sessiond 注册工具时没有 Deps.SessionID，真实会话号只在执行 ctx 里。
+			tools := NewTools(Deps{Manager: mgr})
+			if _, err := tools.handleSnapshot(tc.ctx, `{"interactive_only":true}`); err != nil {
+				t.Fatalf("handleSnapshot: %v", err)
+			}
+
+			mu.Lock()
+			got := append([]dto.BrowserProjectionFrame(nil), frames...)
+			mu.Unlock()
+			if len(got) == 0 {
+				t.Fatal("expected projection frames")
+			}
+			for i, f := range got {
+				if f.SessionID != tc.sid {
+					t.Fatalf("frame[%d].SessionID = %q, want %q（不得回落到 default）", i, f.SessionID, tc.sid)
+				}
+			}
+			if _, ok := mgr.Projection().Latest(tc.sid); !ok {
+				t.Fatalf("ProjectionHub.Latest(%q) 未命中", tc.sid)
+			}
+			if _, ok := mgr.Projection().Latest("default"); ok {
+				t.Fatal("ProjectionHub 不得在 default 键下留帧")
+			}
+		})
 	}
 }

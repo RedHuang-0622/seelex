@@ -49,7 +49,9 @@ Middle 只提供纯切换、历史和驻留策略。
 - `restore_recovery.go`：冷恢复失败回退与 fresh draft reset。
 - `fork_lineage.go`：只读取 `forked_from` 的窄 JSON 投影并安全解码，不依赖 Store 载荷类型。
 - `fork.go`：父 ID 校验、per-session 过渡锁、latest cut 与 commit 后 resume。
-- `submit.go`：显式 session 的草稿物化、加载/正文判定、恢复与提交顺序。
+- `submit.go`：显式 session 的草稿物化、加载/正文判定、恢复与提交顺序。带文档
+  提交时经注入的 `DocumentModelInput` 生成只进 `ModelInput` 的文本/诊断；解析面
+  缺席或读取失败均整条显式拒绝，不静默丢文档。
 - `restoring_shell.go`：restoring 会话的 Snapshot 空壳投影。
 - `interaction.go`：`InteractionApplication`，统一 approval/session/account
   决议与失败 notice/close 顺序，不拥有 broker、Session 或 Account 状态。

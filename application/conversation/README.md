@@ -45,7 +45,9 @@
 - `turn_error.go`：`TurnErrorApplication`；按权威 Task 状态分类取消、provider
   中断和未验证失败。
 - `turn_state.go`：ChatState 转换规则。
-- `request.go`：不可变 ChatRequest 与批次合成。
+- `request.go`：不可变 ChatRequest 与批次合成；`WithModelInputSuffix` 把文档内联
+  正文/诊断只拼进 `ModelInput`（`DisplayInput` 保持原文），
+  `SubmitForWithAttachmentsModelReceipt` 是带附件提交的唯一准入实现。
 - `turn_input.go`：prompt/context 准备与输入归一。
 - `turn_response.go`：模型回复观察与 reasoning 回填。
 - `turn_recovery.go`：context recovery、retry 与 Task/budget finalize。

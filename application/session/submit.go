@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -30,12 +31,16 @@ type SubmitDeps struct {
 	// SubmitWithAttachments 是同一个提交口的带附件变体：images 与 documents 是
 	// 这条输入随行的附件。未装配时带文档的提交必须显式失败（不得静默丢文档）；
 	// 纯文本/只带图的旧行为仍走 Submit/SubmitReceipt。
-	SubmitWithAttachments func(context.Context, string, string, []dto.ComposerImage, []dto.ComposerDocument) error
+	SubmitWithAttachments func(context.Context, string, string, []dto.ComposerImage, []dto.ComposerDocument, string) error
 	// SubmitWithAttachmentsReceipt is the receipt-preserving attachment variant.
 	SubmitWithAttachmentsReceipt func(
 		context.Context, string, string,
-		[]dto.ComposerImage, []dto.ComposerDocument, string,
+		[]dto.ComposerImage, []dto.ComposerDocument, string, string,
 	) (dto.ChatReceipt, error)
+	// DocumentModelInput 把已解析的文档元数据变成只给模型看的文字（文本内联正文
+	// 或非文本文档的可行动诊断）。它只拼进 ModelInput，绝不改 DisplayInput。
+	// 带文档提交时缺席会显式失败——文档内容不能静默丢。
+	DocumentModelInput func(context.Context, string, []dto.ComposerDocument) (string, error)
 }
 
 // SubmitApplication owns explicit-session admission order: draft gate, load
@@ -137,14 +142,25 @@ func (application *SubmitApplication) SubmitToSessionWithAttachmentsReceipt(
 		}
 		return receipt, application.deps.RouteSigil(ctx, sessionID, text)
 	}
+	modelInput := ""
+	if len(documents) > 0 {
+		if application.deps.DocumentModelInput == nil {
+			return dto.ChatReceipt{}, errors.New("document model input resolver is not wired")
+		}
+		resolved, err := application.deps.DocumentModelInput(ctx, sessionID, documents)
+		if err != nil {
+			return dto.ChatReceipt{}, fmt.Errorf("document model input failed: %w", err)
+		}
+		modelInput = resolved
+	}
 	if application.deps.SubmitWithAttachmentsReceipt != nil {
-		return application.deps.SubmitWithAttachmentsReceipt(ctx, sessionID, text, images, documents, receipt.ClientMsgID)
+		return application.deps.SubmitWithAttachmentsReceipt(ctx, sessionID, text, images, documents, modelInput, receipt.ClientMsgID)
 	}
 	if len(documents) > 0 {
 		if application.deps.SubmitWithAttachments == nil {
 			return dto.ChatReceipt{}, errors.New("document attachments are not wired to a submitter")
 		}
-		if err := application.deps.SubmitWithAttachments(ctx, sessionID, text, images, documents); err != nil {
+		if err := application.deps.SubmitWithAttachments(ctx, sessionID, text, images, documents, modelInput); err != nil {
 			return dto.ChatReceipt{}, err
 		}
 		return receipt, nil

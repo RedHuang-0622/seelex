@@ -1,6 +1,7 @@
 package sessiondapp_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -149,6 +150,64 @@ func TestBuildPermissionProposalEvidenceGrades(t *testing.T) {
 			t.Fatalf("证据引用里缺 %s 档：%v", want, proposal.EvidenceRefs)
 		}
 	}
+}
+
+// 审批卡是给用户看的 UI 文本，不得出现裸 session id：lineage 与幂等键只能带
+// 不可读的 sha256 短摘要（同一会话可跨卡核对，但读不出原始会话标识）。
+func TestBuildPermissionProposalDoesNotExposeRawSessionID(t *testing.T) {
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	const rawSession = "s-bb3bb29383a4983e"
+	const wantDigest = "75acf3ec7236e28b"
+	request := toolspermission.ApprovalRequest{
+		ID:        "approval-session-redaction",
+		ToolName:  "bash",
+		Arguments: `{"command":"ls"}`,
+		Preview:   "ls",
+		Risk:      "low",
+		SessionID: rawSession,
+		Timeout:   time.Minute,
+	}
+	proposal, err := boot.BuildPermissionProposal(request, at)
+	if err != nil {
+		t.Fatalf("生成失败：%v", err)
+	}
+	encoded, err := json.Marshal(proposal)
+	if err != nil {
+		t.Fatalf("提案序列化失败：%v", err)
+	}
+	card := renderCard(proposal)
+	for name, text := range map[string]string{"proposal JSON": string(encoded), "卡片正文": card} {
+		if strings.Contains(text, rawSession) {
+			t.Fatalf("%s 泄漏了裸 session id：%s", name, text)
+		}
+	}
+	wantRef := "fact:session-sha256:" + wantDigest
+	if !containsString(proposal.Lineage, wantRef) {
+		t.Fatalf("lineage 缺可核对的会话摘要 %q：%v", wantRef, proposal.Lineage)
+	}
+	if strings.Contains(proposal.IdempotencyKey, rawSession) {
+		t.Fatalf("幂等键泄漏裸 session id：%q", proposal.IdempotencyKey)
+	}
+	if !strings.Contains(proposal.IdempotencyKey, "session-sha256:"+wantDigest) {
+		t.Fatalf("幂等键未使用会话摘要：%q", proposal.IdempotencyKey)
+	}
+	// 同一会话稳定，不同会话摘要不同（唯一性）。
+	again, err := boot.BuildPermissionProposal(request, at.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("第二次生成失败：%v", err)
+	}
+	if again.IdempotencyKey != proposal.IdempotencyKey {
+		t.Fatalf("同一请求幂等键不稳定：%q vs %q", proposal.IdempotencyKey, again.IdempotencyKey)
+	}
+	request.SessionID = "s-other-session"
+	other, err := boot.BuildPermissionProposal(request, at)
+	if err != nil {
+		t.Fatalf("不同会话生成失败：%v", err)
+	}
+	if other.IdempotencyKey == proposal.IdempotencyKey {
+		t.Fatalf("不同会话得到相同幂等键：%q", other.IdempotencyKey)
+	}
+	t.Logf("lineage=%v idempotency_key=%q", proposal.Lineage, proposal.IdempotencyKey)
 }
 
 // renderCard 是卡片正文的人读渲染（与前端 interaction-card.js 同一批字段、

@@ -318,3 +318,20 @@ Agent 可以按用户要求把工作交给子代理，但必须保持**扁平、
 - 机械门禁：`e2e/semantic_file_naming_gate_test.go`（判据 + 台账只许收缩）。新增违规路径即红；
   迁移一条 = 改名 → 修所有引用（README 索引、文档链接、CI、脚本）→ 删台账条目。
 - 例外只能登记进台账，并写明理由与删除里程碑（何时改名）。
+
+## 14. 每次提交后的 GUI Web 功能冒烟（Per-commit Prompt）
+
+每次 commit 后（post-commit 构建完成、当前提交的 `dist/bin` 三件套已刷新），由 Agent 将其作为提示词交给 GUI Web 操作员执行；本轮改动涉及 GUI/会话/工具/权限/浏览器/附件/队列时必须执行并回报证据。操作员使用隔离 gui-web/hub/sessiond（独立 pipe/state/store/端口/Chrome profile、fake LLM、真实浏览器 CDP 真实鼠标键盘），**同一个 GUI 会话连续执行以下 6 项，不 reload**；先记录 `seelex_gui_web.exe` / `seelex-sessiond.exe` / `seelex-hub.exe` 的 sha256 与构建时间。
+
+```text
+你是 GUI Web 操作员。使用当前提交新构建的隔离 gui-web/hub/sessiond（独立 pipe/state/store/端口/Chrome profile，fake LLM，真实浏览器 CDP），在同一个 GUI 会话连续完成以下 6 项功能冒烟（不 reload），逐项输出 PASS/FAIL、证据目录（summary/console/session JSONL/关键截图）与二进制 sha256。不得改 Seelex 源码、不得 commit/push、不得删除已有证据、不得触碰真实 config/accounts.yaml 或用户正在使用的 Seelex 实例。
+
+1. 附件上传：通过真实文件选择入口一次上传 txt/md、json/csv、png、zip/二进制；断言 composer chips（图片缩略图 + 文档名/大小）无丢失/重复/错位；发送后用户消息行同时展示文档卡与图片缩略图，JSONL 用户行保留 images 与 documents 元数据；模型请求确实收到图片内容、文本附件内联正文（nonce 可核验），zip/二进制/不支持格式收到明确 not-inlined 诊断或路径说明而非静默丢弃；DisplayInput 不被诊断污染。
+2. 多轮会话：同一会话连续 ≥4 轮 user→assistant，每轮消息仅出现一次、顺序正确、历史可见、终态 idle/就绪、无串轮/卡死，JSONL 每条各一次。
+3. 权限审批：真实点击权限选择器 full→confirm，分别触发普通 bash/write 与 AlwaysAsk（session_spawn/job_send）允许/拒绝；断言卡片可读（工具、参数、提案、执行面）、仅 allow/deny、无“始终允许”选项、无裸 session id（仅短摘要）、无重复 answer；allow 后真实执行，deny 后不执行，卡片关闭且无 console/审批错误。
+4. 消息队列：busy 期间连续发送 2–3 条排队消息；断言队列区显示全部 pending 及顺序/数量，切会话与页面刷新不丢；首轮完成后按既有 Combine 合并口径整批消费，顺序、内容与回复对应无丢失/重复/INVOKE_FAILED，队列清空且 queued_count=0；记录 consumptionMode（combined）。
+5. 子代理与 Goal：普通 session_spawn（AlwaysAsk 卡按需 allow）须出现在子代理拓扑/子页面、不泄漏根侧栏、完成后主会话被动回填；再验证 goal_begin → goal 下 session_spawn → goal_update 进度 → 回填/ACK → goal_done 收口与 history；若 Goal 治理投影仍无专属子代理关联，将其记为 knownGaps，不伪造关联也不因此放宽生命周期断言。
+6. 受控浏览器：通过 GUI 设置确认 browser_use 已启用；调用 browser_open/snapshot/type/click/read_page 操作本地 HTTP 测试页，断言页面真实变化、模型看到结果、右侧投影页显示 URL/状态/截图、BrowserProjection(真实 sid) 返回非 idle 帧且 payload session_id 非 default、无 console error；调用 browser_handoff 断言横幅 reason/URL 与页面一致并分别真实点击“继续”和“取消”，确认模型恢复/取消且无 BAD_FRAME；需审批时真实点击审批卡。
+```
+
+提交后若冒烟 FAIL：禁止直接进入下一项功能开发；按反馈缺陷派修复子代理，修复并重建后重跑相应用例直到全绿。

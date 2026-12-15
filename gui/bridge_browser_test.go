@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
 type stubToolCapabilityActions struct {
@@ -70,5 +71,61 @@ func TestBridgeToolCapabilitiesDelegatesToPort(t *testing.T) {
 	}
 	if again.Capabilities[0].Enabled {
 		t.Fatalf("expected persisted computer_use=false, got %+v", again.Capabilities[0])
+	}
+}
+
+type stubBrowserProjectionActions struct {
+	handoffCalls []struct {
+		sessionID string
+		requestID string
+		action    string
+	}
+	projectionSessionID string
+}
+
+func (s *stubBrowserProjectionActions) BrowserProjection(_ context.Context, sessionID string) (dto.BrowserProjectionFrame, error) {
+	s.projectionSessionID = sessionID
+	return dto.BrowserProjectionFrame{SessionID: sessionID, State: dto.BrowserIdle}, nil
+}
+
+func (s *stubBrowserProjectionActions) BrowserTabs(_ context.Context, _ string) ([]dto.BrowserTabSummary, error) {
+	return nil, nil
+}
+
+func (s *stubBrowserProjectionActions) BrowserFocusExternalWindow(_ context.Context, _ string) error {
+	return nil
+}
+
+func (s *stubBrowserProjectionActions) BrowserResolveHandoff(_ context.Context, sessionID, requestID, action string) error {
+	s.handoffCalls = append(s.handoffCalls, struct {
+		sessionID string
+		requestID string
+		action    string
+	}{sessionID, requestID, action})
+	return nil
+}
+
+func (s *stubBrowserProjectionActions) BrowserUserInput(_ context.Context, input dto.BrowserUserInput) (dto.BrowserProjectionFrame, error) {
+	return dto.BrowserProjectionFrame{SessionID: input.SessionID}, nil
+}
+
+var _ port.BrowserProjectionActions = (*stubBrowserProjectionActions)(nil)
+
+func TestBridgeBrowserResolveHandoffPassesSessionID(t *testing.T) {
+	stub := &stubBrowserProjectionActions{}
+	b := &Bridge{ctx: context.Background(), deps: Dependencies{BrowserProjection: stub}}
+	for _, action := range []string{"resume", "abort"} {
+		if err := b.BrowserResolveHandoff(" sess-1 ", " req-1 ", action); err != nil {
+			t.Fatalf("BrowserResolveHandoff(%s): %v", action, err)
+		}
+	}
+	if len(stub.handoffCalls) != 2 {
+		t.Fatalf("handoff calls = %d, want 2", len(stub.handoffCalls))
+	}
+	for i, want := range []string{"resume", "abort"} {
+		got := stub.handoffCalls[i]
+		if got.sessionID != "sess-1" || got.requestID != "req-1" || got.action != want {
+			t.Fatalf("call[%d] = %+v, want session sess-1 req-1 action %s", i, got, want)
+		}
 	}
 }

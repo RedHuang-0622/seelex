@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"context"
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/application/prompt"
@@ -88,6 +89,47 @@ func (application *RequestApplication) NewRequestWithAttachments(
 		Images:       normalizeRequestAttachments(images, func(image *dto.ComposerImage) *string { return &image.Ref }),
 		Documents:    normalizeRequestAttachments(documents, func(document *dto.ComposerDocument) *string { return &document.Ref }),
 	}
+}
+
+// SubmitForWithAttachmentsModelReceipt 是带附件提交的模型输入扩展：modelInput 只拼进
+// Request.ModelInput，不进 DisplayInput。它也是带附件提交的**唯一**准入实现；
+// SubmitForWithAttachmentsReceipt 以空 modelInput 委托到这里。
+func (application *SubmissionApplication) SubmitForWithAttachmentsModelReceipt(
+	ctx context.Context,
+	sessionID, input string,
+	images []dto.ComposerImage,
+	documents []dto.ComposerDocument,
+	modelInput, clientMsgID string,
+) (dto.ChatReceipt, error) {
+	request := application.requestFor(sessionID, input, images, documents).
+		WithModelInputSuffix(modelInput).
+		WithClientMsgIDs(clientMsgID)
+	if starter, ok := application.deps.Start.(TurnAdmissionStarter); ok {
+		return starter.StartForAdmission(ctx, sessionID, request)
+	}
+	if err := application.deps.Start.StartFor(ctx, sessionID, request); err != nil {
+		return dto.ChatReceipt{}, err
+	}
+	return dto.ChatReceipt{
+		Accepted: true, SessionID: sessionID, ClientMsgID: requestClientMsgID(request),
+		State: dto.RecoveryLive,
+	}, nil
+}
+
+// WithModelInputSuffix appends model-only context (for example inlined document
+// attachment text or actionable diagnostics) to ModelInput. DisplayInput stays
+// untouched so the user message bubble and transcript row keep the original text.
+func (request Request) WithModelInputSuffix(suffix string) Request {
+	suffix = strings.TrimSpace(suffix)
+	if suffix == "" {
+		return request
+	}
+	if request.ModelInput == "" {
+		request.ModelInput = suffix
+	} else {
+		request.ModelInput = request.ModelInput + "\n\n" + suffix
+	}
+	return request
 }
 
 // WithClientMsgIDs attaches stable submission identities to one accepted

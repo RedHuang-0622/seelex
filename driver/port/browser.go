@@ -18,6 +18,6 @@ type BrowserProjectionActions interface {
 	BrowserProjection(ctx context.Context, sessionID string) (dto.BrowserProjectionFrame, error)
 	BrowserTabs(ctx context.Context, sessionID string) ([]dto.BrowserTabSummary, error)
 	BrowserFocusExternalWindow(ctx context.Context, tabID string) error
-	BrowserResolveHandoff(ctx context.Context, requestID, action string) error
+	BrowserResolveHandoff(ctx context.Context, sessionID, requestID, action string) error
 	BrowserUserInput(ctx context.Context, input dto.BrowserUserInput) (dto.BrowserProjectionFrame, error)
 }

@@ -9,7 +9,7 @@
 
 ## 职责与非职责
 
-- 做：按 `FileKind` 分流（`PlanFor`）；文档能否当文本读的判定与内联；逐条处置说明（`Notes`）。
+- 做：按 `FileKind` 分流（`PlanFor`）；文档能否当文本读的判定与内联；逐条处置说明（`Notes`）与模型面向文本（`ModelText`，文本内联正文 + 非文本/超限文档的可行动诊断）。
 - 不做：不落盘、不做配额管理（归 `store` 媒体分区）、不决定 UI 展示。
 
 ## 为什么文档必须降级
@@ -37,18 +37,21 @@ flowchart LR
     TEXT -->|能| INLINE["Text：内联进提问"]
     TEXT -->|不能| NOTE["Notes：诊断说明（写给人看）"]
     FILES --> OUT["Plan 结果"]
-    INLINE --> OUT
-    NOTE --> OUT
+    INLINE --> MODEL["ModelText：内联正文或 <attachment status=not-inlined> 诊断"]
+    NOTE --> MODEL
+    MODEL --> OUT
     LIMIT["单文档内联上限 256 KiB<br/>超限只给诊断"] -.-> INLINE
 ```
 
-`Text` 由调用方拼进提问；`Notes` 只用于日志与界面，不发给模型。
+`Text` 由调用方拼进提问；`Notes` 只用于日志与界面；`ModelText` 是给模型看的
+文档处置结果（文本内联正文 + 非文本/超限等文档的诊断，绝不静默丢弃）。
 
 ## 并发、存储与错误语义
 
 - 无共享状态、无锁；纯函数式分流。
 - 单个文档内联上限 `Limit = 256 KiB`：内联既吃上下文也吃 token，超限降级为诊断。
-- 读取失败不静默丢弃，一律产出 `Notes` 条目。
+- 读取失败不静默丢弃：读取错误由提交面整条拒绝；成功读到的非文本/超限文档在
+  `Notes` 与 `ModelText` 都留下诊断条目。
 
 ## 扩展方式
 
@@ -57,7 +60,8 @@ flowchart LR
 
 ## Review 指南
 
-- 是否出现「静默丢弃附件」的路径（必须至少产出 `Notes`）。
+- 是否出现「静默丢弃附件」的路径（必须至少产出 `Notes` / `ModelText` 诊断）。
+- 模型输入是否只消费 `PlanFor.ModelText`，没有在调用方复制第二份 MIME 判据。
 - 内联文本是否可能无界增长（必须受 `Limit` 约束）。
 - 是否把原生不支持的形状直接塞给端点（会 400 整次请求）。
 
@@ -76,6 +80,7 @@ go test ./seelebridge/... -count=1
 ### inline.go
 
 - `func PlanFor(files []types.FilePart) Plan` — PlanFor 按 FileKind 分流：图片原样保留，文档走文本内联或诊断。
+- `func uninlinedAttachment(file types.FilePart, note string) string` — uninlinedAttachment 把未内联文档的诊断包进与内联文档同形的标注。
 - `func (p Plan) TextSuffix() string` — TextSuffix 返回可直接拼到提问后面的内联文本（没有内联内容时为空串）。
 - `func inlineDocument(file types.FilePart) (string, string)` — inlineDocument 把一个文档附件降级成内联文本；返回空文本时 note 说明为什么没发。
 - `func mimeOf(file types.FilePart) string` — mimeOf 取附件的 MIME：没写就按内容嗅探，避免「没填 MIME」被当成不可内联。

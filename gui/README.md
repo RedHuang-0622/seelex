@@ -149,6 +149,12 @@ sequenceDiagram
 前端确认多个目录后一次调用，随后用户从刷新后的项目列表选择一个开始会话；单条
 `CreateWorkspace` 保留“创建并立即绑定当前视图”的既有语义。
 
+受控浏览器桥面：`BrowserProjection(sessionID)` 拉取该会话最新投影帧；
+`BrowserResolveHandoff(sessionID, requestID, action)` 解析人工接管（`resume`/`abort`），
+`sessionID` 取投影帧所属会话（缺失/`default` 时回落当前视图会话），沿
+`gui.Bridge` → `port.BrowserProjectionActions` → `hubclient` → `browser.action` 传递，
+由板路由到拥有受控浏览器的 sessiond 宿主。
+
 ### 输入框图片附件（拖拽 / 粘贴，2026-10-30）
 
 用户对某个界面不满意时，最省事的表达是**把那张截图拖进输入框**再补一句"这里不对"。

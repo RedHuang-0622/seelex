@@ -112,3 +112,144 @@ test("createCoalescedSender 单飞合并连续滚轮与打字输入，防止请�
   assert.equal(sent.length, 2);
   assert.equal(sent[1].delta_y, 500, "在飞期间的两次滚轮应当合并为 delta_y=500");
 });
+
+test("browser_handoff 继续/取消按钮携带当前投影会话 ID 调用桥面", async () => {
+  const { mount } = await import("./page-browser.js");
+  const doc = createFakeDocument();
+  const host = doc.createElement("div");
+  doc.body.appendChild(host);
+
+  const listeners = [];
+  const calls = [];
+  mount(host, {
+    subscribe(fn) {
+      listeners.push(fn);
+      return () => {};
+    },
+    onRefresh: async () => null,
+    onResolveHandoff: (...args) => calls.push(args),
+  });
+  assert.equal(listeners.length, 1, "页面应订阅 browser.projection");
+
+  listeners[0]({
+    session_id: "sess-handoff",
+    tab_id: "tab-1",
+    url: "http://127.0.0.1/login",
+    title: "Login",
+    state: "waiting_human",
+    seq: 1,
+    handoff: { request_id: "req-1", reason: "请完成登录" },
+  });
+
+  const buttons = [];
+  const walk = node => {
+    if (!node) return;
+    if (node.tagName === "BUTTON") buttons.push(node);
+    for (const child of node.children || []) walk(child);
+  };
+  walk(host);
+  const resume = buttons.find(btn => btn.textContent === "已完成，继续");
+  const abort = buttons.find(btn => btn.textContent === "取消");
+  assert.ok(resume && abort, "handoff 横幅应包含继续/取消按钮");
+
+  resume.fire("click");
+  abort.fire("click");
+  assert.deepEqual(calls, [
+    ["req-1", "resume", "sess-handoff"],
+    ["req-1", "abort", "sess-handoff"],
+  ]);
+});
+
+test("app.js 的 BrowserResolveHandoff 桥接把 sessionID 放在首个参数传给 Bridge", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("./app.js", import.meta.url), "utf8");
+  const line = source.split(/\r?\n/).find(text => text.includes('invoke("BrowserResolveHandoff"'));
+  assert.ok(line, "app.js 应包含 BrowserResolveHandoff invoke");
+  assert.match(
+    line,
+    /invoke\("BrowserResolveHandoff",\s*sessionID[^,]*,\s*requestID,\s*action\)/,
+    "BrowserResolveHandoff 必须把当前/所属会话 ID 作为首个参数传给 Bridge（否则 hub 无法路由到会话宿主）"
+  );
+});
+
+function createFakeDocument() {
+  class FakeClassList {
+    constructor() { this.names = new Set(); }
+    add(...list) { for (const name of list) this.names.add(name); }
+    remove(...list) { for (const name of list) this.names.delete(name); }
+    contains(name) { return this.names.has(name); }
+    get value() { return [...this.names].join(" "); }
+  }
+  class FakeElement {
+    constructor(tag, owner) {
+      this.tagName = String(tag).toUpperCase();
+      this.ownerDocument = owner;
+      this.classList = new FakeClassList();
+      this.children = [];
+      this.parentNode = null;
+      this.dataset = {};
+      this.attributes = {};
+      this.listeners = {};
+      this.style = {};
+      this.textContent = "";
+      this.hidden = false;
+      this.id = "";
+      this._html = "";
+    }
+    set className(value) {
+      this.classList = new FakeClassList();
+      for (const name of String(value).split(/\s+/).filter(Boolean)) this.classList.add(name);
+    }
+    get className() { return this.classList.value; }
+    set innerHTML(value) {
+      this._html = String(value ?? "");
+      this.children = [];
+    }
+    get innerHTML() { return this._html; }
+    setAttribute(name, value) {
+      this.attributes[name] = String(value);
+      if (name === "id") this.id = String(value);
+    }
+    getAttribute(name) { return this.attributes[name] ?? null; }
+    append(...nodes) {
+      for (const node of nodes) this.appendChild(node);
+    }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    }
+    removeChild(child) {
+      const index = this.children.indexOf(child);
+      if (index >= 0) this.children.splice(index, 1);
+      child.parentNode = null;
+      return child;
+    }
+    addEventListener(type, handler) {
+      this.listeners[type] = [...(this.listeners[type] || []), handler];
+    }
+    fire(type, extra = {}) {
+      const event = { target: this, currentTarget: this, preventDefault() {}, stopPropagation() {}, ...extra };
+      for (const handler of this.listeners[type] || []) handler(event);
+    }
+  }
+  const doc = {
+    defaultView: { setTimeout, clearTimeout },
+    createElement(tag) { return new FakeElement(tag, doc); },
+    getElementById(id) {
+      const walk = node => {
+        if (node.id === id) return node;
+        for (const child of node.children || []) {
+          const found = walk(child);
+          if (found) return found;
+        }
+        return null;
+      };
+      return walk({ children: [doc.head, doc.body] });
+    },
+  };
+  doc.head = new FakeElement("head", doc);
+  doc.body = new FakeElement("body", doc);
+  return doc;
+}

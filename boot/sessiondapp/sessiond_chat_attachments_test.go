@@ -27,11 +27,16 @@ import (
 )
 
 type fakeDocumentResolver struct {
-	calls     int
-	sessionID string
-	refs      []string
-	documents []dto.ComposerDocument
-	err       error
+	calls          int
+	sessionID      string
+	refs           []string
+	documents      []dto.ComposerDocument
+	err            error
+	imageCalls     int
+	imageSessionID string
+	imageRefs      []string
+	images         []dto.ComposerImage
+	imageErr       error
 }
 
 func (resolver *fakeDocumentResolver) ResolveUserDocuments(
@@ -43,6 +48,17 @@ func (resolver *fakeDocumentResolver) ResolveUserDocuments(
 	resolver.sessionID = sessionID
 	resolver.refs = append([]string(nil), refs...)
 	return resolver.documents, resolver.err
+}
+
+func (resolver *fakeDocumentResolver) ResolveUserImages(
+	_ context.Context,
+	sessionID string,
+	refs []string,
+) ([]dto.ComposerImage, error) {
+	resolver.imageCalls++
+	resolver.imageSessionID = sessionID
+	resolver.imageRefs = append([]string(nil), refs...)
+	return resolver.images, resolver.imageErr
 }
 
 type fakeAttachmentChatSubmitter struct {
@@ -127,6 +143,58 @@ func TestChatDocumentRefsSubmitThroughAttachmentOwner(t *testing.T) {
 	if !receipt.Accepted || !receipt.Queued || receipt.JobHandle != "job-7" ||
 		receipt.TurnID != "turn-7" || receipt.ClientMsgID != "submit-doc-1" {
 		t.Fatalf("回执被中间层改写/丢失: %+v", receipt)
+	}
+}
+
+// TestChatDocumentRefsAlsoPreserveImageRefs 钉住 split 表单条同时带图片与文档时，
+// 图片 ref 必须一起在本会话媒体分区解析并交给同一个提交口——否则模型仍能从随图
+// 通道看到图片，但用户消息行与 JSONL 的 images 会是空的。
+func TestChatDocumentRefsAlsoPreserveImageRefs(t *testing.T) {
+	images := []dto.ComposerImage{{Ref: "media:shot-1", Name: "pixel.png", MimeType: "image/png", Bytes: 42}}
+	documents := []dto.ComposerDocument{{Ref: "doc:note-1", Name: "note.txt", Kind: dto.ComposerDocumentKind}}
+	resolver := &fakeDocumentResolver{images: images, documents: documents}
+	submitter := &fakeAttachmentChatSubmitter{receipt: dto.ChatReceipt{Accepted: true}}
+
+	request := documentChatRequest("doc:note-1")
+	request.ImageRefs = []string{"media:shot-1"}
+	if _, err := submitChatWithDocumentRefs(
+		context.Background(), mainSessionRef("sess-mixed"), request, submitter, resolver,
+	); err != nil {
+		t.Fatalf("带图+文档提交: %v", err)
+	}
+	if resolver.imageCalls != 1 || resolver.imageSessionID != "sess-mixed" {
+		t.Fatalf("图片 ref 没有按本会话解析：calls=%d session=%q", resolver.imageCalls, resolver.imageSessionID)
+	}
+	if len(resolver.imageRefs) != 1 || resolver.imageRefs[0] != "media:shot-1" {
+		t.Fatalf("图片解析 refs = %v", resolver.imageRefs)
+	}
+	if submitter.calls != 1 {
+		t.Fatalf("附件提交面调用 %d 次，期望 1 次", submitter.calls)
+	}
+	if len(submitter.images) != 1 || submitter.images[0].Ref != "media:shot-1" {
+		t.Fatalf("提交面收到的图片 = %+v", submitter.images)
+	}
+	if len(submitter.documents) != 1 || submitter.documents[0].Ref != "doc:note-1" {
+		t.Fatalf("提交面收到的文档 = %+v", submitter.documents)
+	}
+}
+
+func TestChatDocumentRefsRejectUnresolvableImageRefWhole(t *testing.T) {
+	resolver := &fakeDocumentResolver{
+		documents: []dto.ComposerDocument{{Ref: "doc:note-1"}},
+		imageErr:  errors.New("composer: 图片 \"media:gone\" 不在本会话媒体分区里"),
+	}
+	submitter := &fakeAttachmentChatSubmitter{}
+	request := documentChatRequest("doc:note-1")
+	request.ImageRefs = []string{"media:gone"}
+	_, err := submitChatWithDocumentRefs(
+		context.Background(), mainSessionRef("sess-mixed"), request, submitter, resolver,
+	)
+	if err == nil || !strings.Contains(err.Error(), "图片附件解析失败") {
+		t.Fatalf("图片解析失败必须整条拒绝，实际 %v", err)
+	}
+	if submitter.calls != 0 {
+		t.Fatalf("图片解析失败仍调用了提交面 %d 次", submitter.calls)
 	}
 }
 

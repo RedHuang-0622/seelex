@@ -41,6 +41,7 @@
 | `read.go` | 只读面 `Snapshot` / `History` / `Attach`（v23 原子挂接，v24 增 `noWake` 参数透传 `no_wake`；含补读页→行投影 `rowsOfDurableEvents`） / `Events` / `AnswerInteraction` + `CodeOf(err)` 取线上错误码 |
 | `orphan.go` | `orphan.list` / `orphan.dispose` 的客户端 |
 | `tool_record_reads.go` | tool/reference/role、账户读/选择与 `workspace.read` 的会话路由客户端。 |
+| `browser.go` | `browser.action` 客户端：投影/标签页/用户输入，以及 `BrowserResolveHandoff(sessionID, ...)`（handoff 带 `session_id`，板才能路由到拥有浏览器的会话宿主而非走板侧兜底）。 |
 
 ## 核心实现
 

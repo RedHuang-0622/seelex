@@ -3,6 +3,7 @@ package hubapp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,7 +108,12 @@ func (b *hubBrowserBridge) HandleBrowserAction(ctx context.Context, params contr
 			return contracthub.BrowserActionResult{}, err
 		}
 		return contracthub.BrowserActionResult{Frame: &frame}, nil
+	case contracthub.BrowserActionHandoff:
+		return contracthub.BrowserActionResult{}, errors.New(
+			"browser.action(handoff): 人工接管属于拥有该浏览器的会话宿主，板侧兜底无法完成；" +
+				"请确认该会话宿主在线且请求携带 session_id")
 	default:
-		return contracthub.BrowserActionResult{}, errors.New("当前会话未驻留受控浏览器宿主")
+		return contracthub.BrowserActionResult{}, fmt.Errorf(
+			"browser.action(%s) 无法在板侧兜底执行：当前会话未驻留受控浏览器宿主", params.Action)
 	}
 }

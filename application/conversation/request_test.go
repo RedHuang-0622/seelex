@@ -1,6 +1,7 @@
 package conversation_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -8,6 +9,44 @@ import (
 	"github.com/RedHuang-0622/seelex/application/prompt"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
+
+// captureTurnStart 记录提交给会话域的 Request，断言 Display/ModelInput 分流。
+type captureTurnStart struct {
+	request conversation.Request
+}
+
+func (s *captureTurnStart) StartFor(_ context.Context, _ string, request conversation.Request) error {
+	s.request = request
+	return nil
+}
+
+// TestSubmissionModelDocumentInputOnlyTouchesModelInput 钉住文档内联/诊断只进
+// ModelInput：DisplayInput 必须保持用户原文（用户气泡与 JSONL 用户行才干净）。
+func TestSubmissionModelDocumentInputOnlyTouchesModelInput(t *testing.T) {
+	start := &captureTurnStart{}
+	submission := conversation.NewSubmission(conversation.SubmissionDeps{
+		Request:   conversation.NewRequestApplication(envelopeDeps()),
+		Layers:    func() []prompt.PromptLayer { return nil },
+		EffortFor: func(string) string { return "" },
+		BudgetFor: func(string) prompt.ReActBudget { return prompt.ReActBudget{} },
+		Start:     start,
+	})
+	documents := []dto.ComposerDocument{{Ref: "doc:note", Name: "note.txt"}}
+	if _, err := submission.SubmitForWithAttachmentsModelReceipt(
+		context.Background(), "sess-1", "读这份",
+		nil, documents,
+		"<attachment name=\"note.txt\">nonce</attachment>", "client-1",
+	); err != nil {
+		t.Fatalf("SubmitForWithAttachmentsModelReceipt: %v", err)
+	}
+	if start.request.DisplayInput != "读这份" {
+		t.Fatalf("DisplayInput 被文档内联污染: %q", start.request.DisplayInput)
+	}
+	if !strings.Contains(start.request.ModelInput, "nonce") ||
+		!strings.Contains(start.request.ModelInput, "读这份") {
+		t.Fatalf("ModelInput 缺用户原文或文档内容: %q", start.request.ModelInput)
+	}
+}
 
 // envelopeDeps 用最小信封实现替代装配注入的真实编码，只验证 Combine 自己的
 // 「还原正文 → 重新包装」判据。

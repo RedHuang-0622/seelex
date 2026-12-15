@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
+	taskcontext "github.com/RedHuang-0622/seelex/kernel/task"
 )
 
 // 工具名稳定契约（与 backend/limit/policy 路由组表一一对应）。
@@ -76,9 +78,20 @@ func (t *Tools) ensureReady() error {
 	return nil
 }
 
-func (t *Tools) sessionID() string {
-	if strings.TrimSpace(t.deps.SessionID) != "" {
-		return t.deps.SessionID
+// sessionID 解析本工具调用的归属会话：显式 Deps.SessionID 优先（测试/多会话直连），
+// 生产由执行 ctx 注入（sessiond 每进程承载一个会话，真实会话号只随 ctx 到达）。
+// 两者都缺失时才回退 "default"，仅用于兼容旧的无会话调用。
+func (t *Tools) sessionID(ctx context.Context) string {
+	if sid := strings.TrimSpace(t.deps.SessionID); sid != "" {
+		return sid
+	}
+	if ctx != nil {
+		if sid := strings.TrimSpace(taskcontext.SessionIDFromContext(ctx)); sid != "" {
+			return sid
+		}
+		if sid := strings.TrimSpace(seetelemetry.SessionIDFromContext(ctx)); sid != "" {
+			return sid
+		}
 	}
 	return "default"
 }
@@ -141,7 +154,7 @@ func (t *Tools) emitState(ctx context.Context, tab *TabState, state dto.BrowserA
 	}
 	u, ti := tab.Meta()
 	t.deps.Manager.Projection().Emit(dto.BrowserProjectionFrame{
-		SessionID:    t.sessionID(),
+		SessionID:    t.sessionID(ctx),
 		TabID:        tab.TabID,
 		URL:          u,
 		Title:        ti,
@@ -163,7 +176,7 @@ func (t *Tools) handleOpen(ctx context.Context, rawArgs string) (string, error) 
 	}
 	_ = json.Unmarshal([]byte(rawArgs), &args)
 
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID(ctx))
 	if err != nil {
 		return "", err
 	}
@@ -222,7 +235,7 @@ func (t *Tools) handleNavigate(ctx context.Context, rawArgs string) (string, err
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil || strings.TrimSpace(args.URL) == "" {
 		return "", errors.New("browser_navigate: 缺少 url")
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID(ctx))
 	if err != nil {
 		return "", err
 	}
@@ -247,7 +260,7 @@ func (t *Tools) handleSnapshot(ctx context.Context, rawArgs string) (string, err
 	}
 	_ = json.Unmarshal([]byte(rawArgs), &args)
 
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID(ctx))
 	if err != nil {
 		return "", err
 	}
@@ -298,7 +311,7 @@ func (t *Tools) handleSnapshot(ctx context.Context, rawArgs string) (string, err
 			if id, err := t.deps.StoreMedia(raw, "image/jpeg"); err == nil {
 				mediaID = id
 				if t.deps.AttachImage != nil {
-					t.deps.AttachImage(t.sessionID(), id)
+					t.deps.AttachImage(t.sessionID(ctx), id)
 				}
 			}
 		}
@@ -329,7 +342,7 @@ func (t *Tools) handleReadPage(ctx context.Context, rawArgs string) (string, err
 	if args.MaxChars <= 0 {
 		args.MaxChars = 8000
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID(ctx))
 	if err != nil {
 		return "", err
 	}
@@ -399,7 +412,7 @@ func (t *Tools) handleClick(ctx context.Context, rawArgs string) (string, error)
 	if args.Button == "" {
 		args.Button = "left"
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID(ctx))
 	if err != nil {
 		return "", err
 	}
@@ -439,7 +452,7 @@ func (t *Tools) handleType(ctx context.Context, rawArgs string) (string, error) 
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil {
 		return "", err
 	}
-	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID())
+	tab, err := t.deps.Manager.EnsureTab(ctx, args.TabID, t.sessionID(ctx))
 	if err != nil {
 		return "", err
 	}

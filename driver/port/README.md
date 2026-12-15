@@ -26,6 +26,7 @@
 | `port.go` | 列表 / 回合 / 观察者三面 + 推送模型（`Push`、`HostEventView`、`PushLocalGap`） |
 | `read.go` | 只读三面（`Reads` / `Answers`）+ 原子挂接（`Attacher`，`Attach` 的 `noWake` 参数声明"后台轮询不拉起宿主"）+ `Row` / `Window` / `Interaction` / `Attachment` |
 | `orphan.go` | 孤儿审批面（`OrphanDisposals` + `OrphanBasis` / `OrphanDisposeReceipt`，契约 v4） |
+| `browser.go` | 受控浏览器投影/人工接管窄端口：`BrowserProjection` / `BrowserTabs` / `BrowserFocusExternalWindow` / `BrowserUserInput` / `BrowserResolveHandoff`（接管决议必须携带所属 `sessionID`）。 |
 
 ## 核心实现
 

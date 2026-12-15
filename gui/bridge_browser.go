@@ -63,11 +63,13 @@ func (bridge *Bridge) BrowserFocusExternalWindow(tabID string) error {
 }
 
 // BrowserResolveHandoff 完成或取消人工接管（action = "resume" | "abort"）。
-func (bridge *Bridge) BrowserResolveHandoff(requestID, action string) error {
+// sessionID 是所属会话：板据此路由到拥有受控浏览器的会话宿主，不得丢成空值走板侧兜底。
+func (bridge *Bridge) BrowserResolveHandoff(sessionID, requestID, action string) error {
 	if bridge.deps.BrowserProjection == nil {
 		return errors.New("当前未装配后台浏览器投影服务")
 	}
-	return bridge.deps.BrowserProjection.BrowserResolveHandoff(bridge.requestContext(), strings.TrimSpace(requestID), strings.TrimSpace(action))
+	return bridge.deps.BrowserProjection.BrowserResolveHandoff(
+		bridge.requestContext(), strings.TrimSpace(sessionID), strings.TrimSpace(requestID), strings.TrimSpace(action))
 }
 
 // BrowserUserInput 将用户在右栏「后台浏览器」画布上的点击、滚轮、键盘或跳转操作经端口派发给后台受控浏览器，

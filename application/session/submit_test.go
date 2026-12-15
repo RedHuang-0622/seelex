@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -60,19 +61,27 @@ func documentSuffix(documents []dto.ComposerDocument) string {
 func TestSubmitApplicationCarriesDocumentsToSubmitter(t *testing.T) {
 	var gotImages []dto.ComposerImage
 	var gotDocuments []dto.ComposerDocument
+	var gotModelInput string
 	application := NewSubmit(SubmitDeps{
 		Materialize: func(string, string) error { return nil },
 		Loaded:      func(string) (bool, bool) { return true, false },
 		Resume:      func(string) error { return nil },
+		DocumentModelInput: func(_ context.Context, _ string, documents []dto.ComposerDocument) (string, error) {
+			if len(documents) != 1 || documents[0].Ref != "doc:aaa" {
+				t.Fatalf("resolver documents = %+v", documents)
+			}
+			return "<attachment name=\"合同.docx\">nonce</attachment>", nil
+		},
 		SubmitWithAttachmentsReceipt: func(
 			_ context.Context,
 			_ string, _ string,
 			images []dto.ComposerImage,
 			documents []dto.ComposerDocument,
-			_ string,
+			modelInput, _ string,
 		) (dto.ChatReceipt, error) {
 			gotImages = images
 			gotDocuments = documents
+			gotModelInput = modelInput
 			return dto.ChatReceipt{Accepted: true}, nil
 		},
 	})
@@ -88,6 +97,62 @@ func TestSubmitApplicationCarriesDocumentsToSubmitter(t *testing.T) {
 	}
 	if len(gotDocuments) != 1 || gotDocuments[0].Ref != "doc:aaa" {
 		t.Fatalf("documents = %+v", gotDocuments)
+	}
+	if !strings.Contains(gotModelInput, "nonce") {
+		t.Fatalf("模型输入没带文档内联内容/诊断: %q", gotModelInput)
+	}
+}
+
+func TestSubmitApplicationRejectsDocumentModelInputFailureWhole(t *testing.T) {
+	called := false
+	application := NewSubmit(SubmitDeps{
+		Materialize: func(string, string) error { return nil },
+		Loaded:      func(string) (bool, bool) { return true, false },
+		Resume:      func(string) error { return nil },
+		DocumentModelInput: func(context.Context, string, []dto.ComposerDocument) (string, error) {
+			return "", errors.New("读取文档失败")
+		},
+		SubmitWithAttachmentsReceipt: func(
+			context.Context, string, string, []dto.ComposerImage, []dto.ComposerDocument, string, string,
+		) (dto.ChatReceipt, error) {
+			called = true
+			return dto.ChatReceipt{Accepted: true}, nil
+		},
+	})
+	_, err := application.SubmitToSessionWithAttachmentsReceipt(
+		context.Background(), "s1", "读文档", nil,
+		[]dto.ComposerDocument{{Ref: "doc:aaa", Name: "note.txt"}}, "client-1",
+	)
+	if err == nil || !strings.Contains(err.Error(), "读取文档失败") {
+		t.Fatalf("文档读取失败必须整条拒绝，实际 %v", err)
+	}
+	if called {
+		t.Fatal("文档读取失败仍调用了提交口")
+	}
+}
+
+func TestSubmitApplicationRejectsDocumentsWithoutModelInputResolver(t *testing.T) {
+	called := false
+	application := NewSubmit(SubmitDeps{
+		Materialize: func(string, string) error { return nil },
+		Loaded:      func(string) (bool, bool) { return true, false },
+		Resume:      func(string) error { return nil },
+		SubmitWithAttachmentsReceipt: func(
+			context.Context, string, string, []dto.ComposerImage, []dto.ComposerDocument, string, string,
+		) (dto.ChatReceipt, error) {
+			called = true
+			return dto.ChatReceipt{Accepted: true}, nil
+		},
+	})
+	_, err := application.SubmitToSessionWithAttachmentsReceipt(
+		context.Background(), "s1", "读文档", nil,
+		[]dto.ComposerDocument{{Ref: "doc:aaa", Name: "note.txt"}}, "",
+	)
+	if err == nil {
+		t.Fatal("带文档却没有模型输入解析面时必须显式失败（不可静默丢文档内容）")
+	}
+	if called {
+		t.Fatal("缺少模型输入解析面仍调用了提交口")
 	}
 }
 

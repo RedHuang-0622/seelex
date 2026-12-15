@@ -992,6 +992,37 @@ func TestDriverSessionSubmitCarriesDocumentRefsThroughConversationChat(t *testin
 	}
 }
 
+// TestDriverSessionSubmitCarriesImageRefsWithDocuments 钉住 split 表单条同时带
+// 图片与文档时，图片 ref 随 conversation.chat 上板（与 document_refs 同一条链路），
+// 否则用户消息行与 JSONL 的 images 元数据会丢失。
+func TestDriverSessionSubmitCarriesImageRefsWithDocuments(t *testing.T) {
+	turns := &stubTurns{accepted: true}
+	raw := &stubRawSessionSubmitter{}
+	conversation := &stubConversation{receipt: dto.ChatReceipt{Accepted: true, SessionID: "sess-doc"}}
+	deps, _ := DriverDependencies(DriverPortSet{
+		Catalog: &stubCatalog{}, Reads: &stubReads{}, Lifecycle: &stubLifecycle{},
+		Turns: turns, Answers: &stubAnswers{}, Conversation: conversation,
+		SessionSubmitter: raw,
+	}, DriverOptions{DriverID: "seelex-gui", InitialSessionID: "sess-doc"})
+	images := []dto.ComposerImage{{Ref: "media:shot-1", Name: "pixel.png"}}
+	documents := []dto.ComposerDocument{{Ref: "doc:note-1", Name: "note.txt", Kind: dto.ComposerDocumentKind}}
+	if _, err := deps.SessionSubmit.(SessionAttachmentSubmitter).SubmitToSessionWithAttachmentsReceipt(
+		context.Background(), "sess-doc", "看附件", images, documents, "submit-mixed-1",
+	); err != nil {
+		t.Fatalf("带图+文档提交: %v", err)
+	}
+	if len(conversation.chats) != 1 {
+		t.Fatalf("conversation.chat 调用 %d 次，期望 1 次", len(conversation.chats))
+	}
+	chat := conversation.chats[0]
+	if len(chat.ImageRefs) != 1 || chat.ImageRefs[0] != "media:shot-1" {
+		t.Fatalf("image_refs = %v, want [media:shot-1]", chat.ImageRefs)
+	}
+	if len(chat.DocumentRefs) != 1 || chat.DocumentRefs[0] != "doc:note-1" {
+		t.Fatalf("document_refs = %v, want [doc:note-1]", chat.DocumentRefs)
+	}
+}
+
 // TestDriverSessionSubmitKeepsDocumentRefsOffOldPaths 钉住兼容性：旧纯文本与仅图片
 // 提交的 conversation.chat 请求必须逐字不变（DocumentRefs 为 nil，wire 上不出现
 // document_refs），图片仍走 turn.on.attachments。

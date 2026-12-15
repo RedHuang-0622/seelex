@@ -43,7 +43,8 @@ Application 只看到 `contract` 与领域包定义的消费方接口。
 - 历史替换遵循“锁内决定、锁外交接”的序号闸；在飞会话先登记 pending，
   收尾后安装，避免不同会话互相覆盖历史。
 - `RuntimePort` 与 `SessionPort` 只做类型转换和窄转发，具体判据保留在 Runtime、
-  Store、Kernel 或 Application owner。
+  Store、Kernel 或 Application owner。`RuntimePort.DocumentModelInput` 按会话媒体
+  分区读回会话文档并委托 `attachment.PlanFor` 生成模型面向文本/诊断。
 - 所有可选能力通过消费方窄接口或编译期断言识别，不以 `if kind/role` 在实现内
   区分层。
 

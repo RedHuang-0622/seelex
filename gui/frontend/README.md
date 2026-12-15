@@ -898,6 +898,13 @@ Plan 渲染是树状布局（不是扁平 DAG）：`plan-dsl.js` 的 `layoutPlan
 
 「任务会话」与「工作区会话」共用同一对切换呈现开关（`enterSessionSwitchLoading` / `exitSessionSwitchLoading`，判据仍是既有 `state.resumingSessionID` 守卫）：点击瞬间就把旧会话正文换成 switching 骨架并锁输入——切换的第一帧就有反馈，长会话的整树拆除发生在等待窗口最前面；守卫窗口里旧会话的流式增量经既有 `switching` 分支全部落到骨架行上，不再按 50ms cadence 逐帧全量重绘长会话。窗口结束按权威快照恢复正文与侧栏（失败同样恢复到旧会话）。回归钉子：`new-session-switch-loading.test.mjs`。
 
+右栏「后台浏览器」页（`dist/page-browser.js`）消费 `browser.projection` 实时帧；
+人工接管横幅的「已完成，继续 / 取消」把投影帧所属 `session_id` 一并交给
+`__seelexBrowserBridge.onResolveHandoff(requestID, action, sessionID)`，`app.js`
+再以 `invoke("BrowserResolveHandoff", sessionID || 当前会话, requestID, action)`
+调用 Bridge——会话 ID 不得丢失，否则板无法路由到拥有浏览器的会话宿主。
+回归：`page-browser.test.mjs`。
+
 ## 安全和身份规则
 
 - 所有模型/工具/用户文本在进入 HTML 前 escape 或经过受控 Markdown renderer。

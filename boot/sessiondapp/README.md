@@ -92,6 +92,12 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   （不复制工具名单；动态工具的保守声明恒为 false，与 `RegistryState.ToolDecl` 静态优先口径一致），
   使 `web_search` / `session_spawn` / `im_send` 等结构性必须询问的工具在 full 档下仍开卡等用户决议；
   普通工具（`write_file` 等）的 `AlwaysAsk` 为 false，full 档下照常由 broker 自动放行。
+- 审批卡提案（`proposal.go` 的 `BuildPermissionProposal`）：权限门请求被翻成完整十字段，
+  其中会话标识只以不可读的 sha256 短摘要出现——`lineage` 为
+  `fact:session-sha256:<16位十六进制>`，`idempotency_key` 的会话段为
+  `session-sha256:<摘要>`（空会话为 `unknown`）。同会话可跨卡核对、不同会话可区分，
+  但 UI/审批卡文本绝不出现裸 session id（如 `fact:session:s-...`）；十字段契约与
+  证据档位不变。
 - 权限 v2 不提供逐工具 `always`（持久记住）：桥接器传给审批卡的 `Options` 会剔除
   key `always`，只保留 allow/deny 等其余选项（原顺序与文案不变）；回执 `Remember`
   恒为 `false`、不设持久 `Scope`，旧 `always` 决议降级为单次 `allow`。会话级可撤销
@@ -123,7 +129,11 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   `readbackPlanFor` 使用同一个 project/session 坐标，不再错误落到空项目格。
 - `conversation.chat` 是受理型 `host.invoke`：它启动的异步回合必须与单次 RPC
   的 cancel/deadline 生命周期分离。否则 handler 返回时的 `defer cancel()` 会在
-  runner 进入 model stream 前取消整个回合。
+  runner 进入 model stream 前取消整个回合。请求带 `image_refs` / `document_refs`
+  时，宿主在目标会话媒体分区解析成展示元数据后交给同一份附件感知提交实现；
+  任一 ref 解析失败整条拒绝。文档内容经装配注入的 `DocumentModelInput` 走
+  `attachment.PlanFor.ModelText` 拼进 `Request.ModelInput`（文本内联正文或非文本
+  可行动诊断），`DisplayInput` 仍保持用户原文。
 - `workspace.read` 是**异步派发**的 `host.invoke`：它的 ops（tree/file/repos/
   git_log/changes/commit/diff/catalog）都是只读，但会起 git 子进程（仓库发现是
   20k 目录预算的 BFS）。它不能占帧循环——否则一次扫描会把 `host.deliver` 与下一次

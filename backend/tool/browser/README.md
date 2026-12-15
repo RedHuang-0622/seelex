@@ -37,12 +37,15 @@
 
 - `Manager`：持有 CDP 客户端、标签页映射、并发锁与 `HandoffManager`，按 `(session_id, tab_id)` 隔离页面目标。
 - `Tools`：接收 `Deps`（`Manager`、`IsEnabled`、`Register`、`StoreMedia`、`AttachImage`），把 CDP 能力注册进引擎工具注册表。
+  会话归属按 `Deps.SessionID` → 执行 `ctx`（`task_context` / `internal/telemetry`）解析，二者皆空才回落 `"default"`；
+  sessiond 每进程承载一个会话、注册时不带静态会话号，真实会话 ID 由引擎执行 ctx 注入，保证投影帧与
+  `ProjectionHub.Latest(sessionID)` 使用同一键。
 - `HandoffManager`：为 `browser_handoff` 创建挂起请求并阻塞等待前端决议或上下文取消。
 
 ## 数据流与生命周期
 
 1. `boot/sessiondworkerapp` 创建 `Manager` 并注入 `onFrame` 回调（转发为 `browser.projection` 实时事件）。
-2. 模型调用 `browser_open` / `browser_click` 等工具 → `Tools` 通过 `Manager.EnsureTab` 获取目标标签页 → 发送 CDP 命令 → `emitState` 抓取画面并推送 `dto.BrowserProjectionFrame`。
+2. 模型调用 `browser_open` / `browser_click` 等工具 → `Tools` 从执行 ctx 解析真实会话 ID，经 `Manager.EnsureTab` 获取目标标签页 → 发送 CDP 命令 → `emitState` 抓取画面并推送 `dto.BrowserProjectionFrame`（`session_id` 为真实会话，不再落到 `"default"`）。
 3. 需用户登录/验证时，模型调用 `browser_handoff` → 推送 `waiting_human` 帧 → 用户通过 `user_input.go` 直接操作或解决接管提示后继续执行。
 4. 宿主退出或清空 Profile 时关闭标签页并释放 CDP 连接。
 

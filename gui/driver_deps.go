@@ -1603,14 +1603,14 @@ func (a *driverSessionSubmit) SubmitToSessionWithAttachmentsReceipt(
 	if sessionID == "" {
 		return dto.ChatReceipt{}, errors.New("gui: 驱动侧还没有视图会话，不知道该把这句话发给谁")
 	}
-	// 图片不需要在这里二次携带：AttachComposerImage 已把它们挂进目标会话的
+	// 图片字节不需要在这里二次携带：AttachComposerImage 已把它们挂进目标会话的
 	// imageattach 待随图队列，conversation.chat 起回合时由同一个 wrapper 取走。
-	// 因此"图片 + 文档同一条提交"合法：文档 ref 上进 wire，图片走既有随图通道，
-	// 两条链路各自只写一次（在这里报错会把一次正常的多模态提交整条打回）。
+	// 但展示元数据必须随消息行落盘：图片 ref 也随 conversation.chat 上板，由目标
+	// 宿主解析成用户行 images（与 document_refs 同一条附件解析纪律）。
 	if a.conversation == nil {
 		return dto.ChatReceipt{}, &UnwiredError{
 			Grid:   "带文档提交（SubmitToSessionWithAttachments）｜port.ConversationSessions",
-			Reason: "conversation.chat 未装配：没有能把文档 ref 带到会话提交面的通道",
+			Reason: "conversation.chat 未装配：没有能把附件 ref 带到会话提交面的通道",
 		}
 	}
 	refs := make([]string, 0, len(documents))
@@ -1622,9 +1622,17 @@ func (a *driverSessionSubmit) SubmitToSessionWithAttachmentsReceipt(
 	if len(refs) == 0 {
 		return dto.ChatReceipt{}, errors.New("gui: 文档附件缺少 ref，不能提交")
 	}
+	imageRefs := make([]string, 0, len(images))
+	for _, image := range images {
+		if ref := strings.TrimSpace(image.Ref); ref != "" {
+			imageRefs = append(imageRefs, ref)
+		}
+	}
 	receipt, err := a.conversation.Chat(ctx,
 		dto.ConversationSessionRef{Kind: dto.ConversationMain, SessionID: sessionID},
-		dto.ConversationChatRequest{Message: text, ClientMsgID: clientMsgID, DocumentRefs: refs},
+		dto.ConversationChatRequest{
+			Message: text, ClientMsgID: clientMsgID, DocumentRefs: refs, ImageRefs: imageRefs,
+		},
 	)
 	if err != nil {
 		return dto.ChatReceipt{}, fmt.Errorf("gui: conversation.chat 提交失败: %w", err)

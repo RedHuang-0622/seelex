@@ -2,14 +2,55 @@ package host
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/RedHuang-0622/Seele/types"
 
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	seelexctxsearch "github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/search"
+	"github.com/RedHuang-0622/seelex/backend/tool/io/attachment"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/middle/protocol/model"
 )
 
 type RuntimePort struct{ Runtime *assemble.Runtime }
+
+// DocumentModelInput 把已落盘的会话文档按 ref 读回并走唯一的内联判据
+// （backend/tool/io/attachment.PlanFor）：文本类文档进模型正文，二进制/不支持类型
+// 留下可行动诊断。读取失败显式报错，由 SubmitApplication 整条拒绝提交。
+func (port RuntimePort) DocumentModelInput(
+	ctx context.Context,
+	sessionID string,
+	documents []dto.ComposerDocument,
+) (string, error) {
+	if len(documents) == 0 {
+		return "", nil
+	}
+	if port.Runtime == nil {
+		return "", errors.New("document model input: runtime is unavailable")
+	}
+	media := port.Runtime.ComposerMedia()
+	if media == nil {
+		return "", errors.New("document model input: session media is unavailable")
+	}
+	files := make([]types.FilePart, 0, len(documents))
+	for _, document := range documents {
+		data, err := media.ReadUserDocument(ctx, sessionID, document.Ref)
+		if err != nil {
+			return "", fmt.Errorf("读取文档 %q 失败: %w", document.Name, err)
+		}
+		mimeType := strings.TrimSpace(document.MimeType)
+		if mimeType == "" {
+			mimeType = strings.TrimSpace(data.MimeType)
+		}
+		files = append(files, types.FilePart{
+			Kind: types.FileKindDocument, Name: document.Name, MimeType: mimeType, Data: data.Data,
+		})
+	}
+	return attachment.PlanFor(files).ModelText, nil
+}
 
 // ToolPermissionGroups 转发引擎的「工具名 → 权限组」目录读数（判据唯一在
 // backend/limit/policy 路由组表）：RuntimePort 不实现它时，

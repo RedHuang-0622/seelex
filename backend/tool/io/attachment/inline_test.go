@@ -92,6 +92,30 @@ func TestInlineKeepsAttachmentBodyReadable(t *testing.T) {
 	}
 }
 
+// TestPlanForModelTextCarriesInlineContentAndDiagnostics 钉住模型输入面向的处置：
+// 可读文本内联正文进入 ModelText；zip/二进制/超限等不能内联的文档必须留下可行动
+// 诊断（带文件名与原因），绝不静默消失在模型视野外。
+func TestPlanForModelTextCarriesInlineContentAndDiagnostics(t *testing.T) {
+	plan := PlanFor([]types.FilePart{
+		doc("note.txt", "text/plain", []byte("note nonce "+nonce)),
+		doc("archive.zip", "application/octet-stream", []byte("PK\x03\x04binary")),
+		{
+			Kind: types.FileKindImage, Name: "pixel.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'},
+		},
+	})
+	if !strings.Contains(plan.ModelText, "<attachment name=\"note.txt\"") ||
+		!strings.Contains(plan.ModelText, nonce) {
+		t.Fatalf("ModelText 必须含文本文档内联正文，实际 %q", plan.ModelText)
+	}
+	if !strings.Contains(plan.ModelText, "archive.zip") ||
+		!strings.Contains(plan.ModelText, "不是可直接内联的文本类型") {
+		t.Fatalf("非文本文档必须留下可行动诊断，实际 %q", plan.ModelText)
+	}
+	if strings.Contains(plan.ModelText, "pixel.png") || strings.Contains(plan.ModelText, "image_url") {
+		t.Fatalf("图片仍走附件通道，不该混进 ModelText：%q", plan.ModelText)
+	}
+}
+
 func TestPlanForEmptyInput(t *testing.T) {
 	plan := PlanFor(nil)
 	if len(plan.Files) != 0 || plan.Text != "" || len(plan.Notes) != 0 || plan.TextSuffix() != "" {

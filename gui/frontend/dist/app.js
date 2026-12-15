@@ -792,7 +792,7 @@ if (typeof globalThis !== "undefined") {
     getInitialFrame: () => lastBrowserProjectionFrame,
     onRefresh: () => invoke("BrowserProjection", state.snapshot?.session?.id || ""),
     onFocusWindow: tabID => invoke("BrowserFocusExternalWindow", tabID || ""),
-    onResolveHandoff: (requestID, action) => invoke("BrowserResolveHandoff", requestID, action),
+    onResolveHandoff: (requestID, action, sessionID) => invoke("BrowserResolveHandoff", sessionID || state.snapshot?.session?.id || "", requestID, action),
     onUserInput: payload => invoke("BrowserUserInput", payload),
     subscribe: fn => {
       if (typeof fn !== "function") return () => {};

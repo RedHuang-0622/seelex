@@ -87,9 +87,11 @@ func (c *Client) BrowserFocusExternalWindow(ctx context.Context, tabID string) e
 }
 
 // BrowserResolveHandoff 完成或取消人工接管（action = "resume" | "abort"）。
-func (c *Client) BrowserResolveHandoff(ctx context.Context, requestID, action string) error {
+// sessionID 是携带该浏览器的会话（板据此把动作路由到拥有浏览器的 sessiond 宿主）。
+func (c *Client) BrowserResolveHandoff(ctx context.Context, sessionID, requestID, action string) error {
 	_, err := c.callBrowserAction(ctx, contracthub.BrowserActionParams{
 		Action:    contracthub.BrowserActionHandoff,
+		SessionID: strings.TrimSpace(sessionID),
 		RequestID: strings.TrimSpace(requestID),
 		Decision:  strings.TrimSpace(action),
 	})

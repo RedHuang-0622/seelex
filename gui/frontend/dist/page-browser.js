@@ -544,16 +544,20 @@ export function mount(host, options = {}) {
       openWinBtn.addEventListener("click", () => {
         onFocusWindow?.(store.current()?.tab_id || "");
       });
+      const handoffSessionID = current => {
+        const sid = String(current?.session_id || "").trim();
+        return sid && sid !== "default" ? sid : "";
+      };
       resumeBtn.addEventListener("click", () => {
         const cur = store.current();
         if (cur?.handoff?.request_id) {
-          onResolveHandoff?.(cur.handoff.request_id, "resume");
+          onResolveHandoff?.(cur.handoff.request_id, "resume", handoffSessionID(cur));
         }
       });
       abortBtn.addEventListener("click", () => {
         const cur = store.current();
         if (cur?.handoff?.request_id) {
-          onResolveHandoff?.(cur.handoff.request_id, "abort");
+          onResolveHandoff?.(cur.handoff.request_id, "abort", handoffSessionID(cur));
         }
       });
 

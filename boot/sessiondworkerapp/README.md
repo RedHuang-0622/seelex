@@ -30,6 +30,7 @@ web_search、定时任务、Agent Profile），由薄壳入口 [`infra/sessiond`
 |---|---|
 | `registrars.go` | `Registrars()`：工程会话宿主的额外工具注册表（顺序即装配顺序）。 |
 | `computer_tools.go` | computer use 工具族：`SEELEX_COMPUTER_USE` 缺省开、`0/off/false/no` 关闭。 |
+| `browser_tools.go` | browser use 工具族与 `browser.action` 宿主处理器（投影查询、标签页、接管决议、直接输入）；工具投影的会话 ID 由执行 ctx 解析（每会话一进程，注册期不持静态会话号）。 |
 | `worker_tools.go` | `web_search`（含 search engine 配置与 key fallback）、定时任务工具、Agent Profile 工具面与内置 agents 目录发现。 |
 | `computer_tools_test.go` | 开关解析与「支持平台才注册」的判据。 |
 

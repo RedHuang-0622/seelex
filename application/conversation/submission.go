@@ -108,17 +108,9 @@ func (application *SubmissionApplication) SubmitForWithAttachmentsReceipt(
 	documents []dto.ComposerDocument,
 	clientMsgID string,
 ) (dto.ChatReceipt, error) {
-	request := application.requestFor(sessionID, input, images, documents).WithClientMsgIDs(clientMsgID)
-	if starter, ok := application.deps.Start.(TurnAdmissionStarter); ok {
-		return starter.StartForAdmission(ctx, sessionID, request)
-	}
-	if err := application.deps.Start.StartFor(ctx, sessionID, request); err != nil {
-		return dto.ChatReceipt{}, err
-	}
-	return dto.ChatReceipt{
-		Accepted: true, SessionID: sessionID, ClientMsgID: requestClientMsgID(request),
-		State: dto.RecoveryLive,
-	}, nil
+	return application.SubmitForWithAttachmentsModelReceipt(
+		ctx, sessionID, input, images, documents, "", clientMsgID,
+	)
 }
 
 func (application *SubmissionApplication) requestFor(

@@ -35,12 +35,17 @@ type Plan struct {
 	Files []types.FilePart
 	Text  string
 	Notes []string
+	// ModelText 是给模型看的文档处置结果：能内联的给内联正文，不能内联的给
+	// 可行动诊断（文件名/类型/原因），绝不静默丢弃。图片仍由 Files 走附件通道，
+	// 不出现在 ModelText 里。
+	ModelText string
 }
 
 // PlanFor 按 FileKind 分流：图片原样保留，文档走文本内联或诊断。
 func PlanFor(files []types.FilePart) Plan {
 	var plan Plan
 	var inlined []string
+	var modelParts []string
 	for _, file := range files {
 		if file.IsImage() {
 			plan.Files = append(plan.Files, file)
@@ -50,10 +55,23 @@ func PlanFor(files []types.FilePart) Plan {
 		plan.Notes = append(plan.Notes, note)
 		if text != "" {
 			inlined = append(inlined, text)
+			modelParts = append(modelParts, text)
+		} else {
+			modelParts = append(modelParts, uninlinedAttachment(file, note))
 		}
 	}
 	plan.Text = strings.Join(inlined, "\n\n")
+	plan.ModelText = strings.Join(modelParts, "\n\n")
 	return plan
+}
+
+// uninlinedAttachment 把未内联文档的诊断包进与内联文档同形的标注，让模型明确
+// 知道有这份附件、为什么没读到，而不是凭空消失。
+func uninlinedAttachment(file types.FilePart, note string) string {
+	return fmt.Sprintf(
+		"<attachment name=%q mime=%q status=\"not-inlined\">%s</attachment>",
+		displayName(file.Name), mimeOf(file), note,
+	)
 }
 
 // TextSuffix 返回可直接拼到提问后面的内联文本（没有内联内容时为空串）。

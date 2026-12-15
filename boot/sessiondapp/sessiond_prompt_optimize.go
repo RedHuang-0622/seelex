@@ -274,9 +274,9 @@ func SessionP2InvocationsWithStream(sessionAssembly *SessionAssembly, dotID stri
 					turnCtx = WithTurnClientMsgIDs(turnCtx, "gui-"+strings.TrimSpace(params.Ref.SessionID))
 				}
 			}
-			// 带文档的一条输入走附件感知提交面（文档 ref 在本会话媒体分区解析成
+			// 带附件的一条输入走附件感知提交面（图片/文档 ref 在本会话媒体分区解析成
 			// 展示元数据）；其余形状逐字交给 unified 会话面。
-			if len(params.Request.DocumentRefs) > 0 {
+			if len(params.Request.DocumentRefs) > 0 || len(params.Request.ImageRefs) > 0 {
 				return submitChatWithDocumentRefs(turnCtx, params.Ref, params.Request, documentChatSubmit, documentChatMedia)
 			}
 			return conversation.Chat(turnCtx, params.Ref, params.Request)
@@ -307,22 +307,24 @@ type attachmentChatSubmitter interface {
 	) (dto.ChatReceipt, error)
 }
 
-// documentRefResolver 是宿主媒体分区的一份窄读面：把会话里已落盘的文档 ref 解析成
-// 展示元数据（唯一实现：`backend/tool/io/media.SessionMedia.ResolveUserDocuments`）。
+// documentRefResolver 是宿主媒体分区的一份窄读面：把会话里已落盘的图片/文档 ref
+// 解析成展示元数据（唯一实现：`backend/tool/io/media.SessionMedia.ResolveUserImages`
+// 与 `ResolveUserDocuments`）。
 type documentRefResolver interface {
+	ResolveUserImages(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerImage, error)
 	ResolveUserDocuments(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerDocument, error)
 }
 
-// submitChatWithDocumentRefs 是 conversation.chat 的**唯一**带文档分支。
+// submitChatWithDocumentRefs 是 conversation.chat 的**唯一**带附件分支。
 //
 // 为什么要在这里单独走一次、而不是继续 `UnifiedApplication.Chat`：统一会话面的
 // 主会话适配器只把正文转给提交口（`UnifiedDeps.SubmitToSession` 没有附件通道），
-// 文档 ref 到不了 `application/session.SubmitApplication`。本函数先把 ref 在**本
-// 会话媒体分区**解析成展示元数据，再交给同一份附件感知提交实现（准入顺序、草稿
-// 物化、标题派生、排队与回执仍全部由那个 owner 负责，这里不复制它们）。
+// 附件 ref 到不了 `application/session.SubmitApplication`。本函数先把图片/文档 ref
+// 在**本会话媒体分区**解析成展示元数据，再交给同一份附件感知提交实现（准入顺序、
+// 草稿物化、标题派生、排队与回执仍全部由那个 owner 负责，这里不复制它们）。
 //
-// 解析失败（ref 不在本会话媒体分区 / 空 ref）整条显式拒绝：与 mono 形态的 GUI
-// 桥面同口径——宁可让用户重选，也不写一条指着打不开的文档的消息。
+// 解析失败（任一 ref 不在本会话媒体分区 / 空 ref）整条显式拒绝：与 mono 形态的
+// GUI 桥面同口径——宁可让用户重选，也不写一条指着打不开的附件的消息。
 func submitChatWithDocumentRefs(
 	ctx context.Context,
 	ref dto.ConversationSessionRef,
@@ -332,23 +334,41 @@ func submitChatWithDocumentRefs(
 ) (dto.ChatReceipt, error) {
 	ref = dto.NormalizeConversationRef(ref)
 	if ref.Kind != dto.ConversationMain {
-		return dto.ChatReceipt{}, fmt.Errorf("conversation.chat: 文档附件只支持主会话（收到 %q）", ref.Kind)
+		return dto.ChatReceipt{}, fmt.Errorf("conversation.chat: 附件只支持主会话（收到 %q）", ref.Kind)
 	}
 	if submit == nil {
-		return dto.ChatReceipt{}, errors.New("conversation.chat: 会话提交面未装配，无法携带文档附件")
+		return dto.ChatReceipt{}, errors.New("conversation.chat: 会话提交面未装配，无法携带附件")
 	}
 	if resolve == nil {
-		return dto.ChatReceipt{}, errors.New("conversation.chat: 宿主没有媒体解析面，无法解析文档附件")
+		return dto.ChatReceipt{}, errors.New("conversation.chat: 宿主没有媒体解析面，无法解析附件")
 	}
-	documents, err := resolve.ResolveUserDocuments(ctx, ref.SessionID, request.DocumentRefs)
-	if err != nil {
-		return dto.ChatReceipt{}, fmt.Errorf("conversation.chat: 文档附件解析失败: %w", err)
+	if len(request.ImageRefs) == 0 && len(request.DocumentRefs) == 0 {
+		return dto.ChatReceipt{}, errors.New("conversation.chat: 附件 ref 全部为空或解析结果为空")
 	}
-	if len(documents) == 0 {
-		return dto.ChatReceipt{}, errors.New("conversation.chat: 文档附件 ref 全部为空或解析结果为空")
+	var images []dto.ComposerImage
+	if len(request.ImageRefs) > 0 {
+		resolved, err := resolve.ResolveUserImages(ctx, ref.SessionID, request.ImageRefs)
+		if err != nil {
+			return dto.ChatReceipt{}, fmt.Errorf("conversation.chat: 图片附件解析失败: %w", err)
+		}
+		if len(resolved) == 0 {
+			return dto.ChatReceipt{}, errors.New("conversation.chat: 图片附件 ref 全部为空或解析结果为空")
+		}
+		images = resolved
+	}
+	var documents []dto.ComposerDocument
+	if len(request.DocumentRefs) > 0 {
+		resolved, err := resolve.ResolveUserDocuments(ctx, ref.SessionID, request.DocumentRefs)
+		if err != nil {
+			return dto.ChatReceipt{}, fmt.Errorf("conversation.chat: 文档附件解析失败: %w", err)
+		}
+		if len(resolved) == 0 {
+			return dto.ChatReceipt{}, errors.New("conversation.chat: 文档附件 ref 全部为空或解析结果为空")
+		}
+		documents = resolved
 	}
 	receipt, err := submit.SubmitToSessionWithAttachmentsReceipt(
-		ctx, ref.SessionID, request.Message, nil, documents, strings.TrimSpace(request.ClientMsgID),
+		ctx, ref.SessionID, request.Message, images, documents, strings.TrimSpace(request.ClientMsgID),
 	)
 	if err != nil {
 		return dto.ChatReceipt{}, err

@@ -83,6 +83,8 @@ const (
 //
 // 输入只认 `ApprovalRequest` 里已有的事实（ToolName / Arguments / Preview /
 // Risk / SessionID / Timeout），不额外读盘、不查权限表：参数就是"这次调用
+// 会碰什么"的第一手证据，比任何推断都强。会话标识只以 sha256 短摘要进入
+// 提案（lineage 与 idempotency_key），UI 文本不出现裸 session id。
 // 会碰什么"的第一手证据，比任何推断都强。
 //
 // 返回的提案**总是完整**（每个填不出的格都显式 `unknown`），所以它的
@@ -133,8 +135,10 @@ func permissionLineage(request toolspermission.ApprovalRequest, argsDigest strin
 	if tool := strings.TrimSpace(request.ToolName); tool != "" {
 		lineage = append(lineage, evidenceGradeFact+":tool:"+tool)
 	}
-	if session := strings.TrimSpace(request.SessionID); session != "" {
-		lineage = append(lineage, evidenceGradeFact+":session:"+session)
+	// 审批卡是用户可见文本，不得出现裸 session id：只放不可读的 sha256 短摘要，
+	// 既能跨卡核对同一次会话的提案，又读不出原始会话标识。
+	if sessionDigest := digestText(request.SessionID); sessionDigest != model.Unknown {
+		lineage = append(lineage, evidenceGradeFact+":session-sha256:"+sessionDigest)
 	}
 	if argsDigest != model.Unknown {
 		// 参数指纹：同一个指纹能让"上次批的是不是同一件事"可核对，
@@ -281,9 +285,11 @@ func permissionIdempotencyKey(request toolspermission.ApprovalRequest, argsDiges
 	if argsDigest == model.Unknown {
 		return model.Unknown
 	}
-	return fmt.Sprintf("tool:%s|session:%s|args:%s",
+	// 幂等键同样进卡片文本：会话段使用不可读摘要，保持同请求稳定、不同会话可区分，
+	// 但绝不拼入原始 session id。
+	return fmt.Sprintf("tool:%s|session-sha256:%s|args:%s",
 		orUnknown(strings.TrimSpace(request.ToolName)),
-		orUnknown(strings.TrimSpace(request.SessionID)),
+		digestText(request.SessionID),
 		argsDigest)
 }
 
