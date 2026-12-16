@@ -72,7 +72,7 @@ S3 分层删除。仍在的遗留面：
 ```text
 DefaultPermissionGroupList()      → 8 个路由组（含内部 adm 与公开 bash/sched；LMRW；仅目录/分类）
 RoutePermissionGroup(groups, name)→ 工具名 → 路由组（未命中 = 未分封）
-DeclaredToolMeta(name)            → 工具名 → 簇属声明（从路由组表派生，不新增第二张表）
+DeclaredToolMeta(name)            → 工具名 → 簇属声明（从路由组表派生 Kind/Groups/Resource；仅 read_file/grep_search/glob 额外声明 IsConcurrencySafe）
 ToolKindForGroup(group)           → 组名 → 框架簇属类别
 ProfileForLegacyTier(tier)        → 旧档位 → 四模式（ok=false = 空/未知，唯一映射）
 ProfileForLegacyTierMode(tier)    → 旧档位 → 上游 Mode（未知 fail-closed 到 confirm）

@@ -116,8 +116,17 @@ func TestRuntimeProjectScopedToolsUseBoundProject(t *testing.T) {
 	if err := runtime.BindProjectRoot(projectA); err != nil {
 		t.Fatal(err)
 	}
+	if !runtime.Agent().ConcurrencySafe(context.Background(), "read_file", `{"path":"marker.txt"}`) {
+		t.Fatal("read_file must be concurrency-safe after metadata wiring")
+	}
+	if runtime.Agent().ConcurrencySafe(context.Background(), "write_file", `{"path":"marker.txt"}`) {
+		t.Fatal("write_file must remain exclusive")
+	}
+	if runtime.Agent().ConcurrencySafe(context.Background(), "bash", `{"command":"pwd"}`) {
+		t.Fatal("bash must remain exclusive")
+	}
 	result, err := runtime.Agent().DirectDispatch(context.Background(), "read_file", `{"path":"marker.txt"}`)
-	if err != nil || result != "project-a" {
+	if err != nil || result != "1\tproject-a" {
 		t.Fatalf("project A read = %q, err=%v", result, err)
 	}
 	if _, err := runtime.Agent().DirectDispatch(context.Background(), "read_file", `{"path":"../marker.txt"}`); err == nil {
@@ -127,7 +136,7 @@ func TestRuntimeProjectScopedToolsUseBoundProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err = runtime.Agent().DirectDispatch(context.Background(), "read_file", `{"path":"marker.txt"}`)
-	if err != nil || result != "project-b" {
+	if err != nil || result != "1\tproject-b" {
 		t.Fatalf("project B read = %q, err=%v", result, err)
 	}
 	result, err = runtime.Agent().DirectDispatch(context.Background(), "bash", `{"command":"pwd && ls -la","timeout":10}`)

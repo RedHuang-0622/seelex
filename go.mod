@@ -24,7 +24,7 @@ go 1.26.1
 // termios（其 ssh 支持所需），Windows 不受影响。
 
 require (
-	github.com/RedHuang-0622/Seele v0.3.7
+	github.com/RedHuang-0622/Seele v0.5.1
 	github.com/atotto/clipboard v0.1.4
 	github.com/aymanbagabas/go-pty v0.2.3
 	github.com/charmbracelet/bubbles v1.0.0
@@ -93,10 +93,3 @@ require (
 	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/text v0.42.0 // indirect
 )
-
-// 临时 replace（权限 v2 S0，2026-11-22）：上游 P1（机制）与 P2（默认体系）
-// 已落地但尚未提交发版，最新 tag 仍是 v0.3.6，下游无法 `go get v0.5.0`。
-// 删除台账见 docs/arch/permission-v2-program.md §3.1：**上游发布 v0.5.0 后必须删除
-// 本行**，并把上面的 require 升到真实版本号；校验命令
-// `go list -m github.com/RedHuang-0622/Seele` 应重新只打印模块版本、不带 `=>`。
-replace github.com/RedHuang-0622/Seele => G:/Program/go/Seele

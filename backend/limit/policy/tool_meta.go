@@ -36,12 +36,28 @@ func DeclaredToolMeta(name string) frameworktools.ToolMeta {
 	if !routed {
 		return frameworktools.ToolMeta{}
 	}
-	return frameworktools.ToolMeta{
+	meta := frameworktools.ToolMeta{
 		Kind:     ToolKindForGroup(group.Name),
 		Groups:   []string{group.Name},
 		Resource: group.Resource,
 	}
+	if concurrencySafeViewTools[name] {
+		meta.IsConcurrencySafe = concurrencySafeReadCall
+	}
+	return meta
 }
+
+// concurrencySafeViewTools 是**可并行查看类工具**的显式白名单：它们只读项目
+// 文件/树，不写共享状态、不碰会话 UI、不出网。路由组 ro 里还混有 web_search、
+// computer_*/browser_*、show_files、skill_activate 等有外部或会话副作用的工具，
+// 因此不能按组一刀切；按名声明是唯一明确边界（NewTool 未列出的工具默认独占）。
+var concurrencySafeViewTools = map[string]bool{
+	"read_file":   true,
+	"grep_search": true,
+	"glob":        true,
+}
+
+func concurrencySafeReadCall(string) bool { return true }
 
 // ToolKindForGroup 把路由组翻译成框架的簇属类别。
 //

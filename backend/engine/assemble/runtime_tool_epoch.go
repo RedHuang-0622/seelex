@@ -60,3 +60,18 @@ func (runtime *frozenToolRuntime) Dispatch(ctx context.Context, name, argsJSON s
 	runtime.runtime.contextEpochMu.RUnlock()
 	return "", fmt.Errorf("tool %q unavailable in toolset epoch %d: %w", name, epoch, bridge.ErrToolNotVisible)
 }
+
+// ConcurrencySafe forwards the framework concurrency classifier to the bridge
+// runtime. The bridge still enforces visibility/fail-closed semantics.
+func (runtime *frozenToolRuntime) ConcurrencySafe(ctx context.Context, name, argsJSON string) bool {
+	if runtime == nil || runtime.base == nil {
+		return false
+	}
+	classifier, ok := runtime.base.(interface {
+		ConcurrencySafe(context.Context, string, string) bool
+	})
+	if !ok {
+		return false
+	}
+	return classifier.ConcurrencySafe(ctx, name, argsJSON)
+}
