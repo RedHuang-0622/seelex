@@ -1,49 +1,30 @@
 package assembly
 
 import (
+	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/kernel/state"
 )
 
-// 目录行必须带上账本里的两格事实：未读与模型原因失败分类。装配没接上 EnrichRows 时
-// 这条会失败（结构门禁：投影点只有一处装饰层）。
 func TestEnrichSessionStatusFactsProjectsUnreadAndFailure(t *testing.T) {
+	facts := map[string][2]string{"s-unread": {"u", ""}, "s-failed": {"", "context_exhausted"}, "s-idle": {"", ""}}
 	service := &Service{components: serviceComponents{sessionStatus: SessionStatusPorts{
-		Facts: func(sessionID string) (bool, string, bool) {
-			switch sessionID {
-			case "s-unread":
-				return true, "", true
-			case "s-failed":
-				return false, "context_exhausted", true
-			case "s-idle":
-				return false, "", true
-			}
-			return false, "", false
-		},
+		Facts: func(id string) (bool, string, bool) { fact, ok := facts[id]; return fact[0] == "u", fact[1], ok },
 	}}}
-	rows := []model.SessionInfo{
-		{ID: "s-unread"}, {ID: "s-failed"}, {ID: "s-idle"}, {ID: "s-unknown"},
-	}
-	got := service.enrichSessionStatusFacts(rows)
-	if !got[0].Unread {
-		t.Fatalf("s-unread 应带未读标记：%+v", got[0])
-	}
-	if got[1].FailureKind != "context_exhausted" {
-		t.Fatalf("s-failed 应带失败分类：%+v", got[1])
-	}
-	if got[2].Unread || got[2].FailureKind != "" {
-		t.Fatalf("s-idle 不该带事实：%+v", got[2])
-	}
-	if got[3].Unread || got[3].FailureKind != "" {
-		t.Fatalf("账本里没有的会话不该被伪造事实：%+v", got[3])
+	got := service.enrichSessionStatusFacts([]model.SessionInfo{{ID: "s-unread"}, {ID: "s-failed"}, {ID: "s-idle"}, {ID: "s-unknown"}})
+	wantUnread := []bool{true, false, false, false}
+	wantFailure := []string{"", "context_exhausted", "", ""}
+	for i := range wantUnread {
+		if got[i].Unread != wantUnread[i] || got[i].FailureKind != wantFailure[i] {
+			t.Fatalf("row %d = %+v, want unread=%v failure=%q", i, got[i], wantUnread[i], wantFailure[i])
+		}
 	}
 }
-
-// 未装配（nil 函数组）= 能力缺省：目录行原样返回，不报错、不伪造。
 func TestEnrichSessionStatusFactsWithoutPortsIsPassthrough(t *testing.T) {
 	service := &Service{}
 	rows := []model.SessionInfo{{ID: "s-1", Name: "n"}}
@@ -56,10 +37,9 @@ func TestEnrichSessionStatusFactsWithoutPortsIsPassthrough(t *testing.T) {
 	}
 }
 
-// 写入点唯一：`syncSessionStatus` 只允许从 `publishChatStateFor`（chat 状态发布）进入。
-// 第二条写入点 = 未读/失败事实会分叉（AGENTS §8：判据只此一份）。
+// 写入点唯一：`service.syncSessionStatus(` 只允许在 session_scope.go 出现一次。
 func TestSessionStatusHasSingleWritePoint(t *testing.T) {
-	entries, err := os.ReadDir(packageDir(t))
+	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatalf("read package dir: %v", err)
 	}
@@ -69,7 +49,7 @@ func TestSessionStatusHasSingleWritePoint(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(packageDir(t), name))
+		raw, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
@@ -82,11 +62,89 @@ func TestSessionStatusHasSingleWritePoint(t *testing.T) {
 	}
 }
 
-func packageDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
+type statusObservation struct {
+	sessionID   string
+	running     bool
+	active      bool
+	failureKind string
+}
+type statusRecorder struct {
+	observations []statusObservation
+	flushes      int
+}
+
+func (recorder *statusRecorder) ports() SessionStatusPorts {
+	return SessionStatusPorts{
+		NoteChat: func(sessionID string, running, active bool, failureKind string) bool {
+			recorder.observations = append(recorder.observations, statusObservation{sessionID: sessionID, running: running, active: active, failureKind: failureKind})
+			return true
+		},
+		Flush: func() error { recorder.flushes++; return nil },
 	}
-	return dir
+}
+func newStatusService(viewSessionID string, ports SessionStatusPorts) *Service {
+	core := &state.Core{}
+	core.Snapshot.Session.ID = viewSessionID
+	return &Service{serviceState: &serviceState{Core: core}, components: serviceComponents{sessionStatus: ports}}
+}
+
+// active 只对当前视图会话为真（账本 `!active` 判据的前提）；恒 true 会让未读静默归零。
+func TestSyncSessionStatusPassesActiveOnlyForViewSession(t *testing.T) {
+	recorder := &statusRecorder{}
+	service := newStatusService("s-view", recorder.ports())
+	service.syncSessionStatus("s-bg", model.ChatState{Running: false})
+	service.syncSessionStatus("s-view", model.ChatState{Running: true})
+	want := []statusObservation{{"s-bg", false, false, ""}, {"s-view", true, true, ""}}
+	if len(recorder.observations) != len(want) || recorder.observations[0] != want[0] || recorder.observations[1] != want[1] {
+		t.Fatalf("observation = %+v, want %+v", recorder.observations, want)
+	}
+	if recorder.flushes != 2 {
+		t.Fatalf("账本已改变时应逐次落盘，实得 %d 次", recorder.flushes)
+	}
+}
+func TestSyncSessionStatusWithoutNoteChatReturnsEarly(t *testing.T) {
+	classified, flushed := 0, 0
+	service := newStatusService("s-view", SessionStatusPorts{
+		ModelFailureKind: func(err error) string { classified++; return "timeout" },
+		Flush:            func() error { flushed++; return nil },
+	})
+	service.syncSessionStatus("s-bg", model.ChatState{Running: false, Error: "request timeout"})
+	if classified != 0 || flushed != 0 {
+		t.Fatalf("NoteChat 为空时应先早退：分类 %d 次、落盘 %d 次", classified, flushed)
+	}
+	var absent *Service
+	absent.syncSessionStatus("s-bg", model.ChatState{Running: false})
+}
+func TestApplySettingsSnapshotAndDelta(t *testing.T) {
+	service := &Service{serviceState: &serviceState{}}
+	if !service.ApplySettingsSnapshot(2, json.RawMessage(`{"mode":"new"}`)) {
+		t.Fatal("initial snapshot rejected")
+	}
+	if service.ApplySettingsSnapshot(1, json.RawMessage(`{"mode":"old"}`)) {
+		t.Fatal("older snapshot accepted")
+	}
+	version, values := service.SettingsSnapshot()
+	if version != 2 || string(values) != `{"mode":"new"}` {
+		t.Fatalf("snapshot = %d %s", version, values)
+	}
+	if !service.ApplySettingsSnapshot(2, json.RawMessage(`{"session:s-1":{"effort":"low"}}`)) {
+		t.Fatal("snapshot rejected")
+	}
+	if err := service.ApplySettingsDelta(dto.SettingsDelta{Scope: dto.SettingsSession, ScopeID: "s-1", FromVersion: 2, ToVersion: 3, Patch: json.RawMessage(`{"effort":"high","loop_limit":9}`)}); err != nil {
+		t.Fatalf("delta: %v", err)
+	}
+	if err := service.ApplySettingsDelta(dto.SettingsDelta{Scope: dto.SettingsSession, ScopeID: "s-1", FromVersion: 2, ToVersion: 4, Patch: json.RawMessage(`{}`)}); err == nil {
+		t.Fatal("stale/non-contiguous delta accepted")
+	}
+	version, values = service.SettingsSnapshot()
+	if version != 3 || !json.Valid(values) {
+		t.Fatalf("settings = %d %s", version, values)
+	}
+	var scopes map[string]map[string]any
+	if err := json.Unmarshal(values, &scopes); err != nil {
+		t.Fatal(err)
+	}
+	if scopes["session:s-1"]["effort"] != "high" || scopes["session:s-1"]["loop_limit"] != float64(9) {
+		t.Fatalf("merged session settings = %+v", scopes["session:s-1"])
+	}
 }

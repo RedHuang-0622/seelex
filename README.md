@@ -223,7 +223,7 @@ Plugin 用 `plugin.md` 声明工具 include/exclude、系统提示词、Skill �
 - 行为变化同时更新测试与模块文档（模块 README 以生态位开头，Mermaid 图有结构门禁）；
 - 不提交账号文件、API key、DSN、token 或本机绝对路径。
 
-三平台 CI（Windows / Linux / macOS，Linux 附加 `-race`）与发布安全检查覆盖其余部分。
+两平台 CI（Windows / Linux；全仓 `-race` 只在 Linux 跑，Go 1.26）与发布安全检查覆盖其余部分。
 
 ### 复现与对照
 

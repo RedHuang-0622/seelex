@@ -910,8 +910,8 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 
 ### permission_worker_gate.go
 
-- `type delegatedPlane struct { RoleName string; Sandbox defaultpolicy.SandboxMode }` — delegatedPlane 是一次调用里已确定的委派面事实（派工单）。
-- `func WithDelegatedExecution(ctx context.Context, roleName, toolsPolicy string) context.Context` — WithDelegatedExecution 把"这一轮是谁的派工单"放进 ctx（readonly → read_only，其余 → workspace_write）。
+- `type delegatedPlane struct { RoleName string; Sandbox defaultpolicy.SandboxMode; ParentCap string }` — delegatedPlane 是一次调用里已确定的委派面事实（派工单的沙箱档 + **父会话的权限档**，后者空 = 不设上限）。
+- `func WithDelegatedExecution(ctx context.Context, roleName, toolsPolicy, parentCap string) context.Context` — WithDelegatedExecution 把"这一轮是谁的派工单"放进 ctx（readonly → read_only，其余 → workspace_write；parentCap 是**父会话的权限档**（四模式 id），空 = 不设上限；封顶在 knobsFor / DelegatedMandateAudit / ToolFaceForContext 各自应用，不抽共用函数）。
 - `func delegatedSandboxFor(toolsPolicy string) defaultpolicy.SandboxMode` — delegatedSandboxFor 是"旧派工口径 → mandate 沙箱档"的唯一映射。
 - `func delegatedPlaneFromContext(ctx context.Context) (delegatedPlane, bool)` — delegatedPlaneFromContext 取 ctx 里的委派面事实。
 - `func delegatedExecutionPlane(ctx context.Context) bool` — delegatedExecutionPlane 报告本次调用是否落在被委派执行面上（派工单标记或 SubAgent 场景作用域）。

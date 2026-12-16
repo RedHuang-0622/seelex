@@ -1174,10 +1174,73 @@ function patchMessageBody(node, replacement, payloads, embedBuffer, options = {}
   return true;
 }
 
+// detailsIn 收集节点**自身**与它内部的每一枚 <details>。工具调用行与工具域行
+// 自身就是一枚 <details>（components.js renderToolCall），只查后代会把"用户展开的
+// 正是这一行"整条漏掉：这一行没有原地 patch 通道（canPatchMessageBody 只认
+// .message-body），内容一变就走整行 replaceWith 重建，而新节点拿不到 open，
+// 用户正在看的那一行就被缩回折叠态。
+function detailsIn(node) {
+  if (!node) return [];
+  const own = String(node.tagName || "").toUpperCase() === "DETAILS" ? [node] : [];
+  return [...own, ...(node.querySelectorAll?.("details") || [])];
+}
+
+// detailsIdentity 取 <details> 的稳定行身份（工具行与域成员行都带
+// data-conversation-key = 行 key）。没有任何身份的那几枚（正文里的 reasoning
+// 块）返回空串，由序号兜底。
+//
+// 展开态按**身份**而不是序号复原：工具域的滑动窗口在一帧内把首条成员挤出窗口时
+// 序号整体左移一格，"按序号还原"会把展开态写到下一行上——用户那一行照样被缩回，
+// 还顺手展开了他这一帧才看到的新行（同一处断点的另一半）。
+function detailsIdentity(details) {
+  return String(details?.dataset?.conversationKey || "");
+}
+
+// activePathWithin 把"焦点落在节点内的哪一条位置链"记成一串子节点序号。整行
+// replaceWith 会把焦点打回 body：键盘用户在工具行摘要上回车展开，刷新一帧焦点就
+// 没了，继续按 Tab 从文档头重新数。位置链 + 同名标签/同一类名复核足够找回同一枚
+// 元素；对不上（结构真变了）就放弃，绝不把焦点挪到另一枚元素上。
+function activePathWithin(node) {
+  const active = typeof document === "undefined" ? null : document.activeElement;
+  if (!active || !node) return null;
+  const describe = element => ({
+    tag: String(element.tagName || "").toUpperCase(),
+    className: String(element.className || "")
+  });
+  if (active === node) return { path: [], ...describe(node) };
+  const path = [];
+  let current = active;
+  while (current && current !== node) {
+    const siblings = current.parentElement?.children;
+    if (!siblings) return null;
+    const index = [...siblings].indexOf(current);
+    if (index < 0) return null;
+    path.unshift(index);
+    current = current.parentElement;
+  }
+  return current === node ? { path, ...describe(active) } : null;
+}
+
+function restoreFocus(node, state) {
+  if (!state) return;
+  let current = node;
+  for (const index of state.path || []) {
+    current = current?.children?.[index];
+    if (!current) return;
+  }
+  if (String(current.tagName || "").toUpperCase() !== state.tag) return;
+  if (String(current.className || "") !== String(state.className || "")) return;
+  if (typeof current.focus === "function") current.focus();
+}
+
 function captureUIState(node) {
+  const details = detailsIn(node);
   return {
-    details: [...node.querySelectorAll("details")].map(details => details.open),
+    // 展开态：有行身份的按身份记（见 detailsIdentity），无身份的按序号记。
+    openDetails: new Set(details.filter(row => row.open).map(detailsIdentity).filter(Boolean)),
+    details: details.filter(row => !detailsIdentity(row)).map(row => row.open),
     expanded: new Set([...node.querySelectorAll(".io-panel.expanded")].map(panel => panel.dataset.payload)),
+    focus: activePathWithin(node),
     // 可滚动窗口（工具域抽屉）的读数：增量重绘要能把用户的滚动位置还原回去——
     // 一段工具过程几十条，用户往上翻着看历史时，新的一次调用不该把他弹回底部。
     scrolls: new Map([...node.querySelectorAll("[data-scroll-window]")].map(pane => [
@@ -1188,9 +1251,17 @@ function captureUIState(node) {
 }
 
 function restoreUIState(node, state, payloads) {
-  [...node.querySelectorAll("details")].forEach((details, index) => {
-    if (state.details[index] !== undefined) details.open = state.details[index];
-  });
+  let fallback = 0;
+  for (const details of detailsIn(node)) {
+    const identity = detailsIdentity(details);
+    if (identity) {
+      if (state.openDetails?.has(identity)) details.open = true;
+      continue;
+    }
+    const previous = state.details?.[fallback];
+    fallback += 1;
+    if (previous !== undefined) details.open = previous;
+  }
   // 贴着底（或首次出现）就继续跟到最新一条；用户已经往上翻过就留在他看的位置。
   for (const pane of node.querySelectorAll("[data-scroll-window]")) {
     const previous = state.scrolls?.get(pane.dataset.scrollWindow);
@@ -1210,6 +1281,7 @@ function restoreUIState(node, state, payloads) {
       toggle.title = "收回完整内容";
     }
   }
+  restoreFocus(node, state.focus);
 }
 
 function elementFromHTML(html) {

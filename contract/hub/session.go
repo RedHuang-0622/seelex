@@ -37,11 +37,16 @@ type SessionCreateParams struct {
 // 嵌套闸门（下级不许再有下属）与每父配额是板子建档时的判据，不在形状里；板子按本段
 // 建档的实现在后续里程碑进入，本步只落形状。
 type ChildLaunchParams struct {
-	Kind        string                  `json:"kind"`
-	Title       string                  `json:"title,omitempty"`
-	Profile     string                  `json:"profile,omitempty"`
-	ToolsPolicy string                  `json:"tools_policy,omitempty"`
-	Workspace   string                  `json:"workspace,omitempty"`
+	Kind        string `json:"kind"`
+	Title       string `json:"title,omitempty"`
+	Profile     string `json:"profile,omitempty"`
+	ToolsPolicy string `json:"tools_policy,omitempty"`
+	Workspace   string `json:"workspace,omitempty"`
+	// ParentCap 是**父会话对子代理的权限上限** = 父会话的权限档（四模式 id；解码与
+	// 预设展开只在 backend/tool/registry；空 = 不设上限：父是主会话 / Dot master 或
+	// 旧调用方）。板子建档时原样搬进档案的 `launch.parent_cap` 格，拉起下级时再原样
+	// 带给装配面——本层不解读它。
+	ParentCap   string                  `json:"parent_cap,omitempty"`
 	Persistence dto.SubagentPersistence `json:"persistence,omitempty"`
 	MilestoneID string                  `json:"milestone_id,omitempty"`
 }

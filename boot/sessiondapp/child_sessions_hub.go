@@ -164,6 +164,8 @@ func (c *childSessionHub) Spawn(ctx context.Context, req toolreg.SpawnRequest) (
 			Title:       title,
 			Profile:     strings.TrimSpace(req.Profile),
 			ToolsPolicy: strings.TrimSpace(req.ToolsPolicy),
+			// 父子封顶原样搬运（本层不解读）：档案 → spec → 子进程装配面 → 判定面。
+			ParentCap:   strings.TrimSpace(req.ParentCap),
 			MilestoneID: strings.TrimSpace(req.MilestoneID),
 			Persistence: dto.SubagentPersistenceBound,
 		},

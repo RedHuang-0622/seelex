@@ -110,7 +110,7 @@ func TestAttachUserImageStoresIntoSessionPartitionAndQueuesOnce(t *testing.T) {
 // 缺会话、白名单外的图片格式都必须**显式失败**（不猜、不降级成路径文本）。
 //
 // 白名单（png/jpeg/webp/gif/bmp）不是洁癖：扩展名决定系统用哪个程序接管，
-// 也决定 provider 收不收（见 backend/tool/io/attachment/README.md 的真机表）。
+// 也决定 provider 收不收（见 backend/tool/io/media/README.md 的真机表）。
 func TestAttachUserImageRejectsUnsupportedInput(t *testing.T) {
 	media, stores := userImageFixture(t)
 	cases := []struct {

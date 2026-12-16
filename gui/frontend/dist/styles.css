@@ -5647,6 +5647,9 @@ input[type="checkbox"].ui-switch:disabled {
   background: var(--status-idle);
   transition: background-color var(--dur-fast) var(--ease-out);
 }
+/* 未读的正交标记：tone 已经是忙态/失败态时，绿环把"还有没看过的内容"叠在既有
+   语义色上（颜色本身仍由 is-* 决定）。静止——不加 animation / transition。 */
+.session-status-dot[data-session-unread="true"] { box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-done) 55%, transparent); }
 .session-status-dot.is-running { background: var(--status-info); }
 .session-status-dot.is-awaiting { background: var(--status-running); }
 .session-status-dot.is-unread { background: var(--status-done); }
@@ -11722,3 +11725,46 @@ html[data-workspace-mode="dots"] .agent-conversation-host { display: none !impor
 }
 .chat-skill-chip:hover { background: var(--surface-3); }
 .chat-skill-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ── Subagent 拓扑画布视口（subagent-graph.js 挂载：拖拽平移 + 缩放按钮条） ──
+   只在这里追加视口自己的类；既有 .subagent-graph-canvas 规则原样不动。
+   口径：视口变化（拖拽 / 按钮 / Ctrl+滚轮）直接重绘，**不加 transition/animation**，
+   所以降动效（prefers-reduced-motion）下天然无动画。
+   类名前缀用 .subagent-graph-zoom-* / .subagent-graph-stage：R9 零引用门禁禁用的是
+   旧的拓扑宿主类名，这里不能撞上。 */
+.subagent-graph-zoom-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: var(--sp-1) 0;
+}
+.subagent-graph-zoom-bar button.subagent-graph-zoom-btn {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: 600 12px var(--font-ui);
+  cursor: pointer;
+}
+.subagent-graph-zoom-bar button.subagent-graph-zoom-btn:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-2); color: var(--text-strong); }
+.subagent-graph-zoom-bar button.subagent-graph-zoom-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 到上下限（或任一不可用）时按钮自己置 disabled，这里只做视觉弱化 */
+.subagent-graph-zoom-bar button.subagent-graph-zoom-btn:disabled { opacity: .4; cursor: default; }
+.subagent-graph-zoom-value {
+  min-width: 42px;
+  padding: 0 var(--sp-1);
+  color: var(--muted);
+  font: 600 11.5px var(--font-mono);
+  text-align: right;
+}
+/* 画布阶段：画布盒子自己就是视口，超出部分裁掉（平移/缩放去取） */
+.subagent-graph-stage {
+  width: 100%;
+  overflow: hidden;
+  cursor: grab;
+}
+.subagent-graph-stage.is-dragging { cursor: grabbing; }

@@ -22,7 +22,8 @@ const toolPresentersURL = new URL("./tool-presenters.js", import.meta.url).href;
 const toolPermissionIconURL = new URL("./tool-permission-icon.js", import.meta.url).href;
 const componentSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
   .replace('"./markdown.js"', `"${markdownURL}"`)
-  .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`).replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`).replace('"./icon-registry.js"', `"${new URL("./icon-registry.js", import.meta.url).href}"`).replace('"./composer-attachments.js"', `"${new URL("./composer-attachments.js", import.meta.url).href}"`);
+  .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`).replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`).replace('"./icon-registry.js"', `"${new URL("./icon-registry.js", import.meta.url).href}"`).replace('"./composer-attachments.js"', `"${new URL("./composer-attachments.js", import.meta.url).href}"`)
+  .replace('"./async-notice.js"', `"${new URL("./async-notice.js", import.meta.url).href}"`);
 const { renderConversationModel } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
 const treeForkURL = `data:text/javascript;base64,${Buffer.from(await readFile(new URL("./tree-fork.js", import.meta.url), "utf8")).toString("base64")}`;
 const planSource = (await readFile(new URL("./plan-dsl.js", import.meta.url), "utf8"))

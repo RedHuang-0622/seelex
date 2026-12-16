@@ -108,7 +108,7 @@ type SubsessionIdentity struct {
 	SubID      string `json:"sub_id,omitempty"`       // 稳定标识（已有），去重与移除都按它
 	PID        int    `json:"pid,omitempty"`          // 子进程 pid；0 = 未上报
 	Epoch      uint64 `json:"epoch,omitempty"`        // 与宿主 epoch 同源，挡旧连接复活
-	Role       string `json:"role,omitempty"`         // sessiond --role-name / 角色名
+	Role       string `json:"role,omitempty"`         // subagent 的 **Agent Profile id**（如 backend-coding；sessiond 的 role-name 也从这里来。显示名不由后端写，前端按 id 翻译）
 	Kind       string `json:"kind,omitempty"`         // SubsessionKinds 词表
 	ParentUPID string `json:"parent_upid,omitempty"`  // 父宿主完整 UPID（子 register 时同一事实）
 	WorkItemID string `json:"work_item_id,omitempty"` // 这件活是谁

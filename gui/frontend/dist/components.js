@@ -3,6 +3,7 @@ import { presentTool } from "./tool-presenters.js";
 import { toolPermissionIcon } from "./tool-permission-icon.js";
 import { renderIcon } from "./icon-registry.js";
 import { documentStripHTML } from "./composer-attachments.js";
+import { isAsyncCompletionNotice } from "./async-notice.js";
 
 // icon() 是注册表的**转发口**：语义名 → 渲染方式只有 icon-registry.js 一处判据，
 // 这里不持有任何路径数据、也不做任何回退判断。
@@ -384,6 +385,10 @@ export function buildConversationItems(messages = [], options = {}) {
   const pendingByID = new Map();
   for (const [messageIndex, message] of messages.entries()) {
     if (isInternalConversationMessage(message)) continue;
+    // 应用自动提交的作业完成通知（后台作业 / 子代理作业终态）不是人说的话：
+    // 不在对话区画用户气泡（判据唯一在 async-notice.js）。行本身不动——agent 靠它
+    // 知道作业终态，轨迹页（trajectory.js）也照旧全文可查。
+    if (isAsyncCompletionNotice(message)) continue;
     if (!message.tool) {
       // 历史快照可能残留没有 tool 身份的工具输出正文（role=tool/tool_result 或
       // kind=tool_output）。它从不是对话消息：渲染成安全的 error 工具占位卡，
@@ -768,6 +773,10 @@ function renderMessageImages(images) {
 // 后端字段 editable/event_seq，前端不按窗口条数推断。
 function renderUserMessageActions(message, key, payloads) {
   if (message?.role !== "user") return "";
+  // 作业完成通知是应用提交的，不是用户发的：不给「编辑并分叉发送」这一组动作
+  // （它与气泡同源，正常路径上这条行已经被 buildConversationItems 挡掉；这一道是
+  // 任何绕过那条过滤的渲染点的兜底，判据同一份）。
+  if (isAsyncCompletionNotice(message)) return "";
   const content = String(message.content ?? "");
   if (!content.trim()) return "";
   const copyKey = `message-copy:${key}`;

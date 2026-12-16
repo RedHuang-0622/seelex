@@ -23,8 +23,9 @@ const chatSource = (await readFile(new URL("./chat-view.js", import.meta.url), "
   // 否则 data: URL 无法解析相对 import，整个用例连跑都跑不到）。
   .replace('"./activity-status.js"', `"${dataURL("export function deriveActivityStatus() { return null; } export function renderActivityBanner() { return ''; }")}"`)
   // 编辑队列（前端本地队列）不参与输入区锁：桩掉（chat-view.js 新增的 import 必须在这里
-  // 登记，否则 data: URL 无法解析相对 import，整个用例连跑都跑不到）。
-  .replace('"./edit-queue.js"', `"${dataURL("export function renderEditQueueSegment() { return ''; }")}"`)
+  // 登记，否则 data: URL 无法解析相对 import，整个用例连跑都跑不到）。queueCommitVisible
+  // 仍指向真实现：队列签名要按它算「提交」按钮的可见性，桩掉就不成其为判据了。
+  .replace('"./edit-queue.js"', `"${dataURL(`export { queueCommitVisible } from "${new URL("./edit-queue.js", import.meta.url).href}"; export function renderEditQueueSegment() { return ''; }`)}"`)
   .replace('"./protocol.js"', `"${dataURL("export function historyWindowed() { return false; }")}"`);
 const { createChatView } = await import(dataURL(chatSource));
 

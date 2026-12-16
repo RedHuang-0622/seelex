@@ -105,6 +105,30 @@ test("侧栏会话列表：状态点/未读/置顶/标题/顺序/绑定变化都
   unread.statusFactsOf = session => ({ ...sessionFacts.get(session.id), unread: session.id === "s1" });
   assert.notEqual(sessionsRenderSignature(unread), base, "未读红点出现必须重画侧栏");
 
+  // 未读由 true→false 也必须换签名：未读是正交标记（data-session-unread + 可访问名），
+  // 清掉未读只改这一格事实，不换签名就会把已读的行永远画成未读。
+  const readCleared = sessionInput();
+  readCleared.statusFactsOf = session => ({ ...sessionFacts.get(session.id), unread: false });
+  assert.notEqual(sessionsRenderSignature(readCleared), base, "未读被清掉必须重画侧栏");
+  // s1 从"running 未读"变成"running 已读"：只有未读这一格变化，同样必须换签名。
+  const unreadOnBaseline = sessionInput();
+  unreadOnBaseline.statusFactsOf = session => ({
+    ...sessionFacts.get(session.id),
+    unread: session.id === "s1",
+    status: "running"
+  });
+  const clearedOnBaseline = sessionInput();
+  clearedOnBaseline.statusFactsOf = session => ({
+    ...sessionFacts.get(session.id),
+    unread: false,
+    status: "running"
+  });
+  assert.notEqual(
+    sessionsRenderSignature(clearedOnBaseline),
+    sessionsRenderSignature(unreadOnBaseline),
+    "忙态行上未读 true→false 也必须换签名（否则未读光环永不消失）"
+  );
+
   const running = sessionInput();
   running.statusFactsOf = session => ({ ...sessionFacts.get(session.id), status: "idle" });
   assert.notEqual(sessionsRenderSignature(running), base, "运行态切换必须重画状态点");

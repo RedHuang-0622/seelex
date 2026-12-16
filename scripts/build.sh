@@ -70,8 +70,15 @@ for platform in "${!TARGETS[@]}"; do
     cp "$ROOT/config/README.md" "$outdir/config/"
     cp "$ROOT/config/mcp.example.yaml" "$ROOT/config/search_engine.example.yaml" "$outdir/config/"
     cp "$ROOT/config/seele.yaml" "$ROOT/config/seelex.yaml" "$outdir/config/"
-    cp -r "$ROOT/plugins" "$outdir/"
-    find "$outdir/plugins" -name '*.local.yaml' -delete
+    # 插件树是外包内容，随发布包分发而不入库（.gitignore 的 `/plugins/`）：仓库里没有
+    # plugins/ 是合法状态（缺件），不是缺依赖。缺件时不造空目录——空目录会把
+    # 「有没有插件载荷」变成看不出来的状态，明说零插件。
+    if [ -d "$ROOT/plugins" ]; then
+        cp -r "$ROOT/plugins" "$outdir/"
+        find "$outdir/plugins" -name '*.local.yaml' -delete
+    else
+        echo -e "${YELLOW}[plugins] 仓库没有 plugins/（缺件：外包内容随发布包分发）：本平台树零插件${NC}"
+    fi
     bash "$ROOT/scripts/build-mbd-bridge.sh" "$os" "$arch" "$outdir"
     cp "$ROOT/LICENSE" "$ROOT/CHANGELOG.md" "$ROOT/README.md" "$outdir/"
     [ ! -f "$ROOT/README_EN.md" ] || cp "$ROOT/README_EN.md" "$outdir/"

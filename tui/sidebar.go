@@ -487,11 +487,14 @@ func (model Model) sidebarSubagentSection(w, budget int) []string {
 
 // sidebarSubagentLine 渲染一行子代理：选中标记 + 注意力符号 + 身份（角色优先，
 // 没有角色用子代理 ID）+ 状态短语。身份词表与面板同一条（subagentStateLabel）。
+//
+// 角色是 Agent Profile id，屏幕上写它的展示名（subagentRoleLabel，subagent_role_labels.go）：
+// 认不出的 id 原样显示，不吞事实。
 func sidebarSubagentLine(summary contracthub.SubsessionSummary, selected bool, w int) string {
 	tier := attentionTierOf(summary.State)
 	name := fallback(summary.SubID, "—")
 	if role := strings.TrimSpace(summary.Role); role != "" {
-		name = role
+		name = subagentRoleLabel(role, name)
 	}
 	marker := " "
 	if selected {

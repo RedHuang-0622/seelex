@@ -81,13 +81,24 @@ func (application *CompletionApplication) TriggerAsyncCompletions(triggered map[
 	return pending
 }
 
+// AsyncChildCompletionNoticePrefix / AsyncJobCompletionNoticePrefix 是自动回填
+// 提示词的**首行**（子代理作业 / 后台作业）。文案与格式是两端共用的口径：
+// 前端 gui/frontend/dist/async-notice.js 的 ASYNC_NOTICE_PREFIXES 逐字复制这两串，
+// 用来把这条应用自己提交的「用户消息」在呈现层认出来并忽略（不画用户气泡、不当
+// 会话标题、不当目标文本）——它不是人说的话，但**不能删**：agent 靠它知道作业终态。
+// 同源门禁：application/execution/async_notice_contract_test.go（改任一端先红）。
+const (
+	AsyncChildCompletionNoticePrefix = "子代理作业已完成，请取回结果并收口："
+	AsyncJobCompletionNoticePrefix   = "后台作业已完成，请取回结果并继续："
+)
+
 func (application *CompletionApplication) asyncCompletionPrompt(record dto.AsyncRunRecord) string {
 	var body strings.Builder
 	child := isChildSessionRecord(record)
 	if child {
-		body.WriteString("子代理作业已完成，请取回结果并收口：\n")
+		body.WriteString(AsyncChildCompletionNoticePrefix + "\n")
 	} else {
-		body.WriteString("后台作业已完成，请取回结果并继续：\n")
+		body.WriteString(AsyncJobCompletionNoticePrefix + "\n")
 	}
 	fmt.Fprintf(&body, "- handle: %s（kind=%s）\n", record.Handle, asyncPromptKind(record.Kind))
 	if child {

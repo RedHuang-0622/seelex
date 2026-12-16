@@ -20,13 +20,18 @@ import (
 // SessionLaunch 是下级会话档案里的启动信息：hub 按档案拉起下级时所需的读数。
 //
 // 字段与 `hub.ChildLaunchParams` 的档案格对齐（kind / profile / tools_policy /
-// workspace / persistence）；建档段里的标题与里程碑不是启动信息，不在这里。
-// 全部可省略：旧档案没有这一块，读入不受影响。
+// workspace / persistence / parent_cap）；建档段里的标题与里程碑不是启动信息，
+// 不在这里。全部可省略：旧档案没有这一块，读入不受影响。
 type SessionLaunch struct {
-	Kind        string              `json:"kind,omitempty"`
-	Profile     string              `json:"profile,omitempty"`
-	ToolsPolicy string              `json:"tools_policy,omitempty"`
-	Workspace   string              `json:"workspace,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	Profile     string `json:"profile,omitempty"`
+	ToolsPolicy string `json:"tools_policy,omitempty"`
+	Workspace   string `json:"workspace,omitempty"`
+	// ParentCap 是**父会话对子代理的权限上限** = 父会话的**权限档**（四模式 id：
+	// confirm / auto_high / plan / full；空 = 不设上限。解码与预设展开在
+	// backend/tool/registry 的 parentCapFromString / applyParentCap）。本层只搬运、
+	// 不解读。
+	ParentCap   string              `json:"parent_cap,omitempty"`
 	Persistence SubagentPersistence `json:"persistence,omitempty"`
 }
 

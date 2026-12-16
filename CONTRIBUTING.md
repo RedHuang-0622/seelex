@@ -21,7 +21,7 @@ Read [AGENTS.md](AGENTS.md) and the README in every module you intend to change.
 
 ## Development workflow
 
-Use Go 1.25 or newer. Keep changes focused and add tests at the owning layer.
+Use Go 1.26.1 or newer (see `go.mod`). Keep changes focused and add tests at the owning layer.
 
 ```bash
 go test ./... -count=1 -timeout=120s

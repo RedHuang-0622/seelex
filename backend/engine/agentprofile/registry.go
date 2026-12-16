@@ -107,6 +107,43 @@ func (r *Registry) ResolveForDispatch(id string) (dto.AgentProfile, error) {
 	return p, nil
 }
 
+// ResolveDispatchInput 解析**派发侧的 profile 串**（档案里的 Launch.Profile /
+// spec 的 role_name）：先按 id 解析——那是唯一正确写法；认不出再按**显示名**找一次。
+//
+// 为什么留后一条：2026-12 之前 hub 把 resolved.Name（显示名）写进了子会话 spec 与
+// 溯源，老会话档案里存的就是 "Backend Coding" 这种串。用户裁决是「role 一律写 id，
+// 显示名只在前端翻译」，但老档案不迁移：按名字找回同一个 profile 就能把旧子会话
+// 照常拉起来，并在它下一次启动时把档案改写成 id（自愈）。
+//
+// 同名多个 profile 时**不猜**（宁可按 id 找不到的显式失败，也不要把子代理派成
+// 另一个工种）：回原错误。
+func (r *Registry) ResolveDispatchInput(raw string) (dto.AgentProfile, error) {
+	p, err := r.ResolveForDispatch(raw)
+	if err == nil {
+		return p, nil
+	}
+	if !errors.Is(err, ErrProfileNotFound) {
+		return dto.AgentProfile{}, err
+	}
+	want := strings.TrimSpace(raw)
+	if want == "" {
+		return dto.AgentProfile{}, err
+	}
+	var matched []dto.AgentProfile
+	for _, item := range r.List() {
+		if item.Kind == KindMain {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(item.Name), want) {
+			matched = append(matched, item)
+		}
+	}
+	if len(matched) != 1 {
+		return dto.AgentProfile{}, err
+	}
+	return r.ResolveForDispatch(matched[0].ID)
+}
+
 // MainAgentOverlay returns the standing prompt overlay from the main-agent profile,
 // or empty string if no main-agent profile is registered.
 func MainAgentOverlay(r *Registry) string {

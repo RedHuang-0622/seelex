@@ -13,3 +13,29 @@ export function sessionListRows(sessions = []) {
   if (!Array.isArray(sessions)) return [];
   return sessions.filter(row => row && row.is_subsession !== true);
 }
+
+// hasWorkspaceGroupingFacts 报告"工作区分组依据"（工作区目录 + 会话→工作区绑定表）
+// 是否**至少有一份到位**。判据只有这一处：app.js 的 renderSessions（沿用上一帧已
+// 到位的依据）与 renderSessionGroups（中性占位）都读它。
+//
+// 为什么需要这一格：后端这两个字段都是 `omitempty`，整份 catalog 没赶上（冷启动
+// 首帧的附加读面还没回）时线上就等于"字段缺席"，与"真的没有任何工作区 / 没有任何
+// 绑定"完全同形。分组层把这两种情况折进同一个「未关联会话」桶，就把"还不知道"渲染
+// 成了"真的没绑工作区"（QA 首屏现场：整屏会话落进未关联，后续快照才分组正确）。
+//
+// 口径：只回答"这两份事实到了没有"，**不判断**某个具体会话的绑定是否还有效——
+// "工作区已消失"（绑定的 workspaceID 不在目录里）仍然照样落「未关联会话」。
+// 第一参接受 Map（app.js 建的 workspaceNames）或数组/对象，两处调用点都能直接用；
+// 非数组、空值、缺字段一律按"没有依据"处理，不抛错。
+export function hasWorkspaceGroupingFacts(workspaces, sessionWorkspaces) {
+  const workspaceCount = workspaces instanceof Map
+    ? workspaces.size
+    : Array.isArray(workspaces)
+      ? workspaces.length
+      : (workspaces && typeof workspaces === "object" ? Object.keys(workspaces).length : 0);
+  if (workspaceCount > 0) return true;
+  const bindings = sessionWorkspaces && typeof sessionWorkspaces === "object" && !Array.isArray(sessionWorkspaces)
+    ? Object.keys(sessionWorkspaces).filter(key => String(sessionWorkspaces[key] ?? "").trim() !== "").length
+    : 0;
+  return bindings > 0;
+}

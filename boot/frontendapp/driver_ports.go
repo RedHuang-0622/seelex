@@ -271,6 +271,12 @@ var driverPortGrades = []driverPortGrade{
 	{name: "telemetry", unit: "boardunit", level: driverPortOptional,
 		breaks: "侧边状态栏外挂监控（Telemetry Sidecar）启停与状态查询退场",
 		isSet:  func(p DriverPorts) bool { return p.Telemetry != nil }},
+	{name: "toolcapabilities", unit: "boardunit", level: driverPortOptional,
+		breaks: "工具族开关面板退场（工具面按板子默认档跑）",
+		isSet:  func(p DriverPorts) bool { return p.ToolCapabilities != nil }},
+	{name: "browserprojection", unit: "boardunit", level: driverPortOptional,
+		breaks: "受控浏览器投影与人工接管面退场（browser.action 不可用）",
+		isSet:  func(p DriverPorts) bool { return p.BrowserProjection != nil }},
 }
 
 // Critical 报告**关键端口**缺失（D7：关键模块失败 = 明确"不能运行"，不许静默降级）。

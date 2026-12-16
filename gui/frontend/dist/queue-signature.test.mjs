@@ -17,7 +17,9 @@ const chatSource = (await readFile(new URL("./chat-view.js", import.meta.url), "
   .replace('"./compaction-format.js"', `"${dataURL("export function conversationCompactionAnchor() { return null; }")}"`)
   .replace('"./activity-status.js"', `"${dataURL("export function deriveActivityStatus() { return null; } export function renderActivityBanner() { return ''; }")}"`)
   // 编辑队列（前端本地队列）是队列区的第一段：桩掉渲染入口，签名判据仍按真实语义测。
-  .replace('"./edit-queue.js"', `"${dataURL("export function renderEditQueueSegment() { return ''; }")}"`)
+  // 但 queueCommitVisible（「提交」按钮可见性的唯一判据）必须是**真的那个**——签名就是
+  // 按它决定要不要重画，桩掉它这条用例就成了自证。
+  .replace('"./edit-queue.js"', `"${dataURL(`export { queueCommitVisible } from "${new URL("./edit-queue.js", import.meta.url).href}"; export function renderEditQueueSegment() { return ''; }`)}"`)
   .replace('"./protocol.js"', `"${dataURL("export function historyWindowed() { return false; }")}"`);
 const { messageQueueSignature } = await import(dataURL(chatSource));
 

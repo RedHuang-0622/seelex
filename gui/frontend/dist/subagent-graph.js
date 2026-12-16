@@ -1117,9 +1117,139 @@ function detectReducedMotion(override) {
   }
 }
 
+// ── 视口（拖拽平移 + 缩放）：画布绘制与命中测试共用的唯一变换状态 ──────────
+//
+// 变换约定（内容坐标 g → 画布局部 CSS 像素 v）： v = g * scale + (tx, ty)。
+//   · 正向变换只在 paint() 里经 ctx.setTransform 落地一次；
+//   · 逆向变换只由 graphViewportInverse / graphViewportPoint 提供——命中测试、按钮缩放的
+//     锚点、Ctrl+滚轮缩放全部走它，不在第二处各算一遍；
+//   · 默认视口是恒等（scale=1, tx=0, ty=0）：`zoom` 入参退化成"初始 scale"，没有交互过的
+//     画布与旧版本逐像素一致。
+
+// 缩放上下限（原先内联在 mount 里的 0.6 / 1.6）：全仓唯一来源，
+// page-subagent 的 fit-zoom 与视口按钮都读这两格。
+export const GRAPH_ZOOM_MIN = 0.6;
+export const GRAPH_ZOOM_MAX = 1.6;
+// 按钮条每次点击的缩放倍率
+export const GRAPH_ZOOM_STEP = 1.25;
+// 画布视口的最大高度（CSS px）：超过这条线画布自己成为可拖拽的窗口，不再无限长高
+export const GRAPH_VIEWPORT_MAX_HEIGHT = 480;
+
+export function clampGraphZoom(value) {
+  const n = Number(value) || 1;
+  return Math.max(GRAPH_ZOOM_MIN, Math.min(GRAPH_ZOOM_MAX, n));
+}
+
+function normalizeGraphViewport(view) {
+  const raw = view && typeof view === "object" ? view : {};
+  return {
+    scale: clampGraphZoom(raw.scale ?? raw.zoom),
+    tx: Number(raw.tx) || 0,
+    ty: Number(raw.ty) || 0,
+  };
+}
+
+// 视口盒子尺寸：既接受 { width, height } 的纯盒子，也接受 DOM 宿主（clientWidth/clientHeight）。
+function graphViewportBoxDims(box) {
+  const width = Number(box?.width ?? box?.clientWidth) || 0;
+  const height = Number(box?.height ?? box?.clientHeight) || 0;
+  return { width: Math.max(0, width), height: Math.max(0, height) };
+}
+
+// createGraphViewport 建一个视口状态；默认恒等（scale=1, tx=0, ty=0）。
+export function createGraphViewport(initial = {}) {
+  return normalizeGraphViewport(initial);
+}
+
+// resetGraphViewport 复位到恒等视口（「复位 100%」按钮的落点）。
+export function resetGraphViewport() {
+  return { scale: 1, tx: 0, ty: 0 };
+}
+
+// panGraphViewport 平移累加（纯函数，不做夹取；夹取交给 clampGraphViewport）。
+export function panGraphViewport(view, dx, dy) {
+  const v = normalizeGraphViewport(view);
+  return { scale: v.scale, tx: v.tx + (Number(dx) || 0), ty: v.ty + (Number(dy) || 0) };
+}
+
+// zoomGraphViewport 以 anchor（画布局部 CSS 像素）为锚点缩放。
+// 不变量：锚点下的内容坐标在缩放前后映射回同一点——
+//   tx' = ax - (ax - tx) * (scale'/scale)  ⟹  (ax - tx') / scale' === (ax - tx) / scale
+export function zoomGraphViewport(view, factor, anchor = null) {
+  const v = normalizeGraphViewport(view);
+  const nextScale = clampGraphZoom(v.scale * (Number(factor) || 1));
+  const ratio = nextScale / v.scale;
+  const ax = Number(anchor?.x) || 0;
+  const ay = Number(anchor?.y) || 0;
+  return {
+    scale: nextScale,
+    tx: ax - (ax - v.tx) * ratio,
+    ty: ay - (ay - v.ty) * ratio,
+  };
+}
+
+// clampGraphViewport 把平移夹在「内容仍留在视口里」的范围：
+//   · 内容比视口大 → tx ∈ [视口 - 内容, 0]（两端对齐，不露出图纸外的空洞）
+//   · 内容比视口小 → tx ∈ [0, 视口 - 内容]（左对齐到右对齐之间，含居中，恒等 0 合法）
+export function clampGraphViewport(view, content, box) {
+  const v = normalizeGraphViewport(view);
+  const contentW = (Number(content?.width) || 0) * v.scale;
+  const contentH = (Number(content?.height) || 0) * v.scale;
+  const { width: boxW, height: boxH } = graphViewportBoxDims(box);
+  const clampAxis = (offset, contentExtent, boxExtent) => {
+    if (!(contentExtent > 0) || !(boxExtent > 0)) return offset;
+    const slack = boxExtent - contentExtent;
+    return Math.max(Math.min(0, slack), Math.min(Math.max(0, slack), offset));
+  };
+  return {
+    scale: v.scale,
+    tx: clampAxis(v.tx, contentW, boxW),
+    ty: clampAxis(v.ty, contentH, boxH),
+  };
+}
+
+// fitGraphViewport 把整张图收进可视区并居中（「适应画布」按钮的落点）。
+// content 是未缩放的布局尺寸；不放大超过 100%（小图不会被放大成巨型图）。
+export function fitGraphViewport(view, content, box) {
+  const v = normalizeGraphViewport(view);
+  const contentW = Number(content?.width) || 0;
+  const contentH = Number(content?.height) || 0;
+  const { width: boxW, height: boxH } = graphViewportBoxDims(box);
+  if (!(contentW > 0) || !(contentH > 0) || !(boxW > 0) || !(boxH > 0)) return v;
+  const scale = clampGraphZoom(Math.min(1, boxW / contentW, boxH / contentH));
+  return {
+    scale,
+    tx: (boxW - contentW * scale) / 2,
+    ty: (boxH - contentH * scale) / 2,
+  };
+}
+
+// graphViewportLocalPoint：client 坐标 + 画布矩形 → 画布局部 CSS 像素（相对画布左上角）。
+export function graphViewportLocalPoint(clientPoint, rect) {
+  const left = Number(rect?.left) || 0;
+  const top = Number(rect?.top) || 0;
+  const clientX = Number(clientPoint?.clientX ?? clientPoint?.x) || 0;
+  const clientY = Number(clientPoint?.clientY ?? clientPoint?.y) || 0;
+  return { x: clientX - left, y: clientY - top };
+}
+
+// graphViewportInverse：画布局部像素 → 内容坐标（逆变换的唯一实现）。
+export function graphViewportInverse(view, localPoint) {
+  const v = normalizeGraphViewport(view);
+  const x = Number(localPoint?.x) || 0;
+  const y = Number(localPoint?.y) || 0;
+  return { x: (x - v.tx) / v.scale, y: (y - v.ty) / v.scale };
+}
+
+// graphViewportPoint：命中测试入口 —— client 坐标 + getBoundingClientRect() → 内容坐标。
+export function graphViewportPoint(view, clientPoint, rect) {
+  return graphViewportInverse(view, graphViewportLocalPoint(clientPoint, rect));
+}
+
 // mountSubagentGraphCanvas 在容器内挂载并绘制 Canvas 2D 拓扑图，支持状态迁移动效、悬停与点击回调。
 export function mountSubagentGraphCanvas(host, dsl, {
   zoom = 1,
+  viewport = null,
   onSelectNode = null,
   onSelectGroup = null,
   onHover = null,
@@ -1129,18 +1259,35 @@ export function mountSubagentGraphCanvas(host, dsl, {
   if (!host || !dsl || dsl.mode === "empty") return null;
   const layout = layoutSubagentGraph(dsl);
   const palette = readThemePalette();
-  const scale = Math.max(0.6, Math.min(1.6, Number(zoom) || 1));
+  // 单一变换状态：绘制与命中测试都只读它（`zoom` 只是初始 scale，默认视口是恒等）。
+  // `viewport` 是宿主想跨重渲染保留的用户视角（几何没变时传回来），否则用 zoom。
+  let view = createGraphViewport(viewport || { scale: zoom });
   const speed = Math.max(0.1, Math.min(4, Number(playbackRate) || 1));
   const isReduced = detectReducedMotion(reducedMotion);
 
-  let canvas = host.querySelector?.("canvas.subagent-graph-canvas");
-  if (!canvas) {
+  const doc = host.ownerDocument || globalThis.document;
+  // 视口装配：画布装进 .subagent-graph-stage（overflow: hidden 的画布盒子）。
+  // 画布本身在重挂载之间复用（保住 _subagentGraphAnimState 动效状态机）；
+  // 工具栏每次重建——旧按钮监听跟着上一次挂载的 view/paint 闭包一起退役。
+  const staleBar = host.querySelector?.(".subagent-graph-zoom-bar");
+  if (staleBar?.remove) staleBar.remove();
+  let canvas = host.querySelector?.("canvas.subagent-graph-canvas") || null;
+  let stage = null;
+  if (canvas) {
+    const parent = canvas.parentElement || canvas.parentNode || null;
+    if (parent && parent !== host) stage = parent;
+  } else {
     host.innerHTML = "";
-    canvas = document.createElement("canvas");
+    canvas = doc.createElement("canvas");
     canvas.className = "subagent-graph-canvas";
     canvas.setAttribute("role", "img");
-    host.appendChild(canvas);
   }
+  if (!stage) {
+    stage = doc.createElement("div");
+    stage.className = "subagent-graph-stage";
+    stage.appendChild(canvas);
+  }
+  if (stage.parentNode !== host) host.appendChild(stage);
   canvas.setAttribute(
     "aria-label",
     `Subagent 与里程碑拓扑图：根节点 ${MAIN_AGENT_ROOT_LABEL}，${dsl.counts.milestones} 个里程碑，${dsl.counts.subagents} 个 subagent`
@@ -1186,11 +1333,35 @@ export function mountSubagentGraphCanvas(host, dsl, {
 
   const hasActiveAnimation = () => !isReduced && (animState.effects.length > 0 || hasContinuousNodes());
 
+  // 视口盒子：宽 = min(内容宽 × scale, 阶段宽)，高 = min(内容高 × scale, GRAPH_VIEWPORT_MAX_HEIGHT)。
+  // 内容装得下时盒子就是内容尺寸（与旧版逐像素一致）；装不下时画布自己成为可平移的窗口。
+  const viewportBoxFor = scaleValue => {
+    const contentW = layout.width * scaleValue;
+    const contentH = layout.height * scaleValue;
+    const hostW = Math.floor(Number(stage?.clientWidth) || 0);
+    return {
+      width: Math.max(1, Math.round(hostW > 0 ? Math.min(contentW, hostW) : contentW)),
+      height: Math.max(1, Math.round(Math.min(contentH, GRAPH_VIEWPORT_MAX_HEIGHT))),
+    };
+  };
+  const viewportBox = () => viewportBoxFor(view.scale);
+  const contentSize = () => ({ width: layout.width, height: layout.height });
+  // 初始视口也过一遍夹取：宿主传回来的旧视角在布局变了之后不许把图留在视口外
+  view = clampGraphViewport(view, contentSize(), viewportBoxFor(view.scale));
+
+  // 所有视口变更（按钮 / 拖拽 / 滚轮）都从这一个入口走，然后触发同一条重绘路径。
+  const setViewport = next => {
+    const candidate = createGraphViewport(next);
+    view = clampGraphViewport(candidate, contentSize(), viewportBoxFor(candidate.scale));
+    paint();
+  };
+
   const paint = (t = nowMS()) => {
     pruneEffects(t);
     const dpr = Math.max(1, Number(globalThis.window?.devicePixelRatio || 1));
-    const cssW = Math.round(layout.width * scale);
-    const cssH = Math.round(layout.height * scale);
+    const box = viewportBox();
+    const cssW = box.width;
+    const cssH = box.height;
     if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
       canvas.style.width = `${cssW}px`;
       canvas.style.height = `${cssH}px`;
@@ -1201,8 +1372,11 @@ export function mountSubagentGraphCanvas(host, dsl, {
     const ctx = canvas.getContext?.("2d");
     if (!ctx) return;
     ctx.save();
-    ctx.scale(dpr * scale, dpr * scale);
-    ctx.clearRect(0, 0, layout.width, layout.height);
+    // 清底在设备像素里做（不吃视口变换），之后的整份绘制只走这一条正变换：
+    // 内容坐标 g → 画布局部 CSS 像素 g * scale + (tx, ty) → 设备像素 × dpr。
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.tx, dpr * view.ty);
 
     // 1. 绘制里程碑容器框（外框 + 标题头 + 进度）
     for (const g of layout.groups) {
@@ -1559,6 +1733,7 @@ export function mountSubagentGraphCanvas(host, dsl, {
     }
 
     ctx.restore();
+    syncZoomControls();
   };
 
   const stopLoop = () => {
@@ -1608,9 +1783,9 @@ export function mountSubagentGraphCanvas(host, dsl, {
   };
 
   const hitTest = (clientX, clientY) => {
-    const rect = canvas.getBoundingClientRect();
-    const gx = (clientX - rect.left) / scale;
-    const gy = (clientY - rect.top) / scale;
+    const rect = canvas.getBoundingClientRect?.() || { left: 0, top: 0 };
+    // 逆变换：与 paint() 的 ctx.setTransform 同一份视口状态（不是各算一遍）
+    const { x: gx, y: gy } = graphViewportPoint(view, { clientX, clientY }, rect);
     for (let i = layout.nodes.length - 1; i >= 0; i -= 1) {
       const item = layout.nodes[i];
       if (gx >= item.x && gx <= item.x + item.w && gy >= item.y && gy <= item.y + item.h) {
@@ -1626,31 +1801,50 @@ export function mountSubagentGraphCanvas(host, dsl, {
     return null;
   };
 
+  const isClickableHit = hit => Boolean(hit) && (
+    (hit.type === "node" && Boolean(hit.item.node.detailKind)) ||
+    (hit.type === "group" && Boolean(hit.item.group.detailKind))
+  );
+
+  let drag = null;
+  let suppressClick = false;
+
+  // cursor：空白处 grab（可拖拽平移）/ 拖拽中 grabbing / 可点节点上 pointer
+  const syncCursor = () => {
+    if (drag) {
+      canvas.style.cursor = "grabbing";
+      return;
+    }
+    canvas.style.cursor = isClickableHit(hovered) ? "pointer" : "grab";
+  };
+
   const handleMove = event => {
+    if (drag) return; // 拖拽中不切悬停，平移与悬停不抢同一条重绘
     const hit = hitTest(event.clientX, event.clientY);
     const prevKey = hovered ? `${hovered.type}:${hovered.id}` : "";
     const nextKey = hit ? `${hit.type}:${hit.id}` : "";
     if (prevKey !== nextKey) {
       hovered = hit;
-      const clickable = hit && (
-        (hit.type === "node" && Boolean(hit.item.node.detailKind)) ||
-        (hit.type === "group" && Boolean(hit.item.group.detailKind))
-      );
-      canvas.style.cursor = clickable ? "pointer" : "default";
+      syncCursor();
       paint();
       onHover?.(hit);
     }
   };
 
   const handleLeave = () => {
-    if (!hovered) return;
+    if (drag || !hovered) return;
     hovered = null;
-    canvas.style.cursor = "default";
+    syncCursor();
     paint();
     onHover?.(null);
   };
 
   const handleClick = event => {
+    // 刚刚拖完的那一次 click 是平移的收尾，不当选中
+    if (suppressClick) {
+      suppressClick = false;
+      return;
+    }
     const hit = hitTest(event.clientX, event.clientY);
     if (!hit) return;
     if (hit.type === "node" && hit.item.node.detailKind) {
@@ -1660,23 +1854,156 @@ export function mountSubagentGraphCanvas(host, dsl, {
     }
   };
 
+  // ── 拖拽平移：只在空白处起手，节点/里程碑上的按下不进平移（点击选中、悬停、图标加载照旧）──
+  const handlePointerDown = event => {
+    if (event.button !== undefined && event.button !== 0) return;
+    // 新的一次按下重新计：拖拽收尾只吞掉紧接着的那一次 click
+    suppressClick = false;
+    if (drag) return;
+    if (hitTest(event.clientX, event.clientY)) return;
+    const pointerId = event.pointerId;
+    drag = {
+      pointerId,
+      x: Number(event.clientX) || 0,
+      y: Number(event.clientY) || 0,
+      moved: false,
+    };
+    try {
+      canvas.setPointerCapture?.(pointerId);
+    } catch {
+      drag.pointerId = undefined; // 不支持指针捕获时退化成普通 drag（仍能收尾）
+    }
+    canvas.style.cursor = "grabbing";
+    stage.classList?.add?.("is-dragging");
+    event.preventDefault?.();
+  };
+
+  const handlePointerMove = event => {
+    if (!drag) return;
+    if (drag.pointerId !== undefined && event.pointerId !== undefined && event.pointerId !== drag.pointerId) return;
+    const dx = (Number(event.clientX) || 0) - drag.x;
+    const dy = (Number(event.clientY) || 0) - drag.y;
+    if (dx === 0 && dy === 0) return;
+    drag.x += dx;
+    drag.y += dy;
+    drag.moved = true;
+    setViewport(panGraphViewport(view, dx, dy));
+  };
+
+  const endDrag = (event, { canceled = false } = {}) => {
+    if (!drag) return;
+    const { pointerId, moved } = drag;
+    drag = null;
+    if (pointerId !== undefined) {
+      try {
+        canvas.releasePointerCapture?.(pointerId);
+      } catch {
+        // 指针已释放（pointercancel 常见）
+      }
+    }
+    stage.classList?.remove?.("is-dragging");
+    // cancelled（pointercancel）时不算拖拽成功：不吞掉后续 click，也恢复悬停态
+    suppressClick = !canceled && moved;
+    if (event && moved) hovered = null;
+    syncCursor();
+  };
+
+  // ── 缩放按钮条：每个按钮 aria-label + title，键盘可达，到限位由 syncZoomControls 置 disabled ──
+  const makeZoomButton = (action, label, title, text) => {
+    const btn = doc.createElement("button");
+    btn.type = "button";
+    btn.className = "subagent-graph-zoom-btn";
+    btn.dataset.subagentGraphZoom = action;
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", title);
+    btn.textContent = text;
+    return btn;
+  };
+  const zoomOutBtn = makeZoomButton("out", "缩小拓扑图", "缩小拓扑图（也可按住 Ctrl 滚动滚轮）", "−");
+  const zoomInBtn = makeZoomButton("in", "放大拓扑图", "放大拓扑图（也可按住 Ctrl 滚动滚轮）", "＋");
+  const resetBtn = makeZoomButton("reset", "复位缩放（100%）", "复位到 100%", "100%");
+  const fitBtn = makeZoomButton("fit", "适应画布", "把整张图收进可视区并居中", "适应画布");
+  const zoomReadout = doc.createElement("span");
+  zoomReadout.className = "subagent-graph-zoom-value";
+  const zoomBar = doc.createElement("div");
+  zoomBar.className = "subagent-graph-zoom-bar";
+  zoomBar.setAttribute("role", "toolbar");
+  zoomBar.setAttribute("aria-label", "拓扑图视口缩放");
+  for (const node of [zoomOutBtn, zoomReadout, zoomInBtn, resetBtn, fitBtn]) zoomBar.appendChild(node);
+  // 工具栏压在画布阶段之上（同一容器里的第一件）
+  if (typeof host.insertBefore === "function") host.insertBefore(zoomBar, stage);
+  else host.appendChild(zoomBar);
+
+  const syncZoomControls = () => {
+    zoomInBtn.disabled = clampGraphZoom(view.scale * GRAPH_ZOOM_STEP) <= view.scale + 1e-9;
+    zoomOutBtn.disabled = clampGraphZoom(view.scale / GRAPH_ZOOM_STEP) >= view.scale - 1e-9;
+    const readout = `${Math.round(view.scale * 100)}%`;
+    // 动效 rAF 每帧都会重绘：读数没变就不碰 DOM，免得白抖一次布局
+    if (zoomReadout.textContent !== readout) zoomReadout.textContent = readout;
+  };
+
+  // 按钮缩放以视口中心为锚点（图表不跳）
+  const zoomBy = factor => {
+    const box = viewportBox();
+    setViewport(zoomGraphViewport(view, factor, { x: box.width / 2, y: box.height / 2 }));
+  };
+  zoomOutBtn.addEventListener("click", () => zoomBy(1 / GRAPH_ZOOM_STEP));
+  zoomInBtn.addEventListener("click", () => zoomBy(GRAPH_ZOOM_STEP));
+  resetBtn.addEventListener("click", () => setViewport(resetGraphViewport()));
+  fitBtn.addEventListener("click", () =>
+    setViewport(fitGraphViewport(view, contentSize(), viewportBoxFor(GRAPH_ZOOM_MAX))));
+
+  // Ctrl（⌘）+ 滚轮：以指针位置为锚点缩放，preventDefault 掉页面滚动；与按钮共用同一状态与上下限
+  const wheelOptions = { passive: false };
+  const handleWheel = event => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault?.();
+    const delta = Number(event.deltaY) || 0;
+    const factor = Math.max(0.5, Math.min(2, Math.exp(-delta * 0.002)));
+    if (Math.abs(factor - 1) < 1e-4) return;
+    const rect = canvas.getBoundingClientRect?.() || { left: 0, top: 0 };
+    setViewport(zoomGraphViewport(view, factor, graphViewportLocalPoint(event, rect)));
+  };
+
   // 解绑旧监听与旧 rAF 避免重渲染泄漏
   if (typeof canvas._subagentGraphCleanup === "function") {
     canvas._subagentGraphCleanup();
   }
+  const handlePointerUp = event => endDrag(event);
+  const handlePointerCancel = event => endDrag(event, { canceled: true });
   const unsubIcons = subscribeIconPreferences(() => paint());
   canvas.addEventListener("mousemove", handleMove);
   canvas.addEventListener("mouseleave", handleLeave);
   canvas.addEventListener("click", handleClick);
+  canvas.addEventListener("pointerdown", handlePointerDown);
+  canvas.addEventListener("pointermove", handlePointerMove);
+  canvas.addEventListener("pointerup", handlePointerUp);
+  canvas.addEventListener("pointercancel", handlePointerCancel);
+  canvas.addEventListener("wheel", handleWheel, wheelOptions);
   canvas._subagentGraphCleanup = () => {
+    endDrag(null, { canceled: true });
     stopLoop();
     unsubIcons?.();
     canvas.removeEventListener("mousemove", handleMove);
     canvas.removeEventListener("mouseleave", handleLeave);
     canvas.removeEventListener("click", handleClick);
+    canvas.removeEventListener("pointerdown", handlePointerDown);
+    canvas.removeEventListener("pointermove", handlePointerMove);
+    canvas.removeEventListener("pointerup", handlePointerUp);
+    canvas.removeEventListener("pointercancel", handlePointerCancel);
+    canvas.removeEventListener("wheel", handleWheel, wheelOptions);
+    zoomBar.remove?.();
   };
 
+  canvas.style.cursor = "grab";
   paint();
   ensureLoop();
-  return { layout, paint, triggerEffect, destroy: canvas._subagentGraphCleanup, hasActiveAnimation };
+  return {
+    layout,
+    paint,
+    triggerEffect,
+    destroy: canvas._subagentGraphCleanup,
+    hasActiveAnimation,
+    viewport: () => ({ ...view }),
+  };
 }

@@ -20,6 +20,7 @@
 //   · import 期不访问 window/document；DOM 只在 mount 后创建。
 
 import { invokeBridge } from "./bridge-api.js";
+import { agentProfileLabel } from "./agent-profile-labels.js";
 import { prefersReducedMotion } from "./motion.js";
 import { animateSpring } from "./spring-motion.js";
 import { createConversationSurface, DEFAULT_SURFACE_SKIN } from "./conversation-surface.js";
@@ -36,6 +37,7 @@ import {
 } from "./agent-tree-source.js";
 import {
   buildSubagentGraphDSL,
+  GRAPH_ZOOM_MIN,
   layoutSubagentGraph,
   mountSubagentGraphCanvas
 } from "./subagent-graph.js";
@@ -129,8 +131,15 @@ export function subagentStatusText(node = null, detail = null) {
 }
 
 // subagentRoleText 先认详情（SubagentDetail.Role 是权威 role），再回落树节点。
+//
+// 两个来源给的都已经是 **Agent Profile id**（`backend-coding`）：后端只写 id，
+// 名字在这里翻（agent-profile-labels.js）。认不出的串原样显示——老会话档案里可能
+// 存着旧口径的显示名（"Backend Coding"），那种串照原样给人看，不许显示空白或
+// undefined（用户裁决：不迁移旧数据）。
 export function subagentRoleText(node = null, detail = null) {
-  return clean(detail?.role) || clean(node?.role) || "—";
+  const raw = clean(detail?.role) || clean(node?.role);
+  if (!raw) return "—";
+  return agentProfileLabel(raw) || raw;
 }
 
 // subagentSessionID 是「查看会话」的路由身份：子代理自己的会话号优先，
@@ -264,7 +273,8 @@ export function mount(host, ports = {}) {
     detailNodeID: "",
     detailError: "",
     graphHandle: null,
-    graphKey: ""
+    graphKey: "",
+    graphWidth: 0
   };
 
   clear(host);
@@ -278,6 +288,8 @@ export function mount(host, ports = {}) {
 
   // 拓扑宿主：复用 subagent-graph.js 的 Canvas；横向只由 fit-zoom 收，
   // 不让浏览器再长出第二根横向滚动条。
+  // 平移 / 缩放交互由画布自己接管（.subagent-graph-zoom-bar 按钮条 + 拖拽），
+  // 这里的 fit-zoom 只是**初始视口**的 scale。
   const graphHost = element(doc, "div", "");
   graphHost.dataset.subagentGraphHost = "";
   if (graphHost.style) graphHost.style.overflowX = "hidden";
@@ -357,12 +369,22 @@ export function mount(host, ports = {}) {
     const layout = dsl.mode === "empty" ? null : layoutSubagentGraph(dsl);
     const width = Number(host.clientWidth) || 0;
     const zoom = layout && width > 0 && layout.width > width
-      ? Math.max(0.6, Math.min(1, width / layout.width))
+      ? Math.max(GRAPH_ZOOM_MIN, Math.min(1, width / layout.width))
       : 1;
+    // 用户手动缩放/平移过的视口要跨重渲染保留（只换数据不换视角）；
+    // 但几何一动（宿主变宽 / 节点增删）就放弃旧视角，回到按新宿主宽度 fit 的 zoom。
+    const previous = state.graphHandle;
+    const previousViewport = previous?.viewport?.() || null;
+    const previousLayout = previous?.layout || null;
+    const keepViewport = Boolean(previousViewport && previousLayout && layout)
+      && Math.round(width) === state.graphWidth
+      && previousLayout.width === layout.width
+      && previousLayout.height === layout.height;
     const key = `${JSON.stringify(state.tree)}|${Math.round(width)}|${zoom.toFixed(3)}`;
     if (key === state.graphKey) return;
     state.graphKey = key;
-    state.graphHandle?.destroy?.();
+    state.graphWidth = Math.round(width);
+    previous?.destroy?.();
     state.graphHandle = null;
     clear(graphHost);
     if (!layout) {
@@ -372,6 +394,7 @@ export function mount(host, ports = {}) {
     try {
       state.graphHandle = mountGraph(graphHost, dsl, {
         zoom,
+        viewport: keepViewport ? previousViewport : null,
         reducedMotion: prefersReducedMotion(),
         playbackRate: 1,
         onSelectNode: payload => selectNode(payload)

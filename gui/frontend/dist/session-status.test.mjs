@@ -167,6 +167,56 @@ test("renderSessionDot 对 5 种 tone 各自给出不同的 class 与词", () =>
   }
 });
 
+// ── 未读是正交事实：忙态不得把它整条吞掉（未读 bug 的回归门禁）──────
+//
+// 颜色优先级（`awaiting > running > failed > unread > idle`）是用户既有裁决，不改；
+// 但 tone 只画得了一种颜色，所以"未读"必须走一条**正交**通道：同一个 <span> 上的
+// data-session-unread + 可访问名称里的"未读"。否则后台会话跑完但 status 还属忙家族
+// （pending 有在跑的下级 / 目录行 status 还没回落）时，未读画出来与 running 一模一样。
+
+test("未读被忙态压住时仍出正交标记：running+unread ≠ running", () => {
+  const runningOnly = renderSessionDot({ status: "running" });
+  const runningUnread = renderSessionDot({ status: "running", unread: true });
+  assert.notEqual(runningUnread, runningOnly, "未读不得因为 tone 被压住就与纯 running 渲染成同一段 HTML");
+  assert.match(runningUnread, /data-session-unread="true"/);
+  assert.doesNotMatch(runningOnly, /data-session-unread/, "没有未读事实时不得伪造该标记");
+  // 颜色本身不变：仍是忙态的蓝（tone 优先级裁决不变）。
+  assert.match(runningUnread, /class="session-status-dot is-running"/);
+  assert.match(runningUnread, /data-session-tone="running"/);
+  // 可访问名称也必须把未读说出来（读屏用户同样分不开）。
+  assert.match(runningUnread, /aria-label="进行中 · 未读"/);
+});
+
+test("未读与忙态共存：pending+unread 同时是 is-running 与 data-session-unread", () => {
+  const html = renderSessionDot({ status: "pending", unread: true });
+  // pending（名下有在跑的下级）属于忙家族 → 仍是蓝点。
+  assert.match(html, /class="session-status-dot is-running"/);
+  // 同时带着未读：两件事实并存，不是二选一。
+  assert.match(html, /data-session-unread="true"/);
+  // 4 个忙词都走同一条通路。
+  for (const status of ["running", "queued", "restoring", "pending"]) {
+    assert.match(renderSessionDot({ status, unread: true }), /data-session-unread="true"/, status);
+  }
+});
+
+test("tone 已经是 unread 时不重复标记（绿点本身就是未读）", () => {
+  const html = renderSessionDot({ status: "idle", unread: true });
+  assert.match(html, /class="session-status-dot is-unread"/);
+  assert.doesNotMatch(html, /data-session-unread/, "tone=unread 已表达未读，不得叠第二份标记");
+  assert.match(html, /aria-label="已完成，未读"/);
+});
+
+test("sessionToneLabel：忙家族的精确词必须把未读并进可访问名称", () => {
+  assert.match(sessionToneLabel({ status: "running", unread: true }), /未读/);
+  assert.equal(sessionToneLabel({ status: "running", unread: true }), "进行中 · 未读");
+  assert.equal(sessionToneLabel({ status: "pending", unread: true }), "等待中 · 未读");
+  assert.equal(sessionToneLabel({ status: "queued", unread: true }), "排队中 · 未读");
+  assert.equal(sessionToneLabel({ status: "restoring", unread: true }), "恢复中 · 未读");
+  // 没有未读事实时词不变（不得给每一行都挂"未读"）。
+  assert.equal(sessionToneLabel({ status: "running", unread: false }), "进行中");
+  assert.equal(sessionToneLabel({ status: "running" }), "进行中");
+});
+
 // ── 结构门禁：判据只有一处 ─────────────────────────────────────
 
 test("状态点词表与文字 chip 词表互斥（同一状态不同时出现色点与徽标）", () => {
@@ -213,4 +263,19 @@ test("styles.css 给 5 种 tone 各自一条只切语义色的规则", async () 
   assert.doesNotMatch(rules, /#[0-9a-fA-F]{3,6}/, "状态点不得写死色值，必须走 --status-* token");
   // 只允许颜色过渡，不许布局属性参与。
   assert.doesNotMatch(rules, /transition:[^;]*(width|height|margin|padding|top|left)/);
+});
+
+test("styles.css：未读与忙态不换色，只叠一条静止的未读光环规则", async () => {
+  const css = await readFile(new URL("./styles.css", import.meta.url), "utf8");
+  // 语义色归属不变（未读=done 绿、忙态=info 蓝，二者不共用 class 也不共用 token）。
+  assert.match(css, /\.session-status-dot\.is-unread\s*\{\s*background:\s*var\(--status-done\)\s*;?\s*\}/);
+  assert.match(css, /\.session-status-dot\.is-running\s*\{\s*background:\s*var\(--status-info\)\s*;?\s*\}/);
+  // 正交标记规则只有一条，且只读既有 token。
+  const marks = css.match(/\.session-status-dot\[data-session-unread="true"\]\s*\{[^}]*\}/g) || [];
+  assert.equal(marks.length, 1, `未读正交标记规则应当只有 1 条，现状 ${marks.length} 条`);
+  assert.match(marks[0], /box-shadow:\s*0 0 0 2px color-mix\(in srgb, var\(--status-done\) 55%, transparent\)/);
+  // 静止：不引入 animation / transition / 循环动画（宪法 §1.5）。
+  assert.doesNotMatch(marks[0], /animation|transition|@keyframes/);
+  // 括号闭合（避免把后面的 tone 规则吞进同一条规则里）。
+  assert.equal((marks[0].match(/\{/g) || []).length, 1);
 });

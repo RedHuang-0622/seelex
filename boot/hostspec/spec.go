@@ -76,6 +76,13 @@ type Execution struct {
 	// 一个落点：派工方在请求上给路径，子进程收口时自己写。父侧读这份文件，不再拿
 	// Summary 预览冒充正文。
 	OutputPath string `json:"output_path,omitempty"`
+	// ParentCap 是**父会话对子代理的权限上限** = 父会话的权限档（四模式 id；解码与
+	// 预设展开在 backend/tool/registry；空 = 不设上限）。
+	//
+	// 为什么它必须走到 spec 上：父档只在**派发那一刻**的父进程里存在（派发方是唯一
+	// 拿得到父会话模式的人），子进程与宿主不共享内存，重新算不出来。放 spec 的同一个
+	// 理由与 ToolsPolicy 相同——造不出第二份事实。本层只搬运不解读。
+	ParentCap string `json:"parent_cap,omitempty"`
 }
 
 // Lease 是 spec 的**租约**段：写权的预期身份（读完即删之后，这段是"派工

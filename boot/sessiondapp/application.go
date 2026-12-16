@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"path/filepath"
 	"strings"
 	"time"
@@ -105,6 +106,22 @@ type InitialSessionOptions struct {
 	DotDigestRefresher DotDigestRefresher
 }
 
+// sessionStatusPortsFromLiveEvents 把宿主上报通道窄化成状态事实上报面（F4）。
+//
+// 窄化失败（通道在、但没实现 sessionFactPublisher）是**静默降级**：返回零值端口，
+// 应用层在 `NoteChat == nil` 处直接返回 —— 用户会完全没有未读/红点。不改签名、
+// 不改契约的前提下，这里至少留下一行可见记录。
+func sessionStatusPortsFromLiveEvents(liveEvents contract.LiveEventPublisher) assembly.SessionStatusPorts {
+	publisher, ok := liveEvents.(sessionFactPublisher)
+	if !ok {
+		if liveEvents != nil {
+			log.Printf("[session-status] 宿主上报通道 %T 未实现 sessionFactPublisher：未读/失败红点将整体缺失", liveEvents)
+		}
+		return assembly.SessionStatusPorts{}
+	}
+	return NewSessionStatusPorts(publisher)
+}
+
 func InitApplication(
 	eng *host.EnginePort, runtime *assemble.Runtime, plugins *plugin.Manager,
 	sessions *host.SessionManager, skills *skill.Registry,
@@ -168,9 +185,7 @@ func InitApplication(
 		liveEvents = initialSession[0].LiveEvents
 		// 展示状态事实（未读 / 模型原因失败）：sessiond 只**上报观察**，账本与判据
 		// 由 hub 托管（F4）。没有宿主上报通道时保持零值 = 不落盘、不伪造。
-		if publisher, ok := liveEvents.(sessionFactPublisher); ok {
-			ports.SessionStatus = NewSessionStatusPorts(publisher)
-		}
+		ports.SessionStatus = sessionStatusPortsFromLiveEvents(liveEvents)
 	}
 	pluginPort := host.PluginPort{Manager: plugins, Runtime: runtime}
 	service, err := assembly.New(application.Dependencies{

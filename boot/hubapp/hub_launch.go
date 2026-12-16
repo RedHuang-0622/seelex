@@ -262,8 +262,14 @@ func (l *SessiondLauncher) buildChildLaunchCommand(request apphub.LaunchRequest,
 }
 
 // writeChildSpec 生成下级会话的启动 spec（沿用 hostspec.Spec，Task 留空）。
-// profile 的解析复用 backend/engine/agentprofile.ResolveForDispatch：不存在或不可派发
+// profile 的解析复用 backend/engine/agentprofile.ResolveDispatchInput：不存在或不可派发
 // 都显式失败。没有 profile 时只写执行面（kind / tools_policy），角色名留空。
+//
+// 写进 spec 的 role_name 是 **Agent Profile id**（如 `backend-coding`），不是显示名
+// （用户裁决 2026-12）：这一格随后会原样流进子进程的装配面——溯源 Launch.Profile、
+// register 报的 SubsessionIdentity.Role 与会话首事件的 role_name。三处都必须是 id，
+// 因为前端拿它当 identicon seed（写显示名会让 hub 重启/reindex 后头像换人），
+// 而「后端编码 / Backend Coding」这种名字只由前端按 id 查表渲染。
 func (l *SessiondLauncher) writeChildSpec(request apphub.LaunchRequest, workspaceID string) (string, error) {
 	launch := request.ChildLaunch
 	if launch == nil {
@@ -275,11 +281,13 @@ func (l *SessiondLauncher) writeChildSpec(request apphub.LaunchRequest, workspac
 		if err != nil {
 			return "", fmt.Errorf("boot: 打开 Agent Profile 注册表失败（profile=%s）: %w", profileID, err)
 		}
-		resolved, err := profiles.ResolveForDispatch(profileID)
+		// ResolveDispatchInput 也认「老档案里存的显示名」（历史兼容，不改数据）：
+		// 认回同一个 profile 后，写进 spec 的仍是它的 id。
+		resolved, err := profiles.ResolveDispatchInput(profileID)
 		if err != nil {
 			return "", fmt.Errorf("boot: 档案里的 Agent Profile 不可派发（profile=%s）: %w", profileID, err)
 		}
-		member.RoleName = resolved.Name
+		member.RoleName = resolved.ID
 		member.SystemPrompt = resolved.SystemPrompt
 		member.Plugins = resolved.Plugins
 		if member.ToolsPolicy == "" {
@@ -294,6 +302,8 @@ func (l *SessiondLauncher) writeChildSpec(request apphub.LaunchRequest, workspac
 			SessionID:         strings.TrimSpace(request.SessionID),
 			ParentUPID:        strings.TrimSpace(request.ParentUPID),
 			ParentWorkspaceID: strings.TrimSpace(workspaceID),
+			// 父子封顶：父档在派发那一刻才拿得到，只能随 spec 交给子进程（本层不解读）。
+			ParentCap: strings.TrimSpace(launch.ParentCap),
 		},
 	}
 	data, err := json.MarshalIndent(spec, "", "  ")

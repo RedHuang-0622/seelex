@@ -372,7 +372,7 @@ func handleSessionCreate(ctx context.Context, s *Server, conn *connState, frame 
 	// 建档成功即把边记进内存图（两侧落盘由上级/下级进程各自完成，hub 不写会话目录）：
 	// 边先生效，turn.on 才会按图先把上级叫齐、并按图判归属。
 	if parentID != "" {
-		launch := &dto.SessionLaunch{Kind: params.Child.Kind, Profile: params.Child.Profile, ToolsPolicy: params.Child.ToolsPolicy, Workspace: params.Child.Workspace, Persistence: params.Child.Persistence}
+		launch := &dto.SessionLaunch{Kind: params.Child.Kind, Profile: params.Child.Profile, ToolsPolicy: params.Child.ToolsPolicy, Workspace: params.Child.Workspace, ParentCap: params.Child.ParentCap, Persistence: params.Child.Persistence}
 		s.opts.Graph.PutEdge(dto.SessionPointerEdge{
 			ParentID: parentID, ChildID: sessionID, Active: true,
 			MilestoneID: strings.TrimSpace(params.Child.MilestoneID),

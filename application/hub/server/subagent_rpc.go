@@ -105,6 +105,12 @@ func handleExecutionSubagentList(ctx context.Context, s *Server, _ *connState,
 //   - 两边都有：身份与 MilestoneID 取图（图是"我名下有哪些下级"的权威来源），
 //     标题/状态/最近回合终态由索引行与状态账本补，取不到就保持原值（不伪造）；
 //   - 只在图里：新增一行（SubID = SessionID = 子会话 ID），索引里没有标题/状态就留空。
+//
+// role（Agent Profile id）两边都不靠索引行：索引投影是**内存态**（`eviction.go`），
+// 「刚派发还没注册」与「hub 重启/reindex 之后」这两个窗口里投影行的 role 必空。
+// 权威读口是图索引里派发时写下的 provenance（`session.create{child}` 落 Launch，
+// 见 methods.go），所以 role 一律从 `Launch.Profile` 补，且**非空才覆盖**索引里已有
+// 的那一格（与 `mergeSubsessionIdentity` 同口径）。
 func (s *Server) mergeGraphChildren(ctx context.Context, parentID string, rows []contracthub.SubsessionSummary) []contracthub.SubsessionSummary {
 	edges := s.opts.Graph.ChildrenOf(parentID)
 	if len(edges) == 0 {
@@ -129,7 +135,7 @@ func (s *Server) mergeGraphChildren(ctx context.Context, parentID string, rows [
 		index, merged := position[childID]
 		if !merged {
 			row := contracthub.SubsessionSummary{
-				SubsessionIdentity: contracthub.SubsessionIdentity{SubID: childID},
+				SubsessionIdentity: contracthub.SubsessionIdentity{SubID: childID, Role: s.graphLaunchProfile(childID)},
 				SessionID:          childID,
 				MilestoneID:        edge.MilestoneID,
 			}
@@ -140,6 +146,10 @@ func (s *Server) mergeGraphChildren(ctx context.Context, parentID string, rows [
 		row := rows[index]
 		row.SessionID = childID
 		row.MilestoneID = edge.MilestoneID
+		// 非空才覆盖：索引投影里已经带 role 的那一行不被空 Launch 抹掉。
+		if row.Role == "" {
+			row.Role = s.graphLaunchProfile(childID)
+		}
 		if title, status, lastTurn := s.childSessionFacts(ctx, childID); title != "" || status != (dto.SessionStatus(0)) || lastTurn != dto.TurnUnknown {
 			if title != "" {
 				row.Title = title
@@ -154,6 +164,22 @@ func (s *Server) mergeGraphChildren(ctx context.Context, parentID string, rows [
 		rows[index] = row
 	}
 	return append(rows, added...)
+}
+
+// graphLaunchProfile 读图索引里这个下级的启动档案，取其中的 Agent Profile id。
+//
+// 它是 hub 侧 role 的唯一权威来源：派发时 `session.create{child}` 已把 profile 写进
+// provenance（methods.go），索引投影那一路是内存态、窗口期必空。图缺席、档案缺席或
+// profile 为空时一律回 ""（调用方保持原值，不伪造）。
+func (s *Server) graphLaunchProfile(childID string) string {
+	if s.opts.Graph == nil {
+		return ""
+	}
+	launch := s.opts.Graph.LaunchOf(childID)
+	if launch == nil {
+		return ""
+	}
+	return strings.TrimSpace(launch.Profile)
 }
 
 // lastTurnStatusReader 是 subagent_rpc 侧消费最近回合状态的窄端口（由 sessionunit.Residency 结构满足）。

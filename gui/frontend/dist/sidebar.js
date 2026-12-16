@@ -5,6 +5,8 @@
 // 标题截断（原 truncateTitle）已删除：会话条目改成「标题段 + ⋯ 段」后，标题段
 // 由 CSS 省略号按栏宽截断，完整标题 + 时间 + token 走共享提示气泡；在数据层把
 // 标题砍成固定字数会让同前缀的会话无法区分（真机上有多个「继续完善…」）。
+import { isAsyncCompletionNotice } from "./async-notice.js";
+
 export const TITLE_TAILS_KEY = "seelex.session-title-tails";
 
 function defaultStorage() {
@@ -61,6 +63,9 @@ export function titleSuffix(number) {
 export function sessionTitleFromMessages(messages = []) {
   for (const message of Array.isArray(messages) ? messages : []) {
     if (message?.role !== "user") continue;
+    // 应用自动提交的作业完成通知不配当会话标题（判据唯一在 async-notice.js）：
+    // 真人的第一条发言还没出现时，宁愿空着走 sessionDisplayTitle 的兜底词。
+    if (isAsyncCompletionNotice(message)) continue;
     const content = String(message?.content || "").trim();
     if (!content) continue;
     const line = content.split(/\r?\n/, 1)[0].trim();

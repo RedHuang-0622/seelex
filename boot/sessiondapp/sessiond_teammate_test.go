@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
+	"github.com/RedHuang-0622/Seele/tools/permission/defaultpolicy"
 	"github.com/RedHuang-0622/Seele/types"
 
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
@@ -234,6 +235,19 @@ func TestSpecReadThenDeletedAndHashInFirstEvent(t *testing.T) {
 	if payload["spec_hash"] != wantHash {
 		t.Fatalf("会话首事件缺 spec_hash：%v", payload)
 	}
+	// 无头放行留痕（不新增契约字段，落在同一条既有事实里）：这一轮按什么判。
+	// 缺这一格，首事件只说"装了什么"、不说"按什么判"——事后没人能证明这一轮是
+	// 零审批卡放行的，也读不出沙箱档收窄到哪一档。
+	//
+	// 这里**不再有 approval_policy 一格**（2026-12-07 用户裁决："派出的工单下面审批
+	// 挡位直接干掉不用，跟着权限档来"）：审批不是旋钮，留痕只报沙箱那一格。
+	if _, written := payload["approval_policy"]; written {
+		t.Fatalf("会话首事件不该再有 approval_policy（审批跟着权限档走，不是独立旋钮）：%v", payload["approval_policy"])
+	}
+	// 沙箱档取自派工单（同一份映射）：spec 的 tools_policy=readonly → read_only。
+	if payload["mandate_sandbox"] != string(defaultpolicy.SandboxReadOnly) {
+		t.Fatalf("会话首事件缺有效沙箱档（readonly 派工单 → read_only）：%v", payload)
+	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -243,6 +257,74 @@ func TestSpecReadThenDeletedAndHashInFirstEvent(t *testing.T) {
 	// 提示词正文**不进**事件：首事件是一条可核对的事实，不是 spec 的第二份副本。
 	if strings.Contains(string(encoded), "你是 impl") {
 		t.Fatalf("首事件不该带提示词正文：%s", encoded)
+	}
+}
+
+// TestParentCapReachesSpecWiringAndFirstEvent 钉住父子封顶的**搬运与留痕**：
+//
+//	spec.execution.parent_cap（父会话的权限档，四模式 id）→ wiringFromSpec →
+//	  TeammateWiring.ParentCap → turnContext（WithDelegatedExecution 第三格）
+//	  → 判定面在 knobsFor 解档并应用；
+//	会话首事件只报**沙箱那一格**（mandate_sandbox，封顶之后的），与判定口径同源
+//	  （toolreg.DelegatedMandateAudit），非空时另落一条 parent_cap 事实——"谁把这一轮
+//	  封到了这一档"可核对；
+//	**approval_policy 这一格已删**（裁决：审批挡位直接干掉不用，跟着权限档来）。
+func TestParentCapReachesSpecWiringAndFirstEvent(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "spec.json")
+	// 父会话的权限档 = plan（read_only × high）+ readwrite 派工单：封顶后沙箱被父档
+	// 封到 read_only（"子不得被抬得比父高"）。approval 不是旋钮，首事件也不再落它。
+	parentCap := string(defaultpolicy.ModePlan)
+	raw := []byte(`{
+	  "role_name": "impl",
+	  "tools_policy": "readwrite",
+	  "execution": {"surface": "hub", "parent_upid": "upid-parent", "parent_cap": "` + parentCap + `"}
+	}`)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatalf("写 spec: %v", err)
+	}
+	spec, _, err := LoadTeammateSpec(path)
+	if err != nil {
+		t.Fatalf("LoadTeammateSpec: %v", err)
+	}
+	if spec.Execution.ParentCap != parentCap {
+		t.Fatalf("spec 解析丢了 execution.parent_cap：%+v", spec.Execution)
+	}
+	wiring := wiringFromSpec(spec)
+	if wiring.ParentCap != parentCap {
+		t.Fatalf("wiringFromSpec 丢了父会话的权限档：ParentCap=%q，want %q", wiring.ParentCap, parentCap)
+	}
+	if err := validateTeammateWiring(&wiring); err != nil {
+		t.Fatalf("validateTeammateWiring: %v", err)
+	}
+
+	payload := wiring.firstEventPayload(SessiondRoleSubsession, SessiondKindTeammate)
+	audit := toolreg.DelegatedMandateAudit(wiring.ToolsPolicy, wiring.ParentCap)
+	if payload["mandate_sandbox"] != audit {
+		t.Fatalf("会话首事件的 mandate_sandbox=%v 与判定口径 %q 不同源：留痕会骗人",
+			payload["mandate_sandbox"], audit)
+	}
+	if payload["mandate_sandbox"] != string(defaultpolicy.SandboxReadOnly) {
+		t.Fatalf("封顶后沙箱档 = %v，want read_only（父档 plan 把它封到只读）", payload["mandate_sandbox"])
+	}
+	if payload["parent_cap"] != parentCap {
+		t.Fatalf("会话首事件缺父会话的权限档 parent_cap：%v", payload["parent_cap"])
+	}
+	// 审批不是旋钮：这一格已从留痕里删除（2026-12-07 用户裁决："派出的工单下面审批
+	// 挡位直接干掉不用，跟着权限档来"）。它回来了就是旧的两旋钮口径回归。
+	if _, written := payload["approval_policy"]; written {
+		t.Fatalf("首事件不该再有 approval_policy（审批跟着父档走，不是一个独立旋钮）：%v", payload["approval_policy"])
+	}
+
+	// 不设上限（父是主会话 / Dot master 全权，或旧 spec）：沙箱回到请求档，且不写
+	// parent_cap 这一格——常规路径的留痕不多一格。
+	plain := TeammateWiring{RoleName: "impl", ToolsPolicy: ToolsPolicyReadWrite}
+	plainPayload := plain.firstEventPayload(SessiondRoleSubsession, SessiondKindTeammate)
+	if plainPayload["mandate_sandbox"] != string(defaultpolicy.SandboxWorkspaceWrite) {
+		t.Fatalf("不设上限时沙箱档应取请求档 workspace_write，实得 %v", plainPayload["mandate_sandbox"])
+	}
+	if _, written := plainPayload["parent_cap"]; written {
+		t.Fatalf("不设上限时不写 parent_cap（常规路径留痕不变）：%v", plainPayload["parent_cap"])
 	}
 }
 

@@ -32,7 +32,6 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 | `sessiond_assembly.go` | 无窗口会话宿主的 Runtime/Store/Application 装配；内含冷启动分段探针（`probeStage`）。 |
 | `sessiond_idle.go` | 空闲休眠策略；不关闭连接、不主动退出。 |
 | `sessiond_inflight.go` | 在途回合标记与恢复读数。 |
-| `sessiond_topology.go` | 上级进程写自己拓扑表的那一笔（B5 步骤 4）：`SubsessionSpawnerOptions.OnChildSpawned` 在派发成功后回调 `recordChildPointer`，经 `store/sessiontopology.AppendPointerIn` 追加一行在册指针（同一 child 幂等）。单写者：上级侧只由上级进程写；缺 store 或项目作用域解析为空时不写并留一行原因。 |
 | `sessiond_provenance.go` | 下级会话首次启动时把自己的溯源（`--parents` + 启动信息）写进档案（B5/E4）。单写者：只有下级进程写这一块，hub 只读。hub 按档案拉起（带 `--parents`）的下级**不装父进程监控**——它与父宿主没有进程从属关系，父被淘汰/重启时它必须继续活着（D24）。 |
 | `child_sessions_hub.go` | 下级会话作业端口（`registry.ChildSessions` / `Milestones`）的 hub 适配器（B6-2）：`Spawn` 走 `session.create{child}` → `turn.on`，`Send`/`Stop` 走 `turn.on`/`turn.off`，`Close` 走 `session.archive`，`List` 只读 `execution.subagent_list`，`Output` 以 700ms 有界轮询（不持会话锁），`Ready` 读本会话自己的拓扑表并填入未完成依赖，`Upsert` 经 `store/sessiontopology.UpsertMilestoneIn` 落盘（`goal_milestone` 的唯一写入口）。hub 客户端在 `AfterRegister` 绑定、拓扑表在装配打开 store 后绑定；未绑定即显式回错。两个端口各有 `List`，故实现拆成 `childSessionHub` 与 `childMilestonesHub` 两个结构。 |
 | `child_completion_watch.go` | 下级会话终态观察者：收到派发/追问活动信号或名下仍有未终态下级时，按节奏对账 `ReconcileChildSessions` 并触发既有的作业变化信号，让 `CompletionApplication` 对空闲父会话回填下级终态；下级全部终态后停掉节拍，只等下一次活动信号。 |

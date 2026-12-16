@@ -212,3 +212,59 @@ go test ./backend/engine/assemble/... ./backend/tool/computer/... -count=1
 | `TestResolveUserDocumentsBuildsMessageMetadata` | 文档元数据顺序保留、按 ref 去重、跨会话/未知 ref 整条失败 |
 | `TestReadUserDocumentReturnsBytes` | 读回原字节与 MIME；跨会话 / 缺会话 / 缺 ref 显式失败 |
 | `TestNilMediaDocumentSurfaceIsInert` | 零值 `*SessionMedia` 的文档面显式报错，不 panic |
+
+### attachment.go
+
+附件处置（原 `backend/tool/io/attachment` 包，2026-12-17 并入本包，以保持 sessiond 二进制的
+依赖闭包不新增包）。把「手上已有的附件」变成「provider 端点真的能收的载体」：图片原样走附件
+通道，文档按端点实际能力降级为内联文本或诊断说明。
+
+**为什么是「并进来」而不是在 allowlist 登记**：本包已在 `e2e/testdata/sessiond_binary_closure_allowlist.json`
+的 170 条之内，而 `internal/host/runtime_port.go`（唯一生产消费方，走 `PlanFor`）本就
+在 sessiond 闭包里。原样保留独立包会让双入口闭包各多一个未登记包（并集 171 > 上限 170），
+登记就等于把 165/162/170 三个「只许收缩」的上限一起抬一格。整包并入后闭包回落到
+sessiond=165 / dot-sessiond=162 / 并集=170，**allowlist 一条未加、上限一个未抬**——
+故这份合并理由只记在这里，allowlist 里没有对应条目可写。
+
+- `func PlanFor(files []types.FilePart) Plan` — 按 `FileKind` 分流：图片原样保留，文档走文本内联或诊断。
+- `func (p Plan) TextSuffix() string` — 返回可直接拼到提问后面的内联文本（没有内联内容时为空串）。
+- 单文档内联上限 `Limit = 256 KiB`：内联既吃上下文也吃 token，超限降级为诊断，绝不静默丢弃。
+
+#### 为什么文档必须降级
+
+真机实测（`api.deepseek.com` / `deepseek-v4-flash`）的结论：
+
+| 通道 | 结果 |
+|---|---|
+| 图片 `image_url` | 通（模型能答出图里的颜色） |
+| OpenAI 官方嵌套形状 `{"type":"file","file":{...}}` | 400：端点读的是**扁平**字段 |
+| 扁平 `{"type":"file","file_data":…,"filename":…}` | 只认 webp/png/jpeg/gif，PDF/text 一律 400 |
+| `/files` 上传（`purpose=user_data`） | 同样只收图片，PDF 400 |
+| Anthropic 兼容端点的 document block | 200 但内容不进模型（回答为空） |
+
+所以**文档通道在这个端点上不存在**。硬塞的正确做法是降级：能当文本读的内联成文本
+（同问法真机验证过，模型能原样答出附件里的编号），不能读的给诊断——绝不静默丢弃。
+
+```mermaid
+flowchart LR
+    IN["调用方手上的附件<br/>types.FilePart[]"] --> PLAN["PlanFor 按 FileKind 分流"]
+    PLAN -->|是图片| FILES["Files：原样交给 provider 附件通道"]
+    PLAN -->|是文档| TEXT{"能当文本读？"}
+    TEXT -->|能| INLINE["Text：内联进提问"]
+    TEXT -->|不能| NOTE["Notes：诊断说明（写给人看）"]
+    FILES --> OUT["Plan 结果"]
+    INLINE --> MODEL["ModelText：内联正文或 <attachment status=not-inlined> 诊断"]
+    NOTE --> MODEL
+    MODEL --> OUT
+    LIMIT["单文档内联上限 256 KiB<br/>超限只给诊断"] -.-> INLINE
+```
+
+### attachment_test.go
+
+| 测试 | 钉住什么 |
+|---|---|
+| `TestPlanForSeparatesImageAndDocument` | 图片原样保留给附件通道，文档内联成带来源标注的文本并留处置说明 |
+| `TestPlanForInlineDecision` | 内联判定表：text/json/+json/嗅探内联；PDF/docx/非 UTF-8/超限/空内容给诊断 |
+| `TestInlineKeepsAttachmentBodyReadable` | 内联保留正文、去尾部空行，文件名里的引号被规整 |
+| `TestPlanForModelTextCarriesInlineContentAndDiagnostics` | ModelText 含内联正文与可行动诊断，图片不混入 |
+| `TestPlanForEmptyInput` | 空输入产出空处置 |

@@ -162,7 +162,7 @@ func TestMergedConfigSubagentAndEmployee(t *testing.T) {
 
 	// 员工（readwrite）：同一条 mandate 判据（派工单携带沙箱档，不再是"员工主体位表"）。
 	empCtx := toolreg.WithDelegatedExecution(
-		toolspermission.WithSessionID(context.Background(), "role-1"), "worker", dto.ToolPolicyReadWrite)
+		toolspermission.WithSessionID(context.Background(), "role-1"), "worker", dto.ToolPolicyReadWrite, "")
 	if ran, err := run(empCtx, "write_file", `{"path":"a.txt"}`); err != nil || ran != 1 {
 		t.Fatalf("员工在沙箱内的写应放行：err=%v ran=%d", err, ran)
 	}

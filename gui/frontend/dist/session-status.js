@@ -93,12 +93,25 @@ export function deriveSessionTone(facts = {}) {
   return SESSION_TONE.IDLE;
 }
 
+// unreadSuffix 把**正交事实**"未读"并进一个已经由颜色表达的语气词里。
+//
+// 为什么需要它：颜色只能画**一种**语气（优先级裁决在 deriveSessionTone，未读排在
+// 忙态之后），所以"进行中 + 未读"这一行的色点只能画成忙态的蓝。词不能跟着被吞——
+// 否则读屏用户与视觉用户一样分不开"进行中"与"进行中，而且有没看过的新内容"。
+function unreadSuffix(label, facts) {
+  return Boolean(facts?.unread) ? `${label} · 未读` : label;
+}
+
 // sessionToneLabel 给出状态点的可访问名称：精确词优先（排队中 / 恢复中 / 草稿 / 已归档），
 // 没有精确词时退回该语气的兜底词。它只服务"这一行现在是什么状态"，不参与颜色判定。
 export function sessionToneLabel(facts = {}) {
   const status = normalizeStatus(facts?.status);
   if (status === AWAITING_STATUS || approvalCountOf(facts) > 0) return STATUS_LABELS[AWAITING_STATUS];
-  if (STATUS_LABELS[status]) return STATUS_LABELS[status];
+  if (STATUS_LABELS[status]) {
+    // 忙家族（进行中 / 排队中 / 恢复中 / 等待中）的精确词会压掉未读，所以这一支
+    // 必须把未读并进去。草稿 / 已归档不是状态点表达的语气（走文字徽标），不并。
+    return RUNNING_STATUSES.has(status) ? unreadSuffix(STATUS_LABELS[status], facts) : STATUS_LABELS[status];
+  }
   return SESSION_TONE_LABELS[deriveSessionTone(facts)] || SESSION_TONE_LABELS[SESSION_TONE.IDLE];
 }
 
@@ -107,10 +120,19 @@ export function sessionToneLabel(facts = {}) {
 // 刻意静止：只有"颜色"承载状态（宪法 A08：状态从 running 切到 done/failed 只换语义色，
 // 不使用弹跳/呼吸/扫光）。因此这里不输出 data-motion-*，也不带着动画属性——
 // 静止行上持续播放的循环动画是宪法 §1.5 的禁止项。
+//
+// 未读是**正交事实**：tone 只画一种颜色（优先级裁决 `awaiting > running > failed >
+// unread > idle` 不变），但"这一格还有没看过的内容"不该因为 status 还属于忙家族
+// 就整条消失——所以并排输出一个独立标记 `data-session-unread="true"`，由 CSS 在
+// 既有语义色上叠一枚静止光环（颜色仍是 is-${tone}）。tone 已经是 unread 时不重复
+// 标记：绿点本身就是未读。
 export function renderSessionDot(facts = {}) {
   const tone = deriveSessionTone(facts);
   const label = escapeHtml(sessionToneLabel(facts));
-  return `<span class="session-status-dot is-${tone}" role="img" aria-label="${label}" data-session-tone="${tone}"></span>`;
+  const unreadMark = tone !== SESSION_TONE.UNREAD && Boolean(facts?.unread)
+    ? ' data-session-unread="true"'
+    : "";
+  return `<span class="session-status-dot is-${tone}"${unreadMark} role="img" aria-label="${label}" data-session-tone="${tone}"></span>`;
 }
 
 // ── 当前视图会话的实时事实（第二个写作方）──────────────────────

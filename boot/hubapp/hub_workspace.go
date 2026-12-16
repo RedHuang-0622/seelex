@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/internal/host/workspaceadapter"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 	storeworkspace "github.com/RedHuang-0622/seelex/store/workspace"
 )
@@ -69,4 +71,28 @@ func (b *hubWorkspaceBinder) SessionWorkspace(_ context.Context, sessionID strin
 		return "", false
 	}
 	return ws.ID, true
+}
+
+// WorkspaceCatalog 是板自己回答 `workspace.read(op=catalog)` 的读面（可选端口
+// `workspaceCatalogSource`，见 application/hub/server/account_read_rpc.go）。
+//
+// 为什么在板侧答：catalog 是**持久事实**（`workspace_index.json` 的项目清单 +
+// 会话→工作区绑定表），不是会话宿主的运行态；走宿主就要过 invokeOwner→Wake，
+// 冷启动首帧会凭空拉起一个空闲 sessiond（P0-3，gui/README.md）。
+//
+// 两条纪律：
+//   - 投影走 internal/host/workspaceadapter 的 Port.List()——与宿主侧
+//     `workspace.Projection()` 是同一份 store→protocol 转换（显示名回退、口令只
+//     以 GitPasswordSet 出现），这里不写第二套；
+//   - 投影前先 Refresh：绑定表是跨进程共享文件，会话进程可能刚写过（"绑定即绑定"），
+//     不刷会把刚绑好的会话读成「未关联会话」。
+func (b *hubWorkspaceBinder) WorkspaceCatalog() ([]protocol.WorkspaceInfo, map[string]string, error) {
+	if b == nil || b.repo == nil {
+		return nil, nil, errors.New("hub: workspace catalog source is not configured")
+	}
+	if err := b.repo.Refresh(); err != nil {
+		return nil, nil, fmt.Errorf("refresh workspace repo: %w", err)
+	}
+	workspaces := workspaceadapter.Port{Repo: b.repo}.List()
+	return workspaces, b.repo.AllBindings(), nil
 }

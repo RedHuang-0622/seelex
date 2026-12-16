@@ -406,10 +406,20 @@ func TestJudgeSandboxEscapeDeniedInEveryMode(t *testing.T) {
 }
 
 // delegatedProbeCtx 造一个被委派执行面 ctx（派工单 + 会话号，与角色回合同形）。
+// parentCap 留空 = 不设父子上限（父是主会话 / Dot master 那一支）。
 func delegatedProbeCtx(sessionID string) context.Context {
 	return WithDelegatedExecution(
 		toolspermission.WithSessionID(context.Background(), sessionID),
-		"worker", dto.ToolPolicyReadWrite,
+		"worker", dto.ToolPolicyReadWrite, "",
+	)
+}
+
+// delegatedProbeCtxWithCap 是带**父会话权限档**的被委派面 ctx：父档是四模式 id
+// （confirm / auto_high / plan / full；worker agent 在派下一层时就是这条路径）。
+func delegatedProbeCtxWithCap(sessionID, parentCap string) context.Context {
+	return WithDelegatedExecution(
+		toolspermission.WithSessionID(context.Background(), sessionID),
+		"worker", dto.ToolPolicyReadWrite, parentCap,
 	)
 }
 
@@ -501,6 +511,223 @@ func TestDelegatedPlaneIgnoresHostMode(t *testing.T) {
 	manualHost := newJudgeProbe(t, root, dto.PermissionTierManual, nil, "allow")
 	if err, ran, approvals := manualHost.call(ctx, "write_file", `{"path":"a.txt"}`); err != nil || ran != 1 || approvals != 0 {
 		t.Fatalf("宿主 manual 不得把被委派面的写降级：err=%v ran=%d approvals=%d", err, ran, approvals)
+	}
+}
+
+// TestDelegatedPlaneMandateKnobsComeFromDispatchOrder 是"委派面两个判定旋钮来自派工单"
+// 的**阴性对照**（补在 TestDelegatedPlaneIgnoresHostMode 旁边，不改它的断言）：
+//
+//	无父档上限时 Approval 恒为 never（执行面零审批卡，宿主装了什么审批处理器都开不出卡）；
+//	Sandbox 取自派工单（readonly → read_only，readwrite / 未收窄 → workspace_write）。
+//
+// 两处必须说同一个数：判定面读到的沙箱（knobsFor，真判定读它）与审计留痕面的读数
+// （DelegatedMandateAudit，会话首事件写它）——留痕若与判定分叉，审计读到一档、实际
+// 判在另一档，这份留痕就成了假的。**两边各算各的（不共用函数）**，一致性靠这条测试
+// 钉住（用户裁决："解耦的东西直接不抽象出来一个共用函数"）。
+// 行为侧再由真实 registry 钉一次：read_only 派工单下写盘被拒（零审批卡），readwrite
+// 派工单下放行。
+func TestDelegatedPlaneMandateKnobsComeFromDispatchOrder(t *testing.T) {
+	root := t.TempDir()
+	cases := []struct {
+		name   string
+		policy string
+		want   defaultpolicy.SandboxMode
+		// writeAllowed 是 read_only / workspace_write 的行为侧证（沙箱档不是摆设）。
+		writeAllowed bool
+	}{
+		{"readonly 派工单", dto.ToolPolicyReadonly, defaultpolicy.SandboxReadOnly, false},
+		{"readwrite 派工单", dto.ToolPolicyReadWrite, defaultpolicy.SandboxWorkspaceWrite, true},
+		{"未收窄（mandate 取缺省）", dto.ToolPolicyInherit, defaultpolicy.SandboxWorkspaceWrite, true},
+	}
+	for _, tc := range cases {
+		// 宿主停在全权模式：委派面的旋钮**不得**被它传染（对照的一半）。
+		probe := newJudgeProbe(t, root, dto.PermissionTierFull, nil, "allow")
+		ctx := WithDelegatedExecution(
+			toolspermission.WithSessionID(context.Background(), "sess-worker"), "worker", tc.policy, "")
+
+		env := probe.gate.knobsFor(ctx, "sess-worker", true)
+		if env.Approval != defaultpolicy.ApprovalNever {
+			t.Fatalf("[%s] 无父档上限时委派面必须 Approval=never（零审批卡），实得 %q", tc.name, env.Approval)
+		}
+		if env.Sandbox != tc.want {
+			t.Fatalf("[%s] 委派面判定沙箱档 = %q，want %q（取自派工单）", tc.name, env.Sandbox, tc.want)
+		}
+		// 留痕面只报沙箱那一格（审批不是旋钮，不落留痕）。
+		if auditSandbox := DelegatedMandateAudit(tc.policy, ""); auditSandbox != string(env.Sandbox) {
+			t.Fatalf("[%s] 审计留痕沙箱 %q 与判定沙箱 %q 不同源：留痕会骗人",
+				tc.name, auditSandbox, env.Sandbox)
+		}
+		// 工具面同源（封顶后的沙箱允许什么，工具面就露什么）。
+		if got, want := probe.gate.ToolFaceForContext(ctx, "write_file"),
+			tc.want.Allows(defaultpolicy.FSWrite, false); got != want {
+			t.Fatalf("[%s] write_file 工具面 = %v，want %v（工具面必须与判定的沙箱同源）", tc.name, got, want)
+		}
+
+		err, ran, approvals := probe.call(ctx, "write_file", `{"path":"a.txt"}`)
+		if approvals != 0 {
+			t.Fatalf("[%s] 被委派面零审批卡，approvals=%d", tc.name, approvals)
+		}
+		if tc.writeAllowed {
+			if err != nil || ran != 1 {
+				t.Fatalf("[%s] 沙箱内写应放行：err=%v ran=%d", tc.name, err, ran)
+			}
+			continue
+		}
+		if err == nil || ran != 0 {
+			t.Fatalf("[%s] read_only 派工单下的写盘必须被拒：err=%v ran=%d", tc.name, err, ran)
+		}
+		assertAccessRefusal(t, err, "write_file", AccessRefusalReasonOutsideGrant)
+	}
+}
+
+// TestDelegatedPlaneParentCapClampsMandate 是上面那条一致性测试的**父子场景**扩展
+// （2026-12-07 用户裁决："子代理派发这个权限要看父亲是什么样的…子不得大于等于父"，
+// 以及"子代理必须 0 卡，越权直接否决不用上报，**派出的工单下面审批挡位直接干掉不用，
+// 跟着权限档来**"）。
+//
+// 它钉住四件事：
+//
+//	① 上限搬的是**父会话的权限档**（四模式 id）：判定面解档 → PresetFor →
+//	   沙箱 = stricter(请求沙箱, preset.Sandbox)（更严者胜）、审批 = preset.Approval；
+//	   无上限（父是主会话 / Dot master 且全权）时两格都是恒等（审批回到 never）。
+//	② 三面同源：knobsFor 的沙箱 == DelegatedMandateAudit（留痕，只一格）==
+//	   ToolFaceForContext（工具面）。三者各算各的（不共用函数），一致性靠这里钉。
+//	③ 审批不是旋钮：它只从父档预设里出来；**父档要人批 → 子的危险调用被拒**，
+//	   且处置是 **deny**（approvals==0、AccessRefusal、无卡文案），不是 ask、不是卡。
+//	④ 0 卡不变量不松：每一格都断言 approvals==0。
+func TestDelegatedPlaneParentCapClampsMandate(t *testing.T) {
+	root := t.TempDir()
+
+	cases := []struct {
+		name string
+		// parentCap 是父会话的权限档（四模式 id）；"" = 不设上限。
+		parentCap   string
+		policy      string
+		wantSandbox defaultpolicy.SandboxMode
+		// wantApproval 是父档预设里的那一格（无上限时 = never）。
+		wantApproval defaultpolicy.ApprovalPolicy
+		// writeAllowed / bashAllowed 是"审批轴退化成一位"的实锤：
+		// write_file 是 Routine、bash 是 Dangerous 且目标不可知。
+		writeAllowed bool
+		bashAllowed  bool
+	}{
+		{
+			// 常规路径：父是主会话 / Dot master（按口径全权）→ 两格恒等，逐字不变。
+			name: "父档 full × readwrite → 上限恒等（常规路径不动）", parentCap: string(defaultpolicy.ModeFull),
+			policy: dto.ToolPolicyReadWrite, wantSandbox: defaultpolicy.SandboxWorkspaceWrite,
+			wantApproval: defaultpolicy.ApprovalNever, writeAllowed: true, bashAllowed: true,
+		},
+		{
+			// 父档 confirm（审批 all）：沙箱不动，写盘与 bash 都被拒（ask → deny）。
+			name: "父档 confirm × readwrite → 危险调用被拒（deny，不是卡）", parentCap: string(defaultpolicy.ModeConfirm),
+			policy: dto.ToolPolicyReadWrite, wantSandbox: defaultpolicy.SandboxWorkspaceWrite,
+			wantApproval: defaultpolicy.ApprovalAll, writeAllowed: false, bashAllowed: false,
+		},
+		{
+			// 两轴都取严：父 confirm（沙箱 ws_write）+ 请求档 readonly（更严）→ read_only。
+			name: "父档 confirm × readonly → 沙箱取更严的那一档", parentCap: string(defaultpolicy.ModeConfirm),
+			policy: dto.ToolPolicyReadonly, wantSandbox: defaultpolicy.SandboxReadOnly,
+			wantApproval: defaultpolicy.ApprovalAll, writeAllowed: false, bashAllowed: false,
+		},
+		{
+			// 父档 auto_high（审批 high）：沙箱不动 —— 写盘（Routine）放行、bash 被拒。
+			name: "父档 auto_high × readwrite → 危险调用被拒、常规写放行", parentCap: string(defaultpolicy.ModeAutoHigh),
+			policy: dto.ToolPolicyReadWrite, wantSandbox: defaultpolicy.SandboxWorkspaceWrite,
+			wantApproval: defaultpolicy.ApprovalHigh, writeAllowed: true, bashAllowed: false,
+		},
+		{
+			// 父档 plan（沙箱 read_only × 审批 high）：退到只读沙箱，两样都被拒。
+			name: "父档 plan × readwrite → 沙箱被父档封到 read_only", parentCap: string(defaultpolicy.ModePlan),
+			policy: dto.ToolPolicyReadWrite, wantSandbox: defaultpolicy.SandboxReadOnly,
+			wantApproval: defaultpolicy.ApprovalHigh, writeAllowed: false, bashAllowed: false,
+		},
+		{
+			// 不设上限（父档读面拿不到 / 旧装配面）：审批回到 never，一切照旧。
+			name: "不设上限 × readwrite → 与裁决落地前逐字相同", parentCap: "",
+			policy: dto.ToolPolicyReadWrite, wantSandbox: defaultpolicy.SandboxWorkspaceWrite,
+			wantApproval: defaultpolicy.ApprovalNever, writeAllowed: true, bashAllowed: true,
+		},
+		{
+			// 认不出的档 fail-closed 到 confirm（最严），绝不读成"没有上限"。
+			name: "认不出的父档 → fail-closed 到 confirm", parentCap: "manual",
+			policy: dto.ToolPolicyReadWrite, wantSandbox: defaultpolicy.SandboxWorkspaceWrite,
+			wantApproval: defaultpolicy.ApprovalAll, writeAllowed: false, bashAllowed: false,
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			// 宿主停在全权模式：父档来自**显式搬运的那一格**，不是本进程的默认档
+			//（TestDelegatedPlaneIgnoresHostMode 钉的语义没被推翻，见下面的阴性对照）。
+			probe := newJudgeProbe(t, root, dto.PermissionTierFull, nil, "allow")
+			ctx := WithDelegatedExecution(
+				toolspermission.WithSessionID(context.Background(), "sess-child"),
+				"worker", tc.policy, tc.parentCap)
+
+			env := probe.gate.knobsFor(ctx, "sess-child", true)
+			if env.Sandbox != tc.wantSandbox {
+				t.Fatalf("封顶后沙箱档 = %q，want %q（更严者胜）", env.Sandbox, tc.wantSandbox)
+			}
+			if env.Approval != tc.wantApproval {
+				t.Fatalf("审批档 = %q，want %q（跟着父档的预设来；无上限时 never）", env.Approval, tc.wantApproval)
+			}
+			// 留痕面只有沙箱一格，且必须与判定读到的那一格相同。
+			if audit := DelegatedMandateAudit(tc.policy, tc.parentCap); audit != string(env.Sandbox) {
+				t.Fatalf("审计留痕 mandate_sandbox = %q，判定沙箱 = %q：留痕会骗人", audit, env.Sandbox)
+			}
+			// 工具面同源：封顶后的沙箱允许什么，工具面就露什么。
+			if got, want := probe.gate.ToolFaceForContext(ctx, "write_file"),
+				tc.wantSandbox.Allows(defaultpolicy.FSWrite, false); got != want {
+				t.Fatalf("write_file 工具面 = %v，want %v（工具面必须与封顶后的沙箱同源）", got, want)
+			}
+
+			// 行为侧：写盘（Routine）—— 只有审批档 = all 或沙箱 = read_only 时才拒。
+			err, ran, approvals := probe.call(ctx, "write_file", `{"path":"a.txt"}`)
+			if approvals != 0 {
+				t.Fatalf("被委派面零审批卡，approvals=%d", approvals)
+			}
+			if tc.writeAllowed {
+				if err != nil || ran != 1 {
+					t.Fatalf("写盘应放行：err=%v ran=%d", err, ran)
+				}
+			} else if err == nil || ran != 0 {
+				t.Fatalf("写盘必须被拒（父档封住）：err=%v ran=%d", err, ran)
+			} else {
+				assertAccessRefusal(t, err, "write_file", AccessRefusalReasonOutsideGrant)
+			}
+
+			// 行为侧：bash（Proc / Dangerous / 目标不可知）—— "父档要人批 → 直接否决"
+			// 的实锤：处置是 deny（approvals==0 + AccessRefusal + 无卡文案），不是 ask。
+			err, ran, approvals = probe.call(ctx, "bash", `{"command":"mkdir -p out"}`)
+			if approvals != 0 {
+				t.Fatalf("bash：被委派面零审批卡（越权直接否决，不上报），approvals=%d", approvals)
+			}
+			if tc.bashAllowed {
+				if err != nil || ran != 1 {
+					t.Fatalf("bash 应放行：err=%v ran=%d", err, ran)
+				}
+			} else if err == nil || ran != 0 {
+				t.Fatalf("bash 必须被拒（父档封住）：err=%v ran=%d", err, ran)
+			} else {
+				assertAccessRefusal(t, err, "bash", AccessRefusalReasonOutsideGrant)
+			}
+		})
+	}
+
+	// 阴性对照：上限只管"父会话的档"，**不是**本进程的默认模式——同一份宿主
+	// （full）+ 同一条派工单（readwrite），把父档从 ""（不设上限）换成 confirm，
+	// 审批那一格必须不同。与 TestDelegatedPlaneIgnoresHostMode 相邻而不冲突：
+	// 宿主档不封顶，父档封顶。
+	probe := newJudgeProbe(t, root, dto.PermissionTierFull, nil, "allow")
+	uncapped := WithDelegatedExecution(
+		toolspermission.WithSessionID(context.Background(), "sess-child"), "worker", dto.ToolPolicyReadWrite, "")
+	capped := delegatedProbeCtxWithCap("sess-child", string(defaultpolicy.ModeConfirm))
+	if got := probe.gate.knobsFor(uncapped, "sess-child", true); got.Approval != defaultpolicy.ApprovalNever {
+		t.Fatalf("不设上限时审批档应恒为 never，实得 %q", got.Approval)
+	}
+	if got := probe.gate.knobsFor(capped, "sess-child", true); got.Approval != defaultpolicy.ApprovalAll {
+		t.Fatalf("父档 confirm 的预设应把审批档定在 all，实得 %q", got.Approval)
 	}
 }
 

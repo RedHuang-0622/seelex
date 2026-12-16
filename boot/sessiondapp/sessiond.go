@@ -52,7 +52,7 @@ type SessiondOptions struct {
 	Parents          []string
 	Kind             string // subagent（兼容旧值 teammate 一版，内部归一为 subagent + bound）
 	Persistence      string // ephemeral|bound（缺省 ephemeral；旧 --kind=teammate 归一为 bound）
-	RoleName         string // subagent 角色名（权限与提示词都按它落地；spec 里有则以 spec 为准）
+	RoleName         string // subagent 角色（**Agent Profile id**，如 backend-coding；权限与提示词都按它落地，spec 里有则以 spec 为准。显示名只在渲染层翻译）
 	Plugins          []string
 	SystemPromptFile string
 	SystemPrompt     string // 仅调试
@@ -213,7 +213,9 @@ func (a *SessiondApp) subsessionIdentity() *contracthub.SubsessionIdentity {
 		return nil
 	}
 	identity := contracthub.SubsessionIdentity{
-		SubID:      strings.TrimSpace(a.opts.SessionID),
+		SubID: strings.TrimSpace(a.opts.SessionID),
+		// Role 是 Agent Profile id（线缆口径，与溯源 Launch.Profile 同一份）；
+		// 显示名由前端按 id 翻译，不上线缆。
 		Role:       strings.TrimSpace(a.opts.RoleName),
 		Kind:       strings.TrimSpace(a.opts.Kind),
 		ParentUPID: strings.TrimSpace(a.opts.ParentUPID),
@@ -649,16 +651,12 @@ func (a *SessiondApp) runHandedTurn(host *SessiondHost, task TeammateTask) error
 	return err
 }
 
-// subsessionReadbackFace 是"结果回读接没接上"的那一句回显（纯函数，判据可测）。
-//
-// 接上了也不吹牛：本项只把**盘上那份事实**读出来（读/补写/补终态三种处置 + 环境故障分开报），
-// 把它并进父回合结果要走 backend/engine/assemble 的委派分支——那是另一件活。
-func subsessionReadbackFace(wired bool) string {
-	if wired {
-		return "已接上会话记录存储：终态原样读 / 未收口补终态 / 没写补写最小终态；" +
-			"存储读不动按环境故障单独报（父回合结果的并入不在本件）"
+// warnLine 把一行警告写到 ErrOut（nil = 丢弃：程序化装配不该因为没给 stderr 就 panic）。
+func (a *SessiondApp) warnLine(message string) {
+	if a == nil || a.opts.ErrOut == nil {
+		return
 	}
-	return "未接线：本进程没有会话记录存储，子退出后读不到结果（如实报未接线，不当成功）"
+	_, _ = fmt.Fprintln(a.opts.ErrOut, message)
 }
 
 // wireJobReporter 把作业生命周期接到宿主的唯一上报口（本地持久化 → live lane），
@@ -839,9 +837,13 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 		opts.Persistence != string(workunit.PersistenceBound) {
 		return opts, fmt.Errorf("--persistence=%q 非法：只接受 ephemeral|bound", opts.Persistence)
 	}
-	if opts.ToolsPolicy != ToolsPolicyReadOnly && opts.ToolsPolicy != ToolsPolicyReadWrite {
+	// 闭集读 toolreg.NormalizeToolPolicy 那一份（与 session_spawn 的派发前校验、
+	// delegatedSandboxFor 的归一同一份判据），归一后的规范拼写写回 opts。
+	toolsPolicy, err := toolreg.NormalizeToolPolicy(opts.ToolsPolicy)
+	if err != nil {
 		return opts, fmt.Errorf("--tools-policy=%q 非法：只接受 readonly|readwrite", opts.ToolsPolicy)
 	}
+	opts.ToolsPolicy = orDefault(toolsPolicy, ToolsPolicyReadOnly)
 	if opts.IdleSuspend < 0 {
 		return opts, fmt.Errorf("--idle-suspend=%s 非法：阈值不得为负（0|off = 关闭；休眠 ≠ 退出）", opts.IdleSuspend)
 	}

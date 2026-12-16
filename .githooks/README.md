@@ -55,7 +55,8 @@ git config core.hooksPath .githooks
   仓库内临时 `.go` 探针（`go build ./...` 会捡起来）——过去它们分别靠 `gofmt -l`、构建报错、
   人肉发现才暴露，现在在 `pre-commit` 一次拦下。
 - CI 另有一套（`.github/workflows/ci.yml`，见 [`.github/AUTOMATION.md`](../.github/AUTOMATION.md)）：
-  push/PR 到 `main`/`gui` 时跑 gofmt、build、vet、全量测试、GUI 前端用例、race 与发布包白名单。
+  push/PR 到 `main`/`gui` 时跑 gofmt、夹具 grep、build、五份产物独立可编、vet、sessiond 范围
+  golangci-lint、全量测试（含 `e2e/` 的结构棘轮门禁）、GUI 前端用例、race 与发布包白名单。
   本地钩子是"快而窄"，CI 是"慢而全"，两者不重复同一件事。
 
 ## 约定

@@ -64,13 +64,16 @@ func TestSessionCreateParamsCarryChildLaunch(t *testing.T) {
 		t.Fatalf("SessionCreateParams.Child 的元素类型名 = %q，期望 ChildLaunchParams", child.Name())
 	}
 
-	// 七格齐全，snake_case，可选格 omitempty。
+	// 八格齐全，snake_case，可选格 omitempty。
+	// ParentCap 是 2026-12-07 用户裁决「子代理派发的权限按父封顶」的搬运格（父档只在
+	// 派发那一刻拿得到，只能随建档档案交给子进程；本层不解读它）。
 	want := map[string]string{
 		"Kind":        "kind",
 		"Title":       "title,omitempty",
 		"Profile":     "profile,omitempty",
 		"ToolsPolicy": "tools_policy,omitempty",
 		"Workspace":   "workspace,omitempty",
+		"ParentCap":   "parent_cap,omitempty",
 		"Persistence": "persistence,omitempty",
 		"MilestoneID": "milestone_id,omitempty",
 	}

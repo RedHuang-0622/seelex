@@ -78,8 +78,7 @@ package:
 		cp config/README.md "$$outdir/config/"; \
 		cp config/mcp.example.yaml config/search_engine.example.yaml "$$outdir/config/"; \
 		cp config/seele.yaml config/seelex.yaml "$$outdir/config/"; \
-		cp -r plugins "$$outdir/"; \
-		find "$$outdir/plugins" -name '*.local.yaml' -delete; \
+		if [ -d plugins ]; then cp -r plugins "$$outdir/"; find "$$outdir/plugins" -name '*.local.yaml' -delete; else echo "[plugins] 仓库没有 plugins/（缺件：外包内容随发布包分发）：本平台树零插件"; fi; \
 		bash scripts/build-mbd-bridge.sh $$os $$arch "$$outdir" || exit 1; \
 		cp -r agents "$$outdir/"; \
 		cp LICENSE CHANGELOG.md README.md "$$outdir/"; \

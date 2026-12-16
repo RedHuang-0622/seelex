@@ -359,8 +359,15 @@ func (d *draftReadActions) counts() (int, int) {
 }
 
 // TestDriverSnapshotSkipsHostRoutedReadsForEmptyDraft 钉住 P0-3：未物化空草稿的
-// 快照不得调用 account.list / workspace.read(catalog)（这两条经 hub invokeOwner→Wake
-// 会拉起空闲 sessiond）；提交首条消息或切到既有会话后恢复读取。
+// 快照不得调用**会唤醒宿主**的附加读面（account.list：走 hub invokeOwner→Wake，会
+// 拉起空闲 sessiond）；提交首条消息或切到既有会话后恢复读取。
+//
+// workspace.read(catalog) 是这条纪律的**例外**，而且是故意留的例外：它是板侧持久
+// 事实（项目清单 + 会话→工作区绑定表），hub 自己答得出、不触达 Wake（见
+// application/hub/server 的 workspaceCatalogSource 与
+// TestWorkspaceCatalogReadIsAnsweredByBoardWithoutWaking）。首帧跳过它会让前端整屏
+// 会话落进「未关联会话」（QA 首屏现场），所以它每个会话照读一次；下面的期望值里
+// workspace 计数恒比 account 多"当前会话那一次"。
 func TestDriverSnapshotSkipsHostRoutedReadsForEmptyDraft(t *testing.T) {
 	reads := &syncReads{}
 	lifecycle := &stubLifecycle{}
@@ -386,19 +393,19 @@ func TestDriverSnapshotSkipsHostRoutedReadsForEmptyDraft(t *testing.T) {
 	if snapshot.Session.ID == "" {
 		t.Fatal("空草稿快照丢了会话身份")
 	}
-	if accounts, workspaces := actions.counts(); accounts != 0 || workspaces != 0 {
-		t.Fatalf("空草稿快照触发了会唤醒宿主的读面：account=%d workspace=%d，期望 0/0", accounts, workspaces)
+	if accounts, workspaces := actions.counts(); accounts != 0 || workspaces != 1 {
+		t.Fatalf("空草稿快照触发了会唤醒宿主的读面：account=%d workspace=%d，期望 0/1（catalog 板侧作答照读，account.list 仍须跳过）", accounts, workspaces)
 	}
 
-	// 普通（无工作区绑定）的新草稿仍是 deferred：快照跳过唤醒读面。
+	// 普通（无工作区绑定）的新草稿仍是 deferred：快照跳过唤醒读面（catalog 照读）。
 	if err := deps.Draft.Begin(context.Background()); err != nil {
 		t.Fatalf("Begin: %v", err)
 	}
 	if _, err := deps.ViewSnapshot.Snapshot(context.Background()); err != nil {
 		t.Fatalf("第二份普通草稿快照失败：%v", err)
 	}
-	if accounts, workspaces := actions.counts(); accounts != 0 || workspaces != 0 {
-		t.Fatalf("普通空草稿触发了唤醒读面：account=%d workspace=%d，期望 0/0", accounts, workspaces)
+	if accounts, workspaces := actions.counts(); accounts != 0 || workspaces != 2 {
+		t.Fatalf("普通空草稿触发了唤醒读面：account=%d workspace=%d，期望 0/2", accounts, workspaces)
 	}
 
 	// 显式在工作区新建的草稿要显示项目 chip：必须在首次提交前读取工作区目录。
@@ -414,8 +421,8 @@ func TestDriverSnapshotSkipsHostRoutedReadsForEmptyDraft(t *testing.T) {
 	if _, err := deps.ViewSnapshot.Snapshot(context.Background()); err != nil {
 		t.Fatalf("工作区草稿快照失败：%v", err)
 	}
-	if accounts, workspaces := actions.counts(); accounts != 1 || workspaces != 1 {
-		t.Fatalf("工作区草稿快照读面调用 = account %d workspace %d，期望各 1（首次提交前必须有项目目录）", accounts, workspaces)
+	if accounts, workspaces := actions.counts(); accounts != 1 || workspaces != 3 {
+		t.Fatalf("工作区草稿快照读面调用 = account %d workspace %d，期望 1/3（account 首次提交前必须有项目目录/账户，catalog 每会话一次）", accounts, workspaces)
 	}
 
 	// 首条消息提交后草稿已物化：后续快照恢复正常读取（缓存已失效）。
@@ -425,8 +432,8 @@ func TestDriverSnapshotSkipsHostRoutedReadsForEmptyDraft(t *testing.T) {
 	if _, err := deps.ViewSnapshot.Snapshot(context.Background()); err != nil {
 		t.Fatalf("提交后快照失败：%v", err)
 	}
-	if accounts, workspaces := actions.counts(); accounts != 2 || workspaces != 2 {
-		t.Fatalf("提交后快照读面调用 = account %d workspace %d，期望各 2", accounts, workspaces)
+	if accounts, workspaces := actions.counts(); accounts != 2 || workspaces != 4 {
+		t.Fatalf("提交后快照读面调用 = account %d workspace %d，期望 2/4", accounts, workspaces)
 	}
 
 	// 切回既有会话（草稿恢复语义）不受影响，仍正常读取。
@@ -434,8 +441,8 @@ func TestDriverSnapshotSkipsHostRoutedReadsForEmptyDraft(t *testing.T) {
 	if _, err := deps.ViewSnapshot.Snapshot(context.Background()); err != nil {
 		t.Fatalf("切回既有会话快照失败：%v", err)
 	}
-	if accounts, workspaces := actions.counts(); accounts != 3 || workspaces != 3 {
-		t.Fatalf("切回既有会话后读面调用 = account %d workspace %d，期望各 3（既有会话必须照常读）", accounts, workspaces)
+	if accounts, workspaces := actions.counts(); accounts != 3 || workspaces != 5 {
+		t.Fatalf("切回既有会话后读面调用 = account %d workspace %d，期望 3/5（既有会话必须照常读）", accounts, workspaces)
 	}
 }
 
@@ -588,8 +595,11 @@ func TestStartupWorkspaceFlowRetiresInitialDraftAndKeepsOnlyTaskHost(t *testing.
 		wakeRead(sessionID)
 		return []protocol.AccountInfo{{Name: "agent-1"}}, nil
 	}
-	actions.onWorkspace = func(_ context.Context, sessionID string) (port.WorkspaceCatalogSnapshot, error) {
-		wakeRead(sessionID)
+	// 只有**宿主路由**的读面才算唤醒：account.list 走 hub invokeOwner→Wake，而
+	// workspace.read(catalog) 由板自己答（板侧持久事实，见
+	// application/hub/server 的 workspaceCatalogSource），不碰宿主驻留态——所以它即使
+	// 在启动首帧被读（首帧必须有分组依据），也不该在这张"谁被唤醒"的账上记一笔。
+	actions.onWorkspace = func(_ context.Context, _ string) (port.WorkspaceCatalogSnapshot, error) {
 		return catalog, nil
 	}
 	deps, view := DriverDependencies(DriverPortSet{
@@ -627,8 +637,8 @@ func TestStartupWorkspaceFlowRetiresInitialDraftAndKeepsOnlyTaskHost(t *testing.
 	if _, err := deps.ViewSnapshot.Snapshot(ctx); err != nil {
 		t.Fatalf("登记项目后的快照失败：%v", err)
 	}
-	if accountCalls, workspaceCalls := actions.calls(); accountCalls != 1 || workspaceCalls != 1 {
-		t.Fatalf("登记项目后当前草稿应刷新账户/项目目录：account=%d workspace=%d，期望 1/1", accountCalls, workspaceCalls)
+	if accountCalls, workspaceCalls := actions.calls(); accountCalls != 1 || workspaceCalls != 2 {
+		t.Fatalf("登记项目后当前草稿应刷新账户/项目目录：account=%d workspace=%d，期望 1/2（catalog 另有启动首帧那一次）", accountCalls, workspaceCalls)
 	}
 
 	// 选择工作区新建会话：旧初始草稿必须被回收，任务会话在首次提交前就能读出项目目录。

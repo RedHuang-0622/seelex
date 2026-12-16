@@ -36,6 +36,90 @@ func (s *stubSubagentDetailConversation) Recover(context.Context, dto.Conversati
 	return dto.SessionRecovery{}, nil
 }
 
+// TestBridgeSubagentDetailElapsedFromRecordTimes 钉住耗时路线 A：契约里的子会话摘要
+// 没有 started_at/finished_at（唯一时间格 UpdatedAt 是「最后一次更新」），所以耗时
+// 由桥侧用会话记录的 `At` 现算，跨度为 max(At) − min(At)，格式化复用
+// formatAsyncDuration（90s → "1m30s"，不另写第二份格式）。
+func TestBridgeSubagentDetailElapsedFromRecordTimes(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC)
+	conv := &stubSubagentDetailConversation{
+		page: dto.SessionRecordPage{
+			SessionID: "child-sess-e1",
+			Status:    "completed",
+			Records: []dto.ConversationRecord{
+				{ID: "r-1", Kind: dto.ConversationRecordUser, Role: "user", Content: "开始", At: now},
+				{ID: "r-2", Kind: dto.ConversationRecordAssistant, Role: "assistant", Content: "完成", At: now.Add(90 * time.Second)},
+			},
+		},
+	}
+	bridge := &Bridge{
+		ctx:  context.Background(),
+		deps: Dependencies{Subagents: newUnwiredSubagentInspector(), Conversation: conv},
+	}
+
+	detail, err := bridge.SubagentSessionDetail("child-sess-e1", "parent-sess-1")
+	if err != nil {
+		t.Fatalf("SubagentSessionDetail fallback failed: %v", err)
+	}
+	if detail.Elapsed != "1m30s" {
+		t.Fatalf("detail.Elapsed = %q，期望 1m30s（终态 = max(At) − min(At)）", detail.Elapsed)
+	}
+}
+
+// TestBridgeSubagentDetailElapsedEmptyWithoutRecordTimes 钉住「量不出来就留空」：
+// 没有时刻（或只有一条带时刻的记录）时刻度不成立，`Elapsed` 必须留空让前端如实显示
+// 「—」，回 "0s" 是把「没有数据」说成一个具体数值。
+func TestBridgeSubagentDetailElapsedEmptyWithoutRecordTimes(t *testing.T) {
+	t.Parallel()
+
+	unstamped := &stubSubagentDetailConversation{
+		page: dto.SessionRecordPage{
+			SessionID: "child-sess-e2",
+			Status:    "completed",
+			Records: []dto.ConversationRecord{
+				{ID: "m-1", Kind: dto.ConversationRecordUser, Role: "user", Content: "开始"},
+				{ID: "m-2", Kind: dto.ConversationRecordAssistant, Role: "assistant", Content: "完成"},
+			},
+		},
+	}
+	bridge := &Bridge{
+		ctx:  context.Background(),
+		deps: Dependencies{Subagents: newUnwiredSubagentInspector(), Conversation: unstamped},
+	}
+	detail, err := bridge.SubagentSessionDetail("child-sess-e2", "parent-sess-1")
+	if err != nil {
+		t.Fatalf("SubagentSessionDetail fallback failed: %v", err)
+	}
+	if detail.Elapsed != "" {
+		t.Fatalf("detail.Elapsed = %q，记录没有时刻时必须留空（不许回 0s）", detail.Elapsed)
+	}
+
+	// 只有一条带时刻的记录：量不出跨度，同样留空。
+	single := &stubSubagentDetailConversation{
+		page: dto.SessionRecordPage{
+			SessionID: "child-sess-e3",
+			Status:    "running",
+			Records: []dto.ConversationRecord{
+				{ID: "m-1", Kind: dto.ConversationRecordUser, Role: "user", Content: "开始",
+					At: time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC)},
+			},
+		},
+	}
+	singleBridge := &Bridge{
+		ctx:  context.Background(),
+		deps: Dependencies{Subagents: newUnwiredSubagentInspector(), Conversation: single},
+	}
+	singleDetail, err := singleBridge.SubagentSessionDetail("child-sess-e3", "parent-sess-1")
+	if err != nil {
+		t.Fatalf("SubagentSessionDetail fallback failed: %v", err)
+	}
+	if singleDetail.Elapsed != "" {
+		t.Fatalf("detail.Elapsed = %q，只有一条带时刻的记录时必须留空", singleDetail.Elapsed)
+	}
+}
+
 func TestBridgeSubagentSessionDetailFallsBackToConversationInSplitMode(t *testing.T) {
 	t.Parallel()
 

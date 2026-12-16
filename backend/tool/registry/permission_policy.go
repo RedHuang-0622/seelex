@@ -28,19 +28,23 @@ func (state *PermissionGate) configSnapshot() toolspermission.PermissionConfig {
 // ToolFaceForContext 回答"本次调用的执行面是否允许这个工具的声明副作用"。
 //
 // 权限 v2 S3a 起判据只有两份输入：**工具声明**（Decl.Effect）与**mandate 沙箱档**
-// （ctx 里的 delegatedPlane.Sandbox，派发时按 ToolsPolicy 钉死）。它与 Judge 的
+// （ctx 里的 delegatedPlane，派发时按 ToolsPolicy 钉死）。它与 Judge 的
 // `Sandbox.Allows(decl.Effect)` 是同一条判据，因此"列出来但一调就拒"不会出现在
 // 声明层面（路径越界/危险命令仍由 Judge 在调用期判，那属于目标而不是能力）。
 //
-// 未被委派的 ctx（主代理 / Dot master / 普通子代理）与"派工单未收窄"（继承宿主
-// 默认）一律返回 true：它们的可见性由 tools.Policy 的节点作用域、目标面与插件面
-// 决定，本方法不新增限制。
+// 沙箱档读的是 delegatedMandateFor —— **父会话的权限档**（delegatedPlane.ParentCap）
+// 一并生效：父档收窄了子，工具面也收窄同一档，否则"判定按 read_only、工具面按
+// workspace_write"会把写工具摆进子的工具面再一调就拒。
+//
+// 未被委派的 ctx（主代理 / Dot master / 普通子代理）与"派工单未收窄且没有父上限"
+// （继承宿主默认）一律返回 true：它们的可见性由 tools.Policy 的节点作用域、目标面
+// 与插件面决定，本方法不新增限制。
 func (state *PermissionGate) ToolFaceForContext(ctx context.Context, toolName string) bool {
 	if state == nil {
 		return true
 	}
 	plane, ok := delegatedPlaneFromContext(ctx)
-	if !ok || plane.Sandbox == "" {
+	if !ok || (plane.Sandbox == "" && plane.ParentCap == "") {
 		return true
 	}
 	decl, declared := state.declLookup(toolName)
@@ -48,5 +52,6 @@ func (state *PermissionGate) ToolFaceForContext(ctx context.Context, toolName st
 		// 未声明 = Judge 也会 deny（fail-closed）：不摆进被委派者的工具面。
 		return false
 	}
-	return plane.Sandbox.Allows(decl.Effect, false)
+	sandbox := delegatedMandateFor(plane.Sandbox, plane.ParentCap)
+	return sandbox.Allows(decl.Effect, false)
 }

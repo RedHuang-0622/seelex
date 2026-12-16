@@ -151,6 +151,34 @@ mandate := Mandate{
 // 被委派者的一切判定 = Judge(Decl, mandate)；永不 Ask（AlwaysAsk 也只回拒绝理由）
 ```
 
+**父子封顶（2026-12-07 用户裁决）**：被委派者的 mandate 还要按**父会话**封一次。
+
+> "子代理派发这个权限要看父亲是什么样的，如果是 dot 那么肯定是全权受理的；如果是
+> worker agent 派出来的，那么需要小于等于父代理。"
+> "子代理必须 0 卡，即越权直接否决不用上报，**派出的工单下面审批挡位直接干掉不用，
+> 跟着权限档来**，然后解耦的东西直接不抽象出来一个共用函数。"
+
+口径（判定面与留痕面各算各的，一致性靠测试钉）：
+
+| | 父是主会话 / Dot master（root 主体） | 父是 worker agent（被委派面再派一层） |
+|---|---|---|
+| 上限来源 | 父自己的**权限档**（`PermissionGate.modeFor` 那一份唯一读面） | 父自己收到的那条上限（继承，`delegatedPlane.ParentCap`） |
+| 上限值 | 四模式 id：`confirm/auto_high/plan/full` | 同上（空 = 不设上限） |
+| 落地 | `PresetFor(档)` → 沙箱取 `stricter(请求, preset.Sandbox)`（更严者胜）、审批取 `preset.Approval` | 同左 |
+| 常规路径 | 主会话按口径全权（`full` → `full_access × never`）→ 上限是**恒等**，逐字不变 | — |
+
+- **上限只搬权限档**（`parent_cap` 一格，四模式 id；各层原样搬运不解读）。`ParseMode`
+  解出来的闭集之外的值（含旧档位名 `manual/edit/auto`——那归 `MigrateLegacyTier`）
+  **fail-closed 到 `confirm`**：一次拼写错误不得静默放宽子代理。空串 = 不设上限。
+- **审批不再是独立旋钮**：`DelegatedMandateAudit` 只返回沙箱一格（`mandate_sandbox`），
+  会话首事件不再落 `approval_policy`。审批取父档预设里的那一格，而它的**处置永远是
+  拒**：Judge 的 `ask` 由 `delegatedDenyAsk` 折成 `deny`（越权直接否决，不上报）。
+  父档 `confirm/plan/auto_high` 的子代理若把危险调用默默放行，就是替父会话偷偷批了
+  ——所以这一位必须保住。
+- 判定面（`knobsFor`）、留痕面（`DelegatedMandateAudit`）、工具面
+  （`ToolFaceForContext`）**各算各的，不抽共用函数**（用户裁决）；三者一致由
+  `permission_judge_test.go` 的 `TestDelegatedPlaneParentCapClampsMandate` 钉住。
+
 **与 Codex 的一处刻意偏离**：Codex 的 `never` 表示"一次都不问"；我们让 `AlwaysAsk` 在 `never` 下仍然问一次——因为弱沙箱档还不够强，不能把不可逆/对外动作完全交给边界。等 `strict` 沙箱普及后，这条退回 Codex 语义。
 
 ### 1.5 采用的设计模式

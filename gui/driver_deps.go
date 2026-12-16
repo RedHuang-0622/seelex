@@ -850,10 +850,13 @@ func (a *driverViewSnapshot) Snapshot(ctx context.Context) (protocol.Snapshot, e
 	if err != nil {
 		return protocol.Snapshot{}, err
 	}
-	// 普通未绑定空草稿仍处于"启动延迟读"态：account.list / workspace.read(catalog)
-	// 走 hub.invokeOwner→Wake，会在 GUI 启动时多拉起一个空闲 sessiond 宿主，因此
-	// 跳过会唤醒宿主的附加读面。带 workspace 绑定或写过项目的草稿需要首次提交前
-	// 就显示项目 chip/账户目录，不在 deferredReads 里，照常读取。
+	// 普通未绑定空草稿仍处于"启动延迟读"态：account.list / execution.subagent_list
+	// 读的是**会话宿主里的运行态**，走 hub.invokeOwner→Wake 会在 GUI 启动时多拉起
+	// 一个空闲 sessiond 宿主，因此跳过。**workspace.read(catalog) 不在这里跳过**：
+	// 它是板侧持久事实（项目清单 + 会话→工作区绑定表），hub 自己答（不触达 Wake，
+	// 见 application/hub/server 的 workspaceCatalogSource），跳过它会让冷启动首帧
+	// 丢掉全部分组依据、整屏会话折进「未关联会话」。带 workspace 绑定或写过项目的
+	// 草稿不在 deferredReads 里，照常读取。
 	deferReads := a.view.shouldDeferReads(sessionID)
 
 	var wg sync.WaitGroup
@@ -885,7 +888,7 @@ func (a *driverViewSnapshot) Snapshot(ctx context.Context) (protocol.Snapshot, e
 		defer wg.Done()
 		sessionsResult.value, sessionsResult.err = a.loadSessions(ctx)
 	}()
-	if a.workspace != nil && !deferReads {
+	if a.workspace != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -922,7 +925,7 @@ func (a *driverViewSnapshot) Snapshot(ctx context.Context) (protocol.Snapshot, e
 	} else {
 		snapshot.Sessions = sessionsResult.value
 	}
-	if a.workspace != nil && !deferReads {
+	if a.workspace != nil {
 		if workspaceResult.err != nil {
 			if a.view.report != nil {
 				a.view.report("workspace.read(catalog) 失败（工作区面板按空处理，不代表没有项目）：" + workspaceResult.err.Error())

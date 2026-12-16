@@ -15,6 +15,9 @@ package e2e
 // 助手，未跟踪的新文件在 git add 之后立即进入判据。
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -38,7 +41,13 @@ func TestSessionStatusLedgerHasSingleWriter(t *testing.T) {
 		if strings.HasSuffix(relative, "_test.go") {
 			continue
 		}
-		text := readText(t, filepath.Join(root, filepath.FromSlash(relative)))
+		path := filepath.Join(root, filepath.FromSlash(relative))
+		// 单写者改造里被删掉的生产文件（如旧 sessiond_topology.go）会留在 git index 直到提交：
+		// 盘上已不存在就无代码可扫，跳过；未跟踪的新文件仍按 --others 进判据。
+		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		text := readText(t, path)
 		if strings.HasPrefix(relative, sessionStatusLedgerOwnerDir) &&
 			strings.Contains(text, sessionStatusLedgerUnique) {
 			owners++

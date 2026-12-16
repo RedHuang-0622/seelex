@@ -126,6 +126,30 @@ test("权威会话目录补标题与状态，回执字段优先", () => {
   assert.equal(second.status, "pending");
 });
 
+test("role 只从 execution.subagent_list 回执透传：缺席留空，不去会话目录猜", () => {
+  // role 的唯一来源是回执（hub 侧由图索引的 Launch.Profile 补回来）。
+  // 权威会话目录（snapshot.sessions[] = protocol.SessionInfo）**没有 role 字段**，
+  // 即使有人往里塞 role 也不得被读——留空由渲染层显示成「—」，不在数据层造假。
+  const tree = buildAgentTreeSource({
+    session: SESSION,
+    sessions: [
+      SESSION,
+      { id: "sub-1", name: "目录标题", role: "directory-role", is_subsession: true },
+      { id: "sub-2", name: "目录标题二", role: "directory-role", is_subsession: true }
+    ],
+    subagentLists: [
+      receipt("main-1", [
+        summary({ sub_id: "sub-1", session_id: "sub-1", title: "", status: "", role: "backend-coding" }),
+        summary({ sub_id: "sub-2", session_id: "sub-2", title: "", status: "" })
+      ])
+    ]
+  });
+  const withRole = findAgentTreeSourceNode(tree, "subagent:sub-1");
+  assert.equal(withRole.role, "backend-coding", "回执带的 role 必须原样透传到节点");
+  const withoutRole = findAgentTreeSourceNode(tree, "subagent:sub-2");
+  assert.equal(withoutRole.role, "", "回执缺 role 时留空（不是「—」，也不读会话目录里的 role）");
+});
+
 test("每会话一份回执：下级自己的下级按回执递归展开", () => {
   const tree = buildAgentTreeSource({
     session: SESSION,

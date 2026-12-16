@@ -1,4 +1,4 @@
-// Package attachment 把「手上有的附件」变成「端点真的能收的载体」。
+// attachment.go —— 把「手上已有的附件」变成「端点真的能收的载体」。
 //
 // 为什么要把 image 与 document 分开处理：真机实测（api.deepseek.com / deepseek-v4-flash）
 // 图片通道是通的（image_url：模型答出 "Red"），但**文档通道根本不存在**：
@@ -12,7 +12,7 @@
 //
 // 所以文档必须降级而不是硬塞：能当文本读的就内联成文本（同问法真机验证过——
 // 模型原样答出附件里的编号），不能读的给诊断，绝不静默丢弃。
-package attachment
+package media
 
 import (
 	"fmt"

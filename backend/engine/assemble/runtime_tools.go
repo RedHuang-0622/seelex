@@ -224,6 +224,9 @@ func (r *Runtime) scopedToolsDeps() toolreg.Deps {
 			}
 			return r.resolveSubagentProfile(profileID)
 		},
+		// 父子封顶（2026-12-07 用户裁决）：派发时读父会话自己的权限模式作为上限；
+		// 读面与 nil 语义见 runtime_permission.go（权限门的唯一模式读面，不另算一份）。
+		ParentPermissionMode: r.delegationParentMode,
 	}
 }
 

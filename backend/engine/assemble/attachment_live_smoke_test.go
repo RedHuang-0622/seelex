@@ -42,7 +42,7 @@ import (
 
 	"github.com/RedHuang-0622/Seele/types"
 
-	"github.com/RedHuang-0622/seelex/backend/tool/io/attachment"
+	"github.com/RedHuang-0622/seelex/backend/tool/io/media"
 	"github.com/RedHuang-0622/seelex/internal/config"
 	"github.com/RedHuang-0622/seelex/internal/model"
 )
@@ -143,7 +143,7 @@ func TestAttachmentShapeLiveSmoke(t *testing.T) {
 	// 「给模型一份文件，它真的答出内容」的通路；不能内联的要给诊断，不许静默丢。
 	t.Run("文档兜底(内联文本)", func(t *testing.T) {
 		docData := []byte("INTERNAL MEMO: attachment code is " + attachmentNonce + ", owner Zhang San.")
-		plan := attachment.PlanFor([]types.FilePart{{
+		plan := media.PlanFor([]types.FilePart{{
 			Kind: types.FileKindDocument, Name: "memo.txt", MimeType: "text/plain", Data: docData,
 		}})
 		t.Logf("处置: %v", plan.Notes)
@@ -165,7 +165,7 @@ func TestAttachmentShapeLiveSmoke(t *testing.T) {
 		}
 
 		// PDF 这类不能内联的：必须留下诊断，不能静默丢。
-		pdfPlan := attachment.PlanFor([]types.FilePart{{
+		pdfPlan := media.PlanFor([]types.FilePart{{
 			Kind: types.FileKindDocument, Name: "memo.pdf", MimeType: "application/pdf", Data: []byte("%PDF-1.4 probe"),
 		}})
 		if len(pdfPlan.Notes) != 1 || len(pdfPlan.Files) != 0 || pdfPlan.Text != "" {

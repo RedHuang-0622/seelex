@@ -331,8 +331,47 @@ func projectSessionPageToSubagentDetail(targetID string, page dto.SessionRecordP
 		SessionID:    sessionID,
 		Running:      running,
 		Status:       status,
+		Elapsed:      subagentElapsedFromRecords(page.Records, running),
 		Conversation: messages,
 	}
+}
+
+// subagentElapsedFromRecords 用会话记录的时刻现算子会话耗时（路线 A，零契约变更）。
+//
+// 为什么在桥侧现算：契约里的子会话摘要是 `SubsessionSummary`，唯一时间格 `UpdatedAt`
+// 的语义是「最后一次更新」而不是开始时刻，没有 started_at/finished_at；详情的
+// `SubagentDetail.Elapsed` 却是一个**存在**的字段（`contract/protocol/state.go`），
+// 前端信息卡的「耗时」那一格读的就是它。
+//
+// 口径：
+//   - 终态：`max(At) − min(At)`（这一串记录最早到最晚的跨度）；
+//   - 运行中：`time.Since(min(At))`（页面既有的 1.5s 轮询会重算，不另开定时器）；
+//   - **不足两条带时间的记录 → 留空**：量不出跨度就如实留空让前端显示「—」，
+//     回 "0s" 是把「只有一个时刻」说成一个具体数值。
+//
+// 格式化复用 formatAsyncDuration，不另写第二份。
+func subagentElapsedFromRecords(records []dto.ConversationRecord, running bool) string {
+	earliest, latest := time.Time{}, time.Time{}
+	stamped := 0
+	for _, rec := range records {
+		if rec.At.IsZero() {
+			continue
+		}
+		stamped++
+		if earliest.IsZero() || rec.At.Before(earliest) {
+			earliest = rec.At
+		}
+		if latest.IsZero() || rec.At.After(latest) {
+			latest = rec.At
+		}
+	}
+	if stamped < 2 {
+		return ""
+	}
+	if running {
+		return formatAsyncDuration(time.Since(earliest))
+	}
+	return formatAsyncDuration(latest.Sub(earliest))
 }
 
 func subagentStatusFromSessionStatus(raw string) (protocol.NodeStatus, bool) {

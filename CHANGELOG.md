@@ -13,6 +13,39 @@ and will take its own version when it lands.
 
 ## [Unreleased]
 
+### Fixed（首屏「会话全落未关联会话」，2026-12-17）
+
+- **冷启动首帧不再整屏误落「未关联会话」**：根因不在前端分组，在**两处**。
+  其一，`gui/driver_deps.go` 把 `workspace.read(catalog)` 与 `account.list` 一起按
+  `shouldDeferReads` 跳过（`&& !deferReads`），而冷启动第一个"普通未绑定空草稿"确定性
+  命中 defer 态；`Workspaces`/`SessionWorkspaces` 都是 `omitempty`，两字段在首份快照里
+  整体消失 → 前端 `workspaceNames.has()` 恒 false → 整屏归入未关联。
+  其二，前端把"分组依据还没到"与"确实一个项目都没有"读成同一件事。
+- **catalog 改由板侧作答，不再唤醒会话宿主**（`application/hub/server/account_read_rpc.go`
+  的 `answerWorkspaceCatalogLocally` + `boot/hubapp/hub_workspace.go` 的
+  `WorkspaceCatalog`）：目录（项目清单 + 会话→工作区绑定表）是 `workspace_index.json`
+  的**持久事实**，不该经 `invokeOwner→Wake` 拉起一个空闲 sessiond 去读。投影复用
+  `internal/host/workspaceadapter.Port.List()`（与宿主侧 `workspace.Projection()` 同一份
+  store→protocol 转换，不写第二套），投影前先 `Refresh()`（绑定表是跨进程共享文件，
+  会话进程刚写完绑定时不刷会读成未关联）。经可选接口断言实现：**不改 `Options`、不改
+  `contract/hub`**；板未装配 `WorkspaceBinder` 时回落原宿主路由。`account.list` /
+  子代理列表的 defer 控制**未动**（会唤醒宿主的读面照旧跳过，P0-3 仍成立）。
+- 前端补第三态：`session-list-filter.js` 的 `hasWorkspaceGroupingFacts`（判据只有一处）
+  + `app.js` 的 `WORKSPACE_GROUP_PENDING` 中性占位——依据未到时**平铺渲染、不画组头、
+  不写 `__unbound__`、不喊「未关联会话」**，并沿用上一帧依据；绑定指向已消失工作区仍
+  照旧归入未关联（口径不放宽）。`sessionsRenderSignature` 会随依据到位而变化，首帧→
+  第二帧必定重绘。
+- 文档：`gui/README.md` 的 P0-3 段落改为"仅跳过会唤醒宿主的读面"，并写明 catalog 是
+  例外与它为什么在板侧。
+- 回归：`gui/driver_deps_test.go` 的 `TestDriverFirstSnapshotKeepsWorkspaceGroupingFacts`、
+  `application/hub/server/account_read_rpc_test.go` 的
+  `TestWorkspaceCatalogReadIsAnsweredByBoardWithoutWaking`（断言 `launcher.launches==0`）、
+  `boot/hubapp/hub_workspace_catalog_test.go`（板侧投影来自真实 store，且**跨进程写入后
+  必须 Refresh 才看得见**）、前端 `gui/frontend/dist/session-group-first-frame.test.mjs`
+  （5 条：中性占位 / 三态口径 / 签名变化 / 判据本体）。
+  `gui/driver_snapshot_concurrency_test.go` 两条既有用例按新约定改期望（catalog 不再被
+  跳过），其余断言未放宽。
+
 ### Changed（插件面收敛 + product 补链路，2026-12-03）
 
 - **插件从「12 装 + 3 本机自建」收敛为「11 装 + 1 本机自建」**：`backend`（9 个 `understand*` 代码理解
@@ -132,11 +165,29 @@ and will take its own version when it lands.
   `TestSessionSpawnUnknownRoleFallsBackToGeneralPurpose`、
   `TestSessionSpawnRoleFaultDoesNotBlockOtherChildren`、
   `TestSessionSpawnMalformedRoleIsRejectedBySyntaxCheck`、
-  `TestSessionSpawnWithoutProfileSkipsRoleCheck`；
+  `TestSessionSpawnWithoutProfileFallsBackToGeneralPurpose`（当时叫
+  `TestSessionSpawnWithoutProfileSkipsRoleCheck`，2026-12-17 裁决改为回退，见下）；
   `application/hub/server/dot_dispatch_role_test.go`；
   `boot/dotsessiondapp/sessiond_dot_dispatch_test.go` 的
   `TestDotDispatchWorkersRoleFallbackReportedWithWorkerName`、
   `TestDotDispatchWorkersAllRolesPresentReturnsReceipt`；`boot/hubapp/hub_roles_test.go`。
+
+### Changed（子代理「不传 profile」= general-purpose，2026-12-17）
+
+- **省略 `session_spawn` 的 `profile` 不再产出"裸跑"子代理：空 profile 回退
+  `general-purpose`**（用户裁决）。原状态是"空串原样透传、由端口实现取缺省"，而端口
+  实现（`boot/hubapp/hub_launch.go` 的 `writeChildSpec`）对空 profile 是**整段装配跳过**——
+  子会话没有 system prompt、没有 plugins，而调用方看到的是"派发成功"。加上 `profile` 在
+  schema 里是 optional、系统提示从不提它，"漏传"于是静默落到最坏的一格（现场症状：右栏
+  子代理信息卡「角色」格恒空）。
+  判据仍在唯一处：`registry.ResolveSubagentRole`——空串与"查不到的角色"归到同一个缺省
+  （`DefaultSubagentProfileID`），**区别在回执**：省略 profile 是合法用法，回执是正常
+  `accepted`（fault 为空，不返回异常）；写了查不到的角色仍以异常点名并照常派发（行为不变）。
+  `tools_policy` 的空串语义**不动**（仍是"交给子会话默认 readonly"）。
+- 回归：`backend/tool/registry/child_sessions_test.go` 的
+  `TestSessionSpawnWithoutProfileFallsBackToGeneralPurpose`（钉住省略与显式空串同判、回执
+  无异常）；原 `TestSessionSpawnWithoutProfileSkipsRoleCheck`（钉住"未指定角色不得被改写成
+  别的角色"）是本次裁决推翻的旧口径，已改名为上面这条。
 
 ### Fixed
 

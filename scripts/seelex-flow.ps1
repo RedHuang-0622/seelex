@@ -182,9 +182,13 @@ function Copy-ReleaseRuntime([string]$OutDir) {
     Copy-Item (Join-Path $Root "config\seelex.yaml") $configOut -Force
     Copy-Item (Join-Path $Root "config\mcp.example.yaml") $configOut -Force
     Copy-Item (Join-Path $Root "config\search_engine.example.yaml") $configOut -Force
-    Copy-Item -Recurse (Join-Path $Root "plugins") $OutDir -Force
-    Get-ChildItem -Path (Join-Path $OutDir "plugins") -Recurse -Filter "*.local.yaml" -File -Force |
-        Remove-Item -Force
+    if (Test-Path -LiteralPath (Join-Path $Root "plugins")) {
+        Copy-Item -Recurse (Join-Path $Root "plugins") $OutDir -Force
+        Get-ChildItem -Path (Join-Path $OutDir "plugins") -Recurse -Filter "*.local.yaml" -File -Force |
+            Remove-Item -Force
+    } else {
+        Write-Host "[plugins] 仓库没有 plugins/（缺件：外包内容随发布包分发）：本阶段树零插件" -ForegroundColor Yellow
+    }
     & bash (Join-Path $Root "scripts/build-mbd-bridge.sh") "windows" "amd64" $OutDir
     if ($LASTEXITCODE -ne 0) { throw "omedit bridge build failed ($LASTEXITCODE)" }
     Copy-Item (Join-Path $Root "LICENSE") $OutDir -Force

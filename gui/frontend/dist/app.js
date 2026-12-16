@@ -172,7 +172,9 @@ import {
 } from "./sidebar.js";
 // 会话列表的客户端过滤：hub 的 session.list 保留下级会话行，GUI 自己剔除
 // （判据唯一在 session-list-filter.js；sidebar 渲染入口只调用一次）。
-import { sessionListRows } from "./session-list-filter.js";
+import { hasWorkspaceGroupingFacts, sessionListRows } from "./session-list-filter.js";
+// 「应用自动提交的作业完成通知」判据（唯一一份）：目标文本等呈现面按它跳过。
+import { isAsyncCompletionNotice } from "./async-notice.js";
 // 节点详情弹窗的行兜底：与工作台页同一份行投影（work-table.js），不另写过滤。
 import { workTableView } from "./work-table.js";
 // 会话状态点：颜色与精确词的**唯一判据**在 session-status.js，渲染层只调用；
@@ -2349,6 +2351,15 @@ function renderSessions(sessions, current, capabilities, sessionWorkspaces, work
   // 下级会话不进侧栏（B8-1/E11）：hub 的 session.list 保留它们，过滤在这里做，
   // 且整个前端只有这一处——判据见 session-list-filter.js。
   sessions = sessionListRows(sessions);
+  // 分组依据（工作区目录 + 会话绑定表）整体未到的那一帧：先沿用上一次渲染已经到位
+  // 的依据。这两个字段在后端都是 omitempty，"没赶上"与"真的没有"在线上同形，宁可
+  // 沿用上一帧也不把整屏会话折进「未关联会话」（QA 首屏现场）。连上一帧都没有时
+  // 沿用不出来，交给 renderSessionGroups 走中性占位（判据同一处）。
+  if (!hasWorkspaceGroupingFacts(workspaces, sessionWorkspaces)
+    && hasWorkspaceGroupingFacts(lastSessionsRender?.workspaces, lastSessionsRender?.sessionWorkspaces)) {
+    sessionWorkspaces = lastSessionsRender.sessionWorkspaces;
+    workspaces = lastSessionsRender.workspaces;
+  }
   lastSessionsRender = { sessions, current, capabilities, sessionWorkspaces, workspaces };
   const currentID = current.id || "";
   // The durable title is committed with the application turn. Until that
@@ -2417,6 +2428,11 @@ function renderSessions(sessions, current, capabilities, sessionWorkspaces, work
 }
 
 const UNBOUND_WORKSPACE = "__unbound__";
+
+// WORKSPACE_GROUP_PENDING 只是"这一帧的分组依据还没到"的**中性占位**键：它用来把
+// 行摊平，永不落进 `data-workspace-group`，组名也**不叫**「未关联会话」——"还不知道
+// 属于哪个项目"和"真的没绑工作区"是两件事，折进同一个桶就是把未知渲染成事实。
+const WORKSPACE_GROUP_PENDING = "__workspace_pending__";
 
 // 折叠状态：key → 是否折叠（工作区消失后旧 key 自然失效）；持久化到
 // localStorage，重渲染后仍然保持。
@@ -2487,12 +2503,20 @@ function clearLiveSessionStatus(sessionID) {
 
 // renderSessionGroups 把会话按工作区（session_workspaces 投影）分组渲染；
 // 未绑定工作区或工作区已消失的会话收进「未关联会话」组，置底展示。
+//
+// 例外（判据见 session-list-filter.js 的 hasWorkspaceGroupingFacts）：分组依据
+// （工作区目录 + 绑定表）**整体未到**的那一帧，所有会话按中性平铺渲染——没有组头、
+// 没有 `data-workspace-group`、更没有「未关联会话」。「未绑定」和「工作区已消失」
+// 的口径一个字都没放宽：它们只在依据到位之后才判定。
 function renderSessionGroups(items, currentID, sessionWorkspaces, workspaceNames, workspaceNameCounts) {
+  const groupingFacts = hasWorkspaceGroupingFacts(workspaceNames, sessionWorkspaces);
   const groups = new Map();
   for (const session of items) {
     const workspaceID = sessionWorkspaces[session.id];
     if (isDotConversationSession(session?.id, sessionWorkspaces)) continue;
-    const key = workspaceID && workspaceNames.has(workspaceID) ? workspaceID : UNBOUND_WORKSPACE;
+    const key = !groupingFacts
+      ? WORKSPACE_GROUP_PENDING
+      : (workspaceID && workspaceNames.has(workspaceID) ? workspaceID : UNBOUND_WORKSPACE);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(session);
   }
@@ -2507,16 +2531,6 @@ function renderSessionGroups(items, currentID, sessionWorkspaces, workspaceNames
   const sessionNameTail = new Map();
   const workspaceNameSeen = new Map();
   const groupHtml = keys.map(key => {
-    let label = key === UNBOUND_WORKSPACE ? "未关联会话" : workspaceNames.get(key) || key;
-    if (key !== UNBOUND_WORKSPACE) {
-      const name = label;
-      const total = workspaceNameCounts?.get(name) || 0;
-      if (total > 1) {
-        const index = (workspaceNameSeen.get(name) || 0) + 1;
-        workspaceNameSeen.set(name, index);
-        label = name + duplicateSuffix(index, total);
-      }
-    }
     const sessions = groups.get(key).slice().sort(compareSessionRows);
     const rows = sessions.map(session => {
       let nameIndex = 1;
@@ -2528,6 +2542,19 @@ function renderSessionGroups(items, currentID, sessionWorkspaces, workspaceNames
       }
       return sessionRow(session, currentID, nameIndex);
     }).join("");
+    // 分组依据未到的中性占位：这一屏**不画组头**（不知道该叫什么就不起名字），
+    // 也不存在可折叠的桶；行本身与常态渲染完全同源。
+    if (key === WORKSPACE_GROUP_PENDING) return rows;
+    let label = key === UNBOUND_WORKSPACE ? "未关联会话" : workspaceNames.get(key) || key;
+    if (key !== UNBOUND_WORKSPACE) {
+      const name = label;
+      const total = workspaceNameCounts?.get(name) || 0;
+      if (total > 1) {
+        const index = (workspaceNameSeen.get(name) || 0) + 1;
+        workspaceNameSeen.set(name, index);
+        label = name + duplicateSuffix(index, total);
+      }
+    }
     const collapsed = collapsedWorkspaceGroups.has(key);
     const addButton = key === UNBOUND_WORKSPACE
       ? ""
@@ -4072,11 +4099,14 @@ function paintAgentConversationSurfaces() {
 let lastGoalView = { governance: null, goalText: "" };
 
 // latestUserInput 返回会话最近一条非空用户消息（目标文本数据源）。
+// 应用自动提交的作业完成通知不是人说的话，不当「最近用户输入」（判据唯一在
+// async-notice.js）：否则目标详情里那行小字会被通知正文顶掉。
 function latestUserInput(snapshot) {
   const conversation = snapshot?.conversation || [];
   for (let index = conversation.length - 1; index >= 0; index -= 1) {
     const message = conversation[index];
-    if (message?.role === "user" && message.content && String(message.content).trim()) {
+    if (message?.role === "user" && message.content && String(message.content).trim()
+      && !isAsyncCompletionNotice(message)) {
       return String(message.content).trim();
     }
   }

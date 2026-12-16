@@ -236,7 +236,7 @@ func subagentListLine(summary contracthub.SubsessionSummary, selected bool) stri
 	return fmt.Sprintf("%s %-14s %-8s %-8s pid %-6s %-12s %-4s seq %d",
 		marker,
 		fallback(summary.SubID, "—"),
-		fallback(summary.Role, "—"),
+		subagentRoleLabel(summary.Role, "—"),
 		fallback(summary.Kind, "—"),
 		pid,
 		fallback(summary.WorkItemID, "—"),

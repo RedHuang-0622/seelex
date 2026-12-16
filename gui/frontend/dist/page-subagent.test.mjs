@@ -26,6 +26,7 @@ import {
   subagentConversationRecords,
   subagentStatusText
 } from "./page-subagent.js";
+import { layoutSubagentGraph } from "./subagent-graph.js";
 import { createRightPages } from "./right-pages.js";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
@@ -158,6 +159,17 @@ function textOf(node) {
   return `${node.textContent || ""}${node.innerHTML || ""}${(node.children || []).map(textOf).join("")}`;
 }
 
+// cardFieldValue 读信息卡里某一格 kv 行的值（行 = `.subagent-detail`，首格是标签）。
+function cardFieldValue(host, label) {
+  const card = findByDataset(host, "subagentCard");
+  if (!card) return "";
+  const row = (card.children || []).find(node =>
+    String(node.className).split(/\s+/).includes("subagent-detail")
+    && String(node.children?.[0]?.textContent ?? "") === label
+  );
+  return String(row?.children?.[1]?.textContent ?? "");
+}
+
 function flush() {
   return new Promise(resolve => setTimeout(resolve, 0));
 }
@@ -269,10 +281,36 @@ test("点拓扑节点只选中并更新信息卡，不触发跳转", async () =>
 
   const cardText = textOf(findByDataset(host, "subagentCard"));
   assert.match(cardText, /Worker/);
-  assert.match(cardText, /backend-coding/);
+  // role 是 Agent Profile id，信息卡写它的展示名（2026-12 裁决：名字只在前端翻译）。
+  assert.match(cardText, /Backend Coding/);
   assert.match(cardText, /sub-session-b/);
   assert.deepEqual(pages.openIds(), before, "点节点不得自动打开任何页面");
   handle.destroy();
+});
+
+test("信息卡「耗时」列：给了 elapsed 就显示它，没给就显示 —（不许猜 0s）", async () => {
+  // 假绿补洞：此前对信息卡的耗时列零断言——改成恒显示「—」也全绿。
+  const { host, handle } = mountTopology({ tree: [WORKER] });
+  await flush();
+  assert.equal(cardFieldValue(host, "耗时"), "09:41", "回执带了 elapsed 就必须显示在信息卡上");
+  handle.destroy();
+
+  // 详情带 elapsed 时以详情为权威（subagentElapsed 的取值顺序）。
+  const withDetail = mountTopology({
+    tree: [WORKER],
+    detail: { status: "running", role: "backend-coding", elapsed: "01:02", conversation: [] }
+  });
+  await flush();
+  assert.equal(cardFieldValue(withDetail.host, "耗时"), "01:02", "详情里的 elapsed 优先于树节点");
+  withDetail.handle.destroy();
+
+  // 两处都没给 → 如实显示「—」，不得补成 0s/0ms 之类的具体数值。
+  const blank = mountTopology({
+    tree: [{ id: "sub-2", session_id: "sub-session-2", goal: "Worker", role: "backend-coding", status: "running" }]
+  });
+  await flush();
+  assert.equal(cardFieldValue(blank.host, "耗时"), "—", "没有 elapsed 时必须显示「—」");
+  blank.handle.destroy();
 });
 
 test("unobserved 如实说「在跑 · 内容不在本进程」，不冒充「已中断」", async () => {
@@ -327,6 +365,61 @@ test("拓扑复用 subagent-graph.js：导入 DSL 与 Canvas 挂载，不自写�
   assert.doesNotMatch(source, /getContext\s*\(/, "不得自写 Canvas 2D 布局/绘制");
   assert.doesNotMatch(source, /createElement\(\s*["']canvas["']\s*\)/, "不得自建拓扑 canvas");
   assert.doesNotMatch(source, /SubagentDetailStream|seelex:subagent_live/, "不得恢复子代理流式端口");
+});
+
+// 画布交互接线：缩放下限读 subagent-graph.js 的常量，用户手动缩放/平移过的视口
+// 在「只换数据不换几何」的重渲染里保留；几何一变（宿主变宽 / 节点增删）照旧回到 fit-zoom。
+test("拓扑挂载接线：视口跨重渲染保留，几何一变就回到 fit-zoom", async () => {
+  const doc = fakeDocument();
+  const host = new FakeElement("section");
+  host.ownerDocument = doc;
+  const graphCalls = [];
+  let userViewport = { scale: 1.4, tx: -30, ty: 12 };
+  const mountGraph = (graphHost, dsl, options) => {
+    graphCalls.push({ options, dsl });
+    return { destroy() {}, layout: layoutSubagentGraph(dsl), viewport: () => userViewport };
+  };
+  const handle = mount(host, { invoke: async () => ({}), mountGraph });
+  const modelOf = status => ({
+    snapshot: {
+      session: { id: "main-1" },
+      current_workspace: { name: "flashMaker" },
+      runtime: {
+        subagent_lists: [{
+          session_id: "main-1",
+          subsessions: [{
+            sub_id: "sub-1", session_id: "sub-1", title: "Worker",
+            role: "backend-coding", status
+          }]
+        }]
+      }
+    }
+  });
+
+  handle.update(modelOf("running"));
+  await flush();
+  assert.equal(graphCalls.length, 1);
+  assert.equal(graphCalls[0].options.viewport ?? null, null, "首次挂载没有旧视角，走 fit-zoom");
+
+  // 只换状态（布局几何没变）→ 把用户视口传回新挂载
+  handle.update(modelOf("done"));
+  await flush();
+  assert.equal(graphCalls.length, 2, "数据变了要重挂画布");
+  assert.deepEqual(
+    graphCalls[1].options.viewport,
+    userViewport,
+    "几何没变：用户缩放/平移过的视口必须跨重渲染保留"
+  );
+
+  // 几何一变（这里用宿主变宽模拟）→ 放弃旧视角，回到按新宽度 fit 的 zoom
+  userViewport = { scale: 1.6, tx: -8, ty: 0 };
+  host.clientWidth = 300;
+  handle.update(modelOf("done"));
+  await flush();
+  assert.equal(graphCalls.length, 3);
+  assert.equal(graphCalls[2].options.viewport, null, "几何变了要回到 fit-zoom");
+  assert.ok(graphCalls[2].options.zoom <= 1, "fit-zoom 仍按新宿主宽度收");
+  handle.destroy();
 });
 
 test("会话详情按轮分页：上一页 / 下一页 + 总轮数；项目名 chip 与会话轮询清理", async () => {

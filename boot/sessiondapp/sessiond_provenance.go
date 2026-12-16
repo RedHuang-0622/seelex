@@ -39,7 +39,7 @@ func (a *SessiondApp) writeLaunchProvenance() {
 		return projectID, true
 	})
 	provenance, ok := provenanceFromLaunch(parents, a.opts.Kind, a.wiring.RoleName,
-		a.wiring.ToolsPolicy, a.opts.WorkspaceID, a.opts.Persistence)
+		a.wiring.ToolsPolicy, a.opts.WorkspaceID, a.opts.Persistence, a.wiring.ParentCap)
 	if !ok {
 		return
 	}
@@ -50,7 +50,18 @@ func (a *SessiondApp) writeLaunchProvenance() {
 
 // provenanceFromLaunch 把启动参数折成要落盘的溯源（纯函数，判据可测）。
 // 空溯源返回 false：没有上级的会话不该写一块空 parents。
-func provenanceFromLaunch(parents []string, kind, roleName, toolsPolicy, workspaceID, persistence string) (dto.SessionProvenance, bool) {
+//
+// profileID 必须是 **Agent Profile id**（如 `backend-coding`），不是显示名。它取自
+// 本进程的装配面（wiring.RoleName），来源链只有一条：hub 的 writeChildSpec 把
+// resolved.ID 写进 spec（boot/hubapp/hub_launch.go）→ 本进程读 spec 得 RoleName。
+// 显示名只在前端按 id 查表渲染，档案/线缆里不出现（用户裁决 2026-12）。
+//
+// parentCap 是**父会话的权限档**（父子封顶的上限，四模式 id；空 = 不设上限）。它必须
+// 跟着落盘：hub 拉起下级时读的就是档案里的 `launch`（lru.go 的
+// `ChildLaunch = Graph.LaunchOf`），而本函数是这份 `launch` 在盘上的唯一写者——漏了
+// 它，hub 重启 reindex 之后 `Graph.LaunchOf` 拿不到上限，父子封顶静默失效（fail-open
+// 回"不设上限"）。
+func provenanceFromLaunch(parents []string, kind, profileID, toolsPolicy, workspaceID, persistence, parentCap string) (dto.SessionProvenance, bool) {
 	normalized := dto.NormalizeSessionParents(parents)
 	if len(normalized) == 0 {
 		return dto.SessionProvenance{}, false
@@ -59,9 +70,10 @@ func provenanceFromLaunch(parents []string, kind, roleName, toolsPolicy, workspa
 		Parents: normalized,
 		Launch: &dto.SessionLaunch{
 			Kind:        strings.TrimSpace(kind),
-			Profile:     strings.TrimSpace(roleName),
+			Profile:     strings.TrimSpace(profileID),
 			ToolsPolicy: strings.TrimSpace(toolsPolicy),
 			Workspace:   strings.TrimSpace(workspaceID),
+			ParentCap:   strings.TrimSpace(parentCap),
 			Persistence: dto.SubagentPersistence(strings.TrimSpace(persistence)),
 		},
 	}, true

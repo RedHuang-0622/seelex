@@ -109,6 +109,11 @@ type TeammateWiring struct {
 	// Task 是 spec 带下来的**这一轮正文**（阶段 4：派工方把活交到子进程手上）。
 	// 零值 = 没有活可跑（子进程按既有口径等 host.deliver）。
 	Task TeammateTask
+	// ParentCap 是 spec 带下来的**父会话的权限档**（四模式 id：confirm / auto_high /
+	// plan / full；空 = 不设上限：父是主会话 / Dot master 或旧 spec）。它与 ToolsPolicy
+	// 同一条搬运链（派发方算 → 档案 → spec → 这里 → WithDelegatedExecution），
+	// 本层不解读：封顶在 registry 的判定面（knobsFor）与留痕面各自应用。
+	ParentCap string
 	// Dot 是 spec 带下来的 **Dot master 身份**（v26 C-5）。零值 = 本进程不是
 	// master；非零 = role=session 的 master 宿主（pinned 自我声明 + im_send
 	// 路由身份的来源）。它与 Role/Plugins/SystemPrompt 共用同一份装配面。
@@ -146,11 +151,15 @@ type pluginAssembler interface {
 // 与 `Runtime.runRoleRound` 的顺序逐字一致：先委派面（WithDelegatedExecution），再
 // 装配（WithPluginAssembly）。顺序不是风格问题——`toolreg.Policy.Filter` 就是按这个
 // 顺序收窄的（先执行面，最后才是插件面），反过来的话插件面就不再是"只做减法"。
+//
+// 权限轴现在带三格：角色名（诊断）、派工单的沙箱档（ToolsPolicy）、**父会话上限**
+// （ParentCap）。第三格是判决面唯一会应用封顶的地方的输入——判定面在 registry 的
+// knobsFor 那一层取 min(父档, 请求档)，本函数只搬运。
 func (w TeammateWiring) turnContext(ctx context.Context, runtime pluginAssembler) context.Context {
 	if w.IsZero() {
 		return ctx
 	}
-	ctx = toolreg.WithDelegatedExecution(ctx, w.RoleName, w.ToolsPolicy)
+	ctx = toolreg.WithDelegatedExecution(ctx, w.RoleName, w.ToolsPolicy, w.ParentCap)
 	if runtime == nil {
 		// 没有 Runtime 时**不猜**装配面：插件集合需要插件定义才能收窄，凭空
 		// WithRolePlugins 会让"名字不存在"从显式失灵变成静默放宽。
@@ -166,8 +175,9 @@ func (w TeammateWiring) systemPrompt(registry *skill.Registry) string {
 
 // firstEventPayload 是写进会话**首个事件**的装配回执（D21）。
 //
-// 它只放**可核对的事实**：谁、什么档、装了什么、spec 的哈希。提示词正文与权限
-// 明细不进事件——首事件是给审计看的一条事实，不是 spec 的第二份副本。
+// 它只放**可核对的事实**：谁、什么档、装了什么、spec 的哈希、以及**这一轮按什么判**
+// （无头放行留痕：mandate_sandbox，封顶之后的；父会话的权限档非空时另落 parent_cap）。
+// 提示词正文与权限明细不进事件——首事件是给审计看的一条事实，不是 spec 的第二份副本。
 //
 // role/memberKind 由调用方给（subsession=teammate、session=dot master）：装配面
 // 是同一份，身份栏按承载者落款。
@@ -182,6 +192,26 @@ func (w TeammateWiring) firstEventPayload(role, memberKind string) map[string]an
 		"assembly_mode": assemblyMode(w.Plugins),
 		"from_spec":     w.FromSpec,
 		"at":            time.Now().UTC().Format(time.RFC3339),
+	}
+	if !w.IsMaster() {
+		// 无头放行留痕：被委派执行面**零审批卡**，沙箱档取自派工单
+		// （readonly → read_only，其余 → workspace_write）再按**父会话的权限档**封顶。
+		// 这一格从判定层的同一份口径读（toolreg.DelegatedMandateAudit）——审计面与
+		// 判定面不会说两个数，但不共用一个函数（裁决："解耦的东西不抽象成共用函数"）。
+		//
+		// **`approval_policy` 这一格已删**（2026-12-07 用户裁决："派出的工单下面审批
+		// 挡位直接干掉不用，跟着权限档来"）：审批不再是一个独立旋钮，它是父档预设里
+		// 的那一格，处置永远是"越权直接否决"（Judge 的 ask 由 delegatedDenyAsk 折成
+		// deny）——留痕里再写一格 never/high/all 就是旧的两旋钮口径的残影。
+		//
+		// master（IsMaster）是 root 主体、没有派工单，它的审批与沙箱按宿主模式走；
+		// 这一格对它不成立，故不写。
+		payload["mandate_sandbox"] = toolreg.DelegatedMandateAudit(w.ToolsPolicy, w.ParentCap)
+		if w.ParentCap != "" {
+			// 父会话的权限档是这一轮的事实（谁把它封到这一档）：非空时才写，空
+			//（不设上限）不写——避免给常规路径的留痕平白多一格。
+			payload["parent_cap"] = w.ParentCap
+		}
 	}
 	if w.SpecHash != "" {
 		payload["spec_hash"] = w.SpecHash
@@ -516,6 +546,8 @@ func wiringFromSpec(spec TeammateSpec) TeammateWiring {
 			CustomPrompt:   strings.TrimSpace(spec.Dot.CustomPrompt),
 			RoutingSummary: strings.TrimSpace(spec.Dot.RoutingSummary),
 		},
+		// 父会话上限（父子封顶）逐字搬过来；空 = 不设上限（旧 spec / 主会话父）。
+		ParentCap: strings.TrimSpace(spec.Execution.ParentCap),
 	}
 	if wiring.Execution.ParentUPID == "" {
 		wiring.Execution.ParentUPID = strings.TrimSpace(spec.Execution.ParentUPID)
@@ -543,15 +575,19 @@ func validateTeammateWiring(wiring *TeammateWiring) error {
 	if wiring.RoleName == "" && strings.TrimSpace(wiring.Execution.Surface) != "hub" {
 		return fmt.Errorf("boot: teammate 缺少角色名（--spec 的 role_name / 宿主默认角色名）：权限与提示词都按角色名落地")
 	}
-	if wiring.ToolsPolicy == "" {
-		wiring.ToolsPolicy = ToolsPolicyReadOnly
-	}
-	switch wiring.ToolsPolicy {
-	case ToolsPolicyReadOnly, ToolsPolicyReadWrite:
-	default:
+	// 工具策略闭集读 toolreg.NormalizeToolPolicy 那一份（不在这里另写一份判据：
+	// session_spawn 的派发前校验与 delegatedSandboxFor 的归一读的都是它）。
+	// teammate 的缺省是 readonly——派工单必须钉死一档，"继承宿主"（full）不是这里
+	// 能要的东西。
+	toolsPolicy, err := toolreg.NormalizeToolPolicy(wiring.ToolsPolicy)
+	if err != nil {
 		return fmt.Errorf("--tools-policy=%q 非法：teammate 只接受 readonly|readwrite（full 属于继承宿主，不是可分配口径）",
 			wiring.ToolsPolicy)
 	}
+	if toolsPolicy == "" {
+		toolsPolicy = ToolsPolicyReadOnly
+	}
+	wiring.ToolsPolicy = toolsPolicy
 	groups, err := dto.NormalizePermissionGroups(wiring.PermissionGroups)
 	if err != nil {
 		return fmt.Errorf("--permission-group 非法: %w", err)

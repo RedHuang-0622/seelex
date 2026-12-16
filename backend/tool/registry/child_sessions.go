@@ -64,12 +64,24 @@ type SpawnRequest struct {
 	Title string
 	// Input 是首个回合正文（必填）。
 	Input string
-	// Profile / ToolsPolicy 是可选的下级装配（空 = 实现取缺省）。
+	// Profile / ToolsPolicy 是可选的下级装配。
+	// Profile 到实现手里时**已经不是空串**：调用方省略 profile 由
+	// ResolveSubagentRole 回退成 general-purpose（空装配 = 裸跑，不留这条路）。
+	// ToolsPolicy 到实现手里时已经过 NormalizeToolPolicy 的闭集归一
+	// （"" | readonly | readwrite）；实现不必再判闭集。
 	Profile     string
 	ToolsPolicy string
 	// MilestoneID 非空表示把这个下级挂在上级拓扑表的该里程碑下。
 	// 里程碑闸门已在工具层过完；实现只负责写入。
 	MilestoneID string
+	// ParentCap 是**父会话对子代理的权限上限** = 父会话的权限档（四模式 id，见
+	// ParentCapString；空 = 不设上限）。派发期由 Router.parentDelegationCap 算出：
+	// 父是主会话 / Dot master 时它按口径全权（full，上限是恒等），父是 worker agent
+	// 时是它自己收到的那条上限（继承）。
+	//
+	// 实现**原样搬运、不解读**：它必须活着走到子进程的装配面（spec → wiring →
+	// WithDelegatedExecution），判定面才封得住子代理。
+	ParentCap string
 }
 
 // ChildSessions 是下级会话的**消费者定义端口**：六个动作与 job_* 的动词一一对应。
@@ -158,8 +170,8 @@ func sessionSpawnSchema() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"title":        map[string]interface{}{"type": "string", "description": "行标题兼新会话标题（必填）"},
 			"input":        map[string]interface{}{"type": "string", "description": "首个回合正文（必填）"},
-			"profile":      map[string]interface{}{"type": "string", "description": "可选子代理角色（Agent Profile id，如 backend-coding / general-purpose）；不存在的角色会回退到通用子代理 general-purpose 并在回执里点名报错"},
-			"tools_policy": map[string]interface{}{"type": "string", "description": "可选工具策略"},
+			"profile":      map[string]interface{}{"type": "string", "description": "可选子代理角色（Agent Profile id，如 backend-coding / general-purpose）；省略或空串 = general-purpose（不会裸跑）；不存在的角色同样回退到 general-purpose，并在回执里点名报错"},
+			"tools_policy": map[string]interface{}{"type": "string", "description": "可选工具策略，闭集：readonly（不写盘、不执行命令）|readwrite（沙箱内读/写/执行）；省略或空串 = 交给子会话默认 readonly。其它值（含 full）在派发前显式拒绝"},
 			"milestone":    map[string]interface{}{"type": "string", "description": "可选里程碑 ID 或标题；缺省不挂里程碑，直接挂在上级会话下"},
 		},
 		"required": []string{"title", "input"},
@@ -183,8 +195,9 @@ func sessionSpawnDescription() string {
 		"child is attached directly to this session — no plan, milestone, or work item is needed. " +
 		"Pass milestone (id or title) only when the child belongs to one; the milestone gate runs " +
 		"before dispatch and refuses unready dependencies. profile names the child's role (an Agent " +
-		"Profile id); an unknown or malformed role falls back to general-purpose, and the dispatch " +
-		"still happens with the error naming that child. Manage the child with job_list / " +
+		"Profile id); omitting it (or an unknown / malformed role) falls back to general-purpose — a " +
+		"child is never dispatched with no assembly at all — and an unknown role still dispatches " +
+		"with the error naming that child. Manage the child with job_list / " +
 		"job_output / job_send / job_kill / job_close."
 }
 
@@ -228,17 +241,23 @@ func ValidSubagentRoleSyntax(role string) bool {
 
 // ResolveSubagentRole 做派发期角色校验并给出实际写进 SpawnRequest 的 profile：
 //
-//   - 空串 = 调用方没指定角色 → 原样透传（由端口实现取缺省）；
+//   - 空串 = 调用方没指定角色 → **回退到通用子代理 general-purpose**（判据只有一条缺省，
+//     且它不出现在 fault 里：省略 profile 是合法用法，不是异常）；
 //   - 语法非法，或目录里查不到 / 不可派发（如 main）→ 回退到通用子代理
 //     general-purpose，并把"哪一个角色不行、为什么"写进 fault（派发完成后由调用方
 //     作为异常返回；这次派发不回滚——其它有对应角色的子代理照常派发）；
 //   - 合法且存在 → 原样返回，fault 为空。
 //
+// 为什么空串也要回退（而不是原样透传空串 = 不做任何装配）：空装配的子会话没有
+// system prompt、没有 plugins，等于"裸跑"，而调用方看到的是"派发成功"。同一个
+// session_spawn 参数格留出"什么都不装配"的隐式分支，是漏传 profile 时最坏的落点。
+// 因此"没指定"与"指定了一个查不到的角色"在这里归到同一个缺省：general-purpose。
+//
 // resolve 为 nil = 本角色没有可查的角色目录（Dot 纯管家不装配 Agent Profile）：
-// 只做语法检查，profile 原样透传。
+// 只做语法检查，profile 原样透传（空串仍按上面的规则回退）。
 func ResolveSubagentRole(role string, resolve func(string) error) (actual, fault string) {
 	if role == "" {
-		return "", ""
+		return DefaultSubagentProfileID, ""
 	}
 	if !ValidSubagentRoleSyntax(role) {
 		return DefaultSubagentProfileID, fmt.Sprintf(
@@ -254,7 +273,8 @@ func ResolveSubagentRole(role string, resolve func(string) error) (actual, fault
 
 // scopedSessionSpawn 派发一个下级会话：里程碑闸门 → 端口 Spawn → 受理回执。
 //
-// 闸门在调用 Spawn 之前完成：未就绪时**不**产生任何派发副作用（端口计数可为证）。
+// 闸门在调用 Spawn 之前完成：里程碑未就绪、或工具策略不在闭集内时**不**产生任何
+// 派发副作用（端口计数可为证）。
 func (r *Router) scopedSessionSpawn(ctx context.Context, argsJSON string) (string, error) {
 	if !r.asyncEnabled() {
 		return "", fmt.Errorf("%s: %s", sessionSpawnToolName, asyncDisabledText)
@@ -276,11 +296,24 @@ func (r *Router) scopedSessionSpawn(ctx context.Context, argsJSON string) (strin
 	// 派发期角色校验：请求的角色先过语法检查，再对 Agent Profile 目录落"真实存在
 	// 且可派发"的判据；不成立的子代理回退到通用子代理，异常在派发完成后点名它。
 	profile, roleFault := ResolveSubagentRole(strings.TrimSpace(input.Profile), r.deps.ResolveSubagentProfile)
+	// 派发期工具策略闭集：与 delegatedSandboxFor 共用 NormalizeToolPolicy 那一份归一
+	// （不另写第二份可接受集）。闭集之外的值（含 full）必须在这里就拒绝——放行会让
+	// 它先 accepted 派发成功、到子进程启动期才被拒（sessiondapp 只接受
+	// readonly|readwrite），留下"派发成功但起不来"的破状态；而 delegatedSandboxFor
+	// 对未知值返回 ""（= 不收窄），等于把乱写的值读成 workspace_write。这次拒绝发生在
+	// 调 Spawn 端口之前：没有派发副作用（假端口计数 = 0 可为证）。
+	toolsPolicy, err := NormalizeToolPolicy(input.ToolsPolicy)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", sessionSpawnToolName, err)
+	}
 	request := SpawnRequest{
 		Title:       title,
 		Input:       input.Input,
 		Profile:     profile,
-		ToolsPolicy: strings.TrimSpace(input.ToolsPolicy),
+		ToolsPolicy: toolsPolicy,
+		// 父子封顶（2026-12-07 用户裁决）：父会话的档在**派发时点**取（父档只有派
+		// 发方才拿得到），随请求搬到子进程的装配面，判定面在 knobsFor 那一层应用。
+		ParentCap: r.parentDelegationCap(ctx),
 	}
 	if milestone := strings.TrimSpace(input.Milestone); milestone != "" {
 		resolved, err := r.milestoneGate(ctx, milestone)
@@ -314,40 +347,6 @@ func (r *Router) scopedSessionSpawn(ctx context.Context, argsJSON string) (strin
 		Hint: "下级会话已派发。切勿 sleep 或轮询等待；用 job_list 观察、job_output(handle, wait_ms) " +
 			"有界等待、job_send 追问、job_kill 停止、job_close 归档。",
 	})), nil
-}
-
-// milestoneGate 在上级进程里查里程碑就绪性；返回要写进指针行的里程碑 ID。
-//
-// 未就绪的拒绝文案必须点名未完成的依赖（plan §4.8 改动 2）。
-func (r *Router) milestoneGate(ctx context.Context, idOrTitle string) (string, error) {
-	if r.deps.Milestones == nil {
-		return "", fmt.Errorf("%s: 里程碑端口未装配，无法校验 %q", sessionSpawnToolName, idOrTitle)
-	}
-	milestone, ready, err := r.deps.Milestones.Ready(ctx, idOrTitle)
-	if err != nil {
-		return "", fmt.Errorf("%s: 查询里程碑 %q 失败: %w", sessionSpawnToolName, idOrTitle, err)
-	}
-	if !ready {
-		deps := strings.Join(milestone.DependsOn, "、")
-		if deps == "" {
-			return "", fmt.Errorf("%s: 里程碑未就绪：%q 尚未完成", sessionSpawnToolName, displayMilestone(milestone, idOrTitle))
-		}
-		return "", fmt.Errorf("%s: 里程碑未就绪：依赖 %s 未完成", sessionSpawnToolName, deps)
-	}
-	if milestone.ID != "" {
-		return milestone.ID, nil
-	}
-	return idOrTitle, nil
-}
-
-func displayMilestone(milestone Milestone, fallback string) string {
-	if milestone.Title != "" {
-		return milestone.Title
-	}
-	if milestone.ID != "" {
-		return milestone.ID
-	}
-	return fallback
 }
 
 // scopedJobSend 把一条消息发给下级会话；只接受下级会话句柄。

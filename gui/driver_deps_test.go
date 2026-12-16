@@ -1620,3 +1620,64 @@ func TestDriverDependenciesFillEveryPort(t *testing.T) {
 			strings.Join(missing, ", "))
 	}
 }
+
+// TestDriverFirstSnapshotKeepsWorkspaceGroupingFacts —— 冷启动首帧的**工作区分组
+// 依据**不能缺（QA 首屏现场：整屏会话落进「未关联会话」，后续快照才分组正确）。
+//
+// 三件事一起钉：
+//  1. 首帧快照必须带出 `workspaces` 与会话绑定表（前端的 workspaceNames.has() 靠
+//     它决定一个会话属于哪个项目组；缺了这一格，全部会话只能落 __unbound__）；
+//  2. **defer 语义不能破**（P0-3，gui/README.md）：普通未绑定空草稿的首帧仍处于
+//     deferredReads，`account.list`（会话宿主里的运行态）一次都不许读——那条读面走
+//     hub invokeOwner→Wake，会把一个空闲 sessiond 拉起来。workspace catalog 之所以
+//     可以读，是因为 hub 自己就答得出（板侧持久事实，不触达 Wake，见
+//     application/hub/server 的 workspaceCatalogSource）；
+//  3. 首帧的会话确实是那个"普通未绑定空草稿"且仍记在 deferredReads 里（不是用例
+//     自己把 defer 关掉换来的绿色）。
+func TestDriverFirstSnapshotKeepsWorkspaceGroupingFacts(t *testing.T) {
+	reads := &scriptedReadActions{
+		onWorkspace: func(context.Context, string) (port.WorkspaceCatalogSnapshot, error) {
+			return port.WorkspaceCatalogSnapshot{
+				Workspaces:        []protocol.WorkspaceInfo{{ID: "ws-a", Name: "项目 A"}},
+				SessionWorkspaces: map[string]string{"s-other": "ws-a"},
+			}, nil
+		},
+	}
+	catalog := &scriptedCatalog{on: func(context.Context) ([]port.SessionSummary, error) {
+		return []port.SessionSummary{{SessionID: "s-other", Title: "既有会话"}}, nil
+	}}
+	deps, view := DriverDependencies(DriverPortSet{
+		Catalog: catalog, Reads: &syncReads{}, Lifecycle: &stubLifecycle{},
+		Turns: &stubTurns{}, Answers: &stubAnswers{},
+		AccountViewActions: reads, WorkspaceReadActions: reads,
+	}, DriverOptions{DriverID: "seelex-gui"})
+
+	snapshot, err := deps.ViewSnapshot.Snapshot(context.Background())
+	if err != nil {
+		t.Fatalf("首帧快照失败：%v", err)
+	}
+	draftID := snapshot.Session.ID
+	if draftID == "" {
+		t.Fatal("首帧快照没有视图会话（冷启动草稿没铸出来）")
+	}
+
+	if got := snapshot.SessionWorkspaces["s-other"]; got != "ws-a" {
+		t.Fatalf("首帧缺会话绑定：session_workspaces[s-other] = %q，期望 ws-a（缺了它前端只能整屏折进「未关联会话」）", got)
+	}
+	if len(snapshot.Workspaces) != 1 || snapshot.Workspaces[0].ID != "ws-a" {
+		t.Fatalf("首帧缺工作区清单：workspaces = %+v，期望仅 ws-a（前端 workspaceNames.has(ws-a) 恒 false）", snapshot.Workspaces)
+	}
+	if listCount := catalog.callCount(); listCount == 0 {
+		t.Fatal("首帧没有读会话目录：分组缺失不能是「连目录都没读」换来的")
+	}
+	accountCalls, workspaceCalls := reads.calls()
+	if accountCalls != 0 {
+		t.Fatalf("defer 态下 account.list 被读了 %d 次：它走 hub invokeOwner→Wake，会把空闲 sessiond 拉起来（P0-3）", accountCalls)
+	}
+	if workspaceCalls != 1 {
+		t.Fatalf("defer 态下 workspace.read(catalog) 应读且只读 1 次，实际 %d 次", workspaceCalls)
+	}
+	if !view.shouldDeferReads(draftID) {
+		t.Fatalf("首帧会话 %q 不在 deferredReads 里：本用例要钉的正是 defer 态下的首帧", draftID)
+	}
+}

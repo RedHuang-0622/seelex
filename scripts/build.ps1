@@ -91,7 +91,11 @@ foreach ($t in $Targets) {
     Copy-Item (Join-Path $Root "config/search_engine.example.yaml") $configOut -Force
     Copy-Item (Join-Path $Root "config/seele.yaml") $configOut -Force
     Copy-Item (Join-Path $Root "config/seelex.yaml") $configOut -Force
-    Copy-Item -Recurse (Join-Path $Root "plugins") $outDir -Force
+    if (Test-Path -LiteralPath (Join-Path $Root "plugins")) {
+        Copy-Item -Recurse (Join-Path $Root "plugins") $outDir -Force
+    } else {
+        Write-Host "[plugins] 仓库没有 plugins/（缺件：外包内容随发布包分发）：本平台树零插件" -ForegroundColor Yellow
+    }
     Copy-Item (Join-Path $Root "LICENSE") $outDir -Force
     Copy-Item (Join-Path $Root "CHANGELOG.md") $outDir -Force
     Copy-Item (Join-Path $Root "README.md") $outDir -Force

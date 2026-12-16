@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RedHuang-0622/Seele/tools/permission/defaultpolicy"
 	"github.com/RedHuang-0622/seelex/backend/limit/gate"
 	"github.com/RedHuang-0622/seelex/backend/limit/sandbox"
 	"github.com/RedHuang-0622/seelex/backend/tool/io/fs"
@@ -66,6 +67,14 @@ type Deps struct {
 	// SandboxMode 是沙箱强制档位（kernel/limit.Limits.Sandbox.Mode 解析后的值；
 	// 空 = cwd_gate 迁移期默认）。
 	SandboxMode string
+	// ParentPermissionMode 是"**这次派发的父会话**按什么权限模式判"的读面（
+	// session_spawn 的父子封顶用，见 Router.parentDelegationCap）。
+	//
+	// 组合根注入的是 PermissionGate.modeFor 那一份（唯一模式读面，含旧的
+	// full_access 配置开关与会话级选择）；ctx 里的会话键由实现自己解析。
+	// nil = 未装配（测试桩 / 纯管家组合根）或返回一个 !Valid() 的模式 = 拿不到
+	// 父档 → 不设上限（不猜一个上限出来，行为与裁决落地前逐字相同）。
+	ParentPermissionMode func(ctx context.Context) defaultpolicy.Mode
 }
 
 // Router registers and executes the project-scoped tool family.

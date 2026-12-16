@@ -52,6 +52,60 @@ func TestSubagentListMergesGraphChildren(t *testing.T) {
 	}
 }
 
+// TestSubagentListCarriesRoleFromGraphLaunch 钉住 role（Agent Profile id）从图索引的
+// Launch 读回来：索引投影是内存态（`eviction.go`），「刚派发还没注册」与「hub 重启
+// /reindex 之后」这两个窗口里投影行的 role 必空，而派发时 `session.create{child}`
+// 已经把 profile 写进 provenance（methods.go）——那一格就是 hub 侧唯一的权威来源。
+// 丢了它，右栏信息卡的「角色」永远是一片空白。
+func TestSubagentListCarriesRoleFromGraphLaunch(t *testing.T) {
+	h, graph := lineageHarness(t)
+	graph.PutProvenance("child-1", dto.SessionProvenance{
+		Parents: []string{"parent-1"},
+		Launch:  &dto.SessionLaunch{Profile: "backend-coding"},
+	})
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID: "parent-1", State: contracthub.SessionStateActive,
+		Title: "上级", UpdatedAt: fixedNow, LastActiveAt: fixedNow,
+	})
+	c := h.dialAndHello()
+	reply := c.mustRequest(contracthub.MethodExecutionSubagentList, map[string]any{"session_id": "parent-1"})
+	result := decodeResult[contracthub.SubagentListResult](t, reply)
+	if len(result.Subsessions) != 1 {
+		t.Fatalf("subsessions=%d want 1：%s", len(result.Subsessions), mustJSON(result))
+	}
+	if got := result.Subsessions[0].Role; got != "backend-coding" {
+		t.Fatalf("Role = %q，期望 backend-coding（图里 Launch.Profile 是 role 的权威来源）", got)
+	}
+}
+
+// TestSubagentListKeepsIndexRoleWhenLaunchEmpty 钉住「非空才覆盖」：索引投影那一行
+// 已经带 role 时，图里的空 Launch（老档案 / 没记 profile 的边）不得把它抹成空。
+func TestSubagentListKeepsIndexRoleWhenLaunchEmpty(t *testing.T) {
+	h, graph := lineageHarness(t)
+	graph.PutEdge(dto.SessionPointerEdge{
+		ParentID: "parent-1", ChildID: "child-1", MilestoneID: "ms-render", Active: true,
+	})
+	// 空 Launch：档案里没有 profile。
+	graph.PutProvenance("child-1", dto.SessionProvenance{Parents: []string{"parent-1"}})
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID: "parent-1", State: contracthub.SessionStateActive,
+		Title: "上级", UpdatedAt: fixedNow, LastActiveAt: fixedNow,
+		Subsessions: []contracthub.SubsessionSummary{{
+			SubsessionIdentity: contracthub.SubsessionIdentity{SubID: "child-1", Role: "backend-coding"},
+			SessionID:          "child-1",
+		}},
+	})
+	c := h.dialAndHello()
+	reply := c.mustRequest(contracthub.MethodExecutionSubagentList, map[string]any{"session_id": "parent-1"})
+	result := decodeResult[contracthub.SubagentListResult](t, reply)
+	if len(result.Subsessions) != 1 {
+		t.Fatalf("subsessions=%d want 1：%s", len(result.Subsessions), mustJSON(result))
+	}
+	if got := result.Subsessions[0].Role; got != "backend-coding" {
+		t.Fatalf("Role = %q，期望保留索引行里的 backend-coding（非空才覆盖）", got)
+	}
+}
+
 type milestoneFakeTopology struct {
 	milestones []dto.SessionMilestone
 }

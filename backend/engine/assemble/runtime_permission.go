@@ -1,9 +1,13 @@
 package assemble
 
 import (
+	"context"
+
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
+	"github.com/RedHuang-0622/Seele/tools/permission/defaultpolicy"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
 )
 
 // SetPermissionConfig 安装权限门控：Mode + Groups + Subjects + Rules + ApprovalHandler。
@@ -72,4 +76,17 @@ func (r *Runtime) SetAllowDesktopFor(sessionID string, allow bool) {
 		return
 	}
 	r.permission.SetAllowDesktopFor(sessionID, allow)
+}
+
+// delegationParentMode 是父子封顶（2026-12-07 用户裁决）的父档读面：派发时读
+// **父会话自己的**权限模式，作为子代理的权限上限。读的是权限门的 modeFor 那一份
+// （唯一模式读面，含旧的 full_access 配置开关与会话级选择）——父按什么判，上限
+// 就是什么，不另算一份。
+//
+// 权限门未装配（纯内核装配 / 测试桩）→ 返回 ""（!Valid()）= 不设上限。
+func (r *Runtime) delegationParentMode(ctx context.Context) defaultpolicy.Mode {
+	if r == nil || r.permission == nil {
+		return ""
+	}
+	return r.permission.DelegationParentMode(seetelemetry.SessionIDFromContext(ctx))
 }

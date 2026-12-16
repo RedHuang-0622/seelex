@@ -70,8 +70,19 @@ func TestSessiondHostHeartbeatRenewsLeaseAndExpiryHandsOverEpoch(t *testing.T) {
 		t.Fatalf("租约到期时间应为 now+30s（D28），实际 %s", initial.ExpiresAt.Sub(clock.Now()))
 	}
 
-	// 推 5s 后等一次心跳：续租必须把 ExpiresAt 推后（不是"心跳成功但没续上"）。
+	// 推 5s 后等几拍心跳：盘上租期还剩 25s（> 合并裕度 15s = HeartbeatInterval + 半个
+	// 心跳）→ store 侧把这次续租**合并掉**：不写盘，回执只能是盘上已持久化的到期时间
+	// （见 store/lease_epoch_arbiter.go 的 leaseRenewCoalesceMargin）。所以此刻到期时间
+	// 必须原地不动——续租绝不能向对端报告一个没落盘的 TTL。
 	clock.Advance(5 * time.Second)
+	time.Sleep(300 * time.Millisecond) // 心跳间隔 50ms，够跑好几拍
+	if got := first.Lease().ExpiresAt; !got.Equal(initial.ExpiresAt) {
+		t.Fatalf("合并窗口内的心跳不得改写到期时间：before=%s after=%s", initial.ExpiresAt, got)
+	}
+
+	// 再推到 +20s：盘上只剩 10s 租期（≤ 合并裕度）→ 这一拍心跳必须**真的落盘**续租，
+	// 把 ExpiresAt 推后（不是"心跳成功但没续上"）。
+	clock.Advance(15 * time.Second)
 	if !waitUntil(2*time.Second, func() bool {
 		return first.Lease().ExpiresAt.After(initial.ExpiresAt)
 	}) {

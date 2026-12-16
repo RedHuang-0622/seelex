@@ -386,8 +386,12 @@ func TestFullChainPrefixInvariantOversizedToolResultAcrossTurns(t *testing.T) {
 
 	projectRoot := t.TempDir()
 	probePath := filepath.Join(projectRoot, "oversized_probe.txt")
-	// 远超 max_tool_result_chars（60000），保证走归档 + 省略警告路径。
-	if err := os.WriteFile(probePath, []byte(strings.Repeat("OVERSIZED-PROBE-LINE\n", 10_000)), 0o644); err != nil {
+	// 单条结果必须**大于 max_tool_result_chars（60000）**才会走归档 + 省略警告路径；
+	// 而 read_file 的默认窗口是 2000 行（见 backend/tool/registry/router.go 的
+	// readFileDefaultLimit），所以"文件够大"不等于"同回合结果够大"：每行 42 B ⇒
+	// 2000 行窗口 ≈ 95 KB > 60000，同时整份文件 ≈176 KB 仍在 read_file_max_bytes
+	// （1 MiB）的前置门禁之内（超了会先报错，同样到不了归档分支）。
+	if err := os.WriteFile(probePath, []byte(strings.Repeat(strings.Repeat("OVERSIZED-PROBE-LINE-", 2)+"\n", 4_000)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	provider := newFullChainPrefixServer(t, "read_file", probePath)
@@ -420,7 +424,8 @@ func TestFullChainPrefixInvariantOversizedToolResultAcrossTurns(t *testing.T) {
 	}
 	sent, ok := fullChainWireContent(t, bodies[1], "call_1")
 	if !ok || !strings.Contains(sent, "<seelex-tool-result-omitted>") {
-		t.Fatalf("same-turn oversized tool result on the wire = %q (found=%v), want omitted warning", clipForFailure(sent, 200), ok)
+		t.Fatalf("same-turn oversized tool result on the wire = %d B: %q (found=%v), want omitted warning",
+			len(sent), clipForFailure(sent, 200), ok)
 	}
 	if !strings.Contains(sent, "result_ref=result:call_1") {
 		t.Fatalf("wire oversized warning = %q, want processor 引用 result_ref=result:call_1", clipForFailure(sent, 300))

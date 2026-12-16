@@ -1,5 +1,5 @@
 import { renderConversationLoading, renderConversationModel, renderMessageQueue } from "./components.js";
-import { renderEditQueueSegment } from "./edit-queue.js";
+import { queueCommitVisible, renderEditQueueSegment } from "./edit-queue.js";
 import { deriveActivityStatus, renderActivityBanner } from "./activity-status.js";
 import { conversationCompactionAnchor } from "./compaction-format.js";
 import { historyWindowed } from "./protocol.js";
@@ -31,12 +31,18 @@ function readyQueueSignature(chat = {}) {
 // 覆盖**两段**：编辑段（前端本地队列，见 edit-queue.js）与就绪段（服务端权威队列 +
 // 乐观桥接行）。它与对话区签名（conversation-view 的 conversationRenderSignature）同
 // 一条纪律：内容一致就不重画，也不重新量高度。
-export function messageQueueSignature(chat = {}, editItems = []) {
+//
+// 它还必须覆盖**编辑段「提交」按钮的可见性判据**（queueCommitVisible）：签名是"DOM 要不要
+// 重写"的唯一入口，可见性判据翻面而签名没变，DOM 就会停在上一帧——同一份状态给出两个
+// 不同的画面（「提交」按钮时有时无）。所以判据的输入变了，签名必须跟着变。缺省（有能力
+// 位允许 / 没这个能力位）时不多写一格，签名格式与既有断言保持逐字节一致。
+export function messageQueueSignature(chat = {}, editItems = [], capabilities = {}) {
   const edit = (Array.isArray(editItems) ? editItems : []).map(item => {
     const content = String(item?.content ?? "");
     return `${String(item?.clientMsgID || "")}:${content.length}:${content}`;
   });
-  return `edit:${edit.length}|${edit.join("\u0001")}#ready:${readyQueueSignature(chat)}`;
+  const commitSuppressed = edit.length > 0 && !queueCommitVisible({ items: editItems }, capabilities);
+  return `edit:${edit.length}|${edit.join("\u0001")}#ready:${readyQueueSignature(chat)}${commitSuppressed ? "|commit:off" : ""}`;
 }
 
 export function createChatView(elements, conversationView, options = {}) {
@@ -45,6 +51,15 @@ export function createChatView(elements, conversationView, options = {}) {
   const editQueueItems = () => {
     const items = options.editQueue?.items;
     return Array.isArray(items) ? items : [];
+  };
+  // queueCapabilities 是「提交」按钮那一条判据的能力输入（queueCommitVisible 的第二个
+  // 入参）。宿主可以给一份对象或一个取值函数；没给就是 {}（能力位缺省 = 允许，见
+  // edit-queue.js 的口径）。渲染与"要不要重画"的签名都从这里读同一份，视图不再自判一次。
+  const queueCapabilities = () => {
+    const supplied = typeof options.queueCapabilities === "function"
+      ? options.queueCapabilities()
+      : options.queueCapabilities;
+    return supplied && typeof supplied === "object" ? supplied : {};
   };
   // collapsedQueueSegments 记着两段各自折没折（宿主 DOM 的状态，跟着宿主走）。
   const collapsedQueueSegments = new Set();
@@ -132,11 +147,15 @@ export function createChatView(elements, conversationView, options = {}) {
   function renderMessageQueueHost(chat = {}, editItems = []) {
     const host = elements["message-queue"];
     if (!host) return;
-    const signature = messageQueueSignature(chat, editItems);
+    const capabilities = queueCapabilities();
+    const signature = messageQueueSignature(chat, editItems, capabilities);
     if (signature === lastQueueSignature) return;
     lastQueueSignature = signature;
     const html = renderMessageQueue(chat, {
-      editSegmentHTML: renderEditQueueSegment(editItems, { collapsed: collapsedQueueSegments.has("edit") }),
+      editSegmentHTML: renderEditQueueSegment(editItems, {
+        collapsed: collapsedQueueSegments.has("edit"),
+        capabilities
+      }),
       editCount: editItems.length,
       collapsed: collapsedQueueSegments.has("ready")
     });

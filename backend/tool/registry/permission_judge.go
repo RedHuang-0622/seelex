@@ -182,14 +182,35 @@ func (state *PermissionGate) modeFor(sessionID string) defaultpolicy.Mode {
 	return policy.ProfileValueMode(state.PermissionProfileFor(sessionID))
 }
 
+// DelegationParentMode 是给**派发期父子封顶**用的模式读面：返回"这个会话（这次派发的
+// 父会话）按什么模式判"。
+//
+// 它一行转发到 modeFor——不另写判据：父档必须与父自己身上真正生效的那一档逐字相同
+// （含旧的 full_access 配置开关与会话级选择），否则"父按 full 判、子却被 confirm 封"
+// 就是两份事实。组合根把它注入 Router.Deps.ParentPermissionMode。
+func (state *PermissionGate) DelegationParentMode(sessionID string) defaultpolicy.Mode {
+	return state.modeFor(sessionID)
+}
+
 // knobsFor 回答"这次调用按哪两个旋钮判"：
 //
 //	主代理面  会话模式（PermissionProfileFor → 四模式 / 旧档位经 ProfileForLegacyTierMode）
-//	被委派面  mandate：沙箱档取自派工单（delegatedPlane.Sandbox），Approval=never
+//	被委派面  mandate：沙箱档取自派工单（delegatedPlane.Sandbox）；**父会话的权限档**
+//	          （delegatedPlane.ParentCap，空 = 不设上限）在这里解成 Preset，两格都由
+//	          它定：沙箱取更严的一档、审批档就是父档预设里的那一档
 //
 // 被委派面的沙箱档在派发时钉死（readonly → read_only，其余 → workspace_write），
 // 与工具面（ToolFaceForContext）读同一份值：把只读员工面写成"能写"、或判定放行
 // 只读员工的写，都是语义漂移。
+//
+// **审批不再是独立旋钮**（2026-12-07 用户裁决："派出的工单下面审批挡位直接干掉不用，
+// 跟着权限档来"）：无父上限时它恒为 ApprovalNever（执行面零审批卡）；有父上限时它
+// 取父档预设里的那一格——父档 confirm/plan/auto_high 的子代理，危险调用会被 Judge
+// 判成 ask，再由既有的 delegatedDenyAsk 折成 **deny**。这是"子不得替父会话偷偷批"
+// 的唯一落点，也是"零卡"不变量的一部分：处置永远是拒，不是弹卡等人。
+//
+// 判定面**自己算**（不走 DelegatedMandateAudit 那条 delegatedMandate）：
+// 用户裁决要求"解耦的东西直接不抽象出来一个共用函数"，一致性由测试钉住。
 //
 // 网络开关（AllowNet）当前没有产品入口，恒 false：workspace_write 不含 Net，
 // read_only 永不含 Net，只有 full_access 显式全放。
@@ -197,13 +218,26 @@ func (state *PermissionGate) knobsFor(ctx context.Context, sessionID string, del
 	if delegated {
 		// mandate 是**派发时的授权契约**（docs/arch/permission-model-v2.md §1.4）：
 		// 沙箱内全权、零审批；越界由 Judge 的可写根 / 效果表拒绝。
-		sandbox := defaultpolicy.SandboxWorkspaceWrite
-		if plane, ok := delegatedPlaneFromContext(ctx); ok && plane.Sandbox != "" {
-			sandbox = plane.Sandbox
+		plane, _ := delegatedPlaneFromContext(ctx)
+		sandbox := plane.Sandbox
+		if sandbox == "" {
+			sandbox = defaultpolicy.SandboxWorkspaceWrite
+		}
+		approval := defaultpolicy.ApprovalNever
+		// 父子封顶：父会话的**权限档**（四模式 id）→ Preset → 两格。认不出的档
+		// fail-closed 到最严（confirm → read_only × all）：上限被搬丢了不能读成
+		// "没有上限"。
+		if mode, ok := parentCapFromString(plane.ParentCap); ok {
+			preset, err := defaultpolicy.PresetFor(mode)
+			if err != nil {
+				preset, _ = defaultpolicy.PresetFor(defaultpolicy.ModeConfirm)
+			}
+			sandbox = stricterSandbox(sandbox, preset.Sandbox)
+			approval = preset.Approval
 		}
 		return defaultpolicy.Env{
 			Sandbox:  sandbox,
-			Approval: defaultpolicy.ApprovalNever,
+			Approval: approval,
 			AllowNet: false,
 		}
 	}

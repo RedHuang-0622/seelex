@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/RedHuang-0622/Seele/tools/permission/defaultpolicy"
+
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
@@ -482,6 +484,114 @@ func spawnWithRoleResolver(t *testing.T, children *fakeChildSessions) *Router {
 	return router
 }
 
+// TestSessionSpawnCarriesParentCap 是父子封顶在**派发面**的验收：父会话的档在派发
+// 那一刻取（父档只有派发方拿得到），随 SpawnRequest.ParentCap 搬给实现；本包不解读
+// 它，只在判定面（knobsFor）应用。
+//
+// 两支必须分得开（用户裁决：父是 dot 就全权受理，父是 worker agent 才封顶）：
+//
+//	父不是被委派面（主会话 / Dot master，root 主体）→ 上限取父的权限模式
+//	                                      （PermissionGate.modeFor 那一份），
+//	                                      全权时上限是恒等（常规路径不动）；
+//	父是被委派面（worker agent 再派一层）→ 上限取父自己手上那份 mandate，
+//	                                      不读模式（worker 没有"模式"）。
+//
+// 读面未装配 / 模式解析不出来 → 空（不设上限）：没有事实时不猜一个上限。
+func TestSessionSpawnCarriesParentCap(t *testing.T) {
+	spawnWithParent := func(t *testing.T, children *fakeChildSessions, mode defaultpolicy.Mode, wiring bool) *Router {
+		t.Helper()
+		deps := Deps{
+			ToolCallTimeout:           time.Minute,
+			DisableDockerAutoStart:    true,
+			SessionKey:                asyncSessionFromCtx,
+			AsyncExecEnabled:          true,
+			RegisterChildSessionTools: true,
+			ChildSessions:             children,
+		}
+		if wiring {
+			deps.ParentPermissionMode = func(context.Context) defaultpolicy.Mode { return mode }
+		}
+		router := NewRouter(deps)
+		t.Cleanup(router.CloseAsync)
+		return router
+	}
+
+	cases := []struct {
+		name string
+		mode defaultpolicy.Mode
+		// readerOn = 装配了模式读面（Deps.ParentPermissionMode）。
+		readerOn bool
+		// wantCap 是父会话的权限档（四模式 id）；"" = 不设上限。
+		wantCap string
+		// workerCtx = 派发方自己是**被委派面**（worker agent 在派下一层）：
+		// 上限走继承（父自己收到的那一条档），不读模式读面。
+		workerCtx       bool
+		workerPolicy    string
+		workerParentCap string
+	}{
+		{
+			name: "父是主会话（confirm）→ 上限 = confirm（父档原样搬）",
+			mode: defaultpolicy.ModeConfirm, readerOn: true, wantCap: string(defaultpolicy.ModeConfirm),
+		},
+		{
+			name: "父是主会话（full，Dot 按口径全权）→ 上限 = full（恒等）",
+			mode: defaultpolicy.ModeFull, readerOn: true, wantCap: string(defaultpolicy.ModeFull),
+		},
+		{
+			name: "父是主会话（plan）→ 上限 = plan",
+			mode: defaultpolicy.ModePlan, readerOn: true, wantCap: string(defaultpolicy.ModePlan),
+		},
+		{
+			name: "模式读面未装配 → 不设上限（不猜）",
+			mode: "", readerOn: false, wantCap: "",
+		},
+		{
+			name: "模式解析不出来（!Valid）→ 不设上限",
+			mode: "", readerOn: true, wantCap: "",
+		},
+		{
+			// worker agent 在派下一层：被委派面没有独立的权限档，它手上唯一的档事实
+			// 就是自己收到的那条上限 → 原样再往下传（"孙 ≤ 子 ≤ 父"靠继承自洽）。
+			name: "父是被委派面且带上限（plan）→ 上限继承 plan",
+			// 模式读面给的是 full，但这一支**不读**它（worker 没有模式）。
+			mode: defaultpolicy.ModeFull, readerOn: true,
+			wantCap:   string(defaultpolicy.ModePlan),
+			workerCtx: true, workerPolicy: dto.ToolPolicyReadonly,
+			workerParentCap: string(defaultpolicy.ModePlan),
+		},
+		{
+			name: "父是被委派面且不设上限 → 继续不设上限",
+			mode: defaultpolicy.ModeFull, readerOn: true,
+			wantCap:   "",
+			workerCtx: true, workerPolicy: dto.ToolPolicyReadonly,
+		},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			children := &fakeChildSessions{spawnResult: ChildSession{SessionID: "child-cap", Title: "子代理"}}
+			router := spawnWithParent(t, children, tc.mode, tc.readerOn)
+			ctx := childTestContext(t)
+			if tc.workerCtx {
+				ctx = WithDelegatedExecution(ctx, "worker", tc.workerPolicy, tc.workerParentCap)
+			}
+			if _, err := router.scopedSessionSpawn(ctx, `{"title":"子代理","input":"x"}`); err != nil {
+				t.Fatalf("派发失败: %v", err)
+			}
+			if children.spawnCount() != 1 {
+				t.Fatalf("Spawn 调用次数 = %d，want 1", children.spawnCount())
+			}
+			if got := children.spawnRequests[0].ParentCap; got != tc.wantCap {
+				t.Fatalf("SpawnRequest.ParentCap = %q，want %q（父子封顶必须随派发搬到子进程）", got, tc.wantCap)
+			}
+			// 上限与派工单是两格：父上限不得改写请求的 ToolsPolicy。
+			if got := children.spawnRequests[0].ToolsPolicy; got != dto.ToolPolicyInherit {
+				t.Fatalf("SpawnRequest.ToolsPolicy = %q，want 未收窄（上限只走 ParentCap，不改写请求档）", got)
+			}
+		})
+	}
+}
+
 // TestSessionSpawnUnknownRoleFallsBackToGeneralPurpose 覆盖派发期角色校验：
 // profile 指向不存在的角色时，这个子代理照样派发（回退到通用子代理
 // general-purpose），但异常必须精确点名是哪一个子代理、请求的是什么角色，并带上
@@ -560,18 +670,33 @@ func TestSessionSpawnMalformedRoleIsRejectedBySyntaxCheck(t *testing.T) {
 	}
 }
 
-// TestSessionSpawnWithoutProfileSkipsRoleCheck：没给 profile = 不指定角色，原样透传
-// 空串（由端口实现取缺省），既不查目录也不回退。
-func TestSessionSpawnWithoutProfileSkipsRoleCheck(t *testing.T) {
+// TestSessionSpawnWithoutProfileFallsBackToGeneralPurpose：没给 profile = 不指定角色，
+// 回退到通用子代理 general-purpose（"空 = 不做任何装配"这条裸跑路径已被删除：空装配的
+// 子会话没有 system prompt、没有 plugins，而调用方看到的却是"派发成功"）。省略 profile
+// 是合法用法，所以回执**不带** fault（不返回异常）。
+func TestSessionSpawnWithoutProfileFallsBackToGeneralPurpose(t *testing.T) {
 	children := &fakeChildSessions{spawnResult: ChildSession{SessionID: "child-100"}}
 	router := spawnWithRoleResolver(t, children)
 	ctx := childTestContext(t)
 
-	if _, err := router.scopedSessionSpawn(ctx, `{"title":"无角色子代理","input":"x"}`); err != nil {
-		t.Fatalf("不指定角色必须能派发: %v", err)
+	payload, err := router.scopedSessionSpawn(ctx, `{"title":"无角色子代理","input":"x"}`)
+	if err != nil {
+		t.Fatalf("不指定角色必须能正常派发（不该报错）: %v", err)
 	}
-	if got := children.spawnRequests[0].Profile; got != "" {
-		t.Fatalf("未指定角色时不得被改写成别的角色，实得 %q", got)
+	if got := children.spawnRequests[0].Profile; got != DefaultSubagentProfileID {
+		t.Fatalf("未指定角色时必须回退到 %q，实得 %q", DefaultSubagentProfileID, got)
+	}
+	if !strings.Contains(payload, `"status":"accepted"`) || !strings.Contains(payload, "child-100") {
+		t.Fatalf("省略 profile 的回执应是正常受理回执（无异常），实得 %s", payload)
+	}
+	// 显式空串与省略必须同判（同一格的两个写法不能给出两种装配）。
+	children.spawnRequests = nil
+	if _, err := router.scopedSessionSpawn(ctx,
+		`{"title":"空串角色子代理","input":"x","profile":""}`); err != nil {
+		t.Fatalf("profile 为空串也必须能正常派发: %v", err)
+	}
+	if got := children.spawnRequests[0].Profile; got != DefaultSubagentProfileID {
+		t.Fatalf("空串 profile 必须回退到 %q，实得 %q", DefaultSubagentProfileID, got)
 	}
 }
 
@@ -595,6 +720,61 @@ func TestSessionSpawnWithoutProfileDirectoryKeepsValidRole(t *testing.T) {
 		t.Fatal("语法非法的角色即使没有目录可查也必须返回异常")
 	} else if got := children.spawnRequests[1].Profile; got != DefaultSubagentProfileID {
 		t.Fatalf("语法非法的角色必须回退到 %q，实得 %q", DefaultSubagentProfileID, got)
+	}
+}
+
+// TestSessionSpawnRejectsNonAssignableToolsPolicy 钉住**派发期**工具策略闭集：
+// session_spawn 的 tools_policy 只接受三值——readonly / readwrite / 空（= 交给子会话
+// 默认）。闭集之外的值（含 full：它是"继承宿主"，不是可分配口径）必须在调 Spawn
+// 端口**之前**显式拒绝：先 accepted 派发成功、再到子进程启动期才被拒，留下的是
+// "派发成功但起不来"的破状态（假端口 Spawn 计数 = 0 就是"这次没有派发副作用"的证）。
+func TestSessionSpawnRejectsNonAssignableToolsPolicy(t *testing.T) {
+	children := &fakeChildSessions{spawnResult: ChildSession{SessionID: "child-150"}}
+	router := childTestRouter(t, children, nil)
+	ctx := childTestContext(t)
+
+	// 闭集之外：full（继承档）、乱写的值、归一后仍不在闭集的脏值。
+	for _, rejected := range []string{
+		"full", " FULL ", "admin", " Admin ", "read_only", "read-only", "rw", "readwrite full",
+	} {
+		children.spawnRequests = nil
+		_, err := router.scopedSessionSpawn(ctx, fmt.Sprintf(
+			`{"title":"坏工具策略子代理","input":"x","tools_policy":%q}`, rejected))
+		if err == nil {
+			t.Fatalf("工具策略 %q 必须显式报错返回", rejected)
+		}
+		if !strings.Contains(err.Error(), rejected) {
+			t.Fatalf("错误文案必须带上被拒的原值 %q：%v", rejected, err)
+		}
+		if children.spawnCount() != 0 {
+			t.Fatalf("工具策略 %q 的拒绝必须发生在 Spawn 端口之前，实际调用 %d 次", rejected, children.spawnCount())
+		}
+	}
+
+	// 闭集之内：缺省 / 空串 / readonly / readwrite 照常 accepted，归一后的值原样进
+	// SpawnRequest（不被二次改写，也不被换成别的档）。
+	cases := []struct {
+		name      string
+		argsJSON  string
+		wantValue string
+	}{
+		{"缺省不写这一格", `{"title":"缺省策略子代理","input":"x"}`, ""},
+		{"空串不指定", `{"title":"空策略子代理","input":"x","tools_policy":""}`, ""},
+		{"readonly", `{"title":"只读子代理","input":"x","tools_policy":"readonly"}`, dto.ToolPolicyReadonly},
+		{"readwrite", `{"title":"读写子代理","input":"x","tools_policy":"readwrite"}`, dto.ToolPolicyReadWrite},
+		{"空白大小写归一", `{"title":"归一子代理","input":"x","tools_policy":"  ReadOnly "}`, dto.ToolPolicyReadonly},
+	}
+	for _, tc := range cases {
+		children.spawnRequests = nil
+		if _, err := router.scopedSessionSpawn(ctx, tc.argsJSON); err != nil {
+			t.Fatalf("%s：闭集内的工具策略必须能派发：%v", tc.name, err)
+		}
+		if children.spawnCount() != 1 {
+			t.Fatalf("%s：Spawn 调用次数 = %d，want 1", tc.name, children.spawnCount())
+		}
+		if got := children.spawnRequests[0].ToolsPolicy; got != tc.wantValue {
+			t.Fatalf("%s：SpawnRequest.ToolsPolicy = %q，want %q", tc.name, got, tc.wantValue)
+		}
 	}
 }
 

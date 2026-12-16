@@ -367,10 +367,17 @@ application 在事件投递端判定，Bridge 不保存 `currentSessionID` 副�
 
 空草稿不唤醒宿主（P0-3）：`driverDraft` 铸造的未物化空草稿记录在
 `DriverView.emptyDrafts`（保留回收资格），其中**普通无工作区绑定**的初始草稿还记
-入 `deferredReads`：快照对这类会话跳过 `account.list` / `workspace.read(catalog)`
-等经 hub `invokeOwner→Wake` 拉起 sessiond 的附加读面（`session.attach` 本身由 hub
-`isUnmaterializedEmptyDraft` 短路，不会唤醒宿主）。带 workspaceID 新建的草稿，
-或经 `BindWorkspace` / `CreateWorkspace(s)` 写过的草稿，在首次提交前即移出
+入 `deferredReads`：快照对这类会话跳过 `account.list` / 子代理列表等经 hub
+`invokeOwner→Wake` 拉起 sessiond 的附加读面（`session.attach` 本身由 hub
+`isUnmaterializedEmptyDraft` 短路，不会唤醒宿主）。
+**`workspace.read(catalog)` 是这条规则的例外、照常读**：目录（项目清单 + 会话→
+工作区绑定表）是板侧 `workspace_index.json` 的持久事实，hub 侧由
+`answerWorkspaceCatalogLocally`（`application/hub/server/account_read_rpc.go`）
+直接用 `workspaceadapter.Port.List()` + `Repo.AllBindings()` 投影作答，全程不进入
+`invokeOwner`，因此不唤醒宿主；首帧的分组依据（`workspaces` /
+`session_workspaces`）就靠它到位，否则整屏会话会误落「未关联会话」。带
+workspaceID 新建的草稿，或经 `BindWorkspace` / `CreateWorkspace(s)` 写过的草稿，
+在首次提交前即移出
 `deferredReads` 正常读取（保证项目 chip/账户目录可见）。离开视图的纯空草稿经
 `lifecycle.EvictSession`（`session.evict`）安全回收宿驻留，不删会话记录/草稿行；
 首条消息提交成功（`noteSessionSubmitted`）、显式恢复（`Resume`）后清除标记并收起

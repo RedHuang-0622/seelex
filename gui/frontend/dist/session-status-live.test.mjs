@@ -154,6 +154,58 @@ test("后台会话：旧 hub 缺字段时保持灰点（不伪造未读/失败�
   assert.equal(deriveSessionTone(facts), SESSION_TONE.IDLE);
 });
 
+// ── 未读与忙态共存：目录行同时带 status=pending/running 与 unread ──
+//
+// 这一格是用户反馈的主场景：会话跑完了（账本 unread=true），但目录行的 status 还是
+// 忙家族（名下有在跑的下级 → pending；驻留仍报 turn_active → running）。颜色优先级
+// 归忙态（蓝点），未读必须经正交标记 + 可访问名称出来。
+
+test("后台会话：目录行 pending + unread → 蓝点同时带未读标记", () => {
+  const table = createSessionStatusTable();
+  table.writeRows([{ id: "s-bg-pending", name: "有下级在跑", status: "pending", unread: true }]);
+  table.drain();
+  const facts = table.committed("s-bg-pending");
+  assert.equal(facts?.status, "pending");
+  assert.equal(facts?.unread, true);
+  assert.equal(deriveSessionTone(facts), SESSION_TONE.RUNNING, "pending 属忙家族 → tone 仍是 running");
+  const html = renderSessionDot(facts);
+  assert.match(html, /class="session-status-dot is-running"/, "颜色仍是忙态的蓝（优先级裁决不变）");
+  assert.match(html, /data-session-unread="true"/, "未读不得被忙态吞掉");
+  assert.match(html, /aria-label="等待中 · 未读"/, "可访问名称必须同时说出忙态的精确词与未读");
+});
+
+test("后台会话：目录行 running + unread → 与纯 running 的渲染不同", () => {
+  const table = createSessionStatusTable();
+  table.writeRows([
+    { id: "s-live", name: "在跑未读", status: "running", unread: true },
+    { id: "s-plain", name: "在跑已读", status: "running", unread: false }
+  ]);
+  table.drain();
+  const unreadHTML = renderSessionDot(table.committed("s-live"));
+  const plainHTML = renderSessionDot(table.committed("s-plain"));
+  assert.notEqual(unreadHTML, plainHTML, "未读必须画得出与纯 running 的差别");
+  assert.match(unreadHTML, /is-running/);
+  assert.match(unreadHTML, /data-session-unread="true"/);
+  assert.doesNotMatch(plainHTML, /data-session-unread/);
+  assert.equal(sessionToneLabel(table.committed("s-live")), "进行中 · 未读");
+});
+
+test("后台会话：未读清掉（MarkViewed → 目录行 unread=false）后标记消失，颜色仍是忙态", () => {
+  const table = createSessionStatusTable();
+  table.writeRows([{ id: "s-bg-viewed", status: "pending", unread: true }]);
+  table.drain();
+  assert.match(renderSessionDot(table.committed("s-bg-viewed")), /data-session-unread="true"/);
+  // 新 hub 的读时投影四格一起给出：unread 缺省 = false，必须清掉旧标记。
+  table.writeRows([{ id: "s-bg-viewed", status: "pending" }]);
+  table.drain();
+  const facts = table.committed("s-bg-viewed");
+  assert.equal(facts?.unread, false);
+  const html = renderSessionDot(facts);
+  assert.doesNotMatch(html, /data-session-unread/, "未读被清掉后不得残留标记");
+  assert.match(html, /class="session-status-dot is-running"/);
+  assert.doesNotMatch(html, /未读/, "词里也不得再提未读");
+});
+
 // ── 接线门禁：hub 广播 sessions.changed → 前端重拉权威目录 ────────
 
 test("结构：onBoardEvent 认 sessions.changed 并触发目录刷新", () => {

@@ -85,10 +85,17 @@ if ($BuildKind -eq "Dev") {
         }
     }
 }
-Copy-Item -Recurse (Join-Path $Root "plugins") (Join-Path $StageRoot "plugins")
-# 发布树不带本机配置：插件目录里的 *.local.yaml 只在用户机器上生成。
-Get-ChildItem -Path (Join-Path $StageRoot "plugins") -Recurse -Filter "*.local.yaml" -File -Force |
-    Remove-Item -Force
+# 插件树是外包内容，不入库（.gitignore 的 /plugins/）：仓库里没有 plugins/ 是合法缺件，
+# 跳过并明说，不造空目录。
+$pluginsSrc = Join-Path $Root "plugins"
+if (Test-Path -LiteralPath $pluginsSrc) {
+    Copy-Item -Recurse $pluginsSrc (Join-Path $StageRoot "plugins")
+    # 发布树不带本机配置：插件目录里的 *.local.yaml 只在用户机器上生成。
+    Get-ChildItem -Path (Join-Path $StageRoot "plugins") -Recurse -Filter "*.local.yaml" -File -Force |
+        Remove-Item -Force
+} else {
+    Write-Host "[plugins] 仓库没有 plugins/（缺件：外包内容随发布包分发）：本阶段树零插件" -ForegroundColor Yellow
+}
 # 插件自带的桥接程序按本平台编译进包内：plugins/mbd-studio/bin/。
 # 构建参数只有一个事实源（scripts/build-mbd-bridge.sh）。
 & bash (Join-Path $Root "scripts/build-mbd-bridge.sh") "windows" "amd64" $StageRoot

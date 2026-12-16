@@ -27,7 +27,7 @@ type ComposerImageRequest struct {
 	// 路径——落盘前由存储侧净化，重名/保留字/分隔符都不会逃出媒体分区。
 	Name string `json:"name"`
 	// MimeType 必须是 image/*；非图片在这里就被判死，不做"尽量塞给模型"的降级
-	// （文档通道在端点上不存在，见 backend/tool/io/attachment/README.md）。
+	// （文档通道在端点上不存在，见 backend/tool/io/media/README.md）。
 	MimeType string `json:"mime_type"`
 	// Width/Height 是像素尺寸；0 = 未知（不阻塞落盘，只少一条元数据）。
 	Width  int `json:"width,omitempty"`

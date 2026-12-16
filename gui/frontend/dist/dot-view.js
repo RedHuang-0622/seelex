@@ -5,7 +5,16 @@
 // 不使用 emoji。
 
 import { icon } from "./components.js";
+import { agentProfileLabel } from "./agent-profile-labels.js";
 import { renderAvatar } from "./identicon.js";
+
+// workerRoleLabel 把派工账本里的 role_id（**Agent Profile id**）翻成展示名：这是
+// 渲染层的事（后端只写 id）。认不出的 id 原样显示（老账本 / 用户自建 profile），
+// 只有空串才回落占位词——不显示空白。
+function workerRoleLabel(roleID, fallback = "worker") {
+  const raw = String(roleID ?? "").trim();
+  return raw ? (agentProfileLabel(raw) || raw) : fallback;
+}
 
 const DOT_STATUS_LABELS = {
   bound: "已绑定",
@@ -446,8 +455,8 @@ export function renderDotTaskBoard(records = [], dotID = "") {
         data-jump-worker="${escapeHtml(String(worker.worker_session_id || ""))}"
         data-jump-key-session="${keySession}"
         data-jump-summary="${escapeHtml(summary)}"
-        title="${escapeHtml(String(worker.role_id || "") || "Worker")} · ${escapeHtml(label)}${worker.target_workspace_id ? " · " + escapeHtml(String(worker.target_workspace_id)) : ""}">
-        <span class="dot-worker-role">${escapeHtml(String(worker.role_id || "worker"))}</span>
+        title="${escapeHtml(workerRoleLabel(worker.role_id, "Worker"))} · ${escapeHtml(label)}${worker.target_workspace_id ? " · " + escapeHtml(String(worker.target_workspace_id)) : ""}">
+        <span class="dot-worker-role">${escapeHtml(workerRoleLabel(worker.role_id))}</span>
         <span class="dot-worker-state">${escapeHtml(label)}</span>${unreadDot}
       </button>`;
     }).join("");
@@ -1046,8 +1055,8 @@ export function renderDotDispatchList(records = [], { emptyText = "（暂无派�
         data-jump-worker="${workerSession}"
         data-jump-key-session="${keySession}"
         data-jump-summary="${escapeHtml(summary)}"
-        title="${escapeHtml(String(worker?.role_id || "worker"))} · ${escapeHtml(label)}${worker?.target_workspace_id ? " · " + escapeHtml(String(worker.target_workspace_id)) : ""}">
-        <span class="dot-worker-role">${escapeHtml(String(worker?.role_id || "worker"))}</span>
+        title="${escapeHtml(workerRoleLabel(worker?.role_id, "Worker"))} · ${escapeHtml(label)}${worker?.target_workspace_id ? " · " + escapeHtml(String(worker.target_workspace_id)) : ""}">
+        <span class="dot-worker-role">${escapeHtml(workerRoleLabel(worker?.role_id))}</span>
         <span class="dot-worker-state">${escapeHtml(label)}</span>${unreadDot}
       </button>${resumeGuide}</span>`;
     }).join("");
@@ -1086,7 +1095,7 @@ export function renderDotWorkerPointers(records = [], pointers = []) {
         data-jump-key-session="${escapeHtml(String(record?.key_session_id || ""))}"
         data-jump-summary="${escapeHtml(summary)}"
         title="${escapeHtml(String(worker?.worker_session_id || ""))}">
-        <span class="dot-worker-role">${escapeHtml(String(worker?.role_id || "worker"))}</span>
+        <span class="dot-worker-role">${escapeHtml(workerRoleLabel(worker?.role_id))}</span>
         <span class="dot-worker-project">${escapeHtml(String(worker?.target_workspace_id || ""))}</span>
         <span class="dot-worker-state is-${escapeHtml(status)}">${escapeHtml(label)}</span>
         ${worker?.delivery_read_state === "unread" ? `<span class="dot-worker-unread" title="有新交付"></span>` : ""}

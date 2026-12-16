@@ -100,3 +100,38 @@ func (r *Router) scopedGoalMilestone(ctx context.Context, argsJSON string) (stri
 	}
 	return string(encoded), nil
 }
+
+// milestoneGate 在上级进程里查里程碑就绪性；返回要写进指针行的里程碑 ID。
+//
+// 未就绪的拒绝文案必须点名未完成的依赖（plan §4.8 改动 2）。
+// 供 child_sessions.go 的 session_spawn 在调 Spawn 端口之前判。
+func (r *Router) milestoneGate(ctx context.Context, idOrTitle string) (string, error) {
+	if r.deps.Milestones == nil {
+		return "", fmt.Errorf("%s: 里程碑端口未装配，无法校验 %q", sessionSpawnToolName, idOrTitle)
+	}
+	milestone, ready, err := r.deps.Milestones.Ready(ctx, idOrTitle)
+	if err != nil {
+		return "", fmt.Errorf("%s: 查询里程碑 %q 失败: %w", sessionSpawnToolName, idOrTitle, err)
+	}
+	if !ready {
+		deps := strings.Join(milestone.DependsOn, "、")
+		if deps == "" {
+			return "", fmt.Errorf("%s: 里程碑未就绪：%q 尚未完成", sessionSpawnToolName, displayMilestone(milestone, idOrTitle))
+		}
+		return "", fmt.Errorf("%s: 里程碑未就绪：依赖 %s 未完成", sessionSpawnToolName, deps)
+	}
+	if milestone.ID != "" {
+		return milestone.ID, nil
+	}
+	return idOrTitle, nil
+}
+
+func displayMilestone(milestone Milestone, fallback string) string {
+	if milestone.Title != "" {
+		return milestone.Title
+	}
+	if milestone.ID != "" {
+		return milestone.ID
+	}
+	return fallback
+}

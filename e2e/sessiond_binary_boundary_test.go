@@ -22,6 +22,10 @@ import (
 //     import，否则要求删条目（不留死规则）。
 //  3. **二进制依赖闭包只许收缩**：两个二进制的 Seelex 闭包 ⊆ testdata allowlist；条目数有上限
 //     常量，删依赖时必须同步删条目（陈旧条目同样报错）。
+//     2026-12-17 记录：`backend/tool/io/attachment` 已整包并入 `backend/tool/io/media`
+//     （后者本就在 allowlist 内），故本文件与 allowlist 都**没有**新增条目；代价是两包合一，
+//     理由（`runtime_port.go` 是唯一消费方、登记就要抬 165/162/170 三个上限）写在
+//     `backend/tool/io/media/README.md` 的 attachment.go 一节。
 //  4. **退役 API / 死声明的调用点不许增长**：已宣告退役的符号与两个 unused 声明各自钉住当前
 //     出现次数，只许下降（归零里程碑写在每条台账里）。
 //

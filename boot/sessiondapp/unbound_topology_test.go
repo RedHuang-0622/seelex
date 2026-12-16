@@ -17,7 +17,7 @@ import (
 //
 // store/layout 把 projectID == "" 稳定哈希到 project-e3b0c44298fc1c14（真实盘面目录），
 // session_scan / Reindex 会扫描全部 project-* 目录；因此 projectID == "" 是合法作用域，
-// 不得被 topologySession / recordChildPointer / writeLaunchProvenance 提前拦截。
+// 不得被 topologySession / writeLaunchProvenance 提前拦截。
 
 func TestUnboundSessionMilestonesAndSpawn(t *testing.T) {
 	opened, err := InitStore(filepath.Join(t.TempDir(), "sessions"))
@@ -81,42 +81,6 @@ func TestUnboundSessionMilestonesAndSpawn(t *testing.T) {
 	}
 	if len(persisted.Rows) != 1 || persisted.Rows[0].SessionID != created.SessionID || persisted.Rows[0].MilestoneID != "m-1" {
 		t.Fatalf("persisted pointer rows = %+v, want child=%s milestone=m-1", persisted.Rows, created.SessionID)
-	}
-}
-
-func TestUnboundSessionRecordChildPointer(t *testing.T) {
-	opened, err := InitStore(filepath.Join(t.TempDir(), "sessions"))
-	if err != nil {
-		t.Fatalf("InitStore: %v", err)
-	}
-	defer func() { _ = opened.Close() }()
-
-	var errOut bytes.Buffer
-	app := &SessiondApp{
-		opts: SessiondOptions{
-			SessionID: "parent-unbound",
-			ErrOut:    &errOut,
-		},
-		assembly: &SessionAssembly{
-			Store: opened,
-		},
-	}
-	if got := sessionProjectID(app.assembly); got != "" {
-		t.Fatalf("expected unbound sessionProjectID == \"\", got %q", got)
-	}
-
-	app.recordChildPointer("child-unbound-1")
-	if errOut.Len() > 0 {
-		t.Fatalf("unexpected warning from recordChildPointer: %s", errOut.String())
-	}
-
-	topology := sessiontopology.New(opened.Stores.Layout, nil)
-	persisted, err := topology.ReadIn("", "parent-unbound")
-	if err != nil {
-		t.Fatalf("ReadIn unbound topology: %v", err)
-	}
-	if len(persisted.Rows) != 1 || persisted.Rows[0].SessionID != "child-unbound-1" {
-		t.Fatalf("persisted rows = %+v, want [child-unbound-1]", persisted.Rows)
 	}
 }
 

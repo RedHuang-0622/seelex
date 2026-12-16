@@ -4,7 +4,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/RedHuang-0622/seelex/contract"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
 )
 
 // 合并判据：账号资格（额度/凭据）与 provider 传输失败都算"模型原因"，
@@ -133,5 +135,79 @@ func TestNewSessionStatusPortsWithoutPublisherIsInert(t *testing.T) {
 	}
 	if ports.ModelFailureKind == nil {
 		t.Fatal("分类器与上报通道无关，仍应装配")
+	}
+}
+
+// liveEventsOnly 只实现 `contract.LiveEventPublisher`、**不**实现 sessionFactPublisher：
+// 模拟"宿主通道存在、能力不匹配"的装配输入（这是最容易被静默改坏的形状）。
+type liveEventsOnly struct {
+	publishes int
+}
+
+var _ contract.LiveEventPublisher = (*liveEventsOnly)(nil)
+
+func (p *liveEventsOnly) PublishLive(kernelevent.Event) error {
+	p.publishes++
+	return nil
+}
+
+// liveFactBridge 同时实现两个面（真实宿主桥的最小替身）：LiveEventPublisher 负责
+// 推 Live 事件，sessionFactPublisher 负责上报状态事实观察。
+type liveFactBridge struct {
+	recordingFactPublisher
+	publishes int
+}
+
+var _ contract.LiveEventPublisher = (*liveFactBridge)(nil)
+
+func (p *liveFactBridge) PublishLive(kernelevent.Event) error {
+	p.publishes++
+	return nil
+}
+
+// 装配窄化（application.go 的 sessionStatusPortsFromLiveEvents）必须把"通道在、
+// 但没实现 sessionFactPublisher"钉在**降级**上：写面全空 → 应用层 syncSessionStatus
+// 早退 → 用户看不到未读/红点。这是当前裁决（不 panic、不伪造上报），谁改了这条
+// 路径这里就会红。
+func TestSessionStatusPortsFromLiveEventsWithoutFactCapabilityDegrades(t *testing.T) {
+	liveEvents := &liveEventsOnly{}
+	ports := sessionStatusPortsFromLiveEvents(liveEvents)
+	if ports.NoteChat != nil || ports.MarkViewed != nil || ports.Forget != nil ||
+		ports.Facts != nil || ports.Flush != nil {
+		t.Fatalf("类型不匹配时必须降级为空写面（不伪造事实）：%+v", ports)
+	}
+	if liveEvents.publishes != 0 {
+		t.Fatalf("降级路径不该尝试上报，实得 %d 次", liveEvents.publishes)
+	}
+}
+
+// 阳性对照：通道确实实现了上报面时，同一个装配入口必须给出可用的 Write 面。
+func TestSessionStatusPortsFromLiveEventsWithFactCapabilityAssembles(t *testing.T) {
+	bridge := &liveFactBridge{}
+	ports := sessionStatusPortsFromLiveEvents(bridge)
+	if ports.NoteChat == nil || ports.MarkViewed == nil || ports.Forget == nil {
+		t.Fatalf("通道能力匹配时必须装配出上报面：%+v", ports)
+	}
+	if ports.Facts != nil || ports.Flush != nil {
+		t.Fatal("sessiond 不再拥有账本：Facts/Flush 必须留空")
+	}
+	if !ports.NoteChat("s-1", false, true, "") {
+		t.Fatal("装配出的上报面应真的上报")
+	}
+	if len(bridge.calls) != 1 {
+		t.Fatalf("应上报一条观察，实得 %d 条", len(bridge.calls))
+	}
+	observation, ok := bridge.calls[0].payload.(contracthub.SessionStatusObservation)
+	if !ok || observation.Running || !observation.Active {
+		t.Fatalf("观察载荷 = %+v（ok=%v）", bridge.calls[0].payload, ok)
+	}
+}
+
+// 没有宿主通道（测试/旧装配）走同一入口：零值端口（含分类器），不 panic。
+func TestSessionStatusPortsFromLiveEventsWithoutChannelIsInert(t *testing.T) {
+	ports := sessionStatusPortsFromLiveEvents(nil)
+	if ports.NoteChat != nil || ports.MarkViewed != nil || ports.Forget != nil ||
+		ports.Facts != nil || ports.Flush != nil || ports.ModelFailureKind != nil {
+		t.Fatalf("没有宿主通道时应为零值端口（含分类器）：%+v", ports)
 	}
 }

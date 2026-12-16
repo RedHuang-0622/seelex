@@ -85,7 +85,12 @@ pack() {
   cp config/seele.yaml config/seelex.yaml "$OUTDIR/config/"
   cp config/mcp.example.yaml config/search_engine.example.yaml "$OUTDIR/config/"
   rm -rf -- "$OUTDIR/plugins"
-  cp -r plugins "$OUTDIR/"
+  # 插件树是外包内容，不入库（.gitignore 的 /plugins/）：缺件是合法状态，跳过并明说。
+  if [ -d plugins ]; then
+    cp -r plugins "$OUTDIR/"
+  else
+    echo "[plugins] 仓库没有 plugins/（缺件：外包内容随发布包分发）：本阶段树零插件"
+  fi
   rm -rf -- "$OUTDIR/frontend/vendor"
   mkdir -p "$OUTDIR/frontend"
   cp -r gui/frontend/dist/vendor "$OUTDIR/frontend/"

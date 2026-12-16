@@ -165,7 +165,12 @@ export function buildAgentTreeSource({ session = null, sessions = [], subagentLi
         label: clean(entry.title) || clean(row?.meta?.alias) || clean(row?.name) || sessionID,
         status: clean(entry.status) || clean(row?.status) || clean(entry.last_turn_status),
         milestoneID,
-        role: clean(entry.role) || clean(row?.role),
+        // role 的**唯一**来源是 `execution.subagent_list` 回执（hub 侧由派发写进图的
+        // provenance 的 Agent Profile id 补回来）。这里不再回落权威会话目录
+        // （`snapshot.sessions[]` = protocol.SessionInfo）：那一形状**没有 role 字段**，
+        // 回落恒为 undefined，是一句读不出事实的死代码——留着只会让人误以为目录里
+        // 有第二份 role 来源。
+        role: clean(entry.role),
         elapsed: clean(entry.elapsed),
         interrupted: entry.interrupted === true
       });

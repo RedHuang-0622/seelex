@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 
 import { createGUIClient } from "./client-state.js";
 
@@ -13,6 +14,9 @@ import { createGUIClient } from "./client-state.js";
 
 const normalize = value => String(value || "").replace(/\s+/g, " ").trim();
 
+// 回放输入：本地抓取的真实 Bridge 序列（`.tmp/` 不入库，缺件时用例显式跳过）。
+const HEADLESS_DUMP = new URL("../../../.tmp/headless-m2/dump2.json", import.meta.url);
+
 function userRowReport(conversation) {
   const rows = (conversation || []).filter(m => m?.role === "user")
     .map(m => ({ id: String(m?.id || ""), text: normalize(m?.content) }));
@@ -24,8 +28,18 @@ function userRowReport(conversation) {
   return { count: rows.length, dup, rows };
 }
 
-test("headless dump 回放：逐步检测同文用户行", async () => {
-  const raw = await readFile(new URL("../../../.tmp/headless-m2/dump2.json", import.meta.url), "utf8");
+test("headless dump 回放：逐步检测同文用户行", async t => {
+  let raw;
+  try {
+    raw = await readFile(HEADLESS_DUMP, "utf8");
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+    // 缺件即跳过：这份 dump 是真板+真宿主+真驱动在**本机**抓的 Bridge 序列，
+    // 落在 `.tmp/`（未入库），仓库里没有它属于正常状态、不是缺陷。
+    // 本地先抓 dump 再跑这个用例，才会真的逐步回放并判「同文双行」。
+    t.skip(`缺本地 dump：${fileURLToPath(HEADLESS_DUMP)}（.tmp/ 不入库）`);
+    return;
+  }
   const dump = JSON.parse(raw);
   assert.ok(Array.isArray(dump) && dump.length > 0, "dump 应为非空数组");
 

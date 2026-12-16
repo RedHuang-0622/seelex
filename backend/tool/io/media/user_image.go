@@ -34,7 +34,7 @@ const userImageKind = "user_image"
 //
 // 为什么是白名单而不是 `image/*` 全放：扩展名决定「用系统默认查看器打开」时
 // 谁来接管这个文件，也决定 provider 收不收（png/jpeg/webp/gif 是 OpenAI 兼容
-// 端点确实认的那几种，见 backend/tool/io/attachment/README.md 的真机表）。放进来
+// 端点确实认的那几种，见 backend/tool/io/media/README.md 的真机表）。放进来
 // 一个没人认识的类型，只会得到"点了没反应"或一次 400。
 var imageExtensions = map[string]string{
 	"image/png":  ".png",

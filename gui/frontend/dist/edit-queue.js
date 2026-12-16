@@ -38,6 +38,33 @@ export function createEditQueueItem({
   };
 }
 
+// queueCommitVisible 是「提交」按钮可见性的**唯一判据**：DOM 里有没有这颗按钮，就是
+// 它说什么；按钮层不许再有第二条隐藏规则（没有 hidden / display:none / is-* 类切换）。
+//
+// 为什么要收成一条：可见性此前被三层各自判过一次——渲染层看队列长度（本文件
+// renderEditQueueSegment）、重画层看内容签名（chat-view.js messageQueueSignature）、
+// 宿主层看 CSS（styles.css 的 :empty / dots 空态 / 工作表模式）。三层并不同源，于是
+// 同一会话、同一队列状态下，按钮的"在/不在"取决于别的因素（能力位、签名缓存、宿主
+// 开关、滚动位置），用户看到的就是"时有时无"。
+//
+// 口径：
+//   · 判据一：编辑段里至少有一条待提交输入（空队列 = 没有什么可提交的，不画按钮）；
+//   · 判据二：能力位 capabilities.queueCommit 显式为 false 时（桥面拒收整批 commit）
+//     收掉这颗按钮。**缺省 = 允许**：桥面今天没有这个能力位（client-state.js 里同名
+//     的 queueCommit 只是 pendingSubmissions 条目的标记位，与能力无关，也没有任何
+//     读取点），缺省按允许处理才等于既有行为。
+// 两个输入都是"当前这一帧的事实"，不读 DOM、不读时间：同一份入参永远同一个答案
+// （连续两帧状态不变，就不会忽隐忽现）。
+export function queueCommitVisible(queueState = {}, capabilities = {}) {
+  const state = queueState && typeof queueState === "object" ? queueState : {};
+  const count = state.editCount !== undefined
+    ? Number(state.editCount)
+    : (Array.isArray(state.items) ? state.items.length : 0);
+  if (!Number.isFinite(count) || count <= 0) return false;
+  const caps = capabilities && typeof capabilities === "object" ? capabilities : {};
+  return caps.queueCommit !== false;
+}
+
 function listOf(value) {
   return (Array.isArray(value) ? value : []).map(entry => String(entry ?? "")).filter(Boolean);
 }
@@ -183,15 +210,23 @@ export function createEditQueue(options = {}) {
 // renderEditQueueSegment 渲染**编辑段**：折叠头（N 条待提交 + 显式提交按钮）+ 单行条目。
 // 条目带拖拽把手、↑/↓、退回编辑、删除四颗图标键——编辑队列是前端本地事实，这些动作全部
 // 就地改本地数组，不打后端（用户口径：多用图标，不用表情包，也不加小字说明）。
+//
+// 「提交」按钮的**有无**只由 queueCommitVisible 决定，而且只体现在 DOM 上：判据说没有
+// 这颗按钮，这里就不生成节点（不生成再靠 CSS 藏起来——那是第二个判据）。可见态下按钮
+// 也不带任何会隐藏自己的 class / hidden / 内联 style（按钮层只有 .queue-action 与
+// .queue-commit-button 两条视觉规则，都只管尺寸与配色）。
 export function renderEditQueueSegment(items, options = {}) {
   const list = Array.isArray(items) ? items : [];
   if (!list.length) return "";
   const collapsed = options.collapsed === true;
+  const commitButton = queueCommitVisible({ items: list }, options.capabilities)
+    ? `<button type="button" class="queue-action queue-commit-button" data-queue-action="commit" title="提交待发送队列" aria-label="提交待发送队列">${icon("send", 13)}<span>提交</span></button>`
+    : "";
   const rows = list.map((item, index) => renderEditQueueRow(item, index, list.length)).join("");
   return `<div class="message-queue-segment" data-queue-segment="edit">
     <div class="message-queue-segment-bar">
       ${renderQueueSegmentHead({ segment: "edit", count: list.length, label: "条待提交", collapsed })}
-      <button type="button" class="queue-action queue-commit-button" data-queue-action="commit" title="提交待发送队列" aria-label="提交待发送队列">${icon("send", 13)}<span>提交</span></button>
+      ${commitButton}
     </div>
     <div class="message-queue-rows" data-queue-rows="edit"${collapsed ? " hidden" : ""}>${rows}</div>
   </div>`;
