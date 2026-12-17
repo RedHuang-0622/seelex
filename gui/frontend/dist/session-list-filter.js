@@ -14,6 +14,25 @@ export function sessionListRows(sessions = []) {
   return sessions.filter(row => row && row.is_subsession !== true);
 }
 
+// isChildSessionRow 报告"某个会话在**过滤前**的目录行里是不是下级会话"。
+//
+// 为什么只问这一句、又问在过滤前：侧栏的「当前会话补行」（app.js 的 renderSessions）
+// 本意是"目录慢一拍时，让视图会话在侧栏里有自己"。但当前会话若是下级会话（子代理），
+// 它那一行**正是上面 sessionListRows 按 E11/B8-1 刚剔掉的**——再补回来等于把
+// 「下级会话不进侧栏」反过来执行一遍：侧栏多出一条子代理行（还带着完整 ⋯ 菜单，
+// 里面有「置顶会话」），而这条行的事实来自活体快照（会话名由实时对话派生、状态点
+// 来自实时事实），子代理每来一次事件整块侧栏就重写一次。
+//
+// Go 侧同一条口径：application/session/viewstate/session_runtime.go 的
+// WithLiveSessionRowsLocked 对子代理会话**不补行**（2026-10-30 用户口径：子代理会话
+// 也不能被补进左侧列表）；判据同源 contract/hub.IsDerivedSessionID。
+// 词法与 sessionListRows 逐字一致：只认布尔 true，字段缺失按顶层处理。
+export function isChildSessionRow(sessions = [], sessionID = "") {
+  const id = String(sessionID ?? "").trim();
+  if (!id || !Array.isArray(sessions)) return false;
+  return sessions.some(row => row && String(row.id ?? "") === id && row.is_subsession === true);
+}
+
 // hasWorkspaceGroupingFacts 报告"工作区分组依据"（工作区目录 + 会话→工作区绑定表）
 // 是否**至少有一份到位**。判据只有这一处：app.js 的 renderSessions（沿用上一帧已
 // 到位的依据）与 renderSessionGroups（中性占位）都读它。

@@ -195,7 +195,7 @@ v9 / v10 / v11 的 goal、P1 只读与账户/工作区读面沿用 `host.invoke`
 `lineage_sources.go` 统一收口两个拓扑源：普通会话查 `application/hub.SessionGraph`，
 Dot master 会话查 Dot 派工账本（`DotSessionTargets`）。
 `session.create` 带 `child` 时由上级宿主发起，判据顺序是嵌套闸门 → 每父在册配额
-（`Options.ChildSpawnMaxPerParent`，出厂默认值 `DefaultChildSpawnMaxPerParent = 8`）→ 图无环，成功后写索引行并把边记进内存图（hub
+（`Options.ChildSpawnMaxPerParent`，出厂默认值 `DefaultChildSpawnMaxPerParent = 0` = 不设上限；显式正整数才收紧，负数配置在 `kernel/limit.LoadLimits` 显式拒绝）→ 图无环，成功后写索引行并把边记进内存图（hub
 不写会话目录）。`session.list` 不再剔除下级会话（E11）：subagent 对 hub 是需要管理的
 会话，显示由客户端按 `is_subsession` 过滤。名下有在跑下级的会话在 `session_status_facts.go` 中推导为 `pending`，且 `lru.go`（`appendSubsessionAliveReason`）从图索引合并 `subsession_alive` 理由，使其不进 LRU 候选；删除父会话先按图深度优先收掉后代。
 

@@ -141,7 +141,7 @@ type Options struct {
 	// 下级会话以 --role=subsession 拉起。nil = 不按图启动（旧行为，逐字不变）。
 	Graph *apphub.SessionGraph
 	// ChildSpawnMaxPerParent 是每个上级会话允许派发的**在册**下级上限（session.create
-	// 带 child 时的闸门）。0 = DefaultChildSpawnMaxPerParent；负数 = 不设上限（仅测试）。
+	// 带 child 时的闸门）。<=0 = 不设上限（出厂放开，2026-12-17）；正数 = 显式上限。
 	ChildSpawnMaxPerParent int
 
 	// HistoryWindow 是驱动读面的窗口口径（`limits.history_window`，出厂 200）。

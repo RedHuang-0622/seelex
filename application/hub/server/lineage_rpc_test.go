@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -195,6 +196,23 @@ func TestChildSpawnQuotaIsWired(t *testing.T) {
 	})
 	if second.Error == nil || second.Error.Code != contracthub.ErrCodeSessionBusy {
 		t.Fatalf("超出每父配额必须显式拒绝，实得 %+v", second.Error)
+	}
+}
+
+func TestChildSpawnQuotaDefaultIsOpen(t *testing.T) {
+	// 2026-12-17 用户口径：子代理不再有默认并发上限（Options 零值 = 不设上限）。
+	// 显式配额仍由 TestChildSpawnQuotaIsWired 钉住（正整数 = 收紧）。
+	h, _ := lineageHarness(t)
+	parent := registerLineageHost(t, h, "parent-open", 1)
+	for index := 0; index < 12; index++ {
+		id := fmt.Sprintf("child-open-%d", index)
+		reply := parent.request(contracthub.MethodSessionCreate, map[string]any{
+			"session_id": id,
+			"child":      map[string]any{"kind": "subagent"},
+		})
+		if reply.Error != nil {
+			t.Fatalf("默认未配置上限时第 %d 个下级不应被拒：%+v", index+1, reply.Error)
+		}
 	}
 }
 

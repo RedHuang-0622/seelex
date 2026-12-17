@@ -235,6 +235,16 @@ draft 文件删除）。所以「本轮完成」= 草稿变成已发布行、「
 自己的输入框、项目名 chip；端口 `SubagentSessionDetail` ≥1.5s 轮询，destroy 清理）。
 不恢复子代理实时流式端口。
 
+主区切到子会话后，`snapshot.session` 就是子会话、驱动也只按子会话根取回执；本页
+按 `session-list-filter.js` 的 `isChildSessionRow` 识别「视图会话是已知子会话」，保留上
+一份主会话模型继续渲染拓扑，并显示「回到主会话」入口。入口与「查看会话」共用同一条
+`SUBAGENT_OPEN_SESSION_EVENT`（app.js 的 `openAgentConversation` / `closeAgentConversation`
+是唯一路由）。详情子页的耗时是活体读数（运行中每轮询都会变），不进入会话面渲染签名，
+由状态行的 `data-subagent-elapsed` 落点直接更新，避免每次轮询整页重建闪烁。app.js 随右栏模型推进主会话血缘 `mainSessionID`（`rightPages.setModel({ snapshot, mainSessionID })`），
+并在切换在途（父快照残留 / 子快照刚到）保留父树缓存；主区顶部代理树条另有一个
+“回到主会话”按钮（`#agent-tree-back`），只在子会话视图显示，点击复用 `closeAgentConversation`
+回到主会话（与点击代理树主代理行同一条路由）。
+
 ## 设置页
 
 `page-settings.js` 把 `index.html` 既有设置面（`#settings-page` 源节点，`.right-detail-source`）

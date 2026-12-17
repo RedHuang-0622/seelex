@@ -402,14 +402,16 @@ func TestDreamConfigDefaultsAndLoad(t *testing.T) {
 }
 
 func TestChildSpawnMaxPerParentConfigAndDefaults(t *testing.T) {
-	if DefaultChildSpawnMaxPerParent != 8 {
-		t.Fatalf("DefaultChildSpawnMaxPerParent = %d, want 8", DefaultChildSpawnMaxPerParent)
+	// 2026-12-17 用户口径：默认放开每父在册下级上限（0 / 未配置 = 不设上限）；
+	// 显式正整数仍是可用的收紧旋钮，负数仍被 LoadLimits 显式拒绝。
+	if DefaultChildSpawnMaxPerParent != 0 {
+		t.Fatalf("DefaultChildSpawnMaxPerParent = %d, want 0（0 = 不设上限）", DefaultChildSpawnMaxPerParent)
 	}
-	if got := DefaultLimits().ChildSpawnMaxPerParent; got != DefaultChildSpawnMaxPerParent {
-		t.Fatalf("DefaultLimits().ChildSpawnMaxPerParent = %d, want %d", got, DefaultChildSpawnMaxPerParent)
+	if got := DefaultLimits().ChildSpawnMaxPerParent; got != 0 {
+		t.Fatalf("DefaultLimits().ChildSpawnMaxPerParent = %d, want 0（不设上限）", got)
 	}
-	if got := (Limits{}).ChildSpawnMaxPerParentOrDefault(); got != 8 {
-		t.Fatalf("zero Limits.ChildSpawnMaxPerParentOrDefault() = %d, want 8", got)
+	if got := (Limits{}).ChildSpawnMaxPerParentOrDefault(); got != 0 {
+		t.Fatalf("zero Limits.ChildSpawnMaxPerParentOrDefault() = %d, want 0（不设上限）", got)
 	}
 	if got := (Limits{ChildSpawnMaxPerParent: 3}).ChildSpawnMaxPerParentOrDefault(); got != 3 {
 		t.Fatalf("explicit Limits.ChildSpawnMaxPerParentOrDefault() = %d, want 3", got)
@@ -425,6 +427,16 @@ func TestChildSpawnMaxPerParentConfigAndDefaults(t *testing.T) {
 	}
 	if loaded.ChildSpawnMaxPerParent != 2 || loaded.WithDefaults().ChildSpawnMaxPerParent != 2 {
 		t.Fatalf("loaded ChildSpawnMaxPerParent = %d, want 2", loaded.ChildSpawnMaxPerParent)
+	}
+
+	// 不写这一格（整份配置缺 limits 段）→ 默认值就是「不设上限」，不会被 WithDefaults 抬回旧值 8。
+	absentPath := filepath.Join(t.TempDir(), "absent.yaml")
+	absent, err := LoadLimits(absentPath)
+	if err != nil {
+		t.Fatalf("LoadLimits(absent): %v", err)
+	}
+	if got := absent.WithDefaults().ChildSpawnMaxPerParentOrDefault(); got != 0 {
+		t.Fatalf("absent config ChildSpawnMaxPerParentOrDefault() = %d, want 0（不设上限）", got)
 	}
 
 	negPath := filepath.Join(t.TempDir(), "neg.yaml")

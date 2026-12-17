@@ -172,7 +172,7 @@ import {
 } from "./sidebar.js";
 // 会话列表的客户端过滤：hub 的 session.list 保留下级会话行，GUI 自己剔除
 // （判据唯一在 session-list-filter.js；sidebar 渲染入口只调用一次）。
-import { hasWorkspaceGroupingFacts, sessionListRows } from "./session-list-filter.js";
+import { hasWorkspaceGroupingFacts, isChildSessionRow, sessionListRows } from "./session-list-filter.js";
 // 「应用自动提交的作业完成通知」判据（唯一一份）：目标文本等呈现面按它跳过。
 import { isAsyncCompletionNotice } from "./async-notice.js";
 // 节点详情弹窗的行兜底：与工作台页同一份行投影（work-table.js），不另写过滤。
@@ -272,7 +272,7 @@ const elements = Object.fromEntries([
   "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "skill-list", "history-bar",
   "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins", "left-page-contacts", "left-page-dots", "dot-section", "dot-view", "dot-count", "new-dot", "dot-task-strip",
   // 代理树索引：点击节点直接重定向主对话区到对应会话（父/子切换，不套叠层）。
-  "agent-tree-host", "agent-tree-breadcrumb", "agent-tree-body", "agent-tree-toggle",
+  "agent-tree-host", "agent-tree-breadcrumb", "agent-tree-body", "agent-tree-toggle", "agent-tree-back",
   "composer-compact-status",  "role-session-page", "role-session-close", "role-session-title", "role-session-view",
   "goal-detail-page", "goal-detail-close", "goal-detail-title", "goal-detail-view",
   "file-preview-pane", "file-preview-view", "file-preview-tabs", "file-preview-hide-panes", "file-preview-close", "file-preview-divider", "file-preview-collapse", "file-preview-rail", "code-split",
@@ -495,6 +495,14 @@ elements["agent-tree-toggle"]?.addEventListener("click", event => {
   const expanded = Boolean(host?.classList.contains("is-collapsed"));
   setAgentTreeExpanded(expanded);
 });
+// 主区顶部「回到主会话」：与代理树主代理行同一路由（closeAgentConversation）。
+elements["agent-tree-back"]?.addEventListener("click", event => {
+  event.stopPropagation();
+  const mainID = String(cachedParentSessionID || findMainSessionID(lastAgentTree) || "").trim();
+  const activeSessionID = String(client?.current?.()?.session?.id || "").trim();
+  if (!mainID || mainID === activeSessionID) return;
+  closeAgentConversation(mainID);
+});
 document.addEventListener("click", event => {
   const host = elements["agent-tree-host"];
   if (!host || host.classList.contains("is-collapsed")) return;
@@ -514,7 +522,7 @@ document.addEventListener(SUBAGENT_OPEN_SESSION_EVENT, event => {
     return;
   }
   if (sessionID) {
-    cacheParentAgentTreeBeforeChildSwitch();
+    cacheParentAgentTreeBeforeChildSwitch(sessionID);
     void resumeSessionFromList(sessionID);
   }
 });
@@ -554,6 +562,7 @@ let lastAgentTree = null; // 当前展示的代理树（切入子会话时保留
 let agentTreeDSL = null; // 与代理树同帧的 buildSubagentGraphDSL 结果
 let cachedParentAgentTree = null; // 跳入子会话前缓存的根/父代理树
 let cachedParentSessionID = ""; // cachedParentAgentTree 对应的父会话 ID
+let cachedChildSessionID = ""; // 正在切入（或已停在）的子会话 ID：切换在途时保护父树缓存不被清掉
 let agentMainConversationKey = ""; // 当前激活节点在代理树中的 key
 
 showLeftPage(resolveInitialLeftPage(), false);
@@ -1727,7 +1736,12 @@ function render(snapshot, options = {}) {
   refreshScrollShadows();
   // 右栏页面模块的唯一数据入口：页面不各自订阅事件流、不建第二份快照状态，
   // 只在 openPage 后由这里把同一份快照推给已挂载的页面（契约见 right-pages.js）。
-  rightPages.setModel({ snapshot });
+  // mainSessionID 是主会话血缘（cachedParentSessionID 或当前树根）：子代理页在
+  // 子会话上首次挂载（刷新/重开右栏）时靠它提供“回到主会话”入口（page-subagent.js）。
+  rightPages.setModel({
+    snapshot,
+    mainSessionID: String(cachedParentSessionID || findMainSessionID(lastAgentTree) || "").trim()
+  });
   perfHooks.markRender(performance.now() - started);
 }
 
@@ -2348,6 +2362,9 @@ function syncPreviewWorkspace(snapshot) {
 }
 
 function renderSessions(sessions, current, capabilities, sessionWorkspaces, workspaces) {
+  // 过滤前的目录行留一份：下面「当前会话补行」要问"当前会话是不是刚被剔掉的下级
+  // 会话"（判据见 session-list-filter.js 的 isChildSessionRow）。
+  const catalogRows = Array.isArray(sessions) ? sessions : [];
   // 下级会话不进侧栏（B8-1/E11）：hub 的 session.list 保留它们，过滤在这里做，
   // 且整个前端只有这一处——判据见 session-list-filter.js。
   sessions = sessionListRows(sessions);
@@ -2385,8 +2402,21 @@ function renderSessions(sessions, current, capabilities, sessionWorkspaces, work
   // （status=draft，带工作区绑定），而一份还没发送输入的草稿不属于会话树——
   // 前端补出来的那行既没有工作区归属（只能落进「未关联会话」），也没有标题，
   // 正是"新建会话一开始跑到未关联里"的第二现场。
-  if (currentID && !current.draft && !items.some(session => session.id === currentID)) {
-    items.unshift({ id: currentID, name: currentName || "", current: true });
+  //
+  // **下级会话也不补**（E11/B8-1，判据 session-list-filter.js 的 isChildSessionRow）：
+  // 查看子代理时当前会话就是一个下级会话，它那一行正是上面那行过滤刚剔掉的，再补
+  // 回来等于把「下级会话不进侧栏」反过来执行一遍——侧栏会多出一条子代理行（带完整
+  // ⋯ 菜单，里面有「置顶会话」），而这条行的事实来自活体快照（行名由实时对话派生、
+  // 状态点来自实时事实），子代理每来一次事件整块侧栏就重写一次，于是那一行连同浮层
+  // 菜单一起闪。Go 侧同口径：viewstate 的 WithLiveSessionRowsLocked 对子代理会话
+  // 不补行（2026-10-30 用户口径）。
+  //
+  // 补行行名刻意留空：行名若用 currentName（由实时对话的首条真人输入派生），会话
+  // 窗口翻页/流式期间它会在"有/无"之间来回翻转，sessionsRenderSignature 每帧都判定
+  // 「变了」→ 整块侧栏重画。标题照旧展示：上面 rememberSessionFacts 已把 currentName
+  // 记进标题记忆，sessionDisplayTitle 会取到同一个词。
+  if (currentID && !current.draft && !isChildSessionRow(catalogRows, currentID) && !items.some(session => session.id === currentID)) {
+    items.unshift({ id: currentID, name: "", current: true });
   }
   elements["session-count"].textContent = String(items.length);
   // 状态事实先落 L1 再串行落全局表：一次目录刷新只对齐一次，渲染期读到的是本次刷新的
@@ -3706,13 +3736,14 @@ function findMainSessionID(tree) {
   return "";
 }
 
-function cacheParentAgentTreeBeforeChildSwitch() {
+function cacheParentAgentTreeBeforeChildSwitch(targetChildID = "") {
   const activeSessionID = String(client?.current?.()?.session?.id || "").trim();
   if (!lastAgentTree) return;
   if (!cachedParentAgentTree || activeSessionID === cachedParentSessionID) {
     cachedParentAgentTree = lastAgentTree;
     cachedParentSessionID = findMainSessionID(lastAgentTree) || activeSessionID;
   }
+  cachedChildSessionID = String(targetChildID || "").trim();
 }
 
 // syncAgentTree 是一次快照推进的唯一代理树入口：投影 → 保留父子血缘 → 幂等写树行。
@@ -3726,22 +3757,49 @@ function syncAgentTree(snapshot) {
   const cachedChild = cachedParentAgentTree && activeSessionID && activeSessionID !== cachedParentSessionID
     ? findAgentNodeBySessionID(cachedParentAgentTree, activeSessionID)
     : null;
+  // 切换在途保护：父快照可能仍带 activeSessionID===cachedParentSessionID（ResumeSession
+  // 在飞），或刚到的子会话快照 activeSessionID===cachedChildSessionID。此时缓存必须留着，
+  // 否则一次中间帧就会把父树清掉，子会话再也溯源不回主会话。
+  const switchingInFlight = Boolean(cachedParentAgentTree && activeSessionID && (
+    activeSessionID === cachedParentSessionID
+    || (cachedChildSessionID && activeSessionID === cachedChildSessionID)
+  ));
   if (cachedChild && cachedChild.kind === "subagent") {
     lastAgentTree = cachedParentAgentTree;
     agentMainConversationKey = cachedChild.key;
+    cachedChildSessionID = activeSessionID;
   } else {
-    if (!activeSessionID || activeSessionID === cachedParentSessionID || !cachedChild) {
+    if (!activeSessionID || !switchingInFlight) {
       cachedParentAgentTree = null;
       cachedParentSessionID = "";
+      cachedChildSessionID = "";
     }
-    lastAgentTree = freshTree;
-    const activeNode = findAgentNodeBySessionID(freshTree, activeSessionID);
-    agentMainConversationKey = activeNode?.key || freshTree?.children?.[0]?.key || "";
+    if (switchingInFlight && activeSessionID === cachedChildSessionID && cachedParentAgentTree) {
+      // 子会话已在视图里但节点暂时没在父树命中（回执慢一拍）：仍展示父树血缘，
+      // 让主代理行/回主入口可点；高亮留给下一次命中。
+      lastAgentTree = cachedParentAgentTree;
+      agentMainConversationKey = "";
+    } else {
+      lastAgentTree = freshTree;
+      const activeNode = findAgentNodeBySessionID(freshTree, activeSessionID);
+      agentMainConversationKey = activeNode?.key || freshTree?.children?.[0]?.key || "";
+    }
   }
   const host = elements["agent-tree-host"];
   const breadcrumb = elements["agent-tree-breadcrumb"];
   const body = elements["agent-tree-body"];
+  const backButton = elements["agent-tree-back"];
   if (host) host.classList.toggle("hidden", !lastAgentTree);
+  // 回到主会话：视图会话是代理树里的子代理节点时显示；点击走 closeAgentConversation
+  // （既有唯一回退路由），不再复制一套父会话解析。
+  const activeTreeRow = activeSessionID ? findAgentNodeBySessionID(lastAgentTree, activeSessionID) : null;
+  const canBackToMain = Boolean(findMainSessionID(lastAgentTree)
+    && ((activeTreeRow && activeTreeRow.kind === "subagent")
+      || (cachedParentSessionID && cachedParentSessionID !== activeSessionID)));
+  if (backButton) {
+    backButton.classList.toggle("hidden", !canBackToMain);
+    backButton.disabled = !canBackToMain;
+  }
   const signature = `${agentTreeSignature(lastAgentTree)}|${agentMainConversationKey}`;
   if (breadcrumb) {
     const crumbHTML = renderAgentBreadcrumbHTML(lastAgentTree, { activeKey: agentMainConversationKey });
@@ -3776,7 +3834,7 @@ function openAgentConversation(key) {
     syncAgentTree(client?.current?.() || null);
     return true;
   }
-  cacheParentAgentTreeBeforeChildSwitch();
+  cacheParentAgentTreeBeforeChildSwitch(node.sessionID);
   agentMainConversationKey = node.key;
   void resumeSessionFromList(node.sessionID);
   return true;
@@ -3792,6 +3850,7 @@ function closeAgentConversation(targetSessionID = "") {
   }
   cachedParentAgentTree = null;
   cachedParentSessionID = "";
+  cachedChildSessionID = "";
   agentMainConversationKey = "";
   syncAgentTree(client?.current?.() || null);
   return false;

@@ -224,7 +224,10 @@ type Limits struct {
 	// 「单数据根 = 单进程写者」（store/data_root_lock.go）一致；
 	// 打开需在配置里显式写 runtime.allow_multi_process: true。
 	Runtime RuntimeLimits `yaml:"runtime"`
-	// ChildSpawnMaxPerParent 是每个上级会话允许派发的在册下级上限（0 = 未配置 → 默认 8）。
+	// ChildSpawnMaxPerParent 是每个上级会话允许派发的在册下级上限
+	// （yaml: child_spawn_max_per_parent）。
+	// **出厂放开**（2026-12-17 用户口径：子代理不应默认卡并发数）：0 / 未配置 =
+	// 不设上限；显式正整数 = 收紧上限（仍可配置）；负数在 LoadLimits 显式报错。
 	ChildSpawnMaxPerParent int `yaml:"child_spawn_max_per_parent"`
 	// Dream 是离线记忆巩固（Dream）的配置块（默认关闭：enabled=false）。
 	Dream DreamLimits `yaml:"dream"`
@@ -496,8 +499,9 @@ type PluginLimits struct {
 // dto.MaxPluginsPerRole 同值，两处都在"没有配置"的那一侧兜底）。
 const DefaultPluginsPerTeammate = 3
 
-// DefaultChildSpawnMaxPerParent 是每父在册下级上限的出厂默认值（8）。
-const DefaultChildSpawnMaxPerParent = 8
+// DefaultChildSpawnMaxPerParent 是每父在册下级上限的出厂默认值（0 = 不设上限）。
+// 2026-12-17 用户口径：子代理默认放开并发限制，只有显式正整数配置才收紧。
+const DefaultChildSpawnMaxPerParent = 0
 
 // DefaultLimits 返回全部默认值（与重构前的硬编码常量一一对应，行为不变）。
 func DefaultLimits() Limits {
@@ -579,7 +583,8 @@ func DefaultLimits() Limits {
 }
 
 // ChildSpawnMaxPerParentOrDefault 返回生效的每父在册下级上限：
-// 未配置或非正（<=0）时回退 DefaultChildSpawnMaxPerParent（8）。
+// 0 / 未配置（<=0）= 0 = 不设上限（出厂放开，2026-12-17 用户口径）；
+// 正整数 = 显式收紧上限。消费方以 <=0 判「不设上限」。
 func (l Limits) ChildSpawnMaxPerParentOrDefault() int {
 	if l.ChildSpawnMaxPerParent > 0 {
 		return l.ChildSpawnMaxPerParent
@@ -787,9 +792,7 @@ func (l Limits) WithDefaults() Limits {
 	if l.Runtime.MaxIdleMinutes == 0 {
 		l.Runtime.MaxIdleMinutes = def.Runtime.MaxIdleMinutes
 	}
-	if l.ChildSpawnMaxPerParent == 0 {
-		l.ChildSpawnMaxPerParent = def.ChildSpawnMaxPerParent
-	}
+	// ChildSpawnMaxPerParent 不补默认：0 本身就是要保留的语义（不设上限）。
 	return l
 }
 

@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   SUBAGENT_DETAIL_POLL_MS,
+  SUBAGENT_OPEN_SESSION_EVENT,
   TURNS_PER_PAGE,
   groupSubagentTurns,
   mount,
@@ -120,6 +121,10 @@ class FakeElement {
   }
   removeEventListener(type, handler) {
     this.listeners[type] = (this.listeners[type] || []).filter(item => item !== handler);
+  }
+  dispatchEvent(event) {
+    this.dispatched = [...(this.dispatched || []), event];
+    return true;
   }
   fire(type, extra = {}) {
     const event = {
@@ -500,4 +505,178 @@ test("子代理会话详情：数据源留在本页，骨架与渲染交给会�
   assert.match(detail, /recordsForPage/, "按页记录仍由本页数据源提供");
   assert.match(detail, /turnsOf\(\)|groupSubagentTurns/, "轮分组仍留在本页数据源");
   assert.match(detail, /subagentConversationRecords/, "记录映射仍留在本页");
+});
+
+// ── U6：打开子代理后的溯源与状态稳定 ────────────────────────────────
+// 既有路由只有一条：SUBAGENT_OPEN_SESSION_EVENT（app.js 的 openAgentConversation /
+// closeAgentConversation）。「回到主会话」必须复用这条事件，不再造第二套路由。
+
+const CHILD_SESSIONS = [
+  { id: "main-1", name: "主会话" },
+  { id: "sub-1", name: "Worker", is_subsession: true }
+];
+
+function mainSnapshot() {
+  return {
+    session: { id: "main-1", name: "主会话", status: "idle" },
+    sessions: CHILD_SESSIONS,
+    current_workspace: { name: "flashMaker" },
+    runtime: {
+      subagent_lists: [{
+        session_id: "main-1",
+        subsessions: [{
+          sub_id: "sub-1", session_id: "sub-1", title: "Worker",
+          role: "backend-coding", status: "running"
+        }]
+      }]
+    }
+  };
+}
+
+function childSnapshot() {
+  return {
+    session: { id: "sub-1", name: "Worker", status: "running" },
+    sessions: CHILD_SESSIONS,
+    current_workspace: { name: "flashMaker" },
+    // 切到子会话后驱动只按子会话根取回执：这里没有主会话的拓扑表。
+    runtime: { subagent_lists: [] }
+  };
+}
+
+function dispatchRecorder(host) {
+  const dispatched = [];
+  host.dispatchEvent = event => {
+    dispatched.push(event);
+    event.preventDefault?.();
+    return true;
+  };
+  return dispatched;
+}
+
+test("打开子代理后：拓扑页保留主会话拓扑，并提供「回到主会话」入口（复用既有打开会话事件）", async () => {
+  const doc = fakeDocument();
+  const host = new FakeElement("section");
+  host.ownerDocument = doc;
+  const dispatched = dispatchRecorder(host);
+  const graphCalls = [];
+  const invoke = async (method, ...args) => {
+    if (method === "SubagentSessionDetail") return { status: "running", role: "backend-coding", elapsed: "09:41", conversation: [] };
+    if (method === "ConversationView") return { recovery: "live" };
+    return {};
+  };
+  const mountGraph = (graphHost, dsl, options) => {
+    graphCalls.push({ dsl, options });
+    return { destroy() {} };
+  };
+  const handle = mount(host, { invoke, mountGraph });
+
+  handle.update({ snapshot: mainSnapshot() });
+  await flush();
+  assert.equal(graphCalls[graphCalls.length - 1].dsl.counts.subagents, 1, "主会话视图下拓扑有 1 个子代理");
+  const backOnMain = findByDataset(host, "backToMain");
+  assert.ok(backOnMain, "拓扑页必须有「回到主会话」入口（主会话视图下隐藏）");
+  assert.equal(backOnMain.hidden, true, "主会话视图下不显示回到主会话");
+  const statusOnMain = cardFieldValue(host, "状态");
+  assert.ok(statusOnMain && statusOnMain !== "—", `主会话视图下选中节点状态必须可见：${statusOnMain}`);
+
+  handle.update({ snapshot: childSnapshot() });
+  await flush();
+  assert.equal(graphCalls[graphCalls.length - 1].dsl.counts.subagents, 1,
+    "打开子代理（视图会话切到子会话）后，子代理页必须仍保留主会话拓扑，不能清空成 0 个");
+  assert.match(textOf(findByDataset(host, "subagentCard")), /Worker/,
+    "选中的子代理信息卡在子会话视图下不得丢成「未选择子代理」");
+  assert.equal(cardFieldValue(host, "状态"), statusOnMain, "子代理状态在视图切到子会话后不得闪烁/回落");
+
+  const back = findByDataset(host, "backToMain");
+  assert.equal(back.hidden, false, "子会话视图下必须显示回到主会话入口");
+  assert.equal(back.disabled, false);
+  back.fire("click");
+  const opened = dispatched.find(event => event.type === SUBAGENT_OPEN_SESSION_EVENT);
+  assert.ok(opened, "回到主会话必须复用 SUBAGENT_OPEN_SESSION_EVENT（不得新写第二套路由）");
+  assert.equal(opened.detail?.sessionID, "main-1", "事件目标必须是主会话的 sessionID");
+  handle.destroy();
+});
+
+test("在子会话上首次挂载：app.js 推进 mainSessionID 后仍能回到主会话", async () => {
+  const doc = fakeDocument();
+  const host = new FakeElement("section");
+  host.ownerDocument = doc;
+  const dispatched = dispatchRecorder(host);
+  const handle = mount(host, { invoke: async () => ({}), mountGraph: () => ({ destroy() {} }) });
+  handle.update({ snapshot: childSnapshot(), mainSessionID: "main-1" });
+  await flush();
+  const back = findByDataset(host, "backToMain");
+  assert.ok(back, "页面必须有回到主会话入口");
+  assert.equal(back.hidden, false, "在子会话上首次挂载且已知主会话编号时必须显示回到主会话");
+  back.fire("click");
+  const opened = dispatched.find(event => event.type === SUBAGENT_OPEN_SESSION_EVENT);
+  assert.ok(opened);
+  assert.equal(opened.detail?.sessionID, "main-1");
+  handle.destroy();
+});
+
+test("子代理详情子页：提供「回到主会话」入口；只换耗时不得整块重建会话 DOM", async () => {
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+  let tick = null;
+  globalThis.setInterval = fn => {
+    tick = fn;
+    return { unref() {} };
+  };
+  globalThis.clearInterval = () => { tick = null; };
+  try {
+    const doc = fakeDocument();
+    const host = new FakeElement("section");
+    host.ownerDocument = doc;
+    const dispatched = dispatchRecorder(host);
+    const conversation = Array.from({ length: 4 }, (_, index) => ({
+      id: `m-${index + 1}`,
+      role: "user",
+      kind: "user",
+      content: `第 ${index + 1} 轮`,
+      turn_id: `t-${index + 1}`,
+      created_at: "2026-12-11T10:00:00Z"
+    }));
+    let elapsed = "09:41";
+    const invoke = async method =>
+      method === "SubagentSessionDetail"
+        ? { status: "running", role: "backend-coding", elapsed, conversation }
+        : { recovery: "live" };
+    const handle = mountSubagentConversation(host, {
+      doc,
+      invoke,
+      nodeID: "sub-1",
+      sessionID: "main-1",
+      node: WORKER,
+      projectName: "flashMaker"
+    });
+    await flush();
+    await flush();
+
+    const back = findByDataset(host, "backToMain");
+    assert.ok(back, "子代理详情子页必须提供「回到主会话」入口");
+    back.fire("click");
+    const opened = dispatched.find(event => event.type === SUBAGENT_OPEN_SESSION_EVENT);
+    assert.ok(opened, "详情页回到主会话必须复用 SUBAGENT_OPEN_SESSION_EVENT");
+    assert.equal(opened.detail?.sessionID, "main-1");
+
+    const firstTurn = findByDataset(host, "subagentTurn");
+    assert.ok(firstTurn, "首轮已渲染");
+    const elapsedSpan = findByDataset(host, "subagentElapsed");
+    assert.ok(elapsedSpan, "状态行必须有耗时的唯一落点");
+    assert.equal(textOf(elapsedSpan), "09:41", "首帧耗时如实显示");
+
+    elapsed = "09:42";
+    assert.equal(typeof tick, "function", "详情子页必须通过自己的轮询定时器刷新");
+    tick();
+    await flush();
+    await flush();
+    assert.equal(textOf(findByDataset(host, "subagentElapsed")), "09:42", "耗时读数照常更新");
+    assert.equal(findByDataset(host, "subagentTurn"), firstTurn,
+      "只换耗时不重建整块会话 DOM（否则每 1.5s 闪一次）");
+    handle.destroy();
+  } finally {
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+  }
 });

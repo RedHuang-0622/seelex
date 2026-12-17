@@ -108,6 +108,11 @@ M2-C2；数据根由组合根注入，不再依赖 `package main` 的 flag）；
   解析失败 / 负值 / 比例不在 `[0,100]` / `soft >= hard` → **显式返回 error**，不静默回退。
 - **键存在性单独判定**：`context_compaction_summary.enabled` 的缺省语义要看"写没写这个键"
   （bool 零值分不清"没写"与"写了 false"），因此走 YAML 节点级读取。
+- **子代理并发预算默认放开**：`limits.child_spawn_max_per_parent` 出厂值 0 =
+  不设上限（2026-12-17 用户口径）；显式正整数才收紧，负数在 `LoadLimits` 显式报错。
+  `ChildSpawnMaxPerParentOrDefault()` 返回 0 即“不设上限”，消费方唯一判据在
+  `application/hub/server/lineage_sources.go` 的 `childSpawnLimit() <= 0`；这一格
+  不参与 `WithDefaults` 的零值回填（0 本身就是要保留的语义）。
 - **团队编制与作业数分离**：`team.max_roles`（兼容旧 `team.max_teammates`）只限制 role 数；
   `team.max_jobs` 是独立的 active worker job 硬上限，默认 6。新旧 role 键同时出现且不同值
   时启动失败；`concurrency.teammate/subagent` 是默认关闭的可选窄化限制，启用后 `max`

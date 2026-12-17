@@ -11798,3 +11798,9 @@ html[data-workspace-mode="dots"] .agent-conversation-host { display: none !impor
   cursor: grab;
 }
 .subagent-graph-stage.is-dragging { cursor: grabbing; }
+
+/* 代理树条上的「回到主会话」（U6）：只在子会话视图显示，跟随面包屑行。 */
+.agent-tree-back {
+  flex: none;
+  margin-left: 8px;
+}

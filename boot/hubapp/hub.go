@@ -87,8 +87,8 @@ type HubOptions struct {
 	// HistoryWindow 是驱动读面的窗口口径（`limits.history_window`，出厂 200）。
 	// 零值 = 由本函数从 kernel/limit 取（见下方装配），入口不必自己读。
 	HistoryWindow int
-	// ChildSpawnMaxPerParent 是每个上级会话允许派发的在册下级上限（`limits.child_spawn_max_per_parent`，出厂 8）。
-	// 零值 = 由本函数从 kernel/limit 取；显式非零值优先（负数 = 不设上限，仅供测试）。
+	// ChildSpawnMaxPerParent 是每个上级会话允许派发的在册下级上限（`limits.child_spawn_max_per_parent`，
+	// 出厂 0 = 不设上限，显式正整数才收紧）。零值 = 由本函数从 kernel/limit 取；显式非零值优先。
 	ChildSpawnMaxPerParent int
 	// OrphanLedger 是孤儿审批处置的入账口（wi-p5-orphan）。空 = 未装配：
 	// orphan.dispose 显式回 METHOD_NOT_IMPLEMENTED（处置必须入账，不改半截状态）。

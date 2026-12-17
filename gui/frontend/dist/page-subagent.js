@@ -42,6 +42,7 @@ import {
   mountSubagentGraphCanvas
 } from "./subagent-graph.js";
 import { requestPage } from "./right-pages.js";
+import { isChildSessionRow } from "./session-list-filter.js";
 
 // 详情轮询间隔：页面自有定时器；低于 1.5s 会把宿主读面当流式端口用。
 export const SUBAGENT_DETAIL_POLL_MS = 1500;
@@ -79,6 +80,49 @@ function clear(node) {
 
 function on(node, type, handler) {
   node?.addEventListener?.(type, handler);
+}
+
+// dispatchOpenSession 复用既有 SUBAGENT_OPEN_SESSION_EVENT 路由（app.js 的
+// openAgentConversation / closeAgentConversation 是唯一落点）：子代理页的「查看会话」
+// 与「回到主会话」都走这一条事件，不再造第二条路由或第二份页面清单。
+function dispatchOpenSession(host, detail) {
+  if (!host || typeof host.dispatchEvent !== "function" || typeof CustomEvent !== "function") {
+    return false;
+  }
+  const event = new CustomEvent(SUBAGENT_OPEN_SESSION_EVENT, {
+    bubbles: true,
+    cancelable: true,
+    detail
+  });
+  host.dispatchEvent(event);
+  return Boolean(event.defaultPrevented);
+}
+
+// findDatasetNode 是页面自建 DOM 的最小查找器（不依赖 querySelector，测试替身与
+// 真实 DOM 走同一条路径）：用来拿到会话面工厂建出的耗时格。
+function findDatasetNode(root, key) {
+  if (!root) return null;
+  if (root.dataset && Object.prototype.hasOwnProperty.call(root.dataset, key)) return root;
+  for (const child of Array.isArray(root.children) ? root.children : []) {
+    const hit = findDatasetNode(child, key);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+// isChildSessionView 判定「当前视图会话是不是已知子会话」：判据复用会话列表的同一份
+// isChildSessionRow（session-list-filter.js，只认 is_subsession===true），再加上
+// 「它出现在主会话代理树的下级节点里」这一格，避免目录慢一拍时把子会话当新主会话。
+function isChildSessionView(model, activeID, mainModel) {
+  if (!activeID) return false;
+  const sessions = Array.isArray(model?.snapshot?.sessions) ? model.snapshot.sessions : [];
+  if (isChildSessionRow(sessions, activeID)) return true;
+  if (!mainModel) return false;
+  const mainTree = subagentTreeOf(mainModel);
+  if (!mainTree) return false;
+  return flattenAgentTreeSource(mainTree).some(node =>
+    node !== mainTree && node.kind === "session" && clean(node.sessionID) === activeID
+  );
 }
 
 function subagentTreeOf(model) {
@@ -265,6 +309,8 @@ export function mount(host, ports = {}) {
 
   const state = {
     model: null,
+    activeSessionID: "",
+    mainSessionID: "",
     tree: [],
     nodes: new Map(),
     selectedID: "",
@@ -284,6 +330,14 @@ export function mount(host, ports = {}) {
   head.appendChild(element(doc, "strong", "", "子代理"));
   const countBadge = element(doc, "span", "subagent-panel-counts", "0 个");
   head.appendChild(countBadge);
+  // 回到主会话：只在视图会话是已知子会话时显示；事件沿用 SUBAGENT_OPEN_SESSION_EVENT。
+  const backButton = element(doc, "button", "chip", "回到主会话");
+  backButton.type = "button";
+  backButton.dataset.backToMain = "";
+  backButton.setAttribute?.("aria-label", "回到主会话");
+  backButton.hidden = true;
+  backButton.disabled = true;
+  head.appendChild(backButton);
   root.appendChild(head);
 
   // 拓扑宿主：复用 subagent-graph.js 的 Canvas；横向只由 fit-zoom 收，
@@ -326,7 +380,8 @@ export function mount(host, ports = {}) {
   root.appendChild(card);
   host.appendChild(root);
 
-  const mainSessionID = () => clean(state.model?.snapshot?.session?.id);
+  const mainSessionID = () => clean(state.mainSessionID) || clean(state.activeSessionID) || clean(state.model?.snapshot?.session?.id);
+  const canReturnToMain = () => clean(state.mainSessionID) !== "" && state.activeSessionID !== state.mainSessionID;
   const projectName = () => clean(state.model?.snapshot?.current_workspace?.name);
   const currentDetail = () => (state.detailNodeID === state.selectedID ? state.detail : null);
 
@@ -461,20 +516,12 @@ export function mount(host, ports = {}) {
   on(openButton, "click", () => {
     const target = nodeForChat();
     if (!target?.subID || !target.nodeID) return;
-    if (typeof CustomEvent === "function" && typeof host?.dispatchEvent === "function") {
-      const event = new CustomEvent(SUBAGENT_OPEN_SESSION_EVENT, {
-        bubbles: true,
-        cancelable: true,
-        detail: {
-          sessionID: target.subID,
-          nodeID: target.nodeID,
-          name: target.name,
-          node: state.selectedNode
-        }
-      });
-      host.dispatchEvent(event);
-      if (event.defaultPrevented) return;
-    }
+    if (dispatchOpenSession(host, {
+      sessionID: target.subID,
+      nodeID: target.nodeID,
+      name: target.name,
+      node: state.selectedNode
+    })) return;
     requestPage(`chat:${target.subID}`, {
       title: `${target.name} · 会话`,
       icon: "subagents",
@@ -487,6 +534,12 @@ export function mount(host, ports = {}) {
         projectName: projectName()
       })
     });
+  });
+
+  on(backButton, "click", () => {
+    const mainID = clean(state.mainSessionID);
+    if (!mainID || state.activeSessionID === mainID) return;
+    dispatchOpenSession(host, { sessionID: mainID, nodeID: "", name: "" });
   });
 
   // 让位 / 窗口变化时按新宿主宽度重新 fit：只改 zoom，不改布局实现。
@@ -504,14 +557,38 @@ export function mount(host, ports = {}) {
   }
 
   function update(model) {
-    state.model = model || null;
-    state.tree = subagentTreeOf(model);
+    const next = model || null;
+    const activeID = clean(next?.snapshot?.session?.id);
+    state.activeSessionID = activeID;
+    const sessions = Array.isArray(next?.snapshot?.sessions) ? next.snapshot.sessions : [];
+    const catalogChild = isChildSessionRow(sessions, activeID);
+    // app.js 可随模型推进主会话编号（cachedParentSessionID，见 root 收尾补丁）；
+    // 页面在子会话上首次挂载（刷新/重开右栏）时只有它能把「回到主会话」接回根。
+    const declaredMain = clean(next?.mainSessionID);
+    if (declaredMain && declaredMain !== activeID) state.mainSessionID = declaredMain;
+    // 打开子代理（主对话区切到子会话）后 snapshot.session 变成子会话，驱动也只按
+    // 子会话根取 execution.subagent_list 回执。子代理页必须仍展示主会话的拓扑：
+    // 视图会话是已知子会话时保留上一份主模型，直到切回顶层会话再换。
+    const hasKnownMain = clean(state.mainSessionID) !== "";
+    const childView = hasKnownMain && Boolean(activeID) && activeID !== state.mainSessionID
+      && isChildSessionView(next, activeID, state.model);
+    if (!state.model || !childView) {
+      state.model = next;
+      if (!declaredMain || declaredMain === activeID) {
+        // 目录明确说它是子会话时不能把它认成主会话（主会话编号未知，回到主会话入口不显示）。
+        state.mainSessionID = catalogChild ? "" : activeID;
+      }
+    }
+    const canBack = canReturnToMain();
+    backButton.hidden = !canBack;
+    backButton.disabled = !canBack;
+    state.tree = subagentTreeOf(state.model);
     state.nodes = indexSubagentNodes(state.tree);
     countBadge.textContent = `${countAgentTreeSessions(state.tree)} 个`;
     if (state.selectedID) {
-      const next = state.nodes.get(state.selectedID) || null;
-      state.selectedNode = next;
-      if (!next) {
+      const nextNode = state.nodes.get(state.selectedID) || null;
+      state.selectedNode = nextNode;
+      if (!nextNode) {
         state.detail = null;
         state.detailNodeID = "";
         state.detailError = "";
@@ -621,6 +698,18 @@ export function mountSubagentConversation(host, options = {}) {
   const projectChip = element(doc, "span", "chip", projectName || "未选择项目");
   projectChip.dataset.projectChip = "";
 
+  // 回到主会话入口：routeSessionID 是打开详情时捕获的主会话 ID；事件复用
+  // SUBAGENT_OPEN_SESSION_EVENT（app.js 的唯一会话路由）。
+  const backButton = element(doc, "button", "chip", "回到主会话");
+  backButton.type = "button";
+  backButton.dataset.backToMain = "";
+  backButton.setAttribute?.("aria-label", "回到主会话");
+  backButton.hidden = !routeSessionID;
+  on(backButton, "click", () => {
+    if (!routeSessionID) return;
+    dispatchOpenSession(host, { sessionID: routeSessionID, nodeID: "", name: "" });
+  });
+
   const recordsOf = () => subagentConversationRecords(detail?.conversation || []);
   const turnsOf = () => groupSubagentTurns(recordsOf());
   const recordsForPage = page => turnsOf()
@@ -649,7 +738,10 @@ export function mountSubagentConversation(host, options = {}) {
       },
       statusLine: () => [
         { text: subagentStatusText(node, detail), dataset: "subagentStatus" },
-        { text: subagentElapsed(node, detail), className: "subagent-panel-counts" }
+        // 耗时是活体读数（运行中 bridge 侧 time.Since 现算，每 1.5s 轮询都会变）：
+        // 不把它放进会话面的渲染签名，否则每次轮询都会 clear(stream) 重建整页 DOM。
+        // 这里只占位（dataset 落点），真实读数由 paintElapsed 直接写 textContent。
+        { text: "", className: "subagent-panel-counts", dataset: "subagentElapsed" }
       ],
       chips: () => {
         const status = subagentStatusText(node, detail);
@@ -695,6 +787,18 @@ export function mountSubagentConversation(host, options = {}) {
     }
   });
 
+  // 会话面工厂 clear(host) 后只放了 root；把返回入口插到它前面（真实 DOM 用
+  // insertBefore，测试替身没有该方法时 appendChild 兜底）。
+  if (typeof host.insertBefore === "function") host.insertBefore(backButton, host.firstChild);
+  else host.appendChild(backButton);
+
+  function paintElapsed() {
+    const span = findDatasetNode(host, "subagentElapsed");
+    if (!span) return;
+    const text = subagentElapsed(node, detail);
+    if (span.textContent !== text) span.textContent = text;
+  }
+
   async function poll() {
     if (destroyed || !detailNodeID) return;
     let nextDetail = null;
@@ -709,6 +813,7 @@ export function mountSubagentConversation(host, options = {}) {
     detail = (nextDetail || recovery) ? { ...(nextDetail || {}), recovery: clean(nextDetail?.recovery) || recovery } : null;
     loadError = nextError;
     surface.update(null);
+    paintElapsed();
   }
 
   function update(model) {
@@ -719,6 +824,7 @@ export function mountSubagentConversation(host, options = {}) {
     const nextProject = clean(model?.snapshot?.current_workspace?.name);
     if (nextProject) projectName = nextProject;
     surface.update(model);
+    paintElapsed();
   }
 
   function destroy() {

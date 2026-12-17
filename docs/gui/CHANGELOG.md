@@ -2,6 +2,28 @@
 
 本文件记录会改变模块边界、跨模块契约、兼容性、持久化或运行流程的重要设计。纯文字修正不记录。
 
+## 2026-12-17
+
+### Fixed
+
+- **查看子代理时的侧栏闪烁 / 子代理行回流（U5）**：`renderSessions` 的「当前会话补行」
+  此前会把刚被 `sessionListRows` 按 E11/B8-1 剔掉的下级会话又补回侧栏，且补行行名
+  取自实时对话（会话窗口翻页时翻转），导致子代理每来一次事件整块 `#session-list` 重写、
+  ⋯ 浮层菜单反复重建。现在补行以 `isChildSessionRow`（过滤前目录行）为前置条件并排除
+  下级会话，行名留空改由标题记忆兜住（`session-list-child-view.test.mjs`）。
+- **打开子代理后的溯源与状态稳定（U6）**：`page-subagent.js` 识别视图会话为已知子会话后
+  保留主会话拓扑（不再清空成 0 个）并在拓扑页与 `chat:<subID>` 详情子页提供「回到主会话」
+  入口，复用既有 `SUBAGENT_OPEN_SESSION_EVENT`。详情子页的耗时从会话面渲染签名里拆出，
+  由 `data-subagent-elapsed` 状态行落点直接更新，轮询不再整块重建会话 DOM（`page-subagent.test.mjs`）。
+
+### Changed
+
+- **子代理并发上限默认放开（U6c）**：`limits.child_spawn_max_per_parent` 出厂值由 8 改为
+  0（不设上限），`hubsrv.Options.ChildSpawnMaxPerParent <= 0` 一律视为不设上限；显式正
+  整数仍可收紧，负数在 `LoadLimits` 仍显式报错（`kernel/limit/limits.go`、
+  `application/hub/server/lineage_sources.go`；用例 `TestChildSpawnQuotaDefaultIsOpen`、
+  `TestChildSpawnMaxPerParentConfigAndDefaults`）。
+
 ## 2026-12-10
 
 ### Added

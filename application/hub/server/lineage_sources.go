@@ -117,15 +117,12 @@ func (s *Server) childHasActiveWork(childID string) bool {
 	return false
 }
 
-// DefaultChildSpawnMaxPerParent 是每父在册下级上限的出厂值（配置键随 B11 文档同步）。
-const DefaultChildSpawnMaxPerParent = 8
-
+// childSpawnLimit 是每父在册下级上限的**唯一**判据：<=0 = 不设上限
+// （出厂放开，2026-12-17 用户口径；配置键 limits.child_spawn_max_per_parent 的
+// 正整数才收紧）；正数 = 显式上限。不再保留「0 = 默认 8 / 负数 = 无上限」两套语义。
 func (s *Server) childSpawnLimit() int {
-	if s.opts.ChildSpawnMaxPerParent < 0 {
-		return -1 // 负数 = 不设上限（测试装配）
-	}
-	if s.opts.ChildSpawnMaxPerParent == 0 {
-		return DefaultChildSpawnMaxPerParent
+	if s.opts.ChildSpawnMaxPerParent <= 0 {
+		return -1
 	}
 	return s.opts.ChildSpawnMaxPerParent
 }
