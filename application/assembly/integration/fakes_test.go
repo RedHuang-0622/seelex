@@ -330,7 +330,12 @@ type fakeRuntime struct {
 	// asyncRuns 是 AsyncRunsSnapshot 的回答值：后台行投影用例用它直接喂投影输入。
 	asyncRuns []dto.AsyncRunRecord
 	// childRuns 是 ChildSessionRunsSnapshot 的回答值（下级会话终态自动回填用例）。
-	childRuns []dto.AsyncRunRecord
+	// 保护见 childRunsMu：信号是异步广播，用例在测试 goroutine 改它时消费者
+	// goroutine 可能正通过 ChildSessionRunsSnapshot 读它——生产 Runtime 的投影
+	// 表本身线程安全，fake 必须镜像这一点（-race 实报：
+	// TestAsyncCompletionTriggersChildSessionCompletion 写 vs 消费者读）。
+	childRuns   []dto.AsyncRunRecord
+	childRunsMu sync.RWMutex
 	// asyncOutputs 是 AsyncOutputTail 的回答值（按句柄；缺省 = 不在册）。
 	asyncOutputs map[string]dto.AsyncOutputTail
 	// asyncEvents 是 AsyncRunEvents 的回答口（nil = 该消费者不启动，同生产关闭能力时）。
@@ -575,9 +580,21 @@ func (runtime *fakeRuntime) AsyncPendingFor(string) int { return runtime.asyncPe
 // AsyncRunsSnapshot 回答测试显式设置的后台执行投影（后台行投影用例的输入源）。
 func (runtime *fakeRuntime) AsyncRunsSnapshot() []dto.AsyncRunRecord { return runtime.asyncRuns }
 
+// SetChildSessionRuns 是 childRuns 的并发安全写入口（异步消费者可能同时在读）。
+func (runtime *fakeRuntime) SetChildSessionRuns(records []dto.AsyncRunRecord) {
+	runtime.childRunsMu.Lock()
+	runtime.childRuns = records
+	runtime.childRunsMu.Unlock()
+}
+
 // ChildSessionRunsSnapshot 回答测试显式设置的下级会话终态投影。
+//
+// 读走锁并返回副本：生产 Runtime 的投影表可被后台 goroutine 并发读写，
+// fake 用锁 + 拷贝镜像同一语义（-race：测试写 childRuns vs 消费者读）。
 func (runtime *fakeRuntime) ChildSessionRunsSnapshot() []dto.AsyncRunRecord {
-	return runtime.childRuns
+	runtime.childRunsMu.RLock()
+	defer runtime.childRunsMu.RUnlock()
+	return append([]dto.AsyncRunRecord(nil), runtime.childRuns...)
 }
 
 // AsyncOutputTail 回答测试显式设置的作业输出窗口（详情弹窗实时输出用例的输入源）。

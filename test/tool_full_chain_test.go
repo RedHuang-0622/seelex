@@ -17,6 +17,7 @@ import (
 	sessiondapp "github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	host "github.com/RedHuang-0622/seelex/internal/host"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 	"github.com/RedHuang-0622/seelex/store"
 	workspacerepo "github.com/RedHuang-0622/seelex/store/workspace"
@@ -235,6 +236,9 @@ func allowAllToolCalls(runtime *assemble.Runtime) {
 
 func newFullChainHarnessWithLimits(t *testing.T, AccountsPath, projectRoot string, toolTimeout time.Duration, bindProject bool, limits limit.Limits, installers ...fullChainBackendInstaller) fullChainHarness {
 	t.Helper()
+	// 装配走生产的 boot.InitPluginSystem（RequirePlugins：零插件显式报错），
+	// 所以本基座需要真实 plugins/；克隆缺件是合法状态，走唯一判据显式跳过。
+	pluginstest.SkipIfMissing(t)
 	runtimeBridge, err := assemble.NewRuntime(assemble.RuntimeConfig{
 		AccountsPath:    AccountsPath,
 		StorePath:       filepath.Join(projectRoot, "runtime"),

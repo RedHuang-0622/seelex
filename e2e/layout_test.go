@@ -60,8 +60,7 @@ var repositoryModules = []string{
 	// 旧 wiring/** 已由用户物理删除：启动期 flag/路径/插件根归 internal/startup，
 	// 宿主侧端口实现归 internal/host，唯一组合根是 boot。
 	"boot", "internal/host", "internal/startup",
-	"internal/buildinfo", "internal/frontmatter", "plugins", "plugins/default",
-	"plugins/mbd-studio", "plugins/impeccable", "scripts",
+	"internal/buildinfo", "internal/frontmatter", "scripts",
 	"backend/engine/assemble", "backend/engine/obs", "backend/tool/io/fs",
 	"backend/tool/io/media", "internal/config",
 	"backend/workunit",
@@ -91,6 +90,14 @@ var repositoryModules = []string{
 
 var repositoryModuleDocumentation = map[string]string{
 	".github": "AUTOMATION.md",
+}
+
+// repositoryPluginModules 是 plugins/ 树里的模块 README 门禁清单。
+// plugins/ 是随发布包分发的外包内容、不入库（见根 README「先准备插件目录」），
+// 克隆缺件是合法状态：读它的门禁走 pluginstest.SkipIfMissing 显式跳过，
+// 不混进始终运行的仓库核心模块清单（否则缺件会误红核心 README 门禁）。
+var repositoryPluginModules = []string{
+	"plugins", "plugins/default", "plugins/mbd-studio", "plugins/impeccable",
 }
 
 // mermaidDiagramTypes 是校验器认得的图类型首行。erDiagram / classDiagram 用
@@ -280,8 +287,9 @@ func TestRepositoryAgentDocumentationRules(t *testing.T) {
 	}
 }
 
-func TestRepositoryModulesHaveReadmes(t *testing.T) {
-	for _, module := range repositoryModules {
+func assertRepositoryModulesHaveReadmes(t *testing.T, modules []string) {
+	t.Helper()
+	for _, module := range modules {
 		path := repositoryModuleDocumentationPath(module)
 		info, err := os.Stat(path)
 		if err != nil {
@@ -292,6 +300,15 @@ func TestRepositoryModulesHaveReadmes(t *testing.T) {
 			t.Errorf("module %q documentation %q is empty", module, path)
 		}
 	}
+}
+
+func TestRepositoryModulesHaveReadmes(t *testing.T) {
+	assertRepositoryModulesHaveReadmes(t, repositoryModules)
+}
+
+func TestRepositoryPluginModulesHaveReadmes(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
+	assertRepositoryModulesHaveReadmes(t, repositoryPluginModules)
 }
 
 // TestEveryGoPackageDirectoryHasReadme 是 AGENTS.md「模块 README 必备内容」的
@@ -353,11 +370,12 @@ func TestEveryGoPackageDirectoryHasReadme(t *testing.T) {
 	}
 }
 
-func TestRepositoryModuleReadmeLinks(t *testing.T) {
+func assertRepositoryModuleReadmeLinks(t *testing.T, modules []string) {
+	t.Helper()
 	pattern := regexp.MustCompile(`\]\(([^)]+)\)`)
 	fencedCode := regexp.MustCompile("(?s)```.*?```")
 	inlineCode := regexp.MustCompile("`[^`\\n]*`")
-	for _, module := range repositoryModules {
+	for _, module := range modules {
 		path := repositoryModuleDocumentationPath(module)
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -378,6 +396,15 @@ func TestRepositoryModuleReadmeLinks(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestRepositoryModuleReadmeLinks(t *testing.T) {
+	assertRepositoryModuleReadmeLinks(t, repositoryModules)
+}
+
+func TestRepositoryPluginModuleReadmeLinks(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
+	assertRepositoryModuleReadmeLinks(t, repositoryPluginModules)
 }
 
 func TestGitHubAutomationDocumentationDoesNotOverrideRepositoryReadme(t *testing.T) {
@@ -468,7 +495,8 @@ func TestRepositorySkillAndPluginLayouts(t *testing.T) {
 // 当前只允许 listing-only）、`promote`（转正还缺什么）；且**装配到它必须被显式拒绝**，
 // 拒绝文案要点名 pending 与它的来源。空 `pending` 正是这条守卫的失效形态（我标过的那条）。
 func TestShippedCuratedCatalogPendingIsEvidenceTagged(t *testing.T) {
-	pluginRoot := filepath.Join(repoRoot(), "plugins")
+	pluginstest.SkipIfMissing(t)
+	pluginRoot := pluginstest.Dir()
 	catalog, err := plugin.LoadCuratedFromRoot(pluginRoot)
 	if err != nil {
 		t.Fatalf("curated catalog: %v", err)
@@ -520,7 +548,8 @@ func TestShippedCuratedCatalogPendingIsEvidenceTagged(t *testing.T) {
 // `main.go`（不在 plugins/**+plugin/** 这块领地），所以「这个插件是谁给的」在这里的
 // 可见面是 plugins/README.md 的索引表——每条 entry 的 source.url 必须在表里出现。
 func TestPluginsReadmeIndexCarriesSource(t *testing.T) {
-	pluginRoot := filepath.Join(repoRoot(), "plugins")
+	pluginstest.SkipIfMissing(t)
+	pluginRoot := pluginstest.Dir()
 	catalog, err := plugin.LoadCuratedFromRoot(pluginRoot)
 	if err != nil {
 		t.Fatalf("curated catalog: %v", err)

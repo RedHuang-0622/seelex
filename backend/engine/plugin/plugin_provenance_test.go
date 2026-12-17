@@ -2,8 +2,6 @@ package plugin
 
 import (
 	"github.com/RedHuang-0622/seelex/internal/pluginstest"
-	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -16,14 +14,12 @@ var allowedVendoredLicenses = map[string]bool{
 	"CC-BY-4.0":    true,
 }
 
+// repoPluginsDir 返回真实仓库插件根；缺件时走唯一判据 pluginstest 显式跳过。
+// 所有读真实 plugins/ 的用例都经这里（office 契约、领域插件装载），不各自写路径。
 func repoPluginsDir(t *testing.T) string {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot resolve caller")
-	}
-	repoRoot := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(thisFile))))
-	return filepath.Join(repoRoot, "plugins")
+	pluginstest.SkipIfMissing(t)
+	return pluginstest.Dir()
 }
 
 func TestDomainPluginLoads(t *testing.T) {

@@ -231,7 +231,7 @@ func TestAsyncCompletionTriggersChildSessionCompletion(t *testing.T) {
 		SessionID: "session-a", Handle: "s-child-9", Kind: "child_session",
 		State: dto.AsyncStateDone, Description: "调研模块 A", Notified: true,
 	}
-	runtime.childRuns = []dto.AsyncRunRecord{record}
+	runtime.SetChildSessionRuns([]dto.AsyncRunRecord{record})
 	runtime.asyncEvents <- struct{}{}
 
 	body := waitForTriggeredTurn(t, service, "s-child-9")
@@ -251,10 +251,10 @@ func TestAsyncCompletionTriggersChildSessionCompletion(t *testing.T) {
 
 	// 同一子会话被 job_send 续跑：终态记录先消失（进行中）再出现，幂等账必须随之清零，
 	// 第二次完成才能再次回填。
-	runtime.childRuns = nil
+	runtime.SetChildSessionRuns(nil)
 	runtime.asyncEvents <- struct{}{}
 	time.Sleep(150 * time.Millisecond)
-	runtime.childRuns = []dto.AsyncRunRecord{record}
+	runtime.SetChildSessionRuns([]dto.AsyncRunRecord{record})
 	runtime.asyncEvents <- struct{}{}
 	deadline := time.Now().Add(5 * time.Second)
 	for {

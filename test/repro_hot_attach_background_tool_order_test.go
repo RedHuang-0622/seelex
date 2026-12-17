@@ -11,6 +11,7 @@ import (
 	boot "github.com/RedHuang-0622/seelex/boot"
 	sessiondapp "github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	host "github.com/RedHuang-0622/seelex/internal/host"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 
 	// 复现：A、B 两个会话同时在运行。视图先后停在 A；B 在后台跑一轮
 	// “纯工具调用（无正文）→ 工具结果 → 最终 llm 正文”的工具链，跑完（idle）
@@ -39,6 +40,8 @@ import (
 // 让复现只针对“后台工具轮顺序”）。
 func newToolInlineHarness(t *testing.T, AccountsPath, projectRoot string, toolTimeout time.Duration) fullChainHarness {
 	t.Helper()
+	// 同 full-chain 基座：装配走生产 InitPluginSystem，需要真实 plugins/。
+	pluginstest.SkipIfMissing(t)
 	runtimeBridge, err := assemble.NewRuntime(assemble.RuntimeConfig{
 		AccountsPath:    AccountsPath,
 		StorePath:       filepath.Join(projectRoot, "runtime"),
