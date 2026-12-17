@@ -207,11 +207,11 @@ export function createEditQueue(options = {}) {
   };
 }
 
-// renderEditQueueSegment 渲染**编辑段**：折叠头（N 条待提交 + 显式提交按钮）+ 单行条目。
-// 条目带拖拽把手、↑/↓、退回编辑、删除四颗图标键——编辑队列是前端本地事实，这些动作全部
-// 就地改本地数组，不打后端（用户口径：多用图标，不用表情包，也不加小字说明）。
+// renderEditQueueSegment 渲染**编辑段**：折叠头（N 条待提交 + 显式发送图标键）+ 单行条目。
+// 条目带拖拽把手、↑/↓/发送队列、退回编辑、删除四颗图标键——编辑队列是前端本地事实，
+// 这些动作全部就地改本地数组，不打后端（用户口径：多用图标，不用表情包，也不加小字说明）。
 //
-// 「提交」按钮的**有无**只由 queueCommitVisible 决定，而且只体现在 DOM 上：判据说没有
+// 「发送队列」图标键的**有无**只由 queueCommitVisible 决定，而且只体现在 DOM 上：判据说没有
 // 这颗按钮，这里就不生成节点（不生成再靠 CSS 藏起来——那是第二个判据）。可见态下按钮
 // 也不带任何会隐藏自己的 class / hidden / 内联 style（按钮层只有 .queue-action 与
 // .queue-commit-button 两条视觉规则，都只管尺寸与配色）。
@@ -219,8 +219,11 @@ export function renderEditQueueSegment(items, options = {}) {
   const list = Array.isArray(items) ? items : [];
   if (!list.length) return "";
   const collapsed = options.collapsed === true;
+  // 发送键是**纯图标键**（用户口径：明确的 icon 指引，不是小字指引）：send 图标
+  // 承担可见语义，title / aria-label 承担动作与条数；仍是原生 button（键盘可聚焦）、
+  // 不生成任何 hidden / 内联样式节点，视觉沿用 .queue-commit-button 的 color-mix 态。
   const commitButton = queueCommitVisible({ items: list }, options.capabilities)
-    ? `<button type="button" class="queue-action queue-commit-button" data-queue-action="commit" title="提交待发送队列" aria-label="提交待发送队列">${icon("send", 13)}<span>提交</span></button>`
+    ? `<button type="button" class="queue-action queue-commit-button" data-queue-action="commit" data-queue-commit-count="${list.length}" title="发送队列（${list.length} 条）" aria-label="发送队列（${list.length} 条待提交）">${icon("send", 15)}</button>`
     : "";
   const rows = list.map((item, index) => renderEditQueueRow(item, index, list.length)).join("");
   return `<div class="message-queue-segment" data-queue-segment="edit">

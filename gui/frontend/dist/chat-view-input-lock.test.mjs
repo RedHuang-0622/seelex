@@ -51,6 +51,7 @@ function makeElement() {
     disabled: false,
     value: "",
     attributes: {},
+    dataset: {},
     classList: makeClassList(),
     setAttribute(name, value) { element.attributes[name] = String(value); }
   };

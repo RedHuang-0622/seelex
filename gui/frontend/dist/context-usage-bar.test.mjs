@@ -12,7 +12,8 @@ const componentsURL = dataURL(
   componentsSource
     .replace('"./markdown.js"', `"${dataURL(markdownSource)}"`)
     .replace('"./tool-presenters.js"', `"${new URL("./tool-presenters.js", import.meta.url).href}"`).replace('"./tool-permission-icon.js"', `"${new URL("./tool-permission-icon.js", import.meta.url).href}"`).replace('"./icon-registry.js"', `"${new URL("./icon-registry.js", import.meta.url).href}"`).replace('"./composer-attachments.js"', `"${new URL("./composer-attachments.js", import.meta.url).href}"`)
-    .replace('"./async-notice.js"', `"${new URL("./async-notice.js", import.meta.url).href}"`),
+    .replace('"./async-notice.js"', `"${new URL("./async-notice.js", import.meta.url).href}"`)
+  .replace('"./queue-lifecycle.js"', `"${new URL("./queue-lifecycle.js", import.meta.url).href}"`),
 );
 const barSource = (await readFile(new URL("./context-usage-bar.js", import.meta.url), "utf8")).replace(
   '"./components.js"',

@@ -8,7 +8,8 @@ const shapeSource = await readFile(new URL("./snapshot-shape.js", import.meta.ur
 const shapeURL = `data:text/javascript;base64,${Buffer.from(shapeSource).toString("base64")}`;
 const clientSource = (await readFile(new URL("./client-state.js", import.meta.url), "utf8"))
   .replace('"./protocol.js"', `"${protocolURL}"`)
-  .replace('"./snapshot-shape.js"', `"${shapeURL}"`);
+  .replace('"./snapshot-shape.js"', `"${shapeURL}"`)
+  .replace('"./queue-lifecycle.js"', `"${new URL("./queue-lifecycle.js", import.meta.url).href}"`);
 const {
   catalogForRender,
   createGUIClient,

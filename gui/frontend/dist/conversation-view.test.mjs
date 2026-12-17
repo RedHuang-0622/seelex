@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
+  canAdoptMessageRow,
   canPatchMessageBody,
   computeConversationWindow,
   conversationRenderProbe,
@@ -589,4 +590,25 @@ test("createConversationView 本地展开工具域滑动窗口并在重绘间保
   } finally {
     globalThis.document = prevDocument;
   }
+});
+
+
+// ── 队列提交后的对话区 pending 用户行：权威行领养时不得残留 pending 标识 ─────
+// 背景（2026-12-17 U7）：队列整批提交在回执确认后以 pending 用户行形式留在对话区，
+// 权威用户行到达后经身份换装领养同一节点。领养只 patch body/actions，若 pending
+// 标识在 body 之外就会残留到权威行上——所以领养守卫必须比较标识的存在性与内容。
+test("canAdoptMessageRow 拒绝 pending 标识变化：权威行领养后标识必须消失", () => {
+  const marker = { outerHTML: '<span class="queued-message-flag" data-pending-queue="true">排队中</span>' };
+  const stub = pending => ({
+    querySelector(selector) {
+      if (selector === ".message-body") return { tagName: "DIV" };
+      if (selector === ".message-documents" || selector === ".message-images") return null;
+      if (selector === '[data-pending-queue="true"]') return pending;
+      return null;
+    }
+  });
+  assert.equal(canAdoptMessageRow(stub(marker), stub(null)), false, "pending 标识消失必须整行换代");
+  assert.equal(canAdoptMessageRow(stub(null), stub(marker)), false);
+  assert.equal(canAdoptMessageRow(stub(null), stub(null)), true, "两边都没有 pending 标识时照常领养");
+  assert.equal(canAdoptMessageRow(stub(marker), stub(marker)), true);
 });

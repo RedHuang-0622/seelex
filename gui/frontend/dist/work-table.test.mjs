@@ -15,7 +15,8 @@ const toolPermissionIconURL = new URL("./tool-permission-icon.js", import.meta.u
 const componentsSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
   .replace('"./markdown.js"', `"${markdownURL}"`)
   .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`).replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`).replace('"./icon-registry.js"', `"${new URL("./icon-registry.js", import.meta.url).href}"`).replace('"./composer-attachments.js"', `"${new URL("./composer-attachments.js", import.meta.url).href}"`)
-  .replace('"./async-notice.js"', `"${new URL("./async-notice.js", import.meta.url).href}"`);
+  .replace('"./async-notice.js"', `"${new URL("./async-notice.js", import.meta.url).href}"`)
+  .replace('"./queue-lifecycle.js"', `"${new URL("./queue-lifecycle.js", import.meta.url).href}"`);
 const componentsURL = `data:text/javascript;base64,${Buffer.from(componentsSource).toString("base64")}`;
 const springMotionURL = `data:text/javascript;base64,${Buffer.from(await readFile(new URL("./spring-motion.js", import.meta.url), "utf8")).toString("base64")}`;
 const motionSource = (await readFile(new URL("./motion.js", import.meta.url), "utf8"))

@@ -8,6 +8,12 @@ import {
   validateSnapshot
 } from "./protocol.js";
 export { isDurableDialogueMessage, isToolTurnMessage };
+import {
+  confirmQueueCommitPending,
+  createQueueCommitPending,
+  queueCommitPendingConversationRow,
+  queueCommitPendingSurface
+} from "./queue-lifecycle.js";
 import { PROCESS_TOP_KEYS, classifySnapshot, processContextOf, processRuntimeOf, stripDraftSessionFacts } from "./snapshot-shape.js";
 
 // CLAIMED_SUBMISSIONS_LIMIT 是已认领提交身份记忆的条数上界（FIFO）：它只是把
@@ -1059,24 +1065,25 @@ export function createGUIClient(options) {
     options.onIncremental?.(snapshot, "submission.pending", { client_msg_id: id, cancelled: true });
   }
 
-  // beginQueueCommit 登记一条「整批 commit 出去、等回执」的输入：它此刻已经是就绪队列
-  // 的一条，但后端还没回显。乐观队列条只在**这段窗口**里出现（commit 已发出、回执
-  // 未到）——它不是权威队列，撤掉之后这一段就空了，权威队列由后端投影接管。
-  function beginQueueCommit(clientMsgID, text) {
+  // beginQueueCommit 登记一条「整批 commit 出去、等回执」的输入：构造与初始态
+  // 由 queue-lifecycle.js 唯一拥有（createQueueCommitPending → inflight）。
+  // 回执到达前它只以就绪段乐观桥接行出现；回执确认后由 projectOptimisticSubmissions
+  // 投影成对话区 pending 用户行，直到权威用户行按 client_msg_ids 认领。
+  function beginQueueCommit(clientMsgID, text, attachments = {}) {
     const id = String(clientMsgID || "").trim();
     const content = String(text || "");
     if (!id || !content.trim()) return false;
     if (!pendingSubmissions.some(item => item.clientMsgID === id)) {
-      pendingSubmissions.push({
-        clientMsgID: id, text: content,
+      const entry = createQueueCommitPending({
+        clientMsgID: id,
+        content,
         sessionID: snapshot?.session?.id || "",
         submittedAt: Date.now(),
-        // queued=true：commit 出去的输入进的就是就绪队列（append-only），不再有
-        // "它到底排不排队"的中间态。
-        queued: true,
-        queuedConfirmed: false,
-        queueCommit: true
+        documents: attachments?.documents || [],
+        images: attachments?.images || []
       });
+      if (!entry) return false;
+      pendingSubmissions.push(entry);
     }
     if (!snapshot) return true;
     snapshot = projectOptimisticSubmissions(snapshot);
@@ -1084,18 +1091,18 @@ export function createGUIClient(options) {
     return true;
   }
 
-  // confirmQueueCommit 回执到了：窗口关闭，乐观队列条撤掉（就绪队列交给后端投影）。
-  // 这条身份进 claimedSubmissions 记忆——回合合并成用户行时还要靠它接回身份链。
+  // confirmQueueCommit 回执到了：窗口「换面」不「关窗」——条目保留在 pendingSubmissions
+  // （queuedConfirmed=true），由 projectOptimisticSubmissions 投影成对话区 pending 用户行；
+  // 权威用户行按 client_msg_ids 认领时才移出。提前 splice 会造成「编辑段已清空、权威
+  // 队列/用户行未到达」之间的内容消失空窗（2026-12-17 用户报告根因）。
   function confirmQueueCommit(clientMsgID) {
     const id = String(clientMsgID || "").trim();
     if (!id) return false;
-    const index = pendingSubmissions.findIndex(entry => entry.clientMsgID === id);
+    const index = pendingSubmissions.findIndex(entry => entry.clientMsgID === id && entry.queueCommit === true);
     if (index < 0) return false;
-    const [entry] = pendingSubmissions.splice(index, 1);
-    claimedSubmissions.push({ clientMsgID: entry.clientMsgID, text: entry.text, sessionID: entry.sessionID });
-    if (claimedSubmissions.length > CLAIMED_SUBMISSIONS_LIMIT) {
-      claimedSubmissions = claimedSubmissions.slice(-CLAIMED_SUBMISSIONS_LIMIT);
-    }
+    const confirmed = confirmQueueCommitPending(pendingSubmissions[index]);
+    if (!confirmed) return false;
+    pendingSubmissions[index] = confirmed;
     if (!snapshot) return true;
     snapshot = projectOptimisticSubmissions(snapshot);
     options.onIncremental?.(snapshot, "submission.pending", { client_msg_id: id, queued: true, confirmed: true });
@@ -1258,6 +1265,14 @@ export function createGUIClient(options) {
     const conversation = (base.conversation || []).filter(message => !message?.optimistic_client_msg_id);
     const optimisticQueue = [];
     for (const pending of pendingSubmissions) {
+      // 队列整批提交回执确认后：条目留在对话区成为 pending 用户行（带 pending_queue
+      // 标识），直到权威用户行按 client_msg_ids 认领；权威队列项已认领时也不撤
+      // （提升窗口里队列先清、合并用户行后到，靠它保住可见性）。
+      if (queueCommitPendingSurface(pending) === "conversation-pending") {
+        const pendingRow = queueCommitPendingConversationRow(pending);
+        if (pendingRow) conversation.push(pendingRow);
+        continue;
+      }
       if (pendingQueued(pending, chat)) {
         // 排队展示：权威队列项已经在 baseQueue 里就不重复画（认领时已保留
         // pending，去掉这一条会变成同一笔提交两个队列行）。

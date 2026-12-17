@@ -25,7 +25,8 @@ const componentSource = (await readFile(new URL("./components.js", import.meta.u
   .replace('"./composer-attachments.js"', `"${composerAttachmentsURL}"`)
   // 作业完成通知的判据模块（components.js 的新 import）：data: URL 里解析不了相对
   // 路径，换成真实 URL——该模块自身不 import 任何东西，直接引用即可。
-  .replace('"./async-notice.js"', `"${new URL("./async-notice.js", import.meta.url).href}"`);
+  .replace('"./async-notice.js"', `"${new URL("./async-notice.js", import.meta.url).href}"`)
+  .replace('"./queue-lifecycle.js"', `"${new URL("./queue-lifecycle.js", import.meta.url).href}"`);
 const { renderChatActivity, renderConversationComponent, renderConversationLoading, renderConversationModel, renderMessageQueue, renderToolDomainList, renderToolIODetail, formatToolDomainSummary, messageRoleClass, roleIdentity, DRAFT_ROW_KEY, COMPACTION_FRONTIER_KEY, TOOL_DOMAIN_WINDOW_SIZE, TOOL_DOMAIN_EXPAND_STEP, icon, messageRenderCacheStats } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
 
 test("icon() renders the offline Google Material Symbols path pipeline", () => {

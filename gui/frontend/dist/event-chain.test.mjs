@@ -8,7 +8,8 @@ const shapeSource = await readFile(new URL("./snapshot-shape.js", import.meta.ur
 const shapeURL = `data:text/javascript;base64,${Buffer.from(shapeSource).toString("base64")}`;
 const clientSource = (await readFile(new URL("./client-state.js", import.meta.url), "utf8"))
   .replace('"./protocol.js"', `"${protocolURL}"`)
-  .replace('"./snapshot-shape.js"', `"${shapeURL}"`);
+  .replace('"./snapshot-shape.js"', `"${shapeURL}"`)
+  .replace('"./queue-lifecycle.js"', `"${new URL("./queue-lifecycle.js", import.meta.url).href}"`);
 const { createGUIClient } = await import(`data:text/javascript;base64,${Buffer.from(clientSource).toString("base64")}`);
 const embedURL = `data:text/javascript;base64,${Buffer.from(await readFile(new URL("./html-embed.js", import.meta.url), "utf8")).toString("base64")}`;
 // markdown.js 现在也 import ./file-reference.js（引用 chip 的渲染）：data: URL 模块
@@ -23,7 +24,8 @@ const toolPermissionIconURL = new URL("./tool-permission-icon.js", import.meta.u
 const componentSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
   .replace('"./markdown.js"', `"${markdownURL}"`)
   .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`).replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`).replace('"./icon-registry.js"', `"${new URL("./icon-registry.js", import.meta.url).href}"`).replace('"./composer-attachments.js"', `"${new URL("./composer-attachments.js", import.meta.url).href}"`)
-  .replace('"./async-notice.js"', `"${new URL("./async-notice.js", import.meta.url).href}"`);
+  .replace('"./async-notice.js"', `"${new URL("./async-notice.js", import.meta.url).href}"`)
+  .replace('"./queue-lifecycle.js"', `"${new URL("./queue-lifecycle.js", import.meta.url).href}"`);
 const { renderConversationModel } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
 const treeForkURL = `data:text/javascript;base64,${Buffer.from(await readFile(new URL("./tree-fork.js", import.meta.url), "utf8")).toString("base64")}`;
 const planSource = (await readFile(new URL("./plan-dsl.js", import.meta.url), "utf8"))

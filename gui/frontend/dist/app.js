@@ -7018,8 +7018,9 @@ function enqueueComposerToEditQueue({ text = "", imageRefs = [], documentRefs = 
 // append-only）。输入框里还没提交的正文先并入这一批：用户点发送键的语义就是
 // "把手上攒着的这些一起发出去"。
 //
-// 乐观窗口：请求发出到回执到达这一小段时间里，这批输入以**乐观队列条**的形式留在
-// 就绪段（无下标、无编辑动作）；回执一到窗口关闭，权威队列由后端投影接管。
+// 乐观窗口：请求发出、回执未到期间，这批输入以**乐观队列条**留在就绪段；
+// 回执确认后改由对话区 pending 用户行承接（client-state 经 queue-lifecycle 判定），
+// 直到权威用户行按 client_msg_ids 认领；全程不整份 refresh（避免整页重绘闪屏）。
 async function commitEditQueueToReadyQueue() {
   const pending = {
     text: elements.prompt.value.trim(),
@@ -7048,8 +7049,8 @@ async function commitEditQueueToReadyQueue() {
     const receipt = await pendingCommit;
     if (receipt?.accepted !== true) throw new Error("会话未接受这批队列输入");
     for (const item of items) client.confirmQueueCommit(item.clientMsgID);
-    // 权威就绪队列由后端投影：取一次快照，让就绪段立刻显示后端事实。
-    await refresh({ scroll: false });
+    // 不整份 refresh：confirmQueueCommit 的 submission.pending 增量已把 pending 行
+    // 画进对话区；权威队列/合并用户行走后端 chat.changed / message.added 事件投影。
   } catch (error) {
     for (const item of items) client.cancelQueueCommit(item.clientMsgID);
     // 提交失败：正文放回编辑队列，用户改完可以重发（不静默丢输入）。

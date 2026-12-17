@@ -17,6 +17,7 @@ const componentsURL = asModule(
     .replace('"./markdown.js"', '"data:text/javascript,export%20const%20renderMarkdown%3D(s)%3D%3Es%3B"')
     .replace('"./tool-presenters.js"', `"${new URL("./tool-presenters.js", import.meta.url).href}"`).replace('"./tool-permission-icon.js"', `"${new URL("./tool-permission-icon.js", import.meta.url).href}"`).replace('"./icon-registry.js"', `"${new URL("./icon-registry.js", import.meta.url).href}"`).replace('"./composer-attachments.js"', `"${new URL("./composer-attachments.js", import.meta.url).href}"`)
     .replace('"./async-notice.js"', `"${new URL("./async-notice.js", import.meta.url).href}"`)
+  .replace('"./queue-lifecycle.js"', `"${new URL("./queue-lifecycle.js", import.meta.url).href}"`)
 );
 const view = await import(asModule((await read("diff-view.js")).replace('"./components.js"', `"${componentsURL}"`)));
 

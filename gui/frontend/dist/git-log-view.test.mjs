@@ -7,7 +7,8 @@ const asModule = source => `data:text/javascript;base64,${Buffer.from(source).to
 const componentsSource = (await read("./components.js"))
   .replace('"./markdown.js"', '"data:text/javascript,export%20const%20renderMarkdown%3D(s)%3D%3Es%3B"')
   .replace('"./tool-presenters.js"', `"${new URL("./tool-presenters.js", import.meta.url).href}"`).replace('"./tool-permission-icon.js"', `"${new URL("./tool-permission-icon.js", import.meta.url).href}"`).replace('"./icon-registry.js"', `"${new URL("./icon-registry.js", import.meta.url).href}"`).replace('"./composer-attachments.js"', `"${new URL("./composer-attachments.js", import.meta.url).href}"`)
-  .replace('"./async-notice.js"', `"${new URL("./async-notice.js", import.meta.url).href}"`);
+  .replace('"./async-notice.js"', `"${new URL("./async-notice.js", import.meta.url).href}"`)
+  .replace('"./queue-lifecycle.js"', `"${new URL("./queue-lifecycle.js", import.meta.url).href}"`);
 const componentsURL = asModule(componentsSource);
 const treeForkURL = asModule(await read("tree-fork.js"));
 // 提交详情/文件内容两层视图依赖的两个模块：各自用最小替身。

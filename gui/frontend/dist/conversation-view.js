@@ -1,4 +1,5 @@
 import { createConversationWheel } from "./conversation-wheel.js";
+import { QUEUE_PENDING_BADGE } from "./queue-lifecycle.js";
 import { createEmbedFrameBuffer } from "./embed-buffering.js";
 import { hydrateMessageImages } from "./message-images.js";
 import { markEntering, prefersReducedMotion } from "./motion.js";
@@ -1146,7 +1147,16 @@ export function canAdoptMessageRow(node, replacement) {
   const nextImages = replacement.querySelector(".message-images");
   if (Boolean(previousImages) !== Boolean(nextImages)) return false;
   if (previousImages && previousImages.innerHTML !== nextImages.innerHTML) return false;
+  // 队列提交后的 pending 标识（data-pending-queue，词表在 queue-lifecycle.js）挂在
+  // body 之外：标识消失/变化时只 patch body 会把它留在权威行上——必须整行换代。
+  if (pendingQueueMarkerSignature(node) !== pendingQueueMarkerSignature(replacement)) return false;
   return true;
+}
+
+function pendingQueueMarkerSignature(node) {
+  const marker = node?.querySelector?.(QUEUE_PENDING_BADGE.selector);
+  if (!marker) return "";
+  return String(marker.outerHTML || marker.textContent || marker);
 }
 
 // patchMessageActions 原地换掉操作按钮块（内容面状态：可编辑/不可编辑）。

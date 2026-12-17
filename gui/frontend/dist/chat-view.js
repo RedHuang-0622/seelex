@@ -66,6 +66,11 @@ export function createChatView(elements, conversationView, options = {}) {
   // lastChat 留一份最近一次渲染的 chat：本地改动（编辑队列换序 / 删除）不需要整份
   // 快照，只要用同一份 chat 重画队列区。
   let lastChat = {};
+  // lastSnapshot / lastSwitching：本地队列改动（renderQueue）只需重画队列区，但发送键
+  // 的 title/aria-label（发送 / 加入队列 / 发送队列（N 条））依赖编辑队列条数，所以
+  // renderQueue 用最近一份快照同步一次 controls，不整页重绘。
+  let lastSnapshot = null;
+  let lastSwitching = false;
   // stopping：用户已按下红色停止键、后端尚未发来 turn.interrupted 的窗口。
   // 它只影响**呈现**（把“执行中”改成“正在急停…”），不改任何权威状态；回合真正
   // 结束（chat.running=false）时在这里自动复位。
@@ -221,9 +226,14 @@ export function createChatView(elements, conversationView, options = {}) {
         : running ? (stopping ? "正在急停…" : queued ? `执行中 · ${queued} 排队` : "执行中") : "就绪";
     elements["send-button"].disabled = inputLocked || activating;
     elements.prompt.disabled = inputLocked;
+    const editCount = editQueueItems().length;
     elements["send-button"].title = inputLocked ? "正在切换会话"
-      : activating ? "正在确认会话宿主" : running ? "加入队列" : "发送";
+      : activating ? "正在确认会话宿主"
+        : editCount > 0 ? `发送队列（${editCount} 条）`
+          : running ? "加入队列" : "发送";
     elements["send-button"].setAttribute("aria-label", elements["send-button"].title);
+    elements["send-button"].dataset.sendMode = inputLocked ? "locked"
+      : activating ? "activating" : editCount > 0 ? "commit-queue" : running ? "enqueue" : "send";
     elements.prompt.placeholder = inputLocked
       ? "正在切换会话…"
       : activating ? "正在确认会话宿主…"
@@ -240,6 +250,8 @@ export function createChatView(elements, conversationView, options = {}) {
 
   return {
     render(snapshot, scrollMode, switching = false, draft = "", streamPhase = "receiving") {
+      lastSnapshot = snapshot;
+      lastSwitching = Boolean(switching);
       if (elements.conversation) elements.conversation.dataset.sessionId = snapshot.session?.id || "";
       const rendered = renderConversation(
         snapshot.conversation || [],
@@ -262,8 +274,12 @@ export function createChatView(elements, conversationView, options = {}) {
     },
     renderConversation,
     renderControls,
-    // renderQueue 只重画队列区：编辑队列是前端本地事实，改它不需要整份快照。
-    renderQueue() { renderMessageQueueHost(lastChat, editQueueItems()); },
+    // renderQueue 只重画队列区（+ 同步一次输入区 controls 的发送键可读名）：编辑队列
+    // 是前端本地事实，改它不需要整份快照。
+    renderQueue() {
+      renderMessageQueueHost(lastChat, editQueueItems());
+      if (lastSnapshot) renderControls(lastSnapshot, lastSwitching);
+    },
     // markStopping 是红色停止键按下后的**即时呈现**入口：后端受理到 turn.interrupted
     // 之间可能有几百毫秒到数秒，期间必须让人看见“正在急停”，而不是继续“执行中”。
     markStopping(value = true) { stopping = Boolean(value); }

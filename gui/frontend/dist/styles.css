@@ -1290,7 +1290,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .queue-action { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .message-queue-segment-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .message-queue-segment-bar .queue-segment-head { margin-bottom: 0; }
-.queue-commit-button { width: auto; height: 22px; padding: 0 8px; gap: 4px; font-size: var(--text-xs); color: var(--accent); border-radius: var(--r-sm); }
+.queue-commit-button { width: 24px; height: 24px; padding: 0; color: var(--accent); border-radius: var(--r-sm); }
 .queue-commit-button:hover, .queue-commit-button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .queue-action:hover:not(:disabled) { color: var(--text); background: var(--surface-2); }
 .queue-action:disabled { opacity: .3; cursor: default; }
@@ -1306,6 +1306,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
    （实线）、未发送草稿行（强调色 + 待发送）三态一眼可分。 */
 .queued-message.is-optimistic { border-style: dashed; }
 .queued-message.is-optimistic .queued-message-flag { color: var(--muted); }
+.message-pending-flag { display: inline-flex; align-self: flex-start; margin: 0 0 var(--sp-1) var(--sp-1); color: var(--status-info); }
 .queue-action[data-queue-action="recall-local"]:hover:not(:disabled) { color: var(--status-info); }
 
 /* 队列宿主：贴输入框上沿的一叠（用户口径：跟随输入框，像抽屉/卡片一样堆叠）。

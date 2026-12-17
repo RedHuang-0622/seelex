@@ -4,6 +4,7 @@ import { toolPermissionIcon } from "./tool-permission-icon.js";
 import { renderIcon } from "./icon-registry.js";
 import { documentStripHTML } from "./composer-attachments.js";
 import { isAsyncCompletionNotice } from "./async-notice.js";
+import { QUEUE_PENDING_BADGE } from "./queue-lifecycle.js";
 
 // icon() 是注册表的**转发口**：语义名 → 渲染方式只有 icon-registry.js 一处判据，
 // 这里不持有任何路径数据、也不做任何回退判断。
@@ -650,7 +651,8 @@ function messageHTMLFingerprint(message, key, above, below) {
     String(message?.role_name || ""), Number(message?.round_id || 0), Number(message?.unit_seq || 0),
     String(message?.config_role || ""), String(message?.config_model || ""), String(message?.config_provider || ""),
     message?.editable === true ? "e" : "n", Number(message?.event_seq || 0),
-    String(message?.edit_disabled_reason || ""), above ? "a" : "-", below ? "b" : "-", imageSignature, documentSignature
+    String(message?.edit_disabled_reason || ""), above ? "a" : "-", below ? "b" : "-", imageSignature, documentSignature,
+    message?.pending_queue === true ? "p" : "-"
   ].join("~");
 }
 
@@ -714,8 +716,13 @@ function renderMessage(message, key, above = false, below = false, payloads = ne
   // 图片挂在正文**下面**，缩略图字节由 message-images.js 注水。
   const documentStrip = role === "user" ? renderMessageDocuments(documents) : "";
   const imageStrip = role === "user" ? renderMessageImages(images) : "";
+  // 队列整批提交后的 pending 标识（词表来自 queue-lifecycle.js 的 QUEUE_PENDING_BADGE，
+  // 放在 body 之外；conversation-view 的领养守卫按同一 selector 比较，标识消失时整行换代）。
+  const pendingFlag = role === "user" && message?.pending_queue === true
+    ? `<span class="queued-message-flag message-pending-flag" data-pending-queue="true" title="${escapeHtml(QUEUE_PENDING_BADGE.title)}" role="status">${escapeHtml(QUEUE_PENDING_BADGE.text)}</span>`
+    : "";
   const content = role === "user"
-    ? `<div class="message-user-cluster">${documentStrip}${body}${imageStrip}${actions}</div>`
+    ? `<div class="message-user-cluster">${documentStrip}${pendingFlag}${body}${imageStrip}${actions}</div>`
     : `${body}${actions}`;
   return `<article class="message ${escapeHtml(role)}${messageRoleClass(message)}${joined.className}" data-conversation-key="${escapeHtml(key)}" data-trajectory-key="${escapeHtml(key)}" data-wheel-kind="${wheelKind}" data-wheel-label="${escapeHtml(wheelLabel)}" data-role-name="${escapeHtml(String(message.role_name || ""))}" data-round-id="${roundID}"${joined.dataAttrs}>
     ${content}
