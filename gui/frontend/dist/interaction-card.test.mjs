@@ -16,6 +16,8 @@ import {
   approvalCardFooter,
   impactGradeSummary,
   evidenceGradeSummary,
+  interactionNoticeHtml,
+  interactionNoticeLines,
 } from "./interaction-card.js";
 
 // 真提案形状：来自 boot.BuildPermissionProposal 对 write_file 的填充结果。
@@ -157,4 +159,27 @@ test("execution section omits warning when not degraded", () => {
   assert.match(html, /strict/);
   assert.doesNotMatch(html, /非完全隔离/);
   assert.match(html, /data-degraded="false"/);
+});
+
+// ── 卡面状态提示条（interactionNoticeHtml）：卡一旦还在界面上，就必须能看出
+// 它此刻的状态（提交被拒 / 已失效）并有一条能收掉它的路。过去只有一条 4.2 秒
+// 就消失的 toast，卡本身一字不写也没有出口。 ─────────────────────────────
+test("状态提示条就地写原因，并在可关闭时给出关闭入口", () => {
+  const html = interactionNoticeHtml({
+    message: "这张审批已失效：没有待决项。它所属的会话可能已结束或已切换，这张卡不能再提交。",
+    tone: "invalid",
+    dismiss: true
+  });
+  assert.match(html, /data-tone="invalid"/);
+  assert.match(html, /没有待决项/);
+  // 反馈就地发生（宪法 §0.2）：关闭入口是卡面的一部分，不是另找一个地方。
+  assert.match(html, /data-interaction-dismiss="1"/);
+  assert.match(html, /role="status"/);
+  assert.equal(interactionNoticeLines({ message: "提交没成功：桥面没有给出原因", tone: "warning", dismiss: true }).length, 2);
+});
+
+test("没有 message 时不渲染提示条（不在卡上留空白框）", () => {
+  assert.equal(interactionNoticeHtml(null), "");
+  assert.equal(interactionNoticeHtml({ message: "   ", tone: "invalid", dismiss: true }), "");
+  assert.deepEqual(interactionNoticeLines({ message: "" }), []);
 });

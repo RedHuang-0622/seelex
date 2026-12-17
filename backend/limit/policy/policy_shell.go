@@ -14,26 +14,28 @@ import (
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
 )
 
-// delegationAskTools 是"委派面"工具的**唯一名单**：人类确认发生在"要不要派"
+// delegationTools 是"委派面"工具的**唯一名单**：人类确认发生在"要不要派"
 // 这一步（session_spawn / job_send = 下级会话派发与追问），
 // 而不是被委派者执行的每一步。
 //
-// 名单只有这一份：声明表（decls.go）按它给 `AlwaysAsk: true`（判定实际读这一份），
-// 执行门的委派面测试也读它——委派点必须**在任何档位（含 full）**问人，
-// 因为"全权"是对执行面的授权，不是对"再派一个 agent"的授权。
-var delegationAskTools = []string{
+// 2026-12-17 用户裁决：委派点**跟着会话权限档走**，不再结构性 AlwaysAsk——
+// 声明表（decls.go）按这份名单把它们声明为 FSWrite|Proc + Dangerous（不带
+// AlwaysAsk）：full 放行不开卡、confirm/auto_high 仍问人一次、plan 沙箱拒绝、
+// 被委派面 ask→deny 零卡。名单本身只用于识别委派面（测试与审查），判定实际读
+// 的是声明表。
+var delegationTools = []string{
 	"session_spawn",
 	"job_send",
 }
 
-// DelegationAskTools 返回委派面工具名单（稳定顺序的拷贝）。
-func DelegationAskTools() []string {
-	return append([]string(nil), delegationAskTools...)
+// DelegationTools 返回委派面工具名单（稳定顺序的拷贝）。
+func DelegationTools() []string {
+	return append([]string(nil), delegationTools...)
 }
 
-// IsDelegationAskTool 报告某工具是否属于委派面（"要不要派"的那一步）。
-func IsDelegationAskTool(name string) bool {
-	for _, tool := range delegationAskTools {
+// IsDelegationTool 报告某工具是否属于委派面（"要不要派"的那一步）。
+func IsDelegationTool(name string) bool {
+	for _, tool := range delegationTools {
 		if tool == name {
 			return true
 		}

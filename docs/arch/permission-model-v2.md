@@ -179,6 +179,27 @@ mandate := Mandate{
   （`ToolFaceForContext`）**各算各的，不抽共用函数**（用户裁决）；三者一致由
   `permission_judge_test.go` 的 `TestDelegatedPlaneParentCapClampsMandate` 钉住。
 
+**委派点跟着权限档走，不再结构性 AlwaysAsk（2026-12-17 用户裁决）**：委派点
+（`session_spawn` / `job_send`）也是"子代理派发"的一部分，用户裁决的口径是
+"子代理派发权限要看父亲：如果是 dot 那么肯定全权受理；如果是 worker agent 派出来的，
+那么需要小于等于父代理"、"子代理必须 0 卡，越权直接否决不用上报……跟着权限档来"。
+因此声明表里委派点保留 `Effect: FSWrite|Proc`、`Risk: Dangerous`，但**去掉
+`AlwaysAsk: true`**：
+
+| 会话权限档 / 父档 | session_spawn / job_send 的判定 | 说明 |
+|---|---|---|
+| `full` | allow，零审批卡 | 父全权 ⇒ 子全权（Dot / 主会话常规路径） |
+| `confirm` / `auto_high` | ask（confirm 触碰状态；auto_high 因 Dangerous/目标不可知） | 最保守且自洽：委派仍要人点头 |
+| `plan` | deny（read_only 沙箱） | 不派生 |
+| 被委派面（父档封顶 confirm/auto_high/plan） | Judge ask → `delegatedDenyAsk` 折成 **deny**（`AccessRefusal`，零卡） | 子不得替父会话偷偷批 |
+| 被委派面（父档全权 / 不设上限） | allow，零审批卡 | worker ≤ 父时父全权则子全权 |
+
+`AlwaysAsk` 只保留给真正对外 / 不可逆动作（`im_send`、`memory_delete`、
+`web_search`、`dot_*`、`dot_dispatch_workers` 等），`full` 下仍必须开卡问一次；
+`policy.DelegationAskTools` 随之更名为 `policy.DelegationTools`（纯识别名单，
+判定只读声明表）。测试：`TestDelegationPointsFollowSessionProfile`、
+`TestAlwaysAskToolsStillAskUnderFullAccess`、`TestDelegatedPlaneParentCapClampsMandate`。
+
 **与 Codex 的一处刻意偏离**：Codex 的 `never` 表示"一次都不问"；我们让 `AlwaysAsk` 在 `never` 下仍然问一次——因为弱沙箱档还不够强，不能把不可逆/对外动作完全交给边界。等 `strict` 沙箱普及后，这条退回 Codex 语义。
 
 ### 1.5 采用的设计模式
@@ -491,7 +512,7 @@ registry.Use(gate.Middleware())
 | `backend/tool/registry/permission_teammate_test.go`（124） | **改写** ✅ S2（删除旧用例；意图迁入 `permission_judge_test.go` 的被委派面用例） | "越权走提权页" → "mandate 内 allow / 外 AccessRefusal" |
 | `backend/tool/registry/permission_inherit_test.go`（169） | **改写** ✅ S2（同上：mandate / 零卡 / 宿主模式无关） | 继承档语义改为两旋钮 + mandate 地板（当前已改过一次，v2 再收口） |
 | `backend/tool/registry/permission_framework_gate_test.go`（280） | **改写** ✅ S2（删 subject/位用例；ask 通道与 deny 口径迁入新矩阵文件） | 只留 judge 三态与 alwaysAsk；删 subject/位相关用例 |
-| `backend/tool/registry/permission_delegation_ask_test.go`（248） | **保留 + 升级** ✅ S2（语义迁入 `TestDelegationPointsAskThroughAlwaysAsk`，实现改为 `AlwaysAsk`） | 委派 ask 语义不变，实现从"规则表"改为 `AlwaysAsk` + 模式 |
+| `backend/tool/registry/permission_delegation_ask_test.go`（248） | **保留 + 升级** ✅ S2（语义迁入 `TestDelegationPointsAskThroughAlwaysAsk`，实现改为 `AlwaysAsk`）；**2026-12-17 再修订**为 `TestDelegationPointsFollowSessionProfile` + `TestAlwaysAskToolsStillAskUnderFullAccess`（见 §7） | 委派点改为跟着权限档走，AlwaysAsk 只留对外/不可逆动作 |
 | `backend/tool/registry/permission_mandate_test.go`（228） | **保留 + 改写** ✅ S2（两旋钮 mandate 用例在 `permission_judge_test.go`） | mandate 从"组名单"改为 `Sandbox/Approval` 两旋钮 |
 | `backend/tool/registry/permission_sched_group_test.go`（151） | **保留 + 改断言** ✅ S2（组判定消失：`scheduled_task_manage` 的放行并入被委派面用例） | sched 仍存在；组数实测为 **8**（`ro/rw/rw_session/rw_desktop/ctl/sched/adm/bash`，`ssh` 退役后 9→8），不是早期设想的 6。进一步收敛属**路由组重构**独立批次（需先定哪一族合并、对应工具图标与审查口径），S4 不擅自删有效组 |
 | `backend/tool/registry/permission_session_test.go` / `_isolation_test.go` / `_state_test.go` | **保留** ✅ S2 仍绿 | 测的是会话隔离与门状态，只改构造入参 |
@@ -657,3 +678,59 @@ go test ./backend/limit/policy/ ./backend/tool/registry/ ./test/ \
 2. 未转绿的必须写"为什么 + 归到哪个里程碑"，不许改断言绕过。
 3. 复跑结果表要进 `docs/2026-11-20-seelex-dot-im/record.md` 与本文件的"实施记录"追加段。
 
+
+---
+
+## 7. 2026-12-17 修订：委派点权限口径、提案链与审批卡可结案
+
+本段是 U1–U4 验收补丁的实施记录（不改变前文模型，只收口四条现场缺陷）。
+
+### 7.1 委派点权限口径（替代 §1.4 的"委派点 AlwaysAsk"）
+
+- `backend/limit/policy/decls.go`：`session_spawn` / `job_send` 去掉 `AlwaysAsk: true`，
+  保留 `Effect: FSWrite|Proc`、`Risk: Dangerous`；`policy.DelegationAskTools` 更名为
+  `policy.DelegationTools`（`IsDelegationTool`），只做委派面识别，不参与判定。
+- 行为：`full` → allow 零卡；`confirm`/`auto_high` → ask；`plan` → deny；
+  被委派面父全权 → allow 零卡；父档 confirm/auto_high/plan → Judge ask 经
+  `delegatedDenyAsk` 折成 deny（`AccessRefusal`，零卡，不上报）。
+- 不放宽：`im_send`、`memory_delete`、`web_search`、`dot_*`、`dot_dispatch_workers`
+  等仍带 `AlwaysAsk: true`，`full` 下仍开卡。
+- 测试：`TestDelegationPointsFollowSessionProfile`、
+  `TestAlwaysAskToolsStillAskUnderFullAccess`、`TestAlwaysAskCannotBeBypassedInFullMode`、
+  `TestAlwaysAskDelegatedPlaneDenies`、`TestDelegatedPlaneParentCapClampsMandate`。
+
+### 7.2 提案链（`ask_approve` 与投影）
+
+- `ask_approve` 开卡前经 `BuildAskApproveProposal`（与权限门同一份
+  `BuildPermissionProposal` 口径，不另写十字段）填提案并过 `ApprovalRequest.Validate()`；
+  填不齐/校验失败 = 拒绝开卡（返回错误），不再出现"本卡没有提案"的裸卡。
+  `readOnlyTools` 白名单补 `ask_approve`（只问一句、不改工作区）。
+- 投影：`contract/hub.InteractionView` 的 `proposal|execution` → `driver/port.Interaction`
+  → `driver/hubclient` 的 `snapshotOf` / `orphanApprovalsOf` → `gui.DriverView.driverInteractionCard`
+  逐字搬运；缺席不补空十字段（如实显示"没有提案"）。
+- 前端：`protocol.mergeInteractionCard` 是唯一合并判据——同一 id 的两份投影
+  （整份快照薄投影 vs `interaction.opened` 线上视图）按字段互补，空值不覆盖已知
+  事实；换 id / 结案不继承；`client-state` 整份刷新复用同一判据。
+- 测试：`boot/sessiondapp/ask_approve_proposal_test.go`、
+  `driver/hubclient/approval_proposal_projection_test.go`、`gui/driver_interaction_proposal_test.go`、
+  `protocol.test.mjs`、`client-state.test.mjs`。
+
+### 7.3 审批卡可结案（归属、多待批与前端活锁）
+
+- `interaction.answer` 按**卡片归属会话**送：split 形态 `gui.DriverView.interactionOwners`
+  从板侧快照回执记下每张卡的 `session_id`，`Resolve` 优先按它送、未知才回退视图会话、
+  都没有则显式拒绝；本地形态 `InteractionApplication` 已有按 id 反查
+  `PendingApprovalSession` 的分支。
+- 同会话多笔待批：视图单格 = 队列头（`MirrorLocked` 按待批 ID 升序确定性投影，
+  `Observe` 开单不顶掉已在等待的卡）；当前卡结案镜像出下一张时**补发
+  `interaction.opened`**（否则事件驱动显示面永远看不到下一张、回合仍阻塞）；
+  隐藏卡结案只发它自己 id 的 `interaction.closed`。
+- 前端：`interaction.closed` 按信封 `request_id` 与当前卡 id 匹配才清空（隐藏卡
+  结案不得抹掉可见卡）；`interactionResolvingID` 提交受理后有兜底解锁时钟
+  （`INTERACTION_RESOLVE_SETTLE_MS`）；失败/失效原因以 `interactionNoticeHtml`
+  就地写在卡面并进渲染签名；失效卡可 `data-interaction-dismiss` 关闭且不在下帧
+  复弹；焦点只对首次出现的卡抢一次。
+- 测试：`application/session/interaction_observer_test.go`、
+  `gui/driver_interaction_proposal_test.go`（Resolve 归属）、
+  `gui/frontend/dist/protocol.test.mjs`、`interaction-card.test.mjs`、
+  `interaction-card-liveness.test.mjs`。

@@ -56,6 +56,10 @@ var readOnlyTools = map[string]bool{
 	"plugins_list":       true,
 	"goal_status":        true,
 	"project_board_read": true,
+	// ask_approve 只**问**一句话：它自己不改工作区、不发外部副作用（工具体只有
+	// approval.Request + 回一句 JSON），因此是白名单里唯一不是"读"的那一格。
+	// 被问的那件事若要落地，会另走一次权限门（那张卡有自己的提案）。
+	"ask_approve": true,
 }
 
 // commandTools 是"参数就是一段要执行的命令"的工具：它们的命令面直接摆在
@@ -114,6 +118,21 @@ func BuildPermissionProposal(request toolspermission.ApprovalRequest, at time.Ti
 		return model.Proposal{}, fmt.Errorf("boot: 权限门生成的提案不完整（这是缺陷，不是配置问题）：%w", err)
 	}
 	return proposal, nil
+}
+
+// BuildAskApproveProposal 给 ask_approve 这类**只有一句问题**的人工决策点填提案
+// （契约口径与权限门同一份：`BuildPermissionProposal`，不另写第二套词表）。
+//
+// 为什么必须填（2026-12 现场）：此前 ask_approve 直接 `broker.Request` 一张
+// 无提案的卡，前端照 I2 如实渲染成"本卡没有提案"——人只能凭问题本身拍板。
+// 提案填不齐就不开卡（返回错误 = 这次询问被拒），与权限门同一条纪律。
+func BuildAskApproveProposal(question, sessionID string, at time.Time) (model.Proposal, error) {
+	return BuildPermissionProposal(toolspermission.ApprovalRequest{
+		ToolName:  "ask_approve",
+		Preview:   strings.TrimSpace(question),
+		SessionID: strings.TrimSpace(sessionID),
+		Risk:      "low",
+	}, at)
 }
 
 func permissionIntent(tool, preview string) string {

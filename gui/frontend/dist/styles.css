@@ -4672,6 +4672,36 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .interaction-options button { padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-md); color: var(--text-soft); background: var(--surface-2); cursor: pointer; }
 .interaction-options button.danger { color: var(--status-failed); border-color: var(--border-failed); background: var(--tint-failed); }
 .interaction-options button.primary { color: var(--on-accent); border-color: var(--accent); background: var(--accent); }
+/* 审批卡上的状态提示条（interaction-card.js 的 interactionNoticeHtml）：提交失败的
+   原因与「已失效」就地写在卡上——过去只有一条 4.2s 就消失的 toast，卡本身一字不写
+   也没有出口。文字一律用不透明的语义色（不给文字降 opacity，那会被读成装饰）。
+   warning = 还能再试（提交未受理）；invalid = 已确认失效（结案/归属会话已结束）。 */
+.approval-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-block: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-running);
+  border-radius: var(--r-md);
+  color: var(--status-running);
+  background: var(--tint-running);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.approval-notice[data-tone="invalid"] { border-color: var(--border-failed); color: var(--status-failed); background: var(--tint-failed); }
+.approval-notice-text { flex: 1 1 220px; min-width: 0; }
+.approval-notice-dismiss {
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--text-soft);
+  background: var(--surface-2);
+  font-size: 12px;
+  cursor: pointer;
+}
 .runtime-card { width: min(940px, 100%); min-width: 520px; min-height: 320px; max-width: calc(100vw - 48px); max-height: min(760px, calc(100vh - 48px)); overflow: auto; resize: both; }
 .runtime-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
 .runtime-grid section { min-width: 0; }

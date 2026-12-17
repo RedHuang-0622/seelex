@@ -222,8 +222,8 @@ type fullChainBackendInstaller func(st *boot.Store, workspaces *workspacerepo.Re
 // allowAllToolCalls 把测试基座的权限面设为"整套权限系统关闭 + 一律批准"。
 //
 // 权限 v2（S2）起判定恒发生在注册表中间件上（声明 + 两旋钮）：基座若只装
-// `Mode=full_access` 而没有审批处理器，结构性 AlwaysAsk（委派点 fork/team_plan/
-// team_dispatch）会落成拒绝——那是产品不变量，不是基座想要的"无权限摩擦"。
+// `Mode=full_access` 而没有审批处理器，结构性 AlwaysAsk（`im_send` / `dot_*` 等
+// 对外不可逆动作）会落成拒绝——那是产品不变量，不是基座想要的"无权限摩擦"。
 // 这些用例验证的是链路/事件/顺序，不是权限；权限行为由 backend/tool/registry 的
 // 矩阵用例覆盖。仓储层的真实判定另有 test/real_api_permission_smoke_test.go。
 func allowAllToolCalls(runtime *assemble.Runtime) {

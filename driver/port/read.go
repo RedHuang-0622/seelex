@@ -60,6 +60,12 @@ type InteractionOption struct {
 }
 
 // Interaction 是一条待决项（`contract.ApprovalRequest` 的线上投影）。
+//
+// Proposal / Execution 是**原样透传**的两格（不是本包解释过的结构）：板子的
+// `contract/hub.InteractionView` 自 v4 起带 `proposal`（HITL 十字段）、
+// sandbox M5 起带 `execution`，本投影必须逐字搬运，否则驱动重建出来的卡片就
+// 落到"本卡没有提案"那条降级渲染上——审批面丢证据 = 让人凭语气拍板
+// （hitl-control-plane §3.1 I2）。这里不解析、不补默认值：缺席就是缺席。
 type Interaction struct {
 	ID       string
 	Question string
@@ -68,6 +74,10 @@ type Interaction struct {
 	ToolName string
 	Preview  string
 	Timeout  time.Duration
+	// Proposal 是提案十字段的原样 JSON（`contract/protocol.Proposal`）。
+	Proposal json.RawMessage
+	// Execution 是计划执行面摘要的原样 JSON（`dto.ExecutionSummary`）。
+	Execution json.RawMessage
 }
 
 // Snapshot 是会话的当前一屏 + 元信息。

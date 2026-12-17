@@ -274,7 +274,7 @@ go test -race ./application/... -count=1
 
 - `func NewInteractionObserver(deps InteractionObserverDeps) *InteractionObserverApplication` — NewInteractionObserver constructs the approval interaction observer.
 - `func (application *InteractionObserverApplication) Observe( sessionID, requestID string, interaction *model.Interaction, )` — Observe records an opened or closed broker interaction by session.
-- `func (application *InteractionObserverApplication) MirrorLocked(sessionID string)` — MirrorLocked projects the first pending approval for one session. The caller
+- `func (application *InteractionObserverApplication) MirrorLocked(sessionID string)` — MirrorLocked projects the queue head (first pending approval by ID) for one session. The caller
 - `func (application *InteractionObserverApplication) unit(sessionID string) ApprovalUnit`
 
 ### interaction_observer_test.go

@@ -292,11 +292,27 @@ case "teammate.tool.completed":
   case "turn.failed":
     return true;
   case "interaction.opened":
-    snapshot.interaction = payload || null;
+    // 增量载荷是**线上视图**（`contract/hub.InteractionView`：id/question/options/
+    // risk/tool_name/preview/timeout_ms/proposal/execution），与整份快照里那张卡
+    // （`contract/protocol.Interaction`：另带 kind/title/session_id/diff_paths）不是
+    // 同一组字段。直接 `= payload` 会让两条投递路径互相覆盖：增量帧把 kind/title
+    // 抹掉（卡片标题退回「需要确认」、签名抖动 → 每帧重绘），整份刷新又把 proposal
+    // 抹掉（卡片变成"本卡没有提案"，而宿主明明报过）。同一张卡（同 id）的两份投影
+    // 只该互补，不该互相删字段——合并判据只有 mergeInteractionCard 一处。
+    snapshot.interaction = mergeInteractionCard(snapshot.interaction, payload);
     return true;
-  case "interaction.closed":
-    snapshot.interaction = null;
+  case "interaction.closed": {
+    // 同一会话可能有多笔待批（单格显示队列头，其余在队列里）：结案事件只收掉
+    // 它自己那张卡（信封 request_id = 待决项 ID）。无条件清空会让隐藏卡的结案
+    // 把当前可见的另一张卡抹掉——那张卡仍在阻塞回合，界面上却凭空消失。
+    // 信封缺 request_id（旧宿主）时保持原口径：清空。
+    const closedID = String(event.request_id || "").trim();
+    const currentID = String(snapshot.interaction?.id || "").trim();
+    if (closedID === "" || currentID === "" || closedID === currentID) {
+      snapshot.interaction = null;
+    }
     return true;
+  }
   case "team.changed":
     // 载荷不在快照里（团队事实按需 RPC 拉取）：这条事件不带快照
     // 事实，因此后端按 revision=0 发布（同 chat.changed 口径），陈旧判据不吃它；
@@ -420,6 +436,51 @@ function appendMessageDelta(snapshot, payload) {
 
 function hasMessage(messages, id) {
   return (Array.isArray(messages) ? messages : []).some(message => message?.id === id);
+}
+
+// ── 审批卡投影的合并（读面唯一判据）─────────────────────────────────────
+//
+// 一张审批卡在前端有**两条**投递路径，字段集并不相同：
+//   1. 增量 `interaction.opened` 的载荷 = 线上视图（`contract/hub.InteractionView`）：
+//      id / question / options / risk / tool_name / preview / timeout_ms /
+//      proposal / execution —— **没有** kind、title、session_id、diff_paths；
+//   2. 整份快照里的那张卡（`contract/protocol.Interaction`，split 形态下走
+//      `gui/driver_deps.go` 的 driverInteractionCard）：id / session_id / question /
+//      risk / tool_name / preview / options / timeout —— **没有** proposal、
+//      execution、diff_paths。
+//
+// 两条路径写的是同一个 `snapshot.interaction` 槽位。谁后到就整份替换，等于让两份
+// 各缺一半的投影互相删字段：卡片会在「有提案 / 本卡没有提案」和「操作审批 /
+// 需要确认」之间来回跳，跳一次就重绘一次（并抢一次焦点）。现场那张
+// 「工具 session_spawn + 红字『本卡没有提案』」就是这条：宿主上报过提案，但它被
+// 随后到达的薄投影抹掉了。
+//
+// 判据只有这一条：**同一张卡（同 id）的两份投影按字段互补**——载荷里缺席或为空的
+// 字段不得覆盖已知事实；**换了 id（或卡结案）一律不继承**上一张卡的任何字段，
+// 否则就是把上一张卡的证据搬到下一张卡上（那正是橡皮章审批的入口）。
+export function mergeInteractionCard(previous, incoming) {
+  if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return null;
+  const prev = previous && typeof previous === "object" && !Array.isArray(previous) ? previous : null;
+  if (!prev) return incoming;
+  const prevID = String(prev.id || "").trim();
+  const nextID = String(incoming.id || "").trim();
+  if (prevID === "" || prevID !== nextID) return incoming;
+  const merged = { ...prev };
+  for (const [key, value] of Object.entries(incoming)) {
+    if (isEmptyCardField(value)) continue;
+    merged[key] = value;
+  }
+  return merged;
+}
+
+// isEmptyCardField 是"这一格载荷没带事实"的判据（给 mergeInteractionCard 用）：
+// undefined / null / 空串 / 空数组 / 空对象都算缺席；数字与布尔（含 0/false）算事实。
+function isEmptyCardField(value) {
+  if (value === undefined || value === null) return true;
+  if (typeof value === "string") return value.trim() === "";
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === "object") return Object.keys(value).length === 0;
+  return false;
 }
 
 // normalizeText 把正文折叠空白后取齐两端（唯一实现；client-state.js 复用这一份）：

@@ -38,6 +38,8 @@ var judgeProbeTools = []string{
 	"task_complete",
 	"session_spawn", "job_send",
 	"scheduled_task_manage",
+	"dot_summon", "dot_chat_create", "dot_chat_invite", "dot_chat_leave",
+	"dot_dispatch_workers", "dot_cancel_dispatch", "dot_resume_worker",
 }
 
 // judgeProbeProvider 是一张只有名字与计数的工具面（行为断言只看"执行了几次"）。
@@ -731,39 +733,107 @@ func TestDelegatedPlaneParentCapClampsMandate(t *testing.T) {
 	}
 }
 
-// TestDelegationPointsAskThroughAlwaysAsk：委派点（fork / team_plan / team_dispatch）
-// 在任何模式都先问人——S2 起由 Decl.AlwaysAsk 表达（旧的规则表随 Enforcer 退场）。
-func TestDelegationPointsAskThroughAlwaysAsk(t *testing.T) {
+// TestDelegationPointsFollowSessionProfile：委派点（session_spawn / job_send）跟着
+// 会话权限档走，不再结构性 AlwaysAsk（2026-12-17 用户裁决：「子代理派发权限要看
+// 父亲…如果是 dot 那么肯定全权受理…子代理必须 0 卡，越权直接否决不用上报…跟着
+// 权限档来」）。
+//
+//	full              → 放行、零审批卡（父全权 ⇒ 子全权）
+//	confirm/auto_high → 仍问人一次（Effect 触碰状态 + Risk=Dangerous，最保守且自洽）
+//	plan              → read_only 沙箱直接拒绝、零卡
+func TestDelegationPointsFollowSessionProfile(t *testing.T) {
 	root := t.TempDir()
-	for _, profile := range dto.PermissionProfileIDs() {
-		probe := newJudgeProbe(t, root, profile, nil, "allow")
+	cases := []struct {
+		profile string
+		want    string
+	}{
+		{string(dto.PermissionProfileConfirm), "ask"},
+		{string(dto.PermissionProfileAutoHigh), "ask"},
+		{string(dto.PermissionProfilePlan), "deny"},
+		{string(dto.PermissionProfileFull), "allow"},
+	}
+	for _, tc := range cases {
+		probe := newJudgeProbe(t, root, tc.profile, nil, "deny")
 		ctx := toolspermission.WithSessionID(context.Background(), "sess-delegator")
-		for _, tool := range policy.DelegationAskTools() {
-			err, ran, approvals := probe.call(ctx, tool, `{}`)
-			if profile == string(dto.PermissionProfilePlan) {
-				// 计划模式的沙箱是 read_only：执行/派生类工具在审批之前就被拒绝，
-				// 零审批卡（"先问人"在这里不成立，因为整个动作不被允许）。
-				if err == nil || ran != 0 || approvals != 0 {
-					t.Fatalf("[plan] %s 应被沙箱直接拒绝：err=%v ran=%d approvals=%d", tool, err, ran, approvals)
-				}
-				continue
-			}
-			if err != nil || ran != 1 || approvals != 1 {
-				t.Fatalf("[%s] %s 委派点必须问人一次：err=%v ran=%d approvals=%d",
-					profile, tool, err, ran, approvals)
+		for _, tool := range policy.DelegationTools() {
+			if got := verdict(probe.call(ctx, tool, `{}`)); got != tc.want {
+				t.Fatalf("[%s] %s 判定 = %s，want %s（委派点跟着权限档走）",
+					tc.profile, tool, got, tc.want)
 			}
 		}
 	}
 
-	// 被委派者自己再想派生一层：没有人类可问 → deny + 结构化理由。
-	probe := newJudgeProbe(t, root, dto.PermissionTierFull, nil, "allow")
-	ctx := delegatedProbeCtx("sess-delegated-worker")
-	for _, tool := range policy.DelegationAskTools() {
-		err, ran, approvals := probe.call(ctx, tool, `{}`)
-		if err == nil || ran != 0 || approvals != 0 {
-			t.Fatalf("%s: 被委派面不得二次转授：err=%v ran=%d approvals=%d", tool, err, ran, approvals)
+	// 被委派面：父是 Dot master / 主会话（full，不设上限）→ 全权受理、零审批卡。
+	fullParent := newJudgeProbe(t, root, dto.PermissionTierFull, nil, "allow")
+	uncapped := delegatedProbeCtx("sess-delegated-worker")
+	for _, tool := range policy.DelegationTools() {
+		err, ran, approvals := fullParent.call(uncapped, tool, `{}`)
+		if err != nil || ran != 1 || approvals != 0 {
+			t.Fatalf("%s: 父全权时被委派面应放行且零卡：err=%v ran=%d approvals=%d",
+				tool, err, ran, approvals)
 		}
-		assertAccessRefusal(t, err, tool, AccessRefusalReasonOutsideGrant)
+	}
+
+	// 被委派面：父是 confirm/auto_high（worker 再派下一层 ≤ 父）→ 越权直接否决、
+	// 结构化理由、零审批卡（不上报、不弹卡）。
+	for _, parentCap := range []string{
+		string(defaultpolicy.ModeConfirm),
+		string(defaultpolicy.ModeAutoHigh),
+	} {
+		probe := newJudgeProbe(t, root, dto.PermissionTierFull, nil, "allow")
+		capped := delegatedProbeCtxWithCap("sess-delegated-worker", parentCap)
+		for _, tool := range policy.DelegationTools() {
+			err, ran, approvals := probe.call(capped, tool, `{}`)
+			if err == nil || ran != 0 || approvals != 0 {
+				t.Fatalf("[父档 %s] %s：被委派面不得大于等于父：err=%v ran=%d approvals=%d",
+					parentCap, tool, err, ran, approvals)
+			}
+			assertAccessRefusal(t, err, tool, AccessRefusalReasonOutsideGrant)
+		}
+	}
+
+	// 阳性对照：父档显式 full 时，被委派面同样放行（上限是恒等）。
+	fullCap := newJudgeProbe(t, root, dto.PermissionTierManual, nil, "allow")
+	cappedFull := delegatedProbeCtxWithCap("sess-delegated-worker", string(defaultpolicy.ModeFull))
+	for _, tool := range policy.DelegationTools() {
+		err, ran, approvals := fullCap.call(cappedFull, tool, `{}`)
+		if err != nil || ran != 1 || approvals != 0 {
+			t.Fatalf("[父档 full] %s：应放行且零卡：err=%v ran=%d approvals=%d",
+				tool, err, ran, approvals)
+		}
+	}
+}
+
+// TestAlwaysAskToolsStillAskUnderFullAccess：full 档的委派点放宽**绝不放宽**真正
+// 对外 / 不可逆动作（im_send、dot_*、dot_dispatch_workers 等）。这些工具仍带
+// AlwaysAsk，full 下照常开卡问人一次；委派点本身不再带 AlwaysAsk。
+func TestAlwaysAskToolsStillAskUnderFullAccess(t *testing.T) {
+	root := t.TempDir()
+	probe := newJudgeProbe(t, root, dto.PermissionTierFull, nil, "deny")
+	ctx := toolspermission.WithSessionID(context.Background(), "sess-irreversible")
+
+	alwaysAsk := []string{
+		"im_send", "memory_delete", "web_search",
+		"dot_summon", "dot_chat_create", "dot_chat_invite", "dot_chat_leave",
+		"dot_dispatch_workers", "dot_cancel_dispatch", "dot_resume_worker",
+	}
+	for _, tool := range alwaysAsk {
+		decl, ok := policy.LookupToolDecl(tool)
+		if !ok || !decl.AlwaysAsk {
+			t.Fatalf("%s 必须有 AlwaysAsk:true 声明（对外/不可逆）", tool)
+		}
+		if got := verdict(probe.call(ctx, tool, `{}`)); got != "ask" {
+			t.Fatalf("[full] %s 仍必须开卡问一次：got=%s", tool, got)
+		}
+	}
+	for _, tool := range policy.DelegationTools() {
+		decl, ok := policy.LookupToolDecl(tool)
+		if !ok || decl.AlwaysAsk {
+			t.Fatalf("%s 是委派点，不得再声明 AlwaysAsk（跟着权限档走）", tool)
+		}
+		if got := verdict(probe.call(ctx, tool, `{}`)); got != "allow" {
+			t.Fatalf("[full] %s 委派点应直接放行、不开卡：got=%s", tool, got)
+		}
 	}
 }
 

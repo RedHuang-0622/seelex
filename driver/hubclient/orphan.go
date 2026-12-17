@@ -105,6 +105,10 @@ func orphanApprovalsOf(rows []contracthub.OrphanApproval) []port.OrphanApproval 
 				ToolName: row.Interaction.ToolName,
 				Preview:  row.Interaction.Preview,
 				Timeout:  time.Duration(row.Interaction.TimeoutMS) * time.Millisecond,
+				// 盘面事实（approval.opened 的载荷）自带提案：孤儿卡同样必须交出证据面，
+				// "宿主不在了"不是"可以看不到理由"。
+				Proposal:  append(row.Interaction.Proposal[:0:0], row.Interaction.Proposal...),
+				Execution: append(row.Interaction.Execution[:0:0], row.Interaction.Execution...),
 			}
 		}
 		out = append(out, approval)

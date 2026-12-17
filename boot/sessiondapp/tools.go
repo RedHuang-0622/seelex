@@ -960,13 +960,28 @@ func RegisterAskApprove(runtime *assemble.Runtime, approval application.Approval
 			for i, choice := range choices {
 				options[i] = host.ApprovalOption(choice)
 			}
-			decision, err := approval.Request(ctx, application.ApprovalRequest{
+			// 会话归属在**开卡前**取好：提案的血缘/幂等键都吃它（同一个问题在不同
+			// 会话上是两笔不同的决策点），卡片归属也用它。
+			sessionID := coretask.SessionIDFromContext(ctx)
+			// HITL 十字段（wi-p5-proposal / §3.1 I2）：这张卡此前是"无提案"的裸卡，
+			// 前端如实渲染成"本卡没有提案"，人只能凭问题本身拍板。提案在这里填，
+			// 随即过契约校验——填不齐就不开卡（返回错误），与权限门同一条纪律。
+			proposal, err := BuildAskApproveProposal(input.Question, sessionID, time.Now())
+			if err != nil {
+				return "", fmt.Errorf("ask_approve 拒绝开卡：%w", err)
+			}
+			appReq := application.ApprovalRequest{
 				ID: fmt.Sprintf("ask_%d", time.Now().UnixNano()), Question: input.Question,
 				// 波 4 approval 会话级归属：ask_approve 随工具 ctx 归属到
 				// 发起会话（不再以进程级空归属进入视图单格）。
-				SessionID: coretask.SessionIDFromContext(ctx),
+				SessionID: sessionID,
 				Options:   options, Risk: "low", ToolName: "ask_approve",
-			})
+				Proposal: &proposal,
+			}
+			if err := appReq.Validate(); err != nil {
+				return "", fmt.Errorf("ask_approve 拒绝开卡：%w", err)
+			}
+			decision, err := approval.Request(ctx, appReq)
 			if err != nil || !host.ApprovalAccepted(decision.OptionID) {
 				return `{"approved":false,"reason":"cancelled"}`, nil
 			}

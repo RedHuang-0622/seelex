@@ -288,6 +288,10 @@ func snapshotOf(result contracthub.SessionSnapshotResult) port.Snapshot {
 			ToolName: result.Interaction.ToolName,
 			Preview:  result.Interaction.Preview,
 			Timeout:  time.Duration(result.Interaction.TimeoutMS) * time.Millisecond,
+			// 十字段提案 / 执行面摘要逐字搬运（`InteractionView.proposal|execution`
+			// 是原样 JSON）：漏搬一格，GUI 那张卡就变成"没有提案"的裸卡。
+			Proposal:  append(result.Interaction.Proposal[:0:0], result.Interaction.Proposal...),
+			Execution: append(result.Interaction.Execution[:0:0], result.Interaction.Execution...),
 		}
 	}
 	return snapshot

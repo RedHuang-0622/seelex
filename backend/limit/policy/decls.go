@@ -110,15 +110,22 @@ var toolDeclRows = []ToolDeclRow{
 		},
 	},
 	{
-		// 下级会话派发与追问属于委派面：人类确认只发生在"要不要派"这一步，
-		// 任何档位（含 full）都 ask first（plan §4.8 改动 7；名单同
-		// policy.DelegationAskTools）。job_send 与 session_spawn 同一份声明。
+		// 下级会话派发与追问属于委派面：人类确认发生在"要不要派"这一步，但
+		// **跟着会话的权限档走**（2026-12-17 用户裁决："子代理派发这个权限要看
+		// 父亲……如果是 dot 那么肯定全权受理；如果是 worker agent 派出来的，
+		// 那么需要小于等于父代理"、"派出的工单下面审批挡位直接干掉不用，跟着
+		// 权限档来"）。因此这里**不再**声明结构性 AlwaysAsk：
+		//   - full             → 放行、不开卡（父全权 ⇒ 子全权）
+		//   - confirm/auto_high → 仍因 Effect 触碰状态 + Risk=Dangerous 问人一次
+		//   - plan             → read_only 沙箱直接拒绝
+		//   - 被委派面          → ask 由 delegatedDenyAsk 折成 deny，零卡
+		// AlwaysAsk 只留给真正对外 / 不可逆动作（im_send、dot_*、dot_dispatch_workers 等）。
+		// 名单同 policy.DelegationTools；job_send 与 session_spawn 同一份声明。
 		Package: "backend/tool/registry",
 		Tools:   []string{"session_spawn", "job_send"},
 		Decl: defaultpolicy.Decl{
-			Effect:    defaultpolicy.FSWrite | defaultpolicy.Proc,
-			Risk:      defaultpolicy.Dangerous,
-			AlwaysAsk: true,
+			Effect: defaultpolicy.FSWrite | defaultpolicy.Proc,
+			Risk:   defaultpolicy.Dangerous,
 		},
 	},
 

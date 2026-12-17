@@ -13,6 +13,32 @@ and will take its own version when it lands.
 
 ## [Unreleased]
 
+### Fixed（审批 / 权限面：委派 0 卡、提案贯通、卡片可结案，2026-12-17）
+
+- **委派点跟着权限档走，不再结构性 AlwaysAsk**：`session_spawn` / `job_send` 的声明去掉
+  `AlwaysAsk: true`（保留 `FSWrite|Proc + Dangerous`）。`full` 档下放行不开卡；
+  `confirm` / `auto_high` 仍问人一次；`plan` 由只读沙箱拒绝；被委派面按父档封顶
+  （父全权 → 放行零卡；父档 confirm/auto_high/plan → Judge ask 经 `delegatedDenyAsk` 折成
+  `AccessRefusal`，零审批卡、不上报）。真正对外 / 不可逆动作（`im_send`、`memory_delete`、
+  `web_search`、`dot_*`、`dot_dispatch_workers` 等）仍带 `AlwaysAsk`，`full` 下照常开卡。
+  `policy.DelegationAskTools` 更名为 `policy.DelegationTools`（纯识别名单，判定只读声明表）。
+  测试：`TestDelegationPointsFollowSessionProfile`、`TestAlwaysAskToolsStillAskUnderFullAccess`。
+- **审批卡提案贯通**：`ask_approve` 开卡前经 `BuildAskApproveProposal`（与权限门共用
+  `BuildPermissionProposal` 契约）填十字段并过 `Validate()`，填不齐不开卡；
+  `driver/port`、`driver/hubclient`（快照与孤儿卡）、`gui.DriverView.driverInteractionCard`
+  原样搬运 `proposal` / `execution`，缺席不补空提案；前端 `protocol.mergeInteractionCard`
+  统一同 id 薄/厚投影互补（空值不覆盖已知事实、换 id/结案不继承），`client-state` 整份刷新复用。
+  回归：`ask_approve_proposal_test.go`、`approval_proposal_projection_test.go`、
+  `gui/driver_interaction_proposal_test.go`、`protocol.test.mjs`、`client-state.test.mjs`。
+- **审批卡可结案**：`interaction.answer` 按卡片归属会话送（split 形态 `DriverView.interactionOwners`
+  记板侧快照回执的 `session_id`，未知才回退视图会话、都没有则显式拒绝）；同会话多笔待批
+  单格保持队列头（`MirrorLocked` 按待批 ID 确定性投影），当前卡结案镜像出下一张时补发
+  `interaction.opened`（不再出现「隐藏但仍阻塞」的卡），隐藏卡结案只发自己 id 的
+  `interaction.closed`；前端结案事件按信封 `request_id` 匹配当前卡才清空，提交受理后有兜底
+  解锁时钟、失败/失效原因就地写卡面并进渲染签名、失效卡可关闭且不复弹、焦点只抢首次。
+  回归：`application/session/interaction_observer_test.go`、`interaction-card-liveness.test.mjs`、
+  `protocol.test.mjs`。
+
 ### Fixed（首屏「会话全落未关联会话」，2026-12-17）
 
 - **冷启动首帧不再整屏误落「未关联会话」**：根因不在前端分组，在**两处**。

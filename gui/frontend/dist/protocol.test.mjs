@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const source = await readFile(new URL("./protocol.js", import.meta.url), "utf8");
-const { applyEvent, historyWindowed, validateSnapshot } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+const { applyEvent, historyWindowed, mergeInteractionCard, validateSnapshot } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
 
 function snapshot() {
   return {
@@ -591,6 +591,84 @@ test("applies runtime and interaction events", () => {
   }, opened.lastSeq);
   assert.equal(closed.snapshot.interaction, null);
 });
+
+// 同一会话多笔待批：隐藏卡的 interaction.closed 只收掉它自己那张卡。过去
+// 无条件清空槽位 → 可见卡被隐藏卡的结案事件抹掉，而那张卡仍在阻塞回合
+// （"隐藏但仍阻塞"）。
+test("interaction.closed 只清掉同 id 的卡，隐藏卡结案不得抹掉可见卡", () => {
+  const rich = snapshot();
+  rich.interaction = { id: "approval-visible", question: "可见卡" };
+  const hiddenClosed = applyEvent(rich, {
+    protocol_version: 1, delivery_seq: 1, revision: 5,
+    request_id: "approval-hidden", kind: "interaction.closed"
+  }, 0);
+  assert.equal(hiddenClosed.snapshot.interaction?.id, "approval-visible",
+    "隐藏卡结案不得清掉当前可见的另一张卡");
+  const visibleClosed = applyEvent(hiddenClosed.snapshot, {
+    protocol_version: 1, delivery_seq: 2, revision: 6,
+    request_id: "approval-visible", kind: "interaction.closed"
+  }, hiddenClosed.lastSeq);
+  assert.equal(visibleClosed.snapshot.interaction, null, "同一张卡结案才清空");
+});
+
+// 一张审批卡在前端有两条投递路径，字段集并不相同：增量载荷是线上视图
+// （contract/hub.InteractionView：没有 kind/title/session_id/diff_paths），整份快照
+// 里那张卡走 driverInteractionCard（没有 proposal/execution/diff_paths）。两条路径
+// 写同一个槽位，过去是"谁后到谁整份替换"——先到的提案会被后到的薄投影抹掉，卡片
+// 就变成「本卡没有提案」（现场那张 session_spawn 卡），标题也退回「需要确认」。
+// 判据：同一张卡（同 id）两份投影按字段互补；换 id / 结案一律不继承。
+test("interaction.opened 与已有同 id 的卡合并，薄投影不得抹掉提案与标题", () => {
+  const rich = snapshot();
+  rich.interaction = {
+    id: "approval-1",
+    session_id: "sess-1",
+    kind: "approval",
+    title: "操作审批",
+    question: "允许执行 session_spawn？",
+    options: [{ id: "allow", label: "允许执行" }, { id: "deny", label: "拒绝" }],
+    proposal: { intent: "派一个子代理", reversibility: "unknown" }
+  };
+  const thin = applyEvent(rich, {
+    protocol_version: 1, delivery_seq: 1, revision: 5, kind: "interaction.opened",
+    payload: {
+      id: "approval-1",
+      question: "允许执行 session_spawn？",
+      options: [{ id: "allow", label: "允许执行" }, { id: "deny", label: "拒绝" }],
+      proposal: { intent: "派一个子代理", reversibility: "unknown" }
+    }
+  }, 0);
+  assert.equal(thin.snapshot.interaction.id, "approval-1");
+  assert.equal(thin.snapshot.interaction.title, "操作审批", "薄投影不得把标题抹回默认的「需要确认」");
+  assert.equal(thin.snapshot.interaction.kind, "approval");
+  assert.equal(thin.snapshot.interaction.session_id, "sess-1");
+  assert.deepEqual(thin.snapshot.interaction.proposal, { intent: "派一个子代理", reversibility: "unknown" });
+
+  // 反向：整份快照那张卡没有 proposal —— 已经拿到的提案不得被它删掉。
+  const refreshed = mergeInteractionCard(rich.interaction, {
+    id: "approval-1",
+    session_id: "sess-1",
+    question: "允许执行 session_spawn？",
+    options: [{ id: "allow", label: "允许执行" }, { id: "deny", label: "拒绝" }]
+  });
+  assert.deepEqual(refreshed.proposal, { intent: "派一个子代理", reversibility: "unknown" });
+  assert.equal(refreshed.title, "操作审批");
+  // 载荷带来的新事实仍然生效（互补，不是"保留旧的一律优先"）。
+  assert.equal(mergeInteractionCard(rich.interaction, { id: "approval-1", preview: "新正文" }).preview, "新正文");
+});
+
+test("换卡与结案不继承上一张卡的提案（同一张卡才互补）", () => {
+  const previous = { id: "approval-1", title: "操作审批", proposal: { intent: "上一张卡的提案" } };
+  const next = mergeInteractionCard(previous, { id: "approval-2", question: "另一件事" });
+  assert.equal(next.id, "approval-2");
+  assert.equal(next.proposal, undefined, "另一张卡不得继承上一张卡的提案");
+  assert.equal(next.title, undefined);
+  // 空载荷 / 结案（null）= 没有卡，不能把上一张卡留下来。
+  assert.equal(mergeInteractionCard(previous, null), null);
+  assert.equal(mergeInteractionCard(previous, undefined), null);
+  // 同 id 的空字段同样不覆盖已知事实（缺席 ≠ 事实为空）。
+  assert.equal(mergeInteractionCard(previous, { id: "approval-1", title: "  ", options: [] }).title, "操作审批");
+});
+
 
 test("removed worktable.changed is no longer an incremental kind", () => {
   const result = applyEvent(snapshot(), {

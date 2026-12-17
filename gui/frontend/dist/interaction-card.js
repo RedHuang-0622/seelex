@@ -98,6 +98,44 @@ export function approvalCardMissingHtml() {
   </section>`;
 }
 
+// interactionNoticeHtml 把「这张卡现在为什么不能提交 / 为什么已经失效」写在卡面上。
+//
+// 现场（子代理失败场景）：卡挂在一个已失败/已退出的归属会话下，点「允许执行」必然
+// 失败——但过去只有一条 4.2 秒就消失的 toast，卡本身一字不写、也没有出口，用户的
+// 结论只能是"这个窗口卡死了"。这里把状态**就地**写在卡上（宪法 §0.2 反馈就地发生），
+// 并且必须给一个能收掉这张卡的入口（`dismiss` → 「关闭这张卡」）。
+//
+// 口径：
+//  1. **不编原因**：tone/message 由调用方按真实事实给（板子报的错、结案竞态、
+//     归属会话与当前视图会话不一致），这里只负责排版；
+//  2. **颜色不透明**：用语义色（--status-failed / --status-running）而不是给文字降
+//     opacity——"灰掉"会把状态读成装饰；
+//  3. **缺席不渲染**：没有 message 就返回空串，不在卡上留一块空白框。
+export function interactionNoticeHtml(notice) {
+  if (!notice || typeof notice !== "object") return "";
+  const message = text(notice.message);
+  if (message === "") return "";
+  const tone = text(notice.tone) === "invalid" ? "invalid" : "warning";
+  const dismiss = notice.dismiss === true
+    ? `<button type="button" class="approval-notice-dismiss" data-interaction-dismiss="1">关闭这张卡</button>`
+    : "";
+  return `
+  <section class="approval-notice" data-tone="${escapeHtml(tone)}" role="status" aria-live="polite">
+    <div class="approval-notice-text">${escapeHtml(message)}</div>
+    ${dismiss}
+  </section>`;
+}
+
+// interactionNoticeLines 是提示条的纯文本版（日志与测试与 HTML 同一份读法）。
+export function interactionNoticeLines(notice) {
+  if (!notice || typeof notice !== "object") return [];
+  const message = text(notice.message);
+  if (message === "") return [];
+  const lines = [`${text(notice.tone) === "invalid" ? "已失效" : "提示"}：${message}`];
+  if (notice.dismiss === true) lines.push("（可关闭这张卡）");
+  return lines;
+}
+
 // approvalCardRows 是"四问 + 细节"的行式投影：一段数据、两种渲染
 // （HTML 给界面，纯文本给日志与测试），避免界面与日志各说一套。
 export function approvalCardRows(proposal) {

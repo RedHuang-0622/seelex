@@ -104,7 +104,7 @@ import {
   runtimeRenderSignature,
   sessionsRenderSignature
 } from "./panel-signatures.js";
-import { approvalCardHtml, approvalCardMissingHtml, executionSectionHtml } from "./interaction-card.js";
+import { approvalCardHtml, approvalCardMissingHtml, executionSectionHtml, interactionNoticeHtml } from "./interaction-card.js";
 import { setToolPermissionGroups } from "./tool-permission-icon.js";
 import {
   planToDSL, renderNodeDetail, setNodeDetailConversation, bindNodeDetailTabs, subagentTreeNodeToDSL, workItemToDetailNode
@@ -5587,6 +5587,43 @@ let renderedInteractionID = "";
 // 锁随 renderInteraction 收到不同 id / null 释放，换卡后旧请求不会锁住新卡。
 let interactionResolvingID = "";
 let interactionOptionsClickBound = false;
+// renderedInteraction 是当前 DOM 里那张卡的**完整投影**（不是 id）：提示条要按它
+// 重绘卡片正文，而快照里那张卡可能已经没了（结案竞态）。
+let renderedInteraction = null;
+// interactionNotice 是这张卡**此刻的状态说明**（提交被拒 / 已失效 / 已提交未结案）：
+// 就地写在卡面上，不再只有一条 4.2 秒就消失的 toast。按 id 记，卡换人即清。
+let interactionNotice = { id: "", message: "", tone: "warning", dismiss: false };
+// dismissedInteractionID 是用户本地关掉的失效卡：卡还在快照里时不得每一帧重新弹出
+// （否则"关闭"点完下一帧它又回来）。换卡（不同 id）即清空。
+let dismissedInteractionID = "";
+// interactionCardClickBound：卡片正文容器的关闭按钮委托只绑一次（与选项条同一纪律）。
+let interactionCardClickBound = false;
+// interactionResolveTimer 是"提交已被受理、等这张卡结案"的兜底时钟：到点卡还在就
+// 重新放开按钮并如实写"已提交，尚未结案"。它只决定能不能重试，不改写提交事实。
+let interactionResolveTimer = 0;
+// focusedInteractionID：只对**首次出现**的这张卡抢一次焦点。整页重绘每帧都可能让
+// 卡签名变化（薄投影/厚投影交替、提案补到），每帧 firstOption.focus() 会把用户正在
+// 输入框里打的字一次次抢走——那是"窗口像卡死、打字没反应"的来源之一。
+let focusedInteractionID = "";
+
+// INTERACTION_RESOLVE_SETTLE_MS 是上面那条兜底时钟的窗口：一次裁决在板子上结案
+// 通常几十毫秒（同一帧的快照就带回来了），8 秒还没结案只可能是卡已经死了/归属
+// 会话已经没了——那时按钮必须重新可点，不能让一张永不结案的卡把入口锁死。
+const INTERACTION_RESOLVE_SETTLE_MS = 8000;
+
+// INTERACTION_GONE_PATTERNS 是"这张卡已经不能在板子上提交"的判据：命中就按**已失效**
+// 处置（写红字 + 给「关闭这张卡」），未命中只是**这一次提交被拒**（黄字 + 可重试）。
+// 判据只做归一化后的子串匹配，不猜原因；板子的原文原样带上卡面。
+const INTERACTION_GONE_PATTERNS = [
+  "没有待决项", "interaction not found", "session_not_found",
+  "已在别处处理", "已经结案", "已结案", "已结束", "已失效", "no pending"
+];
+
+function interactionErrorIsGone(message) {
+  const text = String(message || "").toLowerCase();
+  if (text === "") return false;
+  return INTERACTION_GONE_PATTERNS.some(pattern => text.includes(pattern.toLowerCase()));
+}
 
 // 审批选项点击只用容器委托绑定一次：不能每次 renderInteraction 都逐按钮
 // addEventListener——签名变化但按钮 HTML 不变时 writePanelHTML 不替换节点，
@@ -5610,32 +5647,119 @@ async function onInteractionOptionClick(event) {
   const interaction = { id: renderedInteractionID };
   const currentInteraction = client.current()?.interaction;
   if (!currentInteraction || currentInteraction.id !== interaction.id) {
-    renderInteraction(null);
-    showToast("该审批已结束（可能已超时或已在别处处理），无需再操作");
+    markInteractionGone("该审批已结束（可能已超时、已在别处处理，或它所属的会话已经退出），这张卡不能再提交。");
     return;
   }
   if (interactionResolvingID === interaction.id) return;
   interactionResolvingID = interaction.id;
+  clearInteractionResolveTimer();
+  clearInteractionNotice(interaction.id);
+  // 立刻重画一次：把上一次的提示条收掉、按钮进在飞态（renderInteraction 按锁设
+  // disabled）——不重画的话上一句"提交没成功"会挂在新一次提交的窗口里。
+  renderInteraction(renderedInteraction);
   setInteractionOptionsDisabled(true);
   try {
     await invoke("ResolveInteraction", interaction.id, button.dataset.option);
     await refresh({ scroll: false });
     // 成功不在这里解锁：快照尚未收走同一张卡时再点会重复提交；锁随
-    // renderInteraction 收到不同 id / null 释放。
+    // renderInteraction 收到不同 id / null 释放。但"卡永远不结案"不能变成永久
+    // 死锁——兜底时钟到点仍在同一张卡上，就解锁并如实写"已提交，尚未结案"。
+    armInteractionResolveTimer(interaction.id);
   } catch (error) {
     if (interactionResolvingID === interaction.id) interactionResolvingID = "";
     if (renderedInteractionID === interaction.id) setInteractionOptionsDisabled(false);
-    // 板子明确说"没有待决项"（结案竞态：点击与超时结案同时发生）——
-    // 这是状态说明不是故障：关卡 + 一句话，不再以报错 toast 吓人。
-    // 板子显式拒绝的语义原样保留（绝不静默当成"已同意"）。
-    const message = String(error?.message || error || "");
-    if (message.includes("没有待决项")) {
-      renderInteraction(null);
-      showToast("该审批已结束（可能已超时或已在别处处理），无需再操作");
+    const message = String(error?.message || error || "").trim();
+    // 板子明确说"没有待决项 / 找不到这条待决项"（结案竞态、归属会话已终止、
+    // 归属会话不是当前视图会话）——这是**状态说明**不是故障：卡面上写「已失效」
+    // 并给一个能收掉它的入口（过去只有一条 4.2s 的 toast，卡留在原地一字不写，
+    // 用户只能反复点同一颗必然失败的按钮，结论就是"这个窗口卡死了"）。
+    if (interactionErrorIsGone(message)) {
+      markInteractionGone(`这张审批已失效：${message}。它所属的会话可能已结束或已切换，这张卡不能再提交。`);
       return;
     }
+    // 其余失败（网络、桥未就绪、板子显式拒绝）保留报错语义，同时写到卡面上——
+    // toast 会消失，卡面不会，用户不用重试才发现还是同一句错。
+    setInteractionNotice(interaction.id, {
+      message: `提交没成功：${message === "" ? "桥面没有给出原因" : message}`,
+      tone: "warning",
+      dismiss: true
+    });
     showToast(error);
   }
+}
+
+// onInteractionCardClick 是卡片正文里的「关闭这张卡」入口（一次性委托）。
+// 它是**失效卡的清理路径**：卡还挂在界面上、点了必然失败时，用户要能把它收掉。
+function onInteractionCardClick(event) {
+  if (event.target?.closest?.("[data-interaction-dismiss]")) dismissInteractionCard();
+}
+
+function bindInteractionCardClick() {
+  const host = elements["interaction-card"];
+  if (!host || interactionCardClickBound) return;
+  interactionCardClickBound = true;
+  host.addEventListener("click", onInteractionCardClick);
+}
+
+function dismissInteractionCard() {
+  const id = renderedInteractionID;
+  if (id === "") return;
+  // 记住这张 id：卡还在快照里时不每帧重新弹出（否则点完立刻又回来，等于没关）。
+  dismissedInteractionID = id;
+  clearInteractionResolveTimer();
+  interactionResolvingID = "";
+  interactionNotice = { id: "", message: "", tone: "warning", dismiss: false };
+  renderInteraction(null);
+}
+
+// markInteractionGone 把这张卡标成「已失效」：就地写红字 + 给关闭入口，不关卡
+// （卡由用户自己收——直接关掉会让人以为自己点错了什么东西凭空消失）。
+function markInteractionGone(message) {
+  const id = renderedInteractionID;
+  if (id === "") return;
+  if (interactionResolvingID === id) interactionResolvingID = "";
+  clearInteractionResolveTimer();
+  setInteractionOptionsDisabled(false);
+  setInteractionNotice(id, { message, tone: "invalid", dismiss: true });
+  showToast(message);
+}
+
+function setInteractionNotice(id, { message, tone = "warning", dismiss = false }) {
+  interactionNotice = { id: String(id || ""), message: String(message || ""), tone, dismiss };
+  // 提示条写进签名，所以"无 → 有"必须能触发一次重绘：清掉上一帧的签名即可
+  // （下一拍会用**当前 DOM 里这张卡**重建正文并带上提示条——不能改用快照里的卡，
+  // 卡已经不在快照里时那样会把界面直接关掉，用户就看不到这句说明）。
+  lastInteractionSignature = "";
+  renderInteraction(renderedInteraction);
+}
+
+function clearInteractionNotice(id) {
+  if (interactionNotice.id !== String(id || "")) return;
+  interactionNotice = { id: "", message: "", tone: "warning", dismiss: false };
+  lastInteractionSignature = "";
+}
+
+// armInteractionResolveTimer 是"提交已受理、等卡结案"的兜底：到点仍在同一张卡上，
+// 就解锁按钮并写明状态。绝不改写提交事实（不假装失败、也不重复提交）。
+function armInteractionResolveTimer(id) {
+  clearInteractionResolveTimer();
+  interactionResolveTimer = window.setTimeout(() => {
+    interactionResolveTimer = 0;
+    if (renderedInteractionID !== id) return;
+    if (interactionResolvingID === id) interactionResolvingID = "";
+    setInteractionOptionsDisabled(false);
+    setInteractionNotice(id, {
+      message: "这次提交已被受理，但这张审批至今没有结案：可以重试，或先关闭这张卡。",
+      tone: "warning",
+      dismiss: true
+    });
+  }, INTERACTION_RESOLVE_SETTLE_MS);
+}
+
+function clearInteractionResolveTimer() {
+  if (!interactionResolveTimer) return;
+  window.clearTimeout(interactionResolveTimer);
+  interactionResolveTimer = 0;
 }
 
 function setInteractionOptionsDisabled(disabled) {
@@ -5645,21 +5769,34 @@ function setInteractionOptionsDisabled(disabled) {
 }
 
 function renderInteraction(interaction) {
+  // 用户本地关掉的失效卡：卡还在快照里时不得每帧重新弹出（否则点完"关闭"下一帧
+  // 它就回来，等于没关）。换卡（不同 id）立刻清掉这条记忆——它只服务这一张。
+  const incomingID = interaction?.id || "";
+  if (dismissedInteractionID !== "" && dismissedInteractionID !== incomingID) dismissedInteractionID = "";
+  if (incomingID !== "" && dismissedInteractionID === incomingID) interaction = null;
   const nextID = interaction?.id || "";
   if (nextID !== renderedInteractionID) {
     renderedInteractionID = nextID;
     if (interactionResolvingID !== nextID) interactionResolvingID = "";
+    // 卡换人：上一张卡的提示条与兜底时钟都不属于新卡。
+    if (interactionNotice.id !== nextID) interactionNotice = { id: "", message: "", tone: "warning", dismiss: false };
+    if (nextID === "") clearInteractionResolveTimer();
   }
+  renderedInteraction = interaction || null;
   elements["interaction-modal"].classList.toggle("hidden", !interaction);
   if (!interaction) {
     lastInteractionSignature = "";
     clearInteractionDiff();
     return;
   }
+  // 提示条（提交被拒 / 已失效 / 已提交未结案）属于这张卡时才画，且**进签名**——
+  // 不进签名的话"无 → 有"这一帧会被签名判等吃掉，用户永远看不到那句说明。
+  const notice = interactionNotice.id === interaction.id ? interactionNotice : null;
   // diff 目标由 diff-view.js 的唯一判据掰好再进签名（哪些路径算合法目标只在
   // 那一处判——H1 接线纪律），签名本身不复制这条判据。
   const interactionSignature = interactionRenderSignature(interaction, {
-    diffPaths: diffTargetsFromInteraction(interaction).map(target => target.path)
+    diffPaths: diffTargetsFromInteraction(interaction).map(target => target.path),
+    notice
   });
   if (interactionSignature === lastInteractionSignature) return;
   lastInteractionSignature = interactionSignature;
@@ -5680,22 +5817,31 @@ function renderInteraction(interaction) {
     // 执行面徽标（2026-11-21 沙箱改造 M-D）：提案卡下面摆"批准 = 命令 + 沙箱
     // 组合"的执行面行；execution 缺席（非进程类/老数据）时为空串不渲染。
     const executionSection = interaction.execution ? executionSectionHtml(interaction.execution) : "";
-    writePanelHTML(elements["interaction-card"], interactionSignature, interaction.proposal
-      ? approvalCardHtml(interaction.proposal) + executionSection
-      : approvalCardMissingHtml() + executionSection);
+    writePanelHTML(elements["interaction-card"], interactionSignature,
+      interactionNoticeHtml(notice)
+      + (interaction.proposal
+        ? approvalCardHtml(interaction.proposal) + executionSection
+        : approvalCardMissingHtml() + executionSection));
   }
   writePanelHTML(elements["interaction-options"], interactionSignature,
     (interaction.options || []).map(option =>
       `<button data-option="${escapeHtml(option.id)}" class="${escapeHtml(option.style || "")}">${escapeHtml(option.label)}</button>`
     ).join(""));
   bindInteractionOptionsClick();
+  bindInteractionCardClick();
   const isResolving = interactionResolvingID === interaction.id;
   elements["interaction-options"].querySelectorAll("button").forEach(button => {
     button.disabled = isResolving;
   });
-  // 弹窗打开时聚焦首个选项按钮（审批等待中强制可见交互入口）。
+  // 弹窗打开时聚焦首个选项按钮（审批等待中强制可见交互入口）。只对**首次出现**的
+  // 这张卡抢一次焦点：整页重绘每帧都可能让签名变化（薄/厚投影交替、提案补到），
+  // 每帧 focus 会把用户正在输入框里打的字一次次抢走（宪法 §2.5：加载/刷新不抢走
+  // 用户正在编辑的焦点）。
   const firstOption = elements["interaction-options"].querySelector("button");
-  if (firstOption && !isResolving) setTimeout(() => firstOption.focus(), 0);
+  if (firstOption && !isResolving && focusedInteractionID !== interaction.id) {
+    focusedInteractionID = interaction.id;
+    setTimeout(() => firstOption.focus(), 0);
+  }
 }
 
 // setModal 统一弹窗开合：打开时摘掉收起态、移除 .hidden；关闭时先挂 .is-closing

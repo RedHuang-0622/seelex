@@ -23,7 +23,8 @@
 import {
   approvalCardFooter,
   approvalCardRows,
-  executionSectionHtml
+  executionSectionHtml,
+  interactionNoticeLines
 } from "./interaction-card.js";
 import {
   computeRightOverviewMeta,
@@ -246,7 +247,11 @@ export function projectStatusRenderSignature({ snapshot = {}, running = false, c
 // diffPaths 由调用方用 diff-view.js 的 diffTargetsFromInteraction 折好传入：
 // "哪些路径算合法目标"的判据只在 diff-view.js 一处（H1 接线纪律：diff 渲染
 // 与目标掰形只有 app.js 那条通道），签名只消费结果，不复制判据。
-export function interactionRenderSignature(interaction, { diffPaths = [] } = {}) {
+//
+// notice 是这张卡**此刻的状态说明**（提交被拒 / 已失效 / 已提交未结案，见
+// interaction-card.js 的 interactionNoticeHtml）：它画在卡片正文里，所以必须进
+// 签名——不进的话"无 → 有"这一帧会被判等吃掉，用户永远看不到那句说明。
+export function interactionRenderSignature(interaction, { diffPaths = [], notice = null } = {}) {
   if (!interaction || typeof interaction !== "object") return "";
   const proposal = interaction.proposal && typeof interaction.proposal === "object"
     ? interaction.proposal
@@ -277,7 +282,8 @@ export function interactionRenderSignature(interaction, { diffPaths = [] } = {})
       scalar(option?.label),
       scalar(option?.style)
     ])).join("\u0002"),
-    list(diffPaths)
+    list(diffPaths),
+    interactionNoticeLines(notice).join("\u0003")
   ]);
 }
 

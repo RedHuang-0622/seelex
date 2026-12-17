@@ -21,7 +21,7 @@ package policy
 //
 // 已删除（S3b）：规则表层（DefaultPermissionRules / PermissionRulesForShell /
 // 按壳折叠的 bash allowlist / 危险命令 deny / 委派 ask 规则）——判定不读
-// PermissionConfig.Rules，委派点 ask 由 decls.go 的 AlwaysAsk 表达。
+// PermissionConfig.Rules，委派点 ask 由 decls.go 的 Effect/Risk 随权限档判定。
 //
 // 长期口径见 docs/2026-09-15-agent-permission-routing-groups/README.md §2；
 // 路由组（哪一族）= ro / rw / rw_session / rw_desktop / ctl / sched / adm / bash。
@@ -253,7 +253,7 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 // 可见性/目录读面保留到 S3b（前端退场）。
 
 // 默认规则表层随权限 v2 S3b 删除：写类工具 ask / bash allowlist / 危险命令 deny
-// 不再作为第二份判据存在。委派点 ask 由 decls.go 的 AlwaysAsk 表达，其余判定
+// 不再作为第二份判据存在。委派点随会话权限档判定（Effect/Risk 在 decls.go），其余判定
 // 由上游 defaultpolicy.Judge 的两旋钮完成。
 
 // RoutePermissionGroup 按名字 glob 路由到路由组（LMRW：最后匹配胜出）。

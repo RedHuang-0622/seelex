@@ -3,6 +3,7 @@ import {
   isDurableDialogueMessage,
   isProvisionalClientMessage,
   isToolTurnMessage,
+  mergeInteractionCard,
   normalizeText,
   validateSnapshot
 } from "./protocol.js";
@@ -241,6 +242,17 @@ export function createGUIClient(options) {
     // 会话事实按会话身份认：草稿会话没有任务面/已读文件，快照里若还带着（宿主
     // 镜像滞后），这里就地把它们去掉——压缩记录挂在 task 上，不去掉就会在全新
     // 会话的右栏「上下文压缩」里显示成当前会话的事实（见 stripDraftSessionFacts）。
+    // 审批卡同理但判据不同（见 protocol.js 的 mergeInteractionCard）：整份快照里的
+    // 那张卡是**薄投影**（没有 proposal / execution / diff_paths），而同 id 的增量
+    // 视图已经把提案给过前端。整份刷新不得把已知证据抹掉——同一张卡两份投影互补，
+    // 换 id / 结案（null）一律不继承。跨会话切换（previousSessionID 不同）不合并，
+    // 上一会话的卡绝不能带到新会话上。
+    if (previousSessionID === candidate.session?.id) {
+      const mergedInteraction = mergeInteractionCard(snapshot?.interaction, candidate.interaction);
+      if (mergedInteraction !== candidate.interaction) {
+        candidate = { ...candidate, interaction: mergedInteraction };
+      }
+    }
     if (previousSessionID !== candidate.session?.id) {
       pendingSubmissions = [];
       claimedSubmissions = [];

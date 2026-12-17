@@ -45,9 +45,9 @@ S3 分层删除。仍在的遗留面：
 
 | 文件 | 职责 |
 |---|---|
-| [`decls.go`](decls.go) | 权限 v2 的**工具事实声明表**（判定的唯一事实来源）：按注册包聚合的 `defaultpolicy.Decl`（Effect/Risk/AlwaysAsk/PathArgs）、静态查表、动态工具保守声明、缺失声明错误文案。`job_list` / `job_output` 按只读观测面声明为 `FSRead/Routine`，`job_kill` / `job_close` 按控制面声明为 `Proc/Routine`。委派点（`subagents_dispatch` / `goal_plan` / `subagent_dispatch`）带 `AlwaysAsk` |
+| [`decls.go`](decls.go) | 权限 v2 的**工具事实声明表**（判定的唯一事实来源）：按注册包聚合的 `defaultpolicy.Decl`（Effect/Risk/AlwaysAsk/PathArgs）、静态查表、动态工具保守声明、缺失声明错误文案。`job_list` / `job_output` 按只读观测面声明为 `FSRead/Routine`，`job_kill` / `job_close` 按控制面声明为 `Proc/Routine`。委派点（`session_spawn` / `job_send`）的声明为 `FSWrite|Proc + Dangerous`、**不带** `AlwaysAsk`（跟着会话权限档走）；`AlwaysAsk` 只给真正对外/不可逆动作（`im_send` / `memory_delete` / `dot_*` / `dot_dispatch_workers` 等） |
 | [`policy.go`](policy.go) | 路由组名与位常量（dto alias）、路由组目录表（LMRW）、按名字路由、glob 匹配；表只服务目录/分类，不是判据 |
-| [`policy_shell.go`](policy_shell.go) | 委派面名单（`DelegationAskTools`）与默认配置装配（规则表层已随 S3b 删除） |
+| [`policy_shell.go`](policy_shell.go) | 委派面识别名单（`DelegationTools`）与默认配置装配（规则表层已随 S3b 删除） |
 | [`profile_migrate.go`](profile_migrate.go) | 旧档位 → 四模式的**唯一映射**（`ProfileForLegacyTier` / `ProfileForLegacyTierMode` / `ProfileValueMode` / `ResolveProfileValue`；未知值 fail-closed 到 confirm） |
 | [`tool_meta.go`](tool_meta.go) | 工具簇属的声明路径（路由组表 → `Kind`/`Groups`/`Resource`），未命中不猜 |
 | [`execution_class.go`](execution_class.go) | 工具/路由组的执行副作用分类（`dto.ExecutionClass`），供子代理并发分类读面 |
@@ -78,7 +78,7 @@ ProfileForLegacyTier(tier)        → 旧档位 → 四模式（ok=false = 空/�
 ProfileForLegacyTierMode(tier)    → 旧档位 → 上游 Mode（未知 fail-closed 到 confirm）
 ProfileValueMode(value)           → 存储值（四模式或旧档位）→ 上游 Mode
 ResolveProfileValue(raw)          → 持久化值/用户输入 → 四模式 id（空 → confirm）
-DelegationAskTools()              → 委派面工具名单（声明表按它写 AlwaysAsk）
+DelegationTools()                 → 委派面工具名单（纯识别名单；判定读声明表 Effect/Risk 随权限档走）
 DefaultPermissionConfig()         → manual 基线（Mode + 路由组 + 缺位口径；Rules 为空）
 LookupToolDecl(name)               → 工具名 → defaultpolicy.Decl（静态表；未命中不猜）
 AllToolDeclRows() / DeclaredToolNames() → 声明表深拷贝 / 全部静态工具名（诊断与用例读面）
@@ -142,8 +142,9 @@ config/seelex.yaml 的 permission.mode ──→ MergePermissionConfig ──┐
 - 新增执行壳：在 `shellkind.go` 加常量，并在执行层方言表
   （`backend/tool/registry/shell_fact.go` 的 `shellCommandArgs`）补 argv 口径；
   权限白名单已随 S3b 删除，不需要再补规则表。
-- 新增委派工具：加进 `DelegationAskTools` **并且**给声明表补 `AlwaysAsk: true`
-  ——判定只读后者（规则表已删除）。
+- 新增委派工具：加进 `DelegationTools` **并且**在声明表补 `FSWrite|Proc + Dangerous`
+  （**不带** `AlwaysAsk`：`full` 放行不开卡、`confirm/auto_high` 问人一次、`plan`
+  沙箱拒绝、被委派面 ask→deny 零卡）；真正对外/不可逆工具才带 `AlwaysAsk: true`。
 - 新增路由组：同步 `decls.go` 的声明、`execution_class.go` 的分类与
   `backend/tool/registry` 的目录读面；组不再承载"谁能用"（那层已删除）。
 - 新增/调整旧档位映射：只改 `profile_migrate.go`（唯一实现），不要在应用层、调度器或
@@ -158,8 +159,9 @@ config/seelex.yaml 的 permission.mode ──→ MergePermissionConfig ──┐
 - 路由组表是 LMRW：新组必须排在会匹配同名工具的宽组之后；`bash` 组必须最后。
 - 路由组表只服务目录/图标/执行分类；任何"按组 Allow/Deny"的新代码都是把第二份判据
   带回来（判定只能走 `defaultpolicy.Judge` + 声明表）。
-- 委派面 ask 的唯一名单是 `DelegationAskTools`；声明表的 `AlwaysAsk` 是判定实际
-  读取的结构性标记，两处都必须有（缺声明会让"要不要派"在某个模式下被绕过）。
+- 委派面**识别**名单是 `DelegationTools`；委派点的判定不再靠 `AlwaysAsk`，而是声明表
+  的 Effect/Risk 随权限档判定（2026-12-17 裁决：委派跟着权限档走）。`AlwaysAsk` 只给
+  真正对外/不可逆动作，不能拿来替代委派档位。
 - 表里的中文注释是判据的一部分（解释"为什么这条在这里"），改判据时同步改注释。
 
 ## 测试与验证
@@ -221,8 +223,8 @@ go test ./test/ -run 'TestEveryRegisteredToolIsRouted|TestEveryRegisteredToolHas
 
 ### policy_shell.go
 
-- `func DelegationAskTools() []string` — DelegationAskTools 返回委派面工具名单（稳定顺序的拷贝）。
-- `func IsDelegationAskTool(name string) bool` — IsDelegationAskTool 报告某工具是否属于委派面（"要不要派"的那一步）。
+- `func DelegationTools() []string` — DelegationTools 返回委派面工具名单（稳定顺序的拷贝）。
+- `func IsDelegationTool(name string) bool` — IsDelegationTool 报告某工具是否属于委派面（"要不要派"的那一步）。
 - `func DefaultPermissionConfig() toolspermission.PermissionConfig` — DefaultPermissionConfig 是 manual 模式的默认权责配置：路由组表 + 缺位口径。
 
 ### policy_test.go

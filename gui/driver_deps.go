@@ -194,6 +194,15 @@ type DriverView struct {
 	// syncBackgroundOnce 的目标数上界与 prune 维持。
 	bookmarks        map[string]*sessionBookmark
 	inputSuggestions []dto.Suggestion
+	// interactionOwners 是**待批卡片的归属会话表**（mu 保护）：键是待批 ID，
+	// 值是开这张卡的会话（`session.snapshot` 回执的 session_id）。
+	//
+	// 为什么必须记：split 形态下 `interaction.answer` 的 `session_id` 是板上定位
+	// 待决项的唯一键（`residency.Prompt(sessionID, decisionID)`）。此前这里一律拿
+	// "当前视图会话"去填——人一旦在看别的会话（例如刚 spawn 出来的子会话）去点那张
+	// 卡，板子答 SESSION_NOT_FOUND，裁决永远到不了宿主，卡与那一轮就一起卡住。
+	// 卡片自己写着它属于哪个会话，裁决就按那个会话送。
+	interactionOwners map[string]string
 	// lastWindowIssue 是上一次已经上报过的读面窗口异常签名（mu 保护）。窗口
 	// 出洞/接缝重建只在签名变化时经 report 记一次，不随每次快照刷屏。
 	lastWindowIssue string
@@ -221,6 +230,29 @@ type DriverView struct {
 	cacheGen     uint64
 	cacheEntries map[string]readCacheEntry
 	cacheFlights map[string]*readCacheFlight
+}
+
+// noteInteractionOwnerLocked 记下一张待批卡属于哪个会话（调用方持有 v.mu）。
+//
+// 只记事实（板上回执里的 session_id），不猜：没有会话号或没有卡就不记。
+func (v *DriverView) noteInteractionOwnerLocked(sessionID string, interaction *protocol.Interaction) {
+	if v == nil || interaction == nil || interaction.ID == "" || sessionID == "" {
+		return
+	}
+	if v.interactionOwners == nil {
+		v.interactionOwners = map[string]string{}
+	}
+	v.interactionOwners[interaction.ID] = sessionID
+}
+
+// interactionOwner 返回待批卡的开卡会话；不知道时返回空串（调用方回退视图会话）。
+func (v *DriverView) interactionOwner(id string) string {
+	if v == nil || id == "" {
+		return ""
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.interactionOwners[id]
 }
 
 // sessionBookmark 是一个会话的挂接书签（字段语义见 DriverView.bookmarks）。
@@ -1190,6 +1222,7 @@ func (v *DriverView) snapshotWithSession(ctx context.Context) (protocol.Snapshot
 			v.view.ApplySnapshot(snapshot)
 			v.reportWindowAnomalyLocked(sessionID)
 			projected := projectDriverSnapshot(snapshot, &v.view)
+			v.noteInteractionOwnerLocked(sessionID, projected.Interaction)
 			v.mu.Unlock()
 			return projected, sessionID, nil
 		}
@@ -1238,6 +1271,7 @@ func (v *DriverView) snapshotWithSession(ctx context.Context) (protocol.Snapshot
 			if currentBookmark != nil && attachment.Resync != resyncFull &&
 				currentBookmark.hostEpoch == resultEpoch && currentBookmark.watermark >= resultWatermark {
 				projected := projectDriverSnapshot(attachment.Snapshot, &v.view)
+				v.noteInteractionOwnerLocked(sessionID, projected.Interaction)
 				v.mu.Unlock()
 				return projected, sessionID, nil
 			}
@@ -1265,6 +1299,7 @@ func (v *DriverView) snapshotWithSession(ctx context.Context) (protocol.Snapshot
 			lastAttempt: time.Now(),
 		}
 		projected := projectDriverSnapshot(attachment.Snapshot, &v.view)
+		v.noteInteractionOwnerLocked(sessionID, projected.Interaction)
 		v.mu.Unlock()
 		return projected, sessionID, nil
 	}
@@ -1822,8 +1857,14 @@ func withProjectedIdentity(rich, page protocol.Message) protocol.Message {
 // driverInteractionCard 把端口投影的待批项折成快照里的那张卡。
 //
 // 只搬字段：`Kind`/`Title`/`OpenedAt` 板上这一格没有（`session.snapshot` 的
-// Interaction 只有 id/question/options/risk/tool_name/preview/timeout），留零值——
-// 前端按"投影缺失"处置，不在这里编一个 kind。
+// Interaction 只有 id/question/options/risk/tool_name/preview/timeout/proposal/
+// execution），留零值——前端按"投影缺失"处置，不在这里编一个 kind。
+//
+// Proposal / Execution **必须原样搬过来**（2026-12 现场：GUI 卡片红字"本卡没有提案"）：
+// 板子的 `InteractionView` 自 v4 起就带提案，是这条投影此前没搬，前端于是落到
+// `approvalCardMissingHtml` 的降级渲染——人只能凭语气点头，正是 §3.1 I2 要挡的东西。
+// 反序列化失败同样**不补一份空提案**（空十字段 = 假证据）：让 `proposal` 缺席，
+// 读面如实显示"本卡没有提案"。
 func driverInteractionCard(snapshot port.Snapshot) *protocol.Interaction {
 	interaction := snapshot.Interaction
 	if interaction == nil {
@@ -1833,7 +1874,7 @@ func driverInteractionCard(snapshot port.Snapshot) *protocol.Interaction {
 	for _, option := range interaction.Options {
 		options = append(options, protocol.InteractionOption{ID: option.ID, Label: option.Label})
 	}
-	return &protocol.Interaction{
+	card := &protocol.Interaction{
 		ID:        interaction.ID,
 		SessionID: snapshot.SessionID,
 		Question:  interaction.Question,
@@ -1843,6 +1884,19 @@ func driverInteractionCard(snapshot port.Snapshot) *protocol.Interaction {
 		Options:   options,
 		Timeout:   interaction.Timeout,
 	}
+	if len(interaction.Proposal) > 0 {
+		var proposal protocol.Proposal
+		if err := json.Unmarshal(interaction.Proposal, &proposal); err == nil {
+			card.Proposal = &proposal
+		}
+	}
+	if len(interaction.Execution) > 0 {
+		var execution dto.ExecutionSummary
+		if err := json.Unmarshal(interaction.Execution, &execution); err == nil {
+			card.Execution = &execution
+		}
+	}
+	return card
 }
 
 // ── History：`session.history` ↔ 驱动侧窗口 ─────────────────────────────────
@@ -2312,9 +2366,15 @@ func (a *driverInteraction) Resolve(ctx context.Context, interactionID, optionID
 	if a.answers == nil {
 		return errors.New("gui: split 形态下没有 interaction.answer 命令面（端口缺失）")
 	}
-	sessionID := a.view.SessionID()
+	// 归属优先：裁决按**这张卡自己的会话**送（`interactionOwners`，来自板侧快照回执）。
+	// 不知道归属才回退当前视图会话——用视图会话兜底只对"卡片就在当前视图上"成立，
+	// 一旦人在别的会话上点这张卡，那条兜底会把裁决送错会话、卡永远结不掉。
+	sessionID := a.view.interactionOwner(interactionID)
 	if sessionID == "" {
-		return errors.New("gui: 驱动侧还没有视图会话，不知道这张待批卡属于哪个会话")
+		sessionID = a.view.SessionID()
+	}
+	if sessionID == "" {
+		return errors.New("gui: 驱动侧还没有视图会话，也不知道这张待批卡属于哪个会话")
 	}
 	receipt, err := a.answers.AnswerInteraction(ctx, port.AnswerRequest{
 		SessionID:     sessionID,

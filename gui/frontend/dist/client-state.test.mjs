@@ -74,6 +74,78 @@ test("accepts a new session whose local revision restarts at zero", async () => 
   assert.equal(client.current().session.id, "session-new");
 });
 
+test("整份快照里的薄审批卡不得抹掉同 id 已经拿到的提案（换卡/切会话不继承）", async () => {
+  const card = {
+    id: "approval-1",
+    kind: "approval",
+    title: "操作审批",
+    question: "允许执行 session_spawn？",
+    options: [{ id: "allow", label: "允许执行" }, { id: "deny", label: "拒绝" }],
+    proposal: { intent: "派一个子代理", reversibility: "unknown" }
+  };
+  const snapshots = [
+    // 第一帧：增量交互（线上视图）已经带过十字段提案与标题。
+    { ...makeSnapshot(1, "A"), interaction: card },
+    // 第二帧：整份刷新回来的是同一张卡的薄投影（没有 proposal / title / kind）。
+    {
+      ...makeSnapshot(2, "A"),
+      interaction: {
+        id: "approval-1",
+        session_id: "session-a",
+        question: "允许执行 session_spawn？",
+        options: [{ id: "allow", label: "允许执行" }, { id: "deny", label: "拒绝" }]
+      }
+    },
+    // 第三帧：卡结案 —— null 就是没有卡，不能把上一张卡留下来。
+    { ...makeSnapshot(3, "A"), interaction: null }
+  ];
+  const seen = [];
+  const client = createGUIClient({
+    loadSnapshot: async () => snapshots.shift(),
+    onSnapshot: snapshot => seen.push(snapshot.interaction),
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+
+  await client.refresh();
+  await client.refresh();
+  await client.refresh();
+
+  assert.deepEqual(seen[1].proposal, { intent: "派一个子代理", reversibility: "unknown" },
+    "同 id 的薄投影不得把已经拿到的提案抹掉（卡片会变成「本卡没有提案」）");
+  assert.equal(seen[1].title, "操作审批", "标题同理：不得退回默认的「需要确认」");
+  assert.equal(seen[1].session_id, "session-a", "薄投影带来的新事实仍然生效（互补，不是旧值一律优先）");
+  assert.equal(seen[2], null, "结案就是结案：不得把上一张卡留下来");
+});
+
+test("会话切换不继承上一会话的审批卡提案", async () => {
+  const snapshots = [
+    {
+      ...makeSnapshot(4, "A"),
+      session: { id: "session-a" },
+      interaction: { id: "approval-1", title: "操作审批", proposal: { intent: "上一会话的提案" } }
+    },
+    {
+      ...makeSnapshot(5, "B"),
+      session: { id: "session-b" },
+      interaction: { id: "approval-1", question: "同一张卡的薄投影" }
+    }
+  ];
+  const seen = [];
+  const client = createGUIClient({
+    loadSnapshot: async () => snapshots.shift(),
+    onSnapshot: snapshot => seen.push(snapshot.interaction),
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+
+  await client.refresh();
+  await client.refresh();
+
+  assert.equal(seen[1].proposal, undefined, "跨会话不合并：上一会话的证据不得带到新会话的卡上");
+  assert.equal(seen[1].title, undefined);
+});
+
 test("uses event deltas without reloading snapshots", async () => {
   let loads = 0;
   const incrementals = [];

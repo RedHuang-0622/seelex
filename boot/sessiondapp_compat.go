@@ -85,6 +85,7 @@ var (
 	NewPermissionBridge             = sessiondapp.NewPermissionBridge
 	ServicePorts                    = sessiondapp.ServicePorts
 	BuildPermissionProposal         = sessiondapp.BuildPermissionProposal
+	BuildAskApproveProposal         = sessiondapp.BuildAskApproveProposal
 	ApprovalInteractionView         = sessiondapp.ApprovalInteractionView
 	SessionReadInvocations          = sessiondapp.SessionReadInvocations
 	RegisterContextReadTools        = sessiondapp.RegisterContextReadTools
