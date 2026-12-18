@@ -232,6 +232,8 @@
 - `func (store *SessionMetaStore) Set(projectID, sessionID string, meta SessionDisplayMeta) (map[string]SessionDisplayMeta, error)` — Set 写入/清除单个会话的**展示**元数据（置顶/别名/排序位），返回更新后的整个项目
 - `func (store *SessionMetaStore) SetPermissionTier(projectID, sessionID, tier string) (SessionDisplayMeta, error)` — SetPermissionTier 写入单个会话的**权限档位**（会话级用户设置；不影响置顶/别名/
 - `func (store *SessionMetaStore) PermissionTier(projectID, sessionID string) (string, error)` — PermissionTier 读取单个会话的权限档位设置（空 = 从未选择，运行时回退进程默认）。
+- `func (store *SessionMetaStore) SetPermissionAllowNet(projectID, sessionID string, allow bool) (SessionDisplayMeta, error)` — SetPermissionAllowNet 写入单个会话的「允许联网」开关（不影响模式、桌面开关与
+- `func (store *SessionMetaStore) PermissionAllowNet(projectID, sessionID string) (bool, error)` — PermissionAllowNet 读取单个会话的「允许联网」开关（缺省 false）。
 - `func (store *SessionMetaStore) load(projectID string) (map[string]SessionDisplayMeta, error)` — load 读取 blob；调用方持有 mu。缺键/反序列化失败都按"无元数据"处理：展示
 
 ### session_meta_test.go
@@ -239,6 +241,7 @@
 - `func TestSessionMetaStoreRoundTrip(t *testing.T)` — TestSessionMetaStoreRoundTrip 验证项目级展示元数据 blob：读写、清除、项目隔离，
 - `func TestSessionMetaStoreConcurrentSets(t *testing.T)` — TestSessionMetaStoreConcurrentSets 并发写同项目不同会话（-race）：读改写必须
 - `func TestSessionMetaStorePermissionTierIsolation(t *testing.T)` — TestSessionMetaStorePermissionTierIsolation：会话级权限档位与展示元数据共用一份
+- `func TestSessionMetaStoreAllowNetIsolation(t *testing.T)` — TestSessionMetaStoreAllowNetIsolation：「允许联网」是独立开关——写它不动模式、不动
 
 ### sessionstore.go
 

@@ -13,6 +13,33 @@ and will take its own version when it lands.
 
 ## [Unreleased]
 
+### Added（权限 / 会话级「允许联网」开关，2026-12-18）
+
+- **新增会话级「允许联网」开关（allow-net switch）**：与「允许操作电脑」并列、同构的会话级
+  能力开关，**默认关**、按会话持久化，不是第五个权限模式。
+  - **旧行为 → 新行为**：此前宿主 `Env.AllowNet` 硬编码 `false`，`confirm` / `auto_high`
+    档的 `web_search` 恒被沙箱轴拒绝（`effect_not_allowed`）；现在开关打开后
+    `workspace_write` 的沙箱效果表含 `Net`，`web_search` **allow 且零审批卡**；开关关仍
+    deny（`effect_not_allowed`、不开卡）。`plan`（`read_only`）开关开**仍 deny**；`full`
+    恒含 `Net`，开关在 `full` 档**无实际作用**（界面如实说明）；被委派面（子代理 / worker /
+    teammate）`AllowNet` 恒 `false`，开关开也仍 deny 且零卡。
+  - **契约与存储**：hub policy op 新增 `switch.allow_net`（回执 `PolicyResult.AllowNet`）；
+    协议投影新增 `RuntimeState.AllowNet` / `SessionRuntime.AllowNet`（json `allow_net`）；
+    会话设置新增 `store.SessionDisplayMeta.PermissionAllowNet`（json `permission_allow_net`）。
+  - **兼容降级**：旧持久化 blob 无 `permission_allow_net` 键 → 读成 `false`（默认关，不报错）；
+    旧后端不下发 `allow_net` → 前端 `Boolean(undefined) === false`，开关显示为关；旧后端收到
+    `switch.allow_net` → `PolicyParams.Validate()` 显式报 unknown policy op（不静默当关）；
+    旧驱动不发新 op → 宿主行为不变。**不新增 AlwaysAsk、不改任何工具 `Risk` / `Effect`、
+    不放开 `plan` 档。**
+  - 回归：`backend/tool/registry` 的 `permission_net_switch_test.go`（6 条语义表用例）、
+    `contract/hub` 的 `TestPolicyOpSetAllowNetIsAccepted`、`application/policy` 的
+    `TestPolicyApplicationSetAllowNetWritesIndependentSwitch`、`application/assembly/integration`
+    的 `TestRuntimeStateProjectsAllowNet`、`kernel/limit/profile` 的
+    `TestAllowNetDefaultsOffAndPersists`、`store` 的 `TestSessionMetaStoreAllowNetIsolation`、
+    前端 `permission-profile.test.mjs` 的 `TestNetToggleAppliesToProfiles` /
+    `TestAllowNetToggleRendersNextToDesktopToggle`。设计说明：
+    `docs/2026-12-18-allow-net-switch/plan.md`。
+
 ### Fixed（审批 / 权限面：委派 0 卡、提案贯通、卡片可结案，2026-12-17）
 
 - **委派点跟着权限档走，不再结构性 AlwaysAsk**：`session_spawn` / `job_send` 的声明去掉
@@ -79,9 +106,11 @@ and will take its own version when it lands.
   只读检索不是对外投递、也不是不可逆动作；`AlwaysAsk` 从此只留给真正对外 / 不可逆 /
   本地控制面动作（`im_send`、`memory_delete`、`dot_*`、`dot_dispatch_workers` 等）。
 - **旧行为 → 新行为**：`full` 档主代理面由 **ask（开卡等人点头）** 变为 **allow（直接放行、零卡）**；
-  非 `full` 档（`confirm` / `auto_high` / `plan`）仍是 **deny（`effect_not_allowed`）**——那是
-  **沙箱轴**的既有拒绝（`workspace_write` / `read_only` 不含 `Net`，宿主 `AllowNet` 恒 false），
+  非 `full` 档（`confirm` / `auto_high` / `plan`）当时仍是 **deny（`effect_not_allowed`）**——那是
+  **沙箱轴**的既有拒绝（`workspace_write` / `read_only` 不含 `Net`，当时宿主 `AllowNet` 恒 false），
   **不是开卡**；被委派面（子代理 / 员工）同样拒绝且零审批卡（mandate 沙箱上限 `workspace_write`）。
+  随后新增的会话级「允许联网」开关（见上方 Added 条目，默认关）让 `confirm` / `auto_high`
+  在开关打开时可放行；`plan` 仍 deny、被委派面仍恒 false。
   `im_send` / `memory_delete` / `dot_*` / `dot_dispatch_workers` 的 AlwaysAsk 语义**完全不变**。
 - **配置面**：旧 `permission.rules`（含 `config/seele.yaml` 里那条 `web_search`）早已被忽略、
   不参与判定（权限 v2 S3b 删除规则层）；**不新增任何配置规则**，要恢复"每次必问"只能改声明表。

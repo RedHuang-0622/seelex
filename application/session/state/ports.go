@@ -194,6 +194,8 @@ type SessionSettingPort interface {
 	SetSessionPermissionProfile(sessionID, profile string) error
 	SessionPermissionAllowDesktop(sessionID string) (bool, error)
 	SetSessionPermissionAllowDesktop(sessionID string, allow bool) error
+	SessionPermissionAllowNet(sessionID string) (bool, error)
+	SetSessionPermissionAllowNet(sessionID string, allow bool) error
 }
 
 // SessionUnit 是会话资源单元骨架：S_i=(id,K,parent,E,V,Q,C,B)。
@@ -235,6 +237,9 @@ type SessionUnit struct {
 	// permissionAllowDesktop 是该会话的「允许操作电脑」收窄开关（默认 false）。
 	// 它不是第五个模式：关掉时宿主在 Judge 之外拒绝 Desktop 效果的调用。
 	permissionAllowDesktop bool
+	// permissionAllowNet 是该会话的「允许联网」开关（默认 false）。它不是第五个模式：
+	// 只决定 workspace_write 档的沙箱效果表是否含 Net（上游唯一效果表）。
+	permissionAllowNet bool
 
 	// 聊天运行态（9.5 收口：原 ChatRuntime 平行容器已删除，直接收进单元；
 	// 执行态归 Seele loop，这里只留 seelex 侧的投影/取消/流/队列桥）。

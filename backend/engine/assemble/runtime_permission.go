@@ -78,6 +78,15 @@ func (r *Runtime) SetAllowDesktopFor(sessionID string, allow bool) {
 	r.permission.SetAllowDesktopFor(sessionID, allow)
 }
 
+// SetAllowNetFor 按会话设置「允许联网」开关（默认 false）。它不是第五个模式：只决定
+// workspace_write 档的沙箱效果表是否含 Net（上游 defaultpolicy 是唯一效果表）。
+func (r *Runtime) SetAllowNetFor(sessionID string, allow bool) {
+	if r.permission == nil {
+		return
+	}
+	r.permission.SetAllowNetFor(sessionID, allow)
+}
+
 // delegationParentMode 是父子封顶（2026-12-07 用户裁决）的父档读面：派发时读
 // **父会话自己的**权限模式，作为子代理的权限上限。读的是权限门的 modeFor 那一份
 // （唯一模式读面，含旧的 full_access 配置开关与会话级选择）——父按什么判，上限

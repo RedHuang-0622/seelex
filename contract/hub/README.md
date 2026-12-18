@@ -369,6 +369,7 @@
 ### policy_ops_test.go
 
 - `func TestPolicyParamsAcceptsPluginsReload(t *testing.T)` — TestPolicyParamsAcceptsPluginsReload 钉住新 op 的**线上可见性**：
+- `func TestPolicyOpSetAllowNetIsAccepted(t *testing.T)` — TestPolicyOpSetAllowNetIsAccepted 钉住「允许联网」的线上 op：
 
 ### queue.go
 

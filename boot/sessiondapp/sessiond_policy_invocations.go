@@ -70,6 +70,12 @@ func applyPolicy(
 		}
 		value, err := switches.SetAllowDesktopFor(params.SessionID, params.BoolValue)
 		return contracthub.PolicyResult{BoolValue: &value, AllowDesktop: &value}, err
+	case contracthub.PolicyOpSetAllowNet:
+		if switches == nil {
+			return contracthub.PolicyResult{}, fmt.Errorf("policy: switch owner is unavailable")
+		}
+		value, err := switches.SetAllowNetFor(params.SessionID, params.BoolValue)
+		return contracthub.PolicyResult{BoolValue: &value, AllowNet: &value}, err
 	case contracthub.PolicyOpEffort:
 		if switches == nil {
 			return contracthub.PolicyResult{}, fmt.Errorf("policy: switch owner is unavailable")
@@ -136,6 +142,8 @@ type switchOwner interface {
 	SetPermissionProfileFor(string, string) (string, string, error)
 	SetAllowDesktop(bool) (bool, error)
 	SetAllowDesktopFor(string, bool) (bool, error)
+	SetAllowNet(bool) (bool, error)
+	SetAllowNetFor(string, bool) (bool, error)
 	EffectivePermissionProfile(string) string
 	SwitchEffort(string) error
 	SetReasoningEffort(string) error

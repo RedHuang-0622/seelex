@@ -63,6 +63,8 @@ go build ./...
 - `func (port SessionPort) SetSessionPermissionProfile(sessionID, profile string) error` — SetSessionPermissionProfile 实现 session.SessionSettingPort：写单会话的权限模式设置
 - `func (port SessionPort) SessionPermissionAllowDesktop(sessionID string) (bool, error)` — SessionPermissionAllowDesktop 实现 session.SessionSettingPort：读单会话的
 - `func (port SessionPort) SetSessionPermissionAllowDesktop(sessionID string, allow bool) error` — SetSessionPermissionAllowDesktop 实现 session.SessionSettingPort：写单会话的
+- `func (port SessionPort) SessionPermissionAllowNet(sessionID string) (bool, error)` — SessionPermissionAllowNet 实现 session.SessionSettingPort：读单会话的
+- `func (port SessionPort) SetSessionPermissionAllowNet(sessionID string, allow bool) error` — SetSessionPermissionAllowNet 实现 session.SessionSettingPort：写单会话的
 - `func (port SessionPort) applySessionMetas(projectID string, infos []model.SessionInfo) []model.SessionInfo` — applySessionMetas 把项目 blob 里的展示元数据盖到目录枚举结果上。缺 blob 或
 - `func adaptSessionMetaToStore(meta model.SessionMeta) store.SessionDisplayMeta`
 - `func adaptSessionMetaFromStore(meta store.SessionDisplayMeta) model.SessionMeta`

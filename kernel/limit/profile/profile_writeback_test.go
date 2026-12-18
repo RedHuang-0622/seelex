@@ -28,6 +28,8 @@ func (s *writeBackStore) SetSessionPermissionProfile(_, value string) error {
 	return nil
 }
 func (s *writeBackStore) SetSessionPermissionAllowDesktop(string, bool) error { return nil }
+func (s *writeBackStore) SessionPermissionAllowNet(string) (bool, error)      { return false, nil }
+func (s *writeBackStore) SetSessionPermissionAllowNet(string, bool) error     { return nil }
 
 // testLegacyMap 是测试替身：生产环境注入的是 policy.ProfileForLegacyTier
 // （内部调上游 MigrateLegacyTier），kernel 不反向依赖 backend，所以这里给同语义的桩。

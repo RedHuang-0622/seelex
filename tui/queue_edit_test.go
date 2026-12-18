@@ -58,6 +58,7 @@ func (*queueFakeApp) SetPermissionProfile(context.Context, string) (string, erro
 	return "", nil
 }
 func (*queueFakeApp) SetAllowDesktop(context.Context, bool) (bool, error)       { return false, nil }
+func (*queueFakeApp) SetAllowNet(context.Context, bool) (bool, error)           { return false, nil }
 func (*queueFakeApp) SetReasoningEffort(context.Context, string) error          { return nil }
 func (*queueFakeApp) SetLoopLimit(context.Context, int) error                   { return nil }
 func (*queueFakeApp) SetSessionReleaseWindow(context.Context, int) (int, error) { return 0, nil }

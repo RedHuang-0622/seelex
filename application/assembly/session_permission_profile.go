@@ -47,18 +47,19 @@ func (service *Service) profileDeps() applicationpolicy.ProfileDeps {
 	}
 }
 
-// profileGate 返回"把模式与桌面开关写进执行门"的闭包；宿主没装配运行面时整步 no-op
-// （与迁移前同口径）。
+// profileGate 返回"把模式与两个能力开关写进执行门"的闭包；宿主没装配运行面时整步
+// no-op（与迁移前同口径）。
 func (service *Service) profileGate() applicationpolicy.ProfileGate {
 	if service == nil {
 		return nil
 	}
-	return func(sessionID, profile string, allowDesktop bool) {
+	return func(sessionID, profile string, allowDesktop, allowNet bool) {
 		if service.Deps.Runtime == nil {
 			return
 		}
 		_ = service.Deps.Runtime.SetPermissionProfileFor(sessionID, profile)
 		service.Deps.Runtime.SetAllowDesktopFor(sessionID, allowDesktop)
+		service.Deps.Runtime.SetAllowNetFor(sessionID, allowNet)
 	}
 }
 
@@ -105,6 +106,20 @@ func (units serviceProfileUnits) SetUnitPermissionAllowDesktop(sessionID string,
 	}
 }
 
+func (units serviceProfileUnits) UnitPermissionAllowNet(sessionID string) (bool, bool) {
+	unit := units.service.sessions.Unit(sessionID)
+	if unit == nil {
+		return false, false
+	}
+	return unit.PermissionAllowNet()
+}
+
+func (units serviceProfileUnits) SetUnitPermissionAllowNet(sessionID string, allow bool) {
+	if unit := units.service.sessions.Unit(sessionID); unit != nil {
+		unit.SetPermissionAllowNet(allow)
+	}
+}
+
 // serviceProfileView 把视图侧读写面实现成 profile.View（锁语义由 profile.Deps 的注释约定）。
 type serviceProfileView struct{ service *Service }
 
@@ -114,9 +129,10 @@ func (view serviceProfileView) SnapshotSessionID() string {
 	return view.service.Core.Snapshot.Session.ID
 }
 
-func (view serviceProfileView) WriteProfile(sessionID, effective string, allowDesktop bool) {
+func (view serviceProfileView) WriteProfile(sessionID, effective string, allowDesktop, allowNet bool) {
 	view.service.Core.Snapshot.Runtime.PermissionProfile = effective
 	view.service.Core.Snapshot.Runtime.AllowDesktop = allowDesktop
+	view.service.Core.Snapshot.Runtime.AllowNet = allowNet
 	view.service.Core.Snapshot.Runtime.FullAccess = dto.PermissionProfileIsFullAccess(effective)
 }
 
@@ -130,17 +146,22 @@ func (service *Service) persistPermissionAllowDesktop(sessionID string, allow bo
 	return service.profileDeps().PersistAllowDesktop(sessionID, allow)
 }
 
+// persistPermissionAllowNet 把「允许联网」开关写进会话级设置。
+func (service *Service) persistPermissionAllowNet(sessionID string, allow bool) error {
+	return service.profileDeps().PersistAllowNet(sessionID, allow)
+}
+
 // readStoredPermissionProfile 读取该会话持久化的权限模式（"" = 从未选择 / 未装配 / 读失败）。
 func (service *Service) readStoredPermissionProfile(sessionID string) string {
 	return service.profileDeps().Read(sessionID)
 }
 
-// applyStoredPermissionProfile 把持久化模式与桌面开关落到该会话的内存槽 + 执行门 +
-// 审批自动放行，并把视图会话的生效模式重算进进程快照。桌面开关同源读自会话设置。
+// applyStoredPermissionProfile 把持久化模式与两个能力开关落到该会话的内存槽 + 执行门 +
+// 审批自动放行，并把视图会话的生效模式重算进进程快照。两个开关同源读自会话设置。
 func (service *Service) applyStoredPermissionProfile(sessionID, storedProfile string) {
 	deps := service.profileDeps()
 	sessionID = strings.TrimSpace(sessionID)
-	deps.ApplyStored(sessionID, storedProfile, deps.ReadAllowDesktop(sessionID))
+	deps.ApplyStored(sessionID, storedProfile, deps.ReadAllowDesktop(sessionID), deps.ReadAllowNet(sessionID))
 }
 
 // restorePermissionProfileFor 读回并落地该会话的模式与桌面开关（非锁内衔接场合的便捷入口）。

@@ -50,11 +50,10 @@ type ChatEngine interface {
 	//
 	// **不要在 OnIterationComplete/OnToolComplete 这类循环回调里调用它。**
 	// 那些回调是 ChatStream 同 goroutine 的同步回调，而 ChatStream 全程持有
-	// 引擎会话锁（Seele session.Session.ChatStream）；AppendHistory 走同一把
-	// 锁 = 同 goroutine 自锁死（2026-09-22 实测：会话永远「运行中」，排队输入
-	// 再也不发出去，任务关不掉）。锁内的"注入"只能落在既有的循环内数据流
-	// （ContextController 的 ReplaceHistory 决策），应用侧注入一律放到
-	// ChatStream 之前/之后的锁外安全点。
+	// 引擎会话锁（Seele session.Session.ChatStream）；AppendHistory 走同一把锁 =
+	// 同 goroutine 自锁死（2026-09-22 实测：会话永远「运行中」，排队输入再也不发
+	// 出去，任务关不掉）。锁内的"注入"只能落在既有的循环内数据流（ContextController
+	// 的 ReplaceHistory 决策），应用侧注入一律放到 ChatStream 之前/之后的锁外安全点。
 	AppendHistory(msg EngineMessage)
 }
 
@@ -98,20 +97,21 @@ type RuntimePort interface {
 	ActivePlugin() string
 	FullAccess() bool
 	SetFullAccess(bool)
-	// SetFullAccessFor 按会话设置全权模式：全权是会话级用户决定（G4），
-	// 执行面按工具调度 ctx 的会话解析——A 的全权不得替 B 放行，B 的起点
-	// 同步也不得关掉 A（多会话并行）。
+	// SetFullAccessFor 按会话设置全权模式：全权是会话级用户决定（G4），执行面按工具
+	// 调度 ctx 的会话解析——A 的全权不得替 B 放行，B 的起点也不得关掉 A。
 	SetFullAccessFor(sessionID string, on bool)
 	// PermissionProfile 返回进程级默认权限模式（confirm/auto_high/plan/full；
 	// 装配期捕获面，未做会话级选择的回退值）。
 	PermissionProfile() string
-	// SetPermissionProfileFor 按会话设置权限模式（空会话 ID = 进程级默认）。
-	// 模式是会话级的用户决定（G4）：A 会话切模式不得影响 B；未识别的模式 id
-	// 报错且不改变当前模式。full = 旧 full_access（但不等于“允许操作电脑”）。
+	// SetPermissionProfileFor 按会话设置权限模式（空会话 ID = 进程级默认）。模式是会话级
+	// 用户决定（G4）：A 切模式不得影响 B；未识别的 id 报错且不改当前模式。
 	SetPermissionProfileFor(sessionID, profile string) error
-	// SetAllowDesktopFor 按会话设置「允许操作电脑」收窄开关（默认 false）。
-	// 它不是第五个模式：关掉时宿主在 Judge 之外拒绝 Desktop 效果的调用。
+	// SetAllowDesktopFor 按会话设置「允许操作电脑」收窄开关（默认 false）：关掉时宿主
+	// 在 Judge 之外拒绝 Desktop 效果的调用。
 	SetAllowDesktopFor(sessionID string, allow bool)
+	// SetAllowNetFor 按会话设置「允许联网」开关（默认 false）：只决定 workspace_write
+	// 档的沙箱效果表是否含 Net（上游唯一效果表）。
+	SetAllowNetFor(sessionID string, allow bool)
 	SetRuntimeVisibilityProjection(dto.RuntimeVisibilityProjection)
 	BindProjectRoot(rootPath string) error
 	UnbindProjectRoot()

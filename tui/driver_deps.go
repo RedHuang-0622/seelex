@@ -84,6 +84,10 @@ func (u driverUnwiredSwitches) SetAllowDesktop(context.Context, bool) (bool, err
 	return false, fmt.Errorf("%s", u.reason)
 }
 
+func (u driverUnwiredSwitches) SetAllowNet(context.Context, bool) (bool, error) {
+	return false, fmt.Errorf("%s", u.reason)
+}
+
 func (u driverUnwiredSwitches) SwitchEffort(context.Context, string) error {
 	return fmt.Errorf("%s", u.reason)
 }

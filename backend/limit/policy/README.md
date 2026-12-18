@@ -98,8 +98,10 @@ S3a 起 mandate 不再是本包的组名单，而是**两旋钮**：`backend/too
 | `readwrite` | `workspace_write` | `never` | 沙箱内读/写/执行；可写根之外仍拒 |
 | 空（继承）/ `full` | `workspace_write` | `never` | 同上，且工具面不按 Effect 裁剪 |
 
-网络（Net）与共享桌面（Desktop）不在 mandate 里（`AllowNet=false`），由上游
-`SandboxMode.Allows` 统一拒绝。危险命令的逃逸构造在任何模式都 deny（上游
+网络（Net）与共享桌面（Desktop）不在 mandate 里（被委派面 `AllowNet` 恒 `false`），由上游
+`SandboxMode.Allows` 统一拒绝；主代理面的会话级「允许联网」开关只由
+`backend/tool/registry` 读会话开关送入上游 `Env.AllowNet`，不改变 mandate 语义，也不在本包
+复制"哪些档能出网"的效果表。危险命令的逃逸构造在任何模式都 deny（上游
 `ClassifyExec`）；被委派面没有人类可问，所以 `Ask` 一律折成 `Deny`。
 
 ## 数据流

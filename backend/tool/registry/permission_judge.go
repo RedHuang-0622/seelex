@@ -103,6 +103,21 @@ func (state *PermissionGate) allowDesktop(sessionID string) bool {
 	return state.AllowDesktopForSession(sessionID)
 }
 
+// allowNet 读会话的「允许联网」开关：注入了读面就用注入的（组合根可覆盖），
+// 否则读本门的会话槽。两者都拿不到 = false（fail-closed）。
+//
+// 它是上游 Env.AllowNet 的**唯一**宿主取值点：沙箱效果表（哪些档能出网）只有
+// defaultpolicy.SandboxMode.Effects 一份，本包不复制那张表。
+func (state *PermissionGate) allowNet(sessionID string) bool {
+	state.mu.RLock()
+	reader := state.AllowNetFor
+	state.mu.RUnlock()
+	if reader != nil {
+		return reader(sessionID)
+	}
+	return state.AllowNetForSession(sessionID)
+}
+
 // declLookup 是"工具 → 声明"的唯一读面：优先用注册表注入的读面（静态表 + 动态
 // 叠加层，见 RegistryState.ToolDecl），未注入时退回静态表（纯判定装配 / 测试桩）。
 func (state *PermissionGate) declLookup(name string) (defaultpolicy.Decl, bool) {
@@ -212,8 +227,9 @@ func (state *PermissionGate) DelegationParentMode(sessionID string) defaultpolic
 // 判定面**自己算**（不走 DelegatedMandateAudit 那条 delegatedMandate）：
 // 用户裁决要求"解耦的东西直接不抽象出来一个共用函数"，一致性由测试钉住。
 //
-// 网络开关（AllowNet）当前没有产品入口，恒 false：workspace_write 不含 Net，
-// read_only 永不含 Net，只有 full_access 显式全放。
+// 网络开关（AllowNet）是**会话级产品开关**（默认关）：宿主只负责把它的取值送进
+// 上游 Env。沙箱效果表仍只有上游一份——workspace_write 只在 netEnabled 时含 Net、
+// read_only 永不含 Net、full_access 恒含 Net；被委派面恒 false（执行面不得出网）。
 func (state *PermissionGate) knobsFor(ctx context.Context, sessionID string, delegated bool) defaultpolicy.Env {
 	if delegated {
 		// mandate 是**派发时的授权契约**（docs/arch/permission-model-v2.md §1.4）：
@@ -236,7 +252,9 @@ func (state *PermissionGate) knobsFor(ctx context.Context, sessionID string, del
 			approval = preset.Approval
 		}
 		return defaultpolicy.Env{
-			Sandbox:  sandbox,
+			Sandbox: sandbox,
+			// 被委派面恒不出网：执行面没有人类在环，派工单也不授权对外投递。
+			// 这里是**唯一**的 delegated 分支取值点，别把它接到会话开关上。
 			Approval: approval,
 			AllowNet: false,
 		}
@@ -250,7 +268,9 @@ func (state *PermissionGate) knobsFor(ctx context.Context, sessionID string, del
 	return defaultpolicy.Env{
 		Sandbox:  preset.Sandbox,
 		Approval: preset.Approval,
-		AllowNet: false,
+		// 「允许联网」开关：会话级、默认关。workspace_write 档只有它为 true 时
+		// 才含 Net（full_access 恒含、read_only 永不含——那两档由上游说了算）。
+		AllowNet: state.allowNet(sessionID),
 	}
 }
 

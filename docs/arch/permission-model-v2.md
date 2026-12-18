@@ -51,7 +51,7 @@
 - **调用期算"超没超工作空间"**：从 `PathArgs` 抽出实际目标，与当前任务的可写根（ProjectScope / worktree）比包含——不是声明出来的，也不是正则猜的。
 - **两个旋钮**：`SandboxMode`（能碰什么）× `ApprovalPolicy`（从多严重开始问：`never / high / all`）。
 - **委派面用 mandate**：派活时把两个旋钮钉进一张不可改的派工单，被委派者按单执行，越界被沙箱拒、零审批卡。
-- 用户面只剩四个"模式"（= 两旋钮的预设）与一个"允许操作电脑"开关。
+- 用户面只剩四个"模式"（= 两旋钮的预设）与两个并列的会话级能力开关：「允许操作电脑」与「允许联网」（两者默认关，不是第五个模式）。
 
 ### 1.3 需要达到的效果（验收口径）
 
@@ -209,9 +209,23 @@ mandate := Mandate{
 | 会话权限档 | `web_search` 的判定 | 说明 |
 |---|---|---|
 | `full` | **allow，零审批卡** | `full_access` 含 `Net`，审批档 `never` |
-| `confirm` / `auto_high` | **deny**（`effect_not_allowed`） | `workspace_write` 不含 `Net`（宿主 `AllowNet` 恒 false）——**沙箱轴拒绝，不是开卡** |
-| `plan` | **deny**（`effect_not_allowed`） | `read_only` 永不含 `Net` |
-| 被委派面（子代理 / 员工） | **deny**（`effect_not_allowed`），零审批卡 | mandate 沙箱上限 `workspace_write`，`AllowNet` 恒 false |
+| `confirm` / `auto_high`（开关关） | **deny**（`effect_not_allowed`） | `workspace_write` 不含 `Net`——**沙箱轴拒绝，不是开卡** |
+| `confirm` / `auto_high`（开关开） | **allow，零审批卡** | 会话级「允许联网」开关打开后 `workspace_write.Effects(true)` 含 `Net`；`web_search` 为 `Net + Routine`，审批轴不 ask |
+| `plan` | **deny**（`effect_not_allowed`） | `read_only` 永不含 `Net`，开关开也不得绕过 |
+| 被委派面（子代理 / 员工） | **deny**（`effect_not_allowed`），零审批卡 | mandate 沙箱上限 `workspace_write`，delegated 分支 `AllowNet` 恒 false |
+
+**会话级「允许联网」开关（2026-12-18）**：与「允许操作电脑」并列、同构的会话级能力开关，
+默认关；它不改变权限模式，只把会话取值经 `PermissionGate.AllowNetFor` 送给上游
+`defaultpolicy.Env.AllowNet`。沙箱效果表仍只有上游 `SandboxMode.Effects(netEnabled)` 一份
+（宿主不复制"哪些档能出网"的表）。持久化字段 `store.SessionDisplayMeta.PermissionAllowNet`
+（json `permission_allow_net`，旧 blob 缺键 = false），hub op `switch.allow_net`（旧板收到
+显式报 unknown policy op），协议投影 `RuntimeState.AllowNet` / `SessionRuntime.AllowNet`
+（json `allow_net`，旧后端缺字段时前端 `Boolean(undefined) === false` 降级为关）。
+测试：`TestAllowNetSwitchLetsWebSearchPassInWorkspaceWrite`、
+`TestAllowNetSwitchDeniesWebSearchWhenOff`、`TestAllowNetSwitchCannotOpenPlanProfile`、
+`TestAllowNetSwitchNeverOpensDelegatedPlane`、`TestAllowNetSwitchHasNoEffectUnderFullProfile`、
+`TestAllowNetDefaultsOffAndIsPerSession`、`TestRuntimeStateProjectsAllowNet`。设计说明见
+[`docs/2026-12-18-allow-net-switch/plan.md`](../2026-12-18-allow-net-switch/plan.md)。
 
 迁移口径与受影响的下游（broker 自动放行、卡片提案链、full 与非 full 的差异）见
 [`docs/2026-12-18-web-search-no-approval/plan.md`](../2026-12-18-web-search-no-approval/plan.md)。
@@ -488,6 +502,12 @@ registry.Use(gate.Middleware())
 > profile，而是作用在模式之上的**收窄开关**：关掉时宿主在 Judge 之前把 `Effect&Desktop != 0`
 > 的调用直接拒绝（与 `delegatedDenyAsk` 同层，属宿主策略，不改上游判定）。四个 profile 始终
 > 是上游 `AllModes()` 的四项，下游不得自造第五个名字。
+>
+> **Net 与「允许联网」的边界（2026-12-18）**：Net 不是宿主自己拦的——宿主只把会话级开关
+> 送进上游 `Env.AllowNet`，由 `SandboxMode.Effects(netEnabled)` 决定谁含 `Net`：
+> `read_only` 永不含、`workspace_write` 仅在开关开时含、`full_access` 恒含。开关**默认关**，
+> 按会话持久化（`permission_allow_net`），hub op 为 `switch.allow_net`，快照投影字段为
+> `allow_net`；被委派面 `AllowNet` 恒 false。它同样不是第五个 profile，宿主不复制效果表。
 
 ### 4.2 新增测试设置
 
@@ -591,8 +611,10 @@ registry**（`NewRegistryState` + `Registry.Dispatch`），见
 
 - **根外写一律 deny**：`ProjectScope` 仍是写工具的真实边界（解析失败即 `Escapes`），
   `full_access` 只放宽判定沙箱，不放宽项目作用域；
-- **Desktop / Net 在非 full 模式是 deny**：`workspace_write` 的 Effect 表不含它们；
-  "允许操作电脑 / 网络"还没有产品开关（§1.2 的第五个开关，未实施）；
+- **Desktop / Net 在非 full 模式默认是 deny**：`workspace_write` 的 Effect 表不含它们；
+  「允许操作电脑」与「允许联网」已是会话级产品开关（均不是第五个模式，见 §1.3 语义表）：
+  桌面开关只影响 `full` 档下的 Desktop 效果；联网开关默认关、只影响 `confirm/auto_high`
+  的 `workspace_write`（`plan` 永不可联网、`full` 恒可联网，被委派面恒 false）；
 - **Proc 的 Routine 行在自主编辑是 ask**：命令目标不可知（`Opaque`），自主编辑选的是
   "编辑自治、执行先问"，与设计表的 "allow" 不同；
 - **危险命令（destructive）不再硬 deny**：它只把 Risk 抬到 Dangerous（弱沙箱），

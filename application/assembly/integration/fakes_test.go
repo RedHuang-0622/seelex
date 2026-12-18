@@ -311,6 +311,7 @@ type fakeRuntime struct {
 	// 「允许操作电脑」开关（与 fullAccessBySession 共用同一把锁）。
 	profileBySession      map[string]string
 	allowDesktopBySession map[string]bool
+	allowNetBySession     map[string]bool
 	// fullAccessMu 保护 fullAccess：多个会话的 runChat 起点并发 sync
 	// 引擎门（G4 每会话选择 → 进程单例门镜像），fake 必须与生产
 	// PermissionGate（内部 RWMutex）同构，否则 -race 报竞争。
@@ -488,6 +489,16 @@ func (runtime *fakeRuntime) SetAllowDesktopFor(sessionID string, allow bool) {
 		runtime.allowDesktopBySession = map[string]bool{}
 	}
 	runtime.allowDesktopBySession[sessionID] = allow
+	runtime.fullAccessMu.Unlock()
+}
+
+// SetAllowNetFor 记录会话的「允许联网」开关（fake 只记值，不参与判定）。
+func (runtime *fakeRuntime) SetAllowNetFor(sessionID string, allow bool) {
+	runtime.fullAccessMu.Lock()
+	if runtime.allowNetBySession == nil {
+		runtime.allowNetBySession = map[string]bool{}
+	}
+	runtime.allowNetBySession[sessionID] = allow
 	runtime.fullAccessMu.Unlock()
 }
 

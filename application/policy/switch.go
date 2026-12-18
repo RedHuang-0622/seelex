@@ -19,18 +19,22 @@ type SwitchDeps struct {
 	SetReleaseWindow     func(window int) (int, error)
 	ReleaseWindow        func() int
 	CurrentViewSessionID func() string
-	// PersistProfile / PersistAllowDesktop 写会话级设置（先落盘）。
+	// PersistProfile / PersistAllowDesktop / PersistAllowNet 写会话级设置（先落盘）。
 	PersistProfile        func(sessionID, profile string) error
 	PersistAllowDesktop   func(sessionID string, allow bool) error
+	PersistAllowNet       func(sessionID string, allow bool) error
 	SetUnitProfile        func(sessionID, profile string)
 	SetUnitAllowDesktop   func(sessionID string, allow bool)
+	SetUnitAllowNet       func(sessionID string, allow bool)
 	SetApprovalAuto       func(sessionID string, full bool)
 	SetRuntimeProfile     func(sessionID, profile string) error
 	SetRuntimeDesktop     func(sessionID string, allow bool) error
+	SetRuntimeAllowNet    func(sessionID string, allow bool) error
 	EffectiveProfile      func(sessionID string) string
 	EffectiveAllowDesktop func(sessionID string) bool
+	EffectiveAllowNet     func(sessionID string) bool
 	ResolveApprovals      func(sessionID string)
-	PublishProfile        func(sessionID, effective string, allowDesktop bool)
+	PublishProfile        func(sessionID, effective string, allowDesktop, allowNet bool)
 	// LegacyProfile 把旧档位值折成四模式（装配处注入唯一实现
 	// backend/limit/policy.ProfileForLegacyTier）。nil = 不接受旧值。
 	LegacyProfile       func(raw string) (string, bool)
@@ -164,7 +168,7 @@ func (application *SwitchApplication) SetPermissionProfileFor(sessionID, value s
 	if effective == string(dto.PermissionProfileFull) {
 		application.deps.ResolveApprovals(sessionID)
 	}
-	application.deps.PublishProfile(sessionID, effective, application.effectiveAllowDesktop(sessionID))
+	application.deps.PublishProfile(sessionID, effective, application.effectiveAllowDesktop(sessionID), application.effectiveAllowNet(sessionID))
 	return effective, foldedFrom, nil
 }
 
@@ -198,7 +202,42 @@ func (application *SwitchApplication) SetAllowDesktopFor(sessionID string, on bo
 	if err := application.deps.SetRuntimeDesktop(sessionID, on); err != nil {
 		return false, err
 	}
-	application.deps.PublishProfile(sessionID, application.deps.EffectiveProfile(sessionID), on)
+	application.deps.PublishProfile(sessionID, application.deps.EffectiveProfile(sessionID), on, application.effectiveAllowNet(sessionID))
+	return on, nil
+}
+
+// SetAllowNet 切视图会话的「允许联网」开关并返回**真正生效**的值。
+//
+// 它不是第五个模式：开关只决定 workspace_write 档的沙箱效果表是否含 Net
+// （上游 defaultpolicy 是唯一效果表）。plan 档（read_only）永不可联网、full 档
+// 恒可联网——这两种情形开关没有实际作用，界面如实说明即可。
+func (application *SwitchApplication) SetAllowNet(on bool) (bool, error) {
+	if application == nil {
+		return false, errors.New("allow net: nil service")
+	}
+	if application.deps.CurrentViewSessionID == nil {
+		return false, errors.New("allow net: current view session is unavailable")
+	}
+	return application.SetAllowNetFor(application.deps.CurrentViewSessionID(), on)
+}
+
+// SetAllowNetFor 设置指定会话的「允许联网」开关。
+func (application *SwitchApplication) SetAllowNetFor(sessionID string, on bool) (bool, error) {
+	if application == nil {
+		return false, errors.New("allow net: nil service")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return false, errors.New("allow net: session_id is required")
+	}
+	if err := application.deps.PersistAllowNet(sessionID, on); err != nil {
+		return false, err
+	}
+	application.deps.SetUnitAllowNet(sessionID, on)
+	if err := application.deps.SetRuntimeAllowNet(sessionID, on); err != nil {
+		return false, err
+	}
+	application.deps.PublishProfile(sessionID, application.deps.EffectiveProfile(sessionID), application.effectiveAllowDesktop(sessionID), on)
 	return on, nil
 }
 
@@ -238,6 +277,14 @@ func (application *SwitchApplication) effectiveAllowDesktop(sessionID string) bo
 		return false
 	}
 	return application.deps.EffectiveAllowDesktop(sessionID)
+}
+
+// effectiveAllowNet 读当前生效的联网开关（快照发布用；读面缺失 = false）。
+func (application *SwitchApplication) effectiveAllowNet(sessionID string) bool {
+	if application.deps.EffectiveAllowNet == nil {
+		return false
+	}
+	return application.deps.EffectiveAllowNet(sessionID)
 }
 
 // SwitchEffort applies a selected or cycled effort level.

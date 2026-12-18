@@ -117,6 +117,15 @@ func (bridge *Bridge) SetAllowDesktop(on bool) (bool, error) {
 	return bridge.deps.Switches.SetAllowDesktop(bridge.requestContext(), on)
 }
 
+// SetAllowNet 切换视图会话的「允许联网」开关并返回**真正生效的值**。
+//
+// 它不是第五个模式：开关只决定 workspace_write 档的沙箱效果表是否含 Net
+// （上游 defaultpolicy 是唯一效果表）。plan 档永不可联网、full 档恒可联网——
+// 这两档开关没有实际作用，界面如实说明即可。
+func (bridge *Bridge) SetAllowNet(on bool) (bool, error) {
+	return bridge.deps.Switches.SetAllowNet(bridge.requestContext(), on)
+}
+
 // SetRoleAccount 设置某个角色优先使用的账号，并返回落盘后读回的整行。
 // 账号必须来自同名角色组；跨角色账号会让下一次回合使用错误凭据。
 //

@@ -14,6 +14,8 @@ type recordingSwitches struct {
 	switched string
 	reloaded int
 	reload   error
+	netSet   []string
+	netErr   error
 }
 
 func (s *recordingSwitches) SetFullAccess(bool) (bool, error) { return false, nil }
@@ -26,6 +28,18 @@ func (s *recordingSwitches) SetPermissionProfileFor(string, string) (string, str
 func (s *recordingSwitches) SetAllowDesktop(bool) (bool, error) { return false, nil }
 func (s *recordingSwitches) SetAllowDesktopFor(string, bool) (bool, error) {
 	return false, nil
+}
+func (s *recordingSwitches) SetAllowNet(bool) (bool, error) { return false, nil }
+func (s *recordingSwitches) SetAllowNetFor(sessionID string, on bool) (bool, error) {
+	if s.netErr != nil {
+		return false, s.netErr
+	}
+	value := "off"
+	if on {
+		value = "on"
+	}
+	s.netSet = append(s.netSet, sessionID+"="+value)
+	return on, nil
 }
 func (s *recordingSwitches) EffectivePermissionProfile(string) string { return "" }
 func (s *recordingSwitches) SwitchEffort(string) error                { return nil }
@@ -53,6 +67,31 @@ func (s *recordingSwitches) ReadPluginDocument(_ context.Context, pluginName, ki
 
 // TestPolicyPluginsReloadRoutesToReload 钉住刷新键的线上落点：`plugins.reload`
 // 必须走 reload，**不得**被当成 switch.plugin（后者会拿空名字停用插件）。
+// TestPolicySetAllowNetRoutesToSwitchOwner 钉住「允许联网」op 的线上消费者：
+// `switch.allow_net` 必须按会话调 SetAllowNetFor，并在回执里带回生效值；失败原样上浮。
+func TestPolicySetAllowNetRoutesToSwitchOwner(t *testing.T) {
+	owner := &recordingSwitches{}
+	res, err := applyPolicy(context.Background(), contracthub.PolicyParams{
+		SessionID: "s-net", Op: contracthub.PolicyOpSetAllowNet, BoolValue: true,
+	}, owner, nil)
+	if err != nil {
+		t.Fatalf("switch.allow_net: %v", err)
+	}
+	if len(owner.netSet) != 1 || owner.netSet[0] != "s-net=on" {
+		t.Fatalf("SetAllowNetFor calls = %v, want [s-net=on]", owner.netSet)
+	}
+	if res.AllowNet == nil || !*res.AllowNet || res.BoolValue == nil || !*res.BoolValue {
+		t.Fatalf("result = %+v, want allow_net=true and bool_value=true", res)
+	}
+
+	owner.netErr = errors.New("persist failed")
+	if _, err := applyPolicy(context.Background(), contracthub.PolicyParams{
+		SessionID: "s-net", Op: contracthub.PolicyOpSetAllowNet, BoolValue: false,
+	}, owner, nil); err == nil {
+		t.Fatal("宿主写失败时 policy 必须返回错误")
+	}
+}
+
 func TestPolicyPluginsReloadRoutesToReload(t *testing.T) {
 	owner := &recordingSwitches{}
 	if _, err := applyPolicy(context.Background(), contracthub.PolicyParams{

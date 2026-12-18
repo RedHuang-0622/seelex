@@ -16,7 +16,8 @@
 - 拥有全量用户输入索引的组合：durable range → record 降级、已加载窗口标注、
   摘要构建与空会话降级；慢读在共享写锁之外，窗口读取只取 `ViewMu.RLock`；
 - 等待目录 worker 刷新，不进入共享写锁。
-- 从全量 RuntimeState 提取会话专属运行投影并深拷贝可变字段。
+- 从全量 RuntimeState 提取会话专属运行投影（含 `permission_profile` / `allow_desktop` /
+  `allow_net`）并深拷贝可变字段。
 - 只读选择 Snapshot 的冷读、驻留和内容 LRU 回退路径。
 - 组装驻留 Snapshot 的字段、Task/Plan 克隆与 WorkTable enrichment。
 

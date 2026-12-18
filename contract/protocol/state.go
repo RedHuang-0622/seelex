@@ -311,30 +311,29 @@ type RuntimeState struct {
 	FullAccess bool   `json:"full_access"`
 	// ReasoningEffort 是**当前生效的 wire 思考强度**（provider 词表：
 	// minimal/low/medium/high/max），也是 composer 底部「推理强度」拉条的权威读数。
-	// 它由两条路写：effort 档位切换（档位=同时设置两条拉条的预设）与用户直接拖拉条
-	// （SetReasoningEffort）。空串 = 尚未确定，前端按档位派生值显示。
+	// 它由两条路写：effort 档位切换与用户直接拖拉条（SetReasoningEffort）。
+	// 空串 = 尚未确定，前端按档位派生值显示。
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
-	// LoopLimit 是**当前生效的单回合循环上限**（composer 底部「循环次数」拉条）。
-	// 与 ReasoningEffort 同一口径：档位切换会把它覆盖成该档默认（15/48/384/768），
-	// 拖拉条只改它自己。0 = 尚未确定（回退当前档位默认值）。
+	// LoopLimit 是**当前生效的单回合循环上限**（composer 底部「循环次数」拉条）：
+	// 档位切换会把它覆盖成该档默认（15/48/384/768），拖拉条只改它自己。
+	// 0 = 尚未确定（回退当前档位默认值）。
 	LoopLimit int `json:"loop_limit,omitempty"`
 	// PermissionProfile 是本会话生效的权限模式（confirm / auto_high / plan / full；
-	// 主 agent 在本会话的自动度）。FullAccess 保留为派生（profile==full），保前端
-	// 与诊断兼容。
+	// 主 agent 在本会话的自动度）。FullAccess 保留为派生（profile==full）。
 	PermissionProfile string `json:"permission_profile,omitempty"`
-	// AllowDesktop 是「允许操作电脑」收窄开关（按会话持久化，默认 false）。
-	// 关掉时宿主在 Judge 之外把 Effect 含 Desktop 的调用直接拒绝；它不是第五个模式。
+	// AllowDesktop 是「允许操作电脑」收窄开关（按会话持久化，默认 false）：关掉时宿主
+	// 在 Judge 之外拒绝 Desktop 效果的调用。AllowNet 是「允许联网」开关（同样默认
+	// false）：只决定 workspace_write 档的沙箱效果表是否含 Net。两者都不是第五个模式。
 	AllowDesktop bool `json:"allow_desktop,omitempty"`
-	// PermissionProfiles 是四模式目录（进程级只读原件，前端据此渲染可选列表；
-	// 顺序**非自动度升序**：confirm → auto_high → plan → full，后端下发避免前后端
-	// 各写一套模式名）。
+	AllowNet     bool `json:"allow_net,omitempty"`
+	// PermissionProfiles 是四模式目录（进程级只读原件，前端据此渲染可选列表；顺序
+	// **非自动度升序**：confirm → auto_high → plan → full，后端下发避免前后端各写一份）。
 	PermissionProfiles []dto.PermissionProfileInfo `json:"permission_profiles,omitempty"`
 	// ToolPermissionGroups 是「工具名 → 权限组」目录（进程级只读读数，与
 	// permission_profiles 同层下发）。词表 = dto 权限组（ro | rw | rw_session |
-	// rw_desktop | ctl | adm | bash | ssh），判据唯一落在 backend/limit/policy
-	// 的路由组表（经 contract.ToolPermissionGroupsFor 从引擎取值注入投影），
-	// 本结构只承载读数、不复制判据；未分封的动态工具（MCP `server__tool` 等）
-	// 不在目录，前端按缺省回退默认图标。目录缺失（旧后端）⇒ 前端整块回退。
+	// rw_desktop | ctl | adm | bash | ssh），判据唯一落在 backend/limit/policy 的
+	// 路由组表（经 contract.ToolPermissionGroupsFor 注入投影），本结构只承载读数、
+	// 不复制判据；未分封的动态工具（MCP `server__tool` 等）不在目录，缺失则回退。
 	ToolPermissionGroups map[string]string `json:"tool_permission_groups,omitempty"`
 	VisibleTools         []Tool            `json:"visible_tools"`
 	Skills               []SkillInfo       `json:"skills"`
@@ -1075,8 +1074,9 @@ type SessionRuntime struct {
 	// PermissionProfile 是本会话生效的权限模式（full_access 的档位化形态；
 	// full ⇔ full_access=true）。
 	PermissionProfile string `json:"permission_profile,omitempty"`
-	// AllowDesktop 是「允许操作电脑」开关的会话投影（默认 false）。
+	// AllowDesktop / AllowNet 是「允许操作电脑」「允许联网」两个开关的会话投影（默认 false）。
 	AllowDesktop    bool                    `json:"allow_desktop,omitempty"`
+	AllowNet        bool                    `json:"allow_net,omitempty"`
 	Tokens          string                  `json:"tokens,omitempty"`
 	Replan          ReplanMonitor           `json:"replan"`
 	Plan            *PlanState              `json:"plan,omitempty"`

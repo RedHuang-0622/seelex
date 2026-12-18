@@ -276,6 +276,7 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 		CurrentFullAccess:        service.fullAccessForSession,
 		CurrentPermissionProfile: service.permissionProfileForSession,
 		CurrentAllowDesktop:      service.permissionAllowDesktopForSession,
+		CurrentAllowNet:          service.permissionAllowNetForSession,
 		// 「工具名 → 权限组」目录（runtime 快照 tool_permission_groups 的数据源，
 		// 前端工具图标判定唯一数据面）：判据唯一在权限路由组表，经
 		// contract.ToolPermissionGroupsFor 注入，本包不复制判据；未装配引擎时

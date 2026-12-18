@@ -265,6 +265,9 @@ type PermissionGate struct {
 	// sessionAllowDesktop 是会话级「允许操作电脑」开关（默认 false）。它不是第五个
 	// 模式，而是 judgePolicy 外层 desktopDeny 的判据。
 	sessionAllowDesktop map[string]bool
+	// sessionAllowNet 是会话级「允许联网」开关（默认 false；读写面见
+	// permission_net_switch.go）：它只决定 workspace_write 档的沙箱效果表是否含 Net。
+	sessionAllowNet map[string]bool
 	// SessionFromContext 从工具调度 ctx 提取会话归属（seelebridge 根包
 	// 注入 seelebridge 会话路由键；nil = 权限审批保持进程级空归属回退）。
 	SessionFromContext func(ctx context.Context) string
@@ -283,10 +286,12 @@ type PermissionGate struct {
 	// nil = 按本门的会话选择折算：四模式原样、旧档位经 policy.ProfileForLegacyTierMode
 	// （唯一映射实现）。组合根注入时判定本身不变（一条 Judge）。
 	ModeFor func(sessionID string) defaultpolicy.Mode
-	// AllowDesktopFor 是"会话 → 是否允许操作电脑"的读面。
-	//
-	// nil = false（fail-closed）：所有 Desktop 效果的调用在 Judge 之外被拒绝。
+	// AllowDesktopFor 是"会话 → 是否允许操作电脑"的读面（nil = false，fail-closed：
+	// 所有 Desktop 效果的调用在 Judge 之外被拒绝）。
 	AllowDesktopFor func(sessionID string) bool
+	// AllowNetFor 是"会话 → 是否允许联网"的读面（与 AllowDesktopFor 同机制：注入读面
+	// 优先，回退本门会话槽；nil = false，fail-closed）。
+	AllowNetFor func(sessionID string) bool
 }
 
 // Set 装配权限配置与审批处理器。

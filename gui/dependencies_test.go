@@ -174,6 +174,10 @@ func (fake fakeSwitches) SetAllowDesktop(ctx context.Context, on bool) (bool, er
 	return fake.recorder.SetAllowDesktop(ctx, on)
 }
 
+func (fake fakeSwitches) SetAllowNet(ctx context.Context, on bool) (bool, error) {
+	return fake.recorder.SetAllowNet(ctx, on)
+}
+
 func (fake fakeSwitches) SwitchEffort(ctx context.Context, level string) error {
 	return fake.recorder.SwitchEffort(ctx, level)
 }
@@ -364,6 +368,10 @@ func (adapter testMonoSwitches) SetPermissionProfile(_ context.Context, profile 
 }
 func (adapter testMonoSwitches) SetAllowDesktop(_ context.Context, on bool) (bool, error) {
 	return adapter.owner.SetAllowDesktop(on)
+}
+
+func (adapter testMonoSwitches) SetAllowNet(_ context.Context, on bool) (bool, error) {
+	return adapter.owner.SetAllowNet(on)
 }
 func (adapter testMonoSwitches) SwitchEffort(_ context.Context, level string) error {
 	return adapter.owner.SwitchEffort(level)

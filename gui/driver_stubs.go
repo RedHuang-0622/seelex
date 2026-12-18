@@ -211,6 +211,11 @@ func (u unwiredSwitches) SetAllowDesktop(a0 context.Context, a1 bool) (v0 bool, 
 	return
 }
 
+func (u unwiredSwitches) SetAllowNet(a0 context.Context, a1 bool) (v0 bool, err error) {
+	err = u.unwiredError()
+	return
+}
+
 func (u unwiredSwitches) SwitchEffort(a0 context.Context, a1 string) (err error) {
 	err = u.unwiredError()
 	return

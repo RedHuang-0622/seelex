@@ -12,6 +12,7 @@ func SessionRuntimeOf(runtime model.RuntimeState) model.SessionRuntime {
 		FullAccess:        runtime.FullAccess,
 		PermissionProfile: runtime.PermissionProfile,
 		AllowDesktop:      runtime.AllowDesktop,
+		AllowNet:          runtime.AllowNet,
 		Tokens:            runtime.Tokens,
 		Replan:            runtime.Replan,
 		Plan:              model.CloneRuntimeState(model.RuntimeState{Plan: runtime.Plan}).Plan,

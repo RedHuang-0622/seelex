@@ -44,7 +44,7 @@ flowchart TB
         WHEEL["conversation-wheel<br/>会话内用户输入索引"]
         TRAJ["trajectory<br/>Network 式响应日志与细水位轴"]
         PLANV["Plan / 团队 / 目标面板"]
-        PERM["permission-profile<br/>四模式 chip + 允许操作电脑开关"]
+        PERM["permission-profile<br/>四模式 chip + 允许操作电脑 / 允许联网开关"]
     end
 
     BRIDGE["Wails Bridge（Go）"]
@@ -299,7 +299,7 @@ Workbench 快照或进程制品）；会话粒度基线（`capabilities.session_
 重复 Enter 不会生成第二条同文提交。RPC 成功或失败后统一清除该临时阶段；
 `chat.running` 仍只由后端 `chat.changed` 宣告，不能把“正在激活”伪装成已开始执行。
 
-权限模式控件不维护本地状态：composer 里是**四模式单选**（`#perm-profile-group`，`role="radiogroup"`，每个 chip 带 `data-permission-profile`）。选中态来自 `snapshot.runtime.permission_profile`，选项/标签/说明来自后端目录 `snapshot.runtime.permission_profiles`（前端**不自造**模式名）；纯计算口径抽在 `permission-profile.js`（`profileOrder` / `currentProfile` / `profileOptions` / `profileHint` / `desktopToggleAppliesTo`，`node --test` 用例 `permission-profile.test.mjs`），app.js 只负责 DOM 写入与提交。点一条即调用 `Bridge.SetPermissionProfile`，按返回的**生效模式**重绘并重新拉取 Snapshot；`setPermissionChipsDisabled` 在请求在途时锁住单选，避免连点产生交错回执。键盘 `←/→/↑/↓` 按 `profileOrder()` 循环移动焦点（顺序取同一份词表，不读 DOM 顺序），回车/空格由 chip 按钮原生提交。`#allow-desktop` 是作用在模式之上的**收窄开关**（`checked ← snapshot.runtime.allow_desktop`，缺字段 = false；不是第五个模式）：始终可编辑，只有 `full` 模式下真正影响桌面效果，`desktopToggleAppliesTo` 只改 `is-applicable` / `is-inactive` 观感；切换走 `Bridge.SetAllowDesktop`，失败时拨回快照值。`#perm-plan-hint` 是计划模式静态提示，只按 `currentProfile(runtime) === "plan"` 显隐，不新增后端调用。旧 `full_access` 保留为派生位（`full` 模式 ⇒ true）。
+权限模式控件不维护本地状态：composer 里是**四模式单选**（`#perm-profile-group`，`role="radiogroup"`，每个 chip 带 `data-permission-profile`）。选中态来自 `snapshot.runtime.permission_profile`，选项/标签/说明来自后端目录 `snapshot.runtime.permission_profiles`（前端**不自造**模式名）；纯计算口径抽在 `permission-profile.js`（`profileOrder` / `currentProfile` / `profileOptions` / `profileHint` / `desktopToggleAppliesTo` / `netToggleAppliesTo` / `netToggleHint`，`node --test` 用例 `permission-profile.test.mjs`），app.js 只负责 DOM 写入与提交。点一条即调用 `Bridge.SetPermissionProfile`，按返回的**生效模式**重绘并重新拉取 Snapshot；`setPermissionChipsDisabled` 在请求在途时锁住单选，避免连点产生交错回执。键盘 `←/→/↑/↓` 按 `profileOrder()` 循环移动焦点（顺序取同一份词表，不读 DOM 顺序），回车/空格由 chip 按钮原生提交。`#allow-desktop` 是作用在模式之上的**收窄开关**（`checked ← snapshot.runtime.allow_desktop`，缺字段 = false；不是第五个模式）：始终可编辑，只有 `full` 模式下真正影响桌面效果，`desktopToggleAppliesTo` 只改 `is-applicable` / `is-inactive` 观感；切换走 `Bridge.SetAllowDesktop`，失败时拨回快照值。「允许联网」开关由 app.js 在 `#perm-desktop-toggle` 之后就**创建**并列 DOM（复用同一 `perm-desktop-toggle` class 与 CSS token，不改 index.html / elements 白名单）：`checked ← snapshot.runtime.allow_net`（缺字段 = false；旧后端降级为关），切换走 `Bridge.SetAllowNet`；`netToggleAppliesTo` 标记仅 `confirm` / `auto_high` 由开关决定（`plan` 永不可联网、`full` 恒可联网且开关无实际作用），`netToggleHint` 如实给出三态说明。`#perm-plan-hint` 是计划模式静态提示，只按 `currentProfile(runtime) === "plan"` 显隐，不新增后端调用。旧 `full_access` 保留为派生位（`full` 模式 ⇒ true）。
 
 事件是状态更新的唯一快路径。渲染层每应用一批事件就向宿主回报应用水位
 （`Bridge.AckEvents`，密集期按 150ms 合并）；`delivery_seq` 出现缺口时先向宿主

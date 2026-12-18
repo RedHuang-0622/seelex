@@ -92,7 +92,7 @@ import { createTrajectoryView } from "./trajectory-view.js";
 import { buildTrajectory } from "./trajectory.js";
 import { createComposerKnobs, REASONING_EFFORT_LEVELS, REASONING_EFFORT_LABELS } from "./composer-knobs.js";
 // 权限 v2 四模式的纯计算口径（顺序 / 当前态 / 目录标签 / 开关适用性）。
-import { currentProfile, desktopToggleAppliesTo, isValidProfile, profileHint, profileOptions, profileOrder } from "./permission-profile.js";
+import { currentProfile, desktopToggleAppliesTo, isValidProfile, netToggleAppliesTo, netToggleHint, profileHint, profileOptions, profileOrder } from "./permission-profile.js";
 import { conversationRenderSignature } from "./conversation-view.js";
 import {
   accountsRenderSignature,
@@ -3131,13 +3131,53 @@ function renderRuntime(runtime) {
   renderPermissionControls(runtime, runtimeSignature);
 }
 
+// 「允许联网」开关的 DOM 宿主：与「允许操作电脑」**并列**、**同一控件结构**
+// （同一个 label.perm-desktop-toggle > input[type=checkbox] > 文本 结构，复用同一套
+// CSS token），由 app.js 就地创建——gui/frontend/dist/index.html 是他人独占面，
+// 本批不动它，因此也不注册进 elements 白名单（该白名单要求 id 必须出现在
+// index.html 里，见 element-registry.test.mjs）。
+//
+// 图标用 icon-registry.js 已注册名（globe），可访问名称保留在 input 的 aria-label。
+let allowNetToggle = null;
+
+// ensureAllowNetToggle 在「允许操作电脑」之后**就地**插入「允许联网」开关（同一
+// 分组内并列）；幂等：已建好就直接返回。
+function ensureAllowNetToggle() {
+  if (allowNetToggle) return allowNetToggle;
+  const desktop = elements["allow-desktop"];
+  const host = desktop?.closest?.(".perm-desktop-toggle");
+  if (!host || !host.parentNode) return null;
+  const label = document.createElement("label");
+  label.id = "perm-net-toggle";
+  label.className = "perm-desktop-toggle";
+  label.setAttribute("data-agent-only", "");
+  const input = document.createElement("input");
+  input.id = "allow-net";
+  input.type = "checkbox";
+  input.setAttribute("aria-label", "允许联网");
+  const glyph = document.createElement("span");
+  glyph.setAttribute("data-icon", "globe");
+  glyph.setAttribute("data-icon-size", "12");
+  const caption = document.createElement("span");
+  caption.textContent = "允许联网";
+  label.append(input, glyph, caption);
+  host.after(label);
+  hydrateIcons(label);
+  allowNetToggle = input;
+  input.addEventListener("change", onAllowNetToggleChange);
+  return input;
+}
+
 // 权限 v2 S4b（2026-11-22）：S3c 移走权限芯片后，这里换成**四模式单选** +
-// 「允许操作电脑」收窄开关。三件事都从快照投影取值，前端不维护第二份判据：
+// 「允许操作电脑」收窄开关 + 「允许联网」开关（两者并列、同一结构）。四件事都从
+// 快照投影取值，前端不维护第二份判据：
 //   - 选中态 ← runtime.permission_profile（模块层 currentProfile 负责 fail-closed）；
 //   - 选项标签/说明 ← runtime.permission_profiles（后端目录，前端不写死中文名）；
-//   - 开关 checked ← runtime.allow_desktop（缺字段 = false）。
-// 开关**始终可编辑**：只有 full 模式下它才真的影响桌面效果，但用户需要知道
-// "完全访问是否包含操作电脑"，所以不按模式隐藏/禁用（只给一个 is-inactive 观感）。
+//   - 开关 checked ← runtime.allow_desktop（缺字段 = false）；
+//   - 联网开关 checked ← runtime.allow_net（缺字段 = false；旧后端缺字段即降级为关）。
+// 开关**始终可编辑**：只有 full 模式下桌面开关才真的影响桌面效果，联网开关只有
+// 可写档位（确认 / 自主）才由它决定，但用户需要知道"这一档能不能联网"，所以不按
+// 模式隐藏/禁用（只给一个 is-inactive 观感 + 如实说明）。
 // 计划模式提示是静态文案（S4b.3），只按当前模式显隐，不新增后端调用。
 function renderPermissionControls(runtime, runtimeSignature = runtimeRenderSignature(runtime)) {
   const options = profileOptions(runtime);
@@ -3153,13 +3193,17 @@ function renderPermissionControls(runtime, runtimeSignature = runtimeRenderSigna
   const profileID = currentProfile(runtime);
   const applies = desktopToggleAppliesTo(profileID);
   const desktopOn = Boolean(runtime?.allow_desktop);
+  // 联网开关的两个值先算出来（触发胶囊的标题与开关本体的渲染都要用）。
+  const netOn = Boolean(runtime?.allow_net);
+  const netApplies = netToggleAppliesTo(profileID);
   if (elements["perm-selector-label"] && activeOption) {
     elements["perm-selector-label"].textContent = activeOption.short;
   }
   if (elements["perm-selector-trigger"] && activeOption) {
     const hint = profileHint(activeOption.id, runtime) || activeOption.label;
     const desktopNote = applies && desktopOn ? " · 已允许操作电脑" : "";
-    elements["perm-selector-trigger"].title = `权限模式：${activeOption.label}${desktopNote}${hint && hint !== activeOption.label ? `（${hint}）` : ""}`;
+    const netNote = netApplies && netOn ? " · 已允许联网" : "";
+    elements["perm-selector-trigger"].title = `权限模式：${activeOption.label}${desktopNote}${netNote}${hint && hint !== activeOption.label ? `（${hint}）` : ""}`;
     elements["perm-selector-trigger"].dataset.permissionProfile = activeOption.id;
   }
   if (elements["perm-selector-desktop-dot"]) {
@@ -3172,6 +3216,16 @@ function renderPermissionControls(runtime, runtimeSignature = runtimeRenderSigna
     const host = toggle.closest?.(".perm-desktop-toggle");
     host?.classList.toggle("is-applicable", applies);
     host?.classList.toggle("is-inactive", !applies);
+  }
+  // 「允许联网」：与桌面开关并列渲染，语义由 netToggleAppliesTo / netToggleHint 如实
+  // 表达（plan 永不可联网、full 恒可联网、只有可写档位由它决定）。
+  const netToggle = ensureAllowNetToggle();
+  if (netToggle) {
+    netToggle.checked = netOn;
+    const host = netToggle.closest?.(".perm-desktop-toggle");
+    host?.classList.toggle("is-applicable", netApplies);
+    host?.classList.toggle("is-inactive", !netApplies);
+    if (host) host.title = netToggleHint(profileID);
   }
   // 计划模式入口（S4b.3）：静态提示，只按当前模式显隐，不新增后端调用。
   elements["perm-plan-hint"]?.classList.toggle("hidden", profileID !== "plan");
@@ -7774,6 +7828,25 @@ elements["allow-desktop"]?.addEventListener("change", async event => {
     toggle.disabled = false;
   }
 });
+// 「允许联网」与「允许操作电脑」同构：切换走 Bridge.SetAllowNet，回执是真正生效值。
+// 失败时把开关拨回快照里的值，界面不会停在"看起来已开启"。
+async function onAllowNetToggleChange(event) {
+  const toggle = event.currentTarget;
+  const wanted = Boolean(toggle.checked);
+  toggle.disabled = true;
+  try {
+    const enabled = await invoke("SetAllowNet", wanted);
+    renderPermissionControls(Object.assign({}, client.current()?.runtime || {}, {
+      allow_net: Boolean(enabled)
+    }));
+    await refresh({ scroll: false });
+  } catch (error) {
+    showToast(error);
+    renderPermissionControls(client.current()?.runtime || {});
+  } finally {
+    toggle.disabled = false;
+  }
+}
 // 改动弹层（H1）：与审批卡共用同一个渲染器，只是落点不同。
 elements["diff-modal-close"]?.addEventListener("click", closeDiffModal);
 elements["settings-button"].addEventListener("click", openSettings);

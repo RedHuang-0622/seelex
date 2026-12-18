@@ -24,6 +24,9 @@ type SessionDisplayMeta struct {
 	// PermissionAllowDesktop 是「允许操作电脑」收窄开关（按会话持久化，默认 false）。
 	// 它不是第五个模式：关掉时宿主在 Judge 之外拒绝 Desktop 效果的调用。
 	PermissionAllowDesktop bool `json:"permission_allow_desktop,omitempty"`
+	// PermissionAllowNet 是「允许联网」开关（按会话持久化，默认 false）。它不是第五个
+	// 模式：只决定 workspace_write 档的沙箱效果表是否含 Net（上游唯一效果表）。
+	PermissionAllowNet bool `json:"permission_allow_net,omitempty"`
 	// legacy: 仅读时映射。PermissionTier 是旧持久化键（manual/edit/auto/full），
 	// 只在"会话里只有它、没有 permission_profile"时被读成模式；写入侧一律只写
 	// PermissionProfile，并在写入时清空本字段（不产生第二份状态）。
@@ -33,7 +36,8 @@ type SessionDisplayMeta struct {
 // Empty 报告元数据是否已无信息量（调用方据此删除条目而不是写零值）。
 func (meta SessionDisplayMeta) Empty() bool {
 	return !meta.Pinned && meta.Alias == "" && meta.SortOrder == 0 &&
-		meta.PermissionProfile == "" && !meta.PermissionAllowDesktop && meta.PermissionTier == ""
+		meta.PermissionProfile == "" && !meta.PermissionAllowDesktop &&
+		!meta.PermissionAllowNet && meta.PermissionTier == ""
 }
 
 // sessionMetaKey 是项目级元数据 blob 借用的伪会话键。JSON/SQLite 后端按
@@ -228,6 +232,9 @@ func mergeSessionDisplayMeta(target, source SessionDisplayMeta) SessionDisplayMe
 	if !target.PermissionAllowDesktop && source.PermissionAllowDesktop {
 		target.PermissionAllowDesktop = true
 	}
+	if !target.PermissionAllowNet && source.PermissionAllowNet {
+		target.PermissionAllowNet = true
+	}
 	if target.PermissionProfile == "" && target.PermissionTier == "" && source.PermissionTier != "" {
 		target.PermissionTier = source.PermissionTier
 	}
@@ -251,6 +258,37 @@ func (store *SessionMetaStore) PermissionProfile(projectID, sessionID string) (s
 	return entry.PermissionTier, nil
 }
 
+// SetPermissionAllowNet 写入单个会话的「允许联网」开关（不影响模式、桌面开关与
+// 展示字段），返回写入后的该会话条目。
+func (store *SessionMetaStore) SetPermissionAllowNet(projectID, sessionID string, allow bool) (SessionDisplayMeta, error) {
+	if store == nil || store.router == nil || sessionID == "" {
+		return SessionDisplayMeta{}, nil
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+
+	current, err := store.load(projectID)
+	if err != nil {
+		return SessionDisplayMeta{}, err
+	}
+	entry := current[sessionID]
+	entry.PermissionAllowNet = allow
+	if entry.Empty() {
+		delete(current, sessionID)
+		entry = SessionDisplayMeta{}
+	} else {
+		current[sessionID] = entry
+	}
+	payload, err := json.Marshal(current)
+	if err != nil {
+		return SessionDisplayMeta{}, err
+	}
+	if err := store.router.SaveSessionDisplayMetaWorkspace(projectID, payload); err != nil {
+		return SessionDisplayMeta{}, err
+	}
+	return entry, nil
+}
+
 // PermissionAllowDesktop 读取单个会话的「允许操作电脑」开关（缺省 false）。
 func (store *SessionMetaStore) PermissionAllowDesktop(projectID, sessionID string) (bool, error) {
 	metas, err := store.Meta(projectID)
@@ -258,6 +296,15 @@ func (store *SessionMetaStore) PermissionAllowDesktop(projectID, sessionID strin
 		return false, err
 	}
 	return metas[sessionID].PermissionAllowDesktop, nil
+}
+
+// PermissionAllowNet 读取单个会话的「允许联网」开关（缺省 false）。
+func (store *SessionMetaStore) PermissionAllowNet(projectID, sessionID string) (bool, error) {
+	metas, err := store.Meta(projectID)
+	if err != nil {
+		return false, err
+	}
+	return metas[sessionID].PermissionAllowNet, nil
 }
 
 // load 读取 blob；调用方持有 mu。缺键/反序列化失败都按"无元数据"处理：展示

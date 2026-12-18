@@ -48,6 +48,9 @@ type Switches interface {
 	SetPermissionProfile(ctx context.Context, profile string) (string, error)
 	// SetAllowDesktop 切视图会话的「允许操作电脑」开关并返回真正生效的值。
 	SetAllowDesktop(ctx context.Context, on bool) (bool, error)
+	// SetAllowNet 切视图会话的「允许联网」开关并返回真正生效的值。
+	// 它不是第五个模式：只决定 workspace_write 档的沙箱效果表是否含 Net。
+	SetAllowNet(ctx context.Context, on bool) (bool, error)
 	SwitchEffort(ctx context.Context, level string) error
 	SetReasoningEffort(ctx context.Context, effort string) error
 	SetLoopLimit(ctx context.Context, limit int) error

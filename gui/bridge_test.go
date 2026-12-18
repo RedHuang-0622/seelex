@@ -75,6 +75,7 @@ type fakeApplication struct {
 	selectedPlugin     string
 	selectedProfile    string
 	selectedDesktop    bool
+	selectedNet        bool
 	loadedHistory      int
 	loadedLatest       bool
 	suggestionsInput   string
@@ -371,6 +372,11 @@ func (fake *fakeApplication) SetPermissionProfile(_ context.Context, profile str
 }
 func (fake *fakeApplication) SetAllowDesktop(_ context.Context, on bool) (bool, error) {
 	fake.selectedDesktop = on
+	return on, nil
+}
+
+func (fake *fakeApplication) SetAllowNet(_ context.Context, on bool) (bool, error) {
+	fake.selectedNet = on
 	return on, nil
 }
 func (fake *fakeApplication) SubagentSessionDetail(string) (*application.SubagentDetail, error) {
@@ -1943,9 +1949,11 @@ func TestEmbeddedFrontendExists(t *testing.T) {
 	for _, want := range []string{
 		`invoke("SetPermissionProfile"`,
 		`invoke("SetAllowDesktop"`,
+		`invoke("SetAllowNet"`,
 		`permission_profile`,
 		`permission_profiles`,
 		`allow_desktop`,
+		`allow_net`,
 	} {
 		if !strings.Contains(string(script), want) {
 			t.Fatalf("四模式入口必须接线，脚本缺少 %q", want)

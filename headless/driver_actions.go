@@ -383,6 +383,17 @@ func (policy *driverPolicy) SetAllowDesktop(on bool) (bool, error) {
 	return policy.actions.SetAllowDesktopFor(context.Background(), sessionID, on)
 }
 
+func (policy *driverPolicy) SetAllowNet(on bool) (bool, error) {
+	if policy == nil || policy.view == nil {
+		return false, errors.New("headless: policy view is not assembled")
+	}
+	sessionID := strings.TrimSpace(policy.view.SessionID())
+	if sessionID == "" {
+		return false, errors.New("headless: policy command requires a selected session")
+	}
+	return policy.actions.SetAllowNetFor(context.Background(), sessionID, on)
+}
+
 func (policy *driverPolicy) SwitchPlugin(ctx context.Context, name string) error {
 	if policy == nil || policy.view == nil {
 		return errors.New("headless: policy view is not assembled")

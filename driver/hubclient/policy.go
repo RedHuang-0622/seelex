@@ -43,6 +43,18 @@ func (c *Client) SetAllowDesktopFor(ctx context.Context, sessionID string, on bo
 	return boolResult(result)
 }
 
+// SetAllowNetFor 按会话切「允许联网」开关；回执缺 bool 时显式报错（不把"没回执"
+// 当成"关掉了"）。
+func (c *Client) SetAllowNetFor(ctx context.Context, sessionID string, on bool) (bool, error) {
+	result, err := c.policy(ctx, contracthub.MethodPolicyWrite, contracthub.PolicyParams{
+		SessionID: sessionID, Op: contracthub.PolicyOpSetAllowNet, BoolValue: on,
+	})
+	if err != nil {
+		return false, err
+	}
+	return boolResult(result)
+}
+
 func (c *Client) SwitchEffortFor(ctx context.Context, sessionID, level string) error {
 	_, err := c.policy(ctx, contracthub.MethodPolicyWrite, contracthub.PolicyParams{
 		SessionID: sessionID, Op: contracthub.PolicyOpEffort, StringValue: level,

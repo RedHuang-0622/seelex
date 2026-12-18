@@ -145,6 +145,7 @@ func (fake *fakePerf) PerfStats() (application.PerfStats, error) { return fake.s
 type fakePolicy struct {
 	selectedProfile string
 	selectedDesktop bool
+	selectedNet     bool
 	selectedPlugin  string
 }
 
@@ -155,6 +156,11 @@ func (fake *fakePolicy) SetPermissionProfile(profile string) (string, error) {
 
 func (fake *fakePolicy) SetAllowDesktop(on bool) (bool, error) {
 	fake.selectedDesktop = on
+	return on, nil
+}
+
+func (fake *fakePolicy) SetAllowNet(on bool) (bool, error) {
+	fake.selectedNet = on
 	return on, nil
 }
 

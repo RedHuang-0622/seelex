@@ -2,7 +2,7 @@
 
 ## 生态位
 
-permission profile / allow-desktop / effort / plugin 切换用例。主要调用方是
+permission profile / allow-desktop / allow-net / effort / plugin 切换用例。主要调用方是
 `application/assembly` 的兼容 Service、GUI Bridge 和会话装配路径。
 
 本包不拥有配置事实：角色默认账号与 Runtime 账号路由由注入端口实现持有。
@@ -11,8 +11,8 @@ permission profile / allow-desktop / effort / plugin 切换用例。主要调用
 
 - 在持久化失败时回滚 Runtime 角色账号。
 - 为旧 Service 提供可逐方法迁移的窄应用组件。
-- 固定 permission profile（四模式）与「允许操作电脑」开关、Effort 与 Plugin 切换的
-  应用顺序。
+- 固定 permission profile（四模式）与「允许操作电脑」「允许联网」两个会话级能力开关、
+  Effort 与 Plugin 切换的应用顺序。
 - 以 identity alias 暴露 Backend profile 的 `Deps/Gate`，供 core permission-profile
   host 装配。
 - 以 identity alias/forwarder 暴露 Backend limits、Knobs 与 release-window 入口。
@@ -54,8 +54,11 @@ Limits facade 不复制默认表、Knobs 状态或窗口边界，所有语义仍
   折算，未识别的值显式失败，绝不静默落到 `full`。返回 `(生效模式, 被折算的原值, error)`。
 - `SetAllowDesktop` / `SetAllowDesktopFor` 写同一会话的独立收窄开关；它**不是第五个
   模式**，关掉时 Desktop 效果由执行门拒绝。
+- `SetAllowNet` / `SetAllowNetFor` 写同一会话的「允许联网」开关（默认关）；它**不是第五个
+  模式**，只决定 `workspace_write` 档的沙箱效果表是否含 `Net`（`plan` 永不可联网、`full`
+  恒可联网，由上游效果表决定）。写盘失败原样上报。
 - `SetFullAccess` 只写 profile（on → `full`、off → `confirm`），**不**自动打开
-  AllowDesktop；写盘失败原样上报，不再压成 `false`。
+  AllowDesktop / AllowNet；写盘失败原样上报，不再压成 `false`。
 - `EffectivePermissionProfile` 读会话生效模式（含进程默认回退）。
 
 ## 数据流
@@ -153,9 +156,12 @@ go test -race ./application/... -count=1
 - `func (application *SwitchApplication) SetPermissionProfileFor(sessionID, value string) (string, string, error)` — SetPermissionProfileFor persists and applies one permission profile to an
 - `func (application *SwitchApplication) SetAllowDesktop(on bool) (bool, error)` — SetAllowDesktop 切视图会话的「允许操作电脑」收窄开关并返回**真正生效**的值。
 - `func (application *SwitchApplication) SetAllowDesktopFor(sessionID string, on bool) (bool, error)` — SetAllowDesktopFor 设置指定会话的「允许操作电脑」开关。
+- `func (application *SwitchApplication) SetAllowNet(on bool) (bool, error)` — SetAllowNet 切视图会话的「允许联网」开关并返回**真正生效**的值。
+- `func (application *SwitchApplication) SetAllowNetFor(sessionID string, on bool) (bool, error)` — SetAllowNetFor 设置指定会话的「允许联网」开关。
 - `func (application *SwitchApplication) EffectivePermissionProfile(sessionID string) string` — EffectivePermissionProfile returns the effective session profile, including the
 - `func (application *SwitchApplication) normalizeProfileInput(value string) (profile string, foldedFrom string, err error)` — normalizeProfileInput 把用户输入折成四模式 id。
 - `func (application *SwitchApplication) effectiveAllowDesktop(sessionID string) bool` — effectiveAllowDesktop 读当前生效的桌面开关（快照发布用；读面缺失 = false）。
+- `func (application *SwitchApplication) effectiveAllowNet(sessionID string) bool` — effectiveAllowNet 读当前生效的联网开关（快照发布用；读面缺失 = false）。
 - `func (application *SwitchApplication) SwitchEffort(level string) error` — SwitchEffort applies a selected or cycled effort level.
 - `func (application *SwitchApplication) SwitchPlugin(ctx context.Context, name string) error` — SwitchPlugin activates/deactivates one process plugin and rebuilds history.
 - `func (application *SwitchApplication) ReloadPlugins(ctx context.Context) error` — ReloadPlugins 重新扫描插件根并把差异事务式应用（GUI「插件 Skill」页刷新键，
@@ -178,6 +184,7 @@ go test -race ./application/... -count=1
 - `func TestPolicyApplicationSetPermissionProfileStopsOnPersistAndRuntimeErrors(t *testing.T)`
 - `func TestPolicyApplicationSetPermissionProfileDoesNotResolveNonFull(t *testing.T)`
 - `func TestPolicyApplicationSetAllowDesktopWritesIndependentSwitch(t *testing.T)`
+- `func TestPolicyApplicationSetAllowNetWritesIndependentSwitch(t *testing.T)`
 - `func TestPolicyApplicationSwitchEffortRunsFullPath(t *testing.T)`
 - `func TestPolicyApplicationSwitchEffortStopsOnIdleCycleAndApplyErrors(t *testing.T)`
 - `func TestPolicyApplicationSwitchPluginActivatesAndRebuilds(t *testing.T)`

@@ -118,6 +118,7 @@ type ScheduledTaskController interface {
 type PermissionProfileSwitcher interface {
 	SetPermissionProfile(profile string) (string, error)
 	SetAllowDesktop(on bool) (bool, error)
+	SetAllowNet(on bool) (bool, error)
 	SwitchPlugin(ctx context.Context, name string) error
 }
 

@@ -14,13 +14,15 @@ func TestSessionRuntimeOfSelectsAndDetachesSessionFields(t *testing.T) {
 		FullAccess:        true,
 		PermissionProfile: "auto_high",
 		AllowDesktop:      true,
+		AllowNet:          true,
 		ActiveSkills:      []string{"skill-a"},
 		GoalGovernance:    &dto.GoalGovernanceView{History: []dto.GoalHistoryView{{Title: "one"}}},
 		WorkTable:         []model.WorkItem{{ID: "task-1"}},
 	}
 	sessionRuntime := SessionRuntimeOf(runtime)
 	if sessionRuntime.Effort != "high" || !sessionRuntime.FullAccess ||
-		sessionRuntime.PermissionProfile != "auto_high" || !sessionRuntime.AllowDesktop {
+		sessionRuntime.PermissionProfile != "auto_high" || !sessionRuntime.AllowDesktop ||
+		!sessionRuntime.AllowNet {
 		t.Fatalf("session runtime = %+v", sessionRuntime)
 	}
 	sessionRuntime.ActiveSkills[0] = "mutated"

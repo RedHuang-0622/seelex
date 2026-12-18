@@ -80,7 +80,12 @@ func MonoOnlyFaces() []MonoOnlyFace {
 			// 新增 ReloadPlugins（重扫插件根并事务式应用差异）与 ReadPluginDocument
 			// （按需读 plugin.md / README.md / SKILL.md）。两者都属于"当前插件面"，
 			// 与既有 SwitchPlugin 同一判据；宽接口仍未整体作为线上方法交付。
-			PortMethods: 11,
+			//
+			// 11 → 12：新增 SetAllowNet（会话级「允许联网」开关）。它与既有的
+			// SetAllowDesktop 是同一 owner 下的**并列**能力开关（同一判据族：会话级
+			// 用户决定 + 写盘 + 运行时生效），不是新的一种旋钮；宽接口仍未整体
+			// 作为线上方法交付。
+			PortMethods: 12,
 			Live:        []string{"policy.read", "policy.write"},
 			LiveIface:   (*port.SwitchActions)(nil),
 		},

@@ -51,6 +51,10 @@ func (u unwiredPolicy) SetAllowDesktop(bool) (bool, error) {
 	return false, headlessUnwired(u.view, "切换允许操作电脑（SetAllowDesktop）", "policy.write")
 }
 
+func (u unwiredPolicy) SetAllowNet(bool) (bool, error) {
+	return false, headlessUnwired(u.view, "切换允许联网（SetAllowNet）", "policy.write")
+}
+
 func (u unwiredPolicy) SwitchPlugin(context.Context, string) error {
 	return headlessUnwired(u.view, "切换插件（SwitchPlugin）", "policy.write")
 }

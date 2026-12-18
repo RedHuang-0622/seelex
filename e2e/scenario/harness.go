@@ -124,6 +124,7 @@ func (harnessRuntime) PermissionProfile() string {
 }
 func (harnessRuntime) SetPermissionProfileFor(string, string) error                        { return nil }
 func (harnessRuntime) SetAllowDesktopFor(string, bool)                                     {}
+func (harnessRuntime) SetAllowNetFor(string, bool)                                         {}
 func (harnessRuntime) SetRuntimeVisibilityProjection(assemble.RuntimeVisibilityProjection) {}
 func (harnessRuntime) BindProjectRoot(string) error                                        { return nil }
 func (harnessRuntime) UnbindProjectRoot()                                                  {}

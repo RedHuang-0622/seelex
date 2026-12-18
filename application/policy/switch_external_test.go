@@ -48,7 +48,7 @@ func TestPolicyApplicationDelegatesPolicyOperations(t *testing.T) {
 			return string(dto.PermissionProfileFull)
 		},
 		ResolveApprovals: func(string) {},
-		PublishProfile:   func(string, string, bool) { calls = append(calls, "publish") },
+		PublishProfile:   func(string, string, bool, bool) { calls = append(calls, "publish") },
 	})
 
 	skill, err := application.ActivateSkill("review")
@@ -102,7 +102,7 @@ func TestPolicyApplicationFullAccessWritesProfileOnly(t *testing.T) {
 		SetRuntimeDesktop:   func(string, bool) error { return nil },
 		EffectiveProfile:    func(string) string { return string(dto.PermissionProfileFull) },
 		ResolveApprovals:    func(string) {},
-		PublishProfile:      func(string, string, bool) {},
+		PublishProfile:      func(string, string, bool, bool) {},
 	})
 	if enabled, err := application.SetFullAccess(true); !enabled || err != nil {
 		t.Fatalf("SetFullAccess(true) = %v, %v", enabled, err)
@@ -150,7 +150,7 @@ func TestPolicyApplicationSetPermissionProfileFullPath(t *testing.T) {
 		ResolveApprovals: func(sessionID string) {
 			calls = append(calls, "resolve")
 		},
-		PublishProfile: func(sessionID, profile string, allowDesktop bool) {
+		PublishProfile: func(sessionID, profile string, allowDesktop, allowNet bool) {
 			calls = append(calls, "publish:"+profile+":"+boolWord(allowDesktop))
 		},
 	})
@@ -187,7 +187,7 @@ func TestPolicyApplicationSetPermissionProfileFoldsLegacyValue(t *testing.T) {
 		EffectiveProfile:      func(string) string { return string(dto.PermissionProfileAutoHigh) },
 		EffectiveAllowDesktop: func(string) bool { return false },
 		ResolveApprovals:      func(string) {},
-		PublishProfile:        func(string, string, bool) {},
+		PublishProfile:        func(string, string, bool, bool) {},
 	})
 
 	effective, foldedFrom, err := application.SetPermissionProfile(" AUTO ")
@@ -253,7 +253,7 @@ func TestPolicyApplicationSetPermissionProfileForExplicitSession(t *testing.T) {
 		},
 		EffectiveAllowDesktop: func(string) bool { return false },
 		ResolveApprovals:      func(string) {},
-		PublishProfile: func(sessionID, profile string, allowDesktop bool) {
+		PublishProfile: func(sessionID, profile string, allowDesktop, allowNet bool) {
 			calls = append(calls, "publish:"+sessionID+":"+profile+":"+boolWord(allowDesktop))
 		},
 	})
@@ -292,7 +292,7 @@ func TestPolicyApplicationSetPermissionProfileStopsOnPersistAndRuntimeErrors(t *
 				SetRuntimeProfile:    func(string, string) error { return test.runtimeErr },
 				EffectiveProfile:     func(string) string { return string(dto.PermissionProfileConfirm) },
 				ResolveApprovals:     func(string) {},
-				PublishProfile:       func(string, string, bool) {},
+				PublishProfile:       func(string, string, bool, bool) {},
 			})
 
 			_, _, err := application.SetPermissionProfile("auto_high")
@@ -318,7 +318,7 @@ func TestPolicyApplicationSetPermissionProfileDoesNotResolveNonFull(t *testing.T
 		ResolveApprovals: func(string) {
 			t.Fatal("非 full 模式不得自动放行审批")
 		},
-		PublishProfile: func(string, string, bool) {},
+		PublishProfile: func(string, string, bool, bool) {},
 	})
 
 	if _, _, err := application.SetPermissionProfile("auto_high"); err != nil {
@@ -342,7 +342,7 @@ func TestPolicyApplicationSetAllowDesktopWritesIndependentSwitch(t *testing.T) {
 			return nil
 		},
 		EffectiveProfile: func(string) string { return string(dto.PermissionProfileFull) },
-		PublishProfile: func(sessionID, profile string, allowDesktop bool) {
+		PublishProfile: func(sessionID, profile string, allowDesktop, allowNet bool) {
 			calls = append(calls, "publish:"+profile+":"+boolWord(allowDesktop))
 		},
 	})
@@ -351,6 +351,42 @@ func TestPolicyApplicationSetAllowDesktopWritesIndependentSwitch(t *testing.T) {
 		t.Fatalf("SetAllowDesktop(true) = %v, %v", got, err)
 	}
 	want := "persist:true,unit:true,runtime:true,publish:full:true"
+	if strings.Join(calls, ",") != want {
+		t.Fatalf("calls = %v, want %s", calls, want)
+	}
+}
+
+// TestPolicyApplicationSetAllowNetWritesIndependentSwitch：「允许联网」是与
+// 「允许操作电脑」**并列**的独立会话级开关：它自己落盘、落槽、落运行时，并发布快照；
+// 它**不**改变权限模式，也不顺手动桌面开关。
+//
+// 事实源：docs/2026-12-18-allow-net-switch/plan.md §1.3（语义表）。
+func TestPolicyApplicationSetAllowNetWritesIndependentSwitch(t *testing.T) {
+	var calls []string
+	application := policy.NewSwitch(policy.SwitchDeps{
+		CurrentViewSessionID: func() string { return "session-a" },
+		PersistAllowNet: func(sessionID string, allow bool) error {
+			calls = append(calls, "persist:"+boolWord(allow))
+			return nil
+		},
+		SetUnitAllowNet: func(sessionID string, allow bool) {
+			calls = append(calls, "unit:"+boolWord(allow))
+		},
+		SetRuntimeAllowNet: func(sessionID string, allow bool) error {
+			calls = append(calls, "runtime:"+boolWord(allow))
+			return nil
+		},
+		EffectiveProfile:      func(string) string { return string(dto.PermissionProfileFull) },
+		EffectiveAllowDesktop: func(string) bool { return false },
+		PublishProfile: func(sessionID, profile string, allowDesktop, allowNet bool) {
+			calls = append(calls, "publish:"+profile+":"+boolWord(allowDesktop)+":"+boolWord(allowNet))
+		},
+	})
+	got, err := application.SetAllowNet(true)
+	if err != nil || !got {
+		t.Fatalf("SetAllowNet(true) = %v, %v", got, err)
+	}
+	want := "persist:true,unit:true,runtime:true,publish:full:false:true"
 	if strings.Join(calls, ",") != want {
 		t.Fatalf("calls = %v, want %s", calls, want)
 	}

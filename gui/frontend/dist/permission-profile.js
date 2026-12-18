@@ -70,3 +70,41 @@ export function profileHint(profile, runtime) {
   const entry = profileCatalog(runtime).find(item => item.id === profile);
   return entry?.description || "";
 }
+
+// ── 「允许联网」开关（与「允许操作电脑」并列的会话级能力开关）──────────────────────
+//
+// 语义表（docs/2026-12-18-allow-net-switch/plan.md §1.3）：
+//
+//   confirm / auto_high → 沙箱是 workspace_write，**由开关决定**能不能出网；
+//   plan                → 沙箱是 read_only，**永不可联网**（开关无效，不是"待生效"）；
+//   full                → 沙箱是 full_access，**恒可联网**，开关在此档无实际作用。
+//
+// 前端只回答"这一格里开关是否真的决定结果"，**不自己判沙箱表**——那张表只有上游
+// defaultpolicy 一份（backend/tool/registry 的 knobsFor 把开关值送进 Env.AllowNet）。
+
+// NET_APPLICABLE_PROFILES 是「开关真的决定结果」的档位集合（= workspace_write 档）。
+const NET_APPLICABLE_PROFILES = Object.freeze(["confirm", "auto_high"]);
+
+// netToggleAppliesTo 报告「允许联网」开关对当前模式是否真的起作用。
+//
+// 只有 workspace_write 档（confirm / auto_high）由开关决定；plan 档永不可联网、
+// full 档恒可联网——两者都不是"开关生效"，不能装成生效。开关**始终可编辑**
+// （用户需要知道"这一档能不能联网"），这里只回答"是否生效"。
+export function netToggleAppliesTo(profile) {
+  return NET_APPLICABLE_PROFILES.includes(profile);
+}
+
+// netToggleHint 返回该档位下「允许联网」开关的如实说明（三态各有各的事实，
+// 不写一句"已开启"就完事——那会让用户以为 plan 档也能联网）。
+export function netToggleHint(profile) {
+  if (netToggleAppliesTo(profile)) {
+    return "此模式下能否联网由「允许联网」开关决定";
+  }
+  if (profile === "plan") {
+    return "计划模式（只读）永不可联网，开关无效";
+  }
+  if (profile === "full") {
+    return "完全访问模式恒可联网，开关在此档无效";
+  }
+  return "联网开关只影响可写档位（确认 / 自主）";
+}

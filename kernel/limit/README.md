@@ -75,7 +75,8 @@ M2-C2；数据根由组合根注入，不再依赖 `package main` 的 flag）；
 归位 `profile/`，宿主面（会话槽、视图锁、执行门、审批面、进程默认模式）经 `Deps` 的窄端口注入；
 门面只留 `service.profileDeps()` 适配与一行转发。M2 当时按 plan §5.9「先内核后域状态」延后，理由
 正是"等内容面在 M5 切分时一起走"——本次即那一步。权限 v2 M3（2026-11-22）把档位（tier）
-整体替换为上游四模式后，包名从 `tier` 改为 `profile`，并新增「允许操作电脑」收窄开关的落地面。
+整体替换为上游四模式后，包名从 `tier` 改为 `profile`，并新增「允许操作电脑」与「允许联网」
+两个会话级能力开关的落地面（两者都不是第五个模式，默认关）。
 
 本轮（M2-A）只搬了 `limits` 家族与进程级快照。
 
@@ -87,7 +88,7 @@ M2-C2；数据根由组合根注入，不再依赖 `package main` 的 flag）；
 | `approval/` | 异步审批 broker（等用户点头的那一格；端口形状在 `contract`，见 [`approval/README.md`](../../backend/limit/approval/README.md)）。 |
 | `overlay/` | 运行时上限覆盖层：界面改过的窗口/开关落成数据根的一份 JSON，启动时叠在 limits 之上（见 [`overlay/README.md`](../../backend/limit/overlay/README.md)）。 |
 | `accountwindow/` | 「每账号上下文窗口」的判据：界面挡位表 + 自定义值校验（见 [`accountwindow/README.md`](../../backend/limit/accountwindow/README.md)）。 |
-| `profile/` | 「主会话权限模式」的落点：生效模式解析 + 会话级持久化编排 + 执行门/审批面/视图快照的落地口径，含「允许操作电脑」收窄开关（宿主面经 `Deps` 注入，见 [`profile/README.md`](profile/README.md)）。 |
+| `profile/` | 「主会话权限模式」的落点：生效模式解析 + 会话级持久化编排 + 执行门/审批面/视图快照的落地口径，含「允许操作电脑」「允许联网」两个会话级能力开关（宿主面经 `Deps` 注入，见 [`profile/README.md`](profile/README.md)）。 |
 | `limits.go` | `limits` 段类型（`Limits` / `SessionStorageLimits` / `AsyncExecLimits` / `ProjectBoardLimits` / `CompactionSummaryLimits` / `TeamLimits` / `RuntimeLimits` / `PluginLimits`）、出厂默认、`LoadLimits` 与启动期校验、窗口判据。 |
 | `active.go` | 进程级生效快照：`active atomic.Pointer[Limits]` + `Apply` / `Get` / `SetSessionReleaseWindow`。 |
 | `knobs.go` | 两条独立拉条（思考强度 / 循环次数）的判据、运行守卫与状态（读数 + 按会话说强度租约）；宿主能力经 `KnobsHost` 注入（M5-R-limitb 从 `application/assembly` 接收者转移而来）。 |

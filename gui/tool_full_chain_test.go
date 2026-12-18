@@ -89,6 +89,7 @@ type guiChainRuntime struct {
 	fullAccess          bool
 	fullAccessBySession map[string]bool
 	sessionAllowDesktop map[string]bool
+	sessionAllowNet     map[string]bool
 }
 
 func (*guiChainRuntime) Model() string                       { return "test-model" }
@@ -134,6 +135,15 @@ func (runtime *guiChainRuntime) SetAllowDesktopFor(sessionID string, allow bool)
 		runtime.sessionAllowDesktop = map[string]bool{}
 	}
 	runtime.sessionAllowDesktop[sessionID] = allow
+	runtime.mu.Unlock()
+}
+
+func (runtime *guiChainRuntime) SetAllowNetFor(sessionID string, allow bool) {
+	runtime.mu.Lock()
+	if runtime.sessionAllowNet == nil {
+		runtime.sessionAllowNet = map[string]bool{}
+	}
+	runtime.sessionAllowNet[sessionID] = allow
 	runtime.mu.Unlock()
 }
 

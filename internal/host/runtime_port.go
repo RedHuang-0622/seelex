@@ -77,6 +77,10 @@ func (port RuntimePort) SetPermissionProfileFor(sessionID, profile string) error
 func (port RuntimePort) SetAllowDesktopFor(sessionID string, allow bool) {
 	port.Runtime.SetAllowDesktopFor(sessionID, allow)
 }
+
+func (port RuntimePort) SetAllowNetFor(sessionID string, allow bool) {
+	port.Runtime.SetAllowNetFor(sessionID, allow)
+}
 func (port RuntimePort) PerSessionExecution() bool {
 	return port.Runtime.PerSessionExecution()
 }

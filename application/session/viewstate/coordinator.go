@@ -41,6 +41,9 @@ type Deps struct {
 	// CurrentAllowDesktop 返回指定会话的「允许操作电脑」开关（默认 false）。
 	// 它不是第五个模式，只是同一个会话上的收窄开关投影。
 	CurrentAllowDesktop func(sessionID string) bool
+	// CurrentAllowNet 返回指定会话的「允许联网」开关（默认 false）。
+	// 它不是第五个模式，只是同一个会话上的能力开关投影。
+	CurrentAllowNet func(sessionID string) bool
 	// ToolPermissionGroups 返回「工具名 → 权限组」目录（进程级读数；runtime
 	// 快照 tool_permission_groups 的数据源，前端工具图标判定唯一数据面）。
 	// 判据唯一在权限路由组表（引擎侧实现，装配处经 contract 端口注入）；
@@ -108,6 +111,7 @@ type Coordinator struct {
 	currentFullAccess        func(string) bool
 	currentPermissionProfile func(string) string
 	currentAllowDesktop      func(string) bool
+	currentAllowNet          func(string) bool
 	currentReasoning         func() string
 	currentLoopLimit         func() int
 	currentSessionID         func() string
@@ -163,6 +167,7 @@ func NewCoordinator(deps Deps) *Coordinator {
 		currentFullAccess:        deps.CurrentFullAccess,
 		currentPermissionProfile: deps.CurrentPermissionProfile,
 		currentAllowDesktop:      deps.CurrentAllowDesktop,
+		currentAllowNet:          deps.CurrentAllowNet,
 		currentReasoning:         deps.CurrentReasoningEffort,
 		currentLoopLimit:         deps.CurrentLoopLimit,
 		currentSessionID:         deps.CurrentSessionID,
@@ -309,6 +314,7 @@ func (c *Coordinator) CollectRuntimeProjectionFor(ctx context.Context, sessionID
 			FullAccess:         c.fullAccessFor(sessionID),
 			PermissionProfile:  c.permissionProfileFor(sessionID),
 			AllowDesktop:       c.allowDesktopFor(sessionID),
+			AllowNet:           c.allowNetFor(sessionID),
 			PermissionProfiles: dto.PermissionProfiles(),
 			VisibleTools:       append([]model.Tool(nil), c.Deps.Runtime.VisibleTools(ctx)...),
 			Skills:             append([]model.SkillInfo(nil), c.Deps.Skills.All()...),
@@ -389,6 +395,14 @@ func (c *Coordinator) permissionProfileFor(sessionID string) string {
 func (c *Coordinator) allowDesktopFor(sessionID string) bool {
 	if c.currentAllowDesktop != nil {
 		return c.currentAllowDesktop(sessionID)
+	}
+	return false
+}
+
+// allowNetFor 返回指定会话的「允许联网」开关（默认 false）。
+func (c *Coordinator) allowNetFor(sessionID string) bool {
+	if c.currentAllowNet != nil {
+		return c.currentAllowNet(sessionID)
 	}
 	return false
 }

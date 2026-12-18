@@ -422,17 +422,20 @@ base 定位仍只读全量一次/turn。语义（乱序 Seq 过滤、顺序保�
 ### session_permission_profile.go
 
 - `func (service *Service) profileDeps() applicationpolicy.ProfileDeps` — profileDeps 装配模式用例的宿主面（每次调用构造一次值语义的 Deps；无状态、无锁）。
-- `func (service *Service) profileGate() applicationpolicy.ProfileGate` — profileGate 返回"把模式与桌面开关写进执行门"的闭包；宿主没装配运行面时整步 no-op
+- `func (service *Service) profileGate() applicationpolicy.ProfileGate` — profileGate 返回"把模式与两个能力开关写进执行门"的闭包；宿主没装配运行面时整步 no-op
 - `func (service *Service) settingPort() session.SessionSettingPort` — settingPort 返回会话端口的可选"会话级用户设置"扩展（未装配 = 模式退回内存态）。
 - `func (units serviceProfileUnits) UnitPermissionProfile(sessionID string) (string, bool)`
 - `func (units serviceProfileUnits) SetUnitPermissionProfile(sessionID, profile string)`
 - `func (units serviceProfileUnits) UnitPermissionAllowDesktop(sessionID string) (bool, bool)`
 - `func (units serviceProfileUnits) SetUnitPermissionAllowDesktop(sessionID string, allow bool)`
+- `func (units serviceProfileUnits) UnitPermissionAllowNet(sessionID string) (bool, bool)`
+- `func (units serviceProfileUnits) SetUnitPermissionAllowNet(sessionID string, allow bool)`
 - `func (view serviceProfileView) ViewSessionID() string`
 - `func (view serviceProfileView) SnapshotSessionID() string`
-- `func (view serviceProfileView) WriteProfile(sessionID, effective string, allowDesktop bool)`
+- `func (view serviceProfileView) WriteProfile(sessionID, effective string, allowDesktop, allowNet bool)`
 - `func (service *Service) persistPermissionProfile(sessionID, profile string) error` — persistPermissionProfile 把模式写进会话级设置（"" = 清除该会话的选择）。
 - `func (service *Service) persistPermissionAllowDesktop(sessionID string, allow bool) error` — persistPermissionAllowDesktop 把「允许操作电脑」开关写进会话级设置。
+- `func (service *Service) persistPermissionAllowNet(sessionID string, allow bool) error` — persistPermissionAllowNet 把「允许联网」开关写进会话级设置。
 - `func (service *Service) readStoredPermissionProfile(sessionID string) string` — readStoredPermissionProfile 读取该会话持久化的权限模式（"" = 从未选择 / 未装配 / 读失败）。
 - `func (service *Service) applyStoredPermissionProfile(sessionID, storedProfile string)` — applyStoredPermissionProfile 把持久化模式与桌面开关落到该会话的内存槽 + 执行门 +
 - `func (service *Service) restorePermissionProfileFor(sessionID string)` — restorePermissionProfileFor 读回并落地该会话的模式与桌面开关（非锁内衔接场合的便捷入口）。
@@ -459,6 +462,7 @@ base 定位仍只读全量一次/turn。语义（乱序 Seq 过滤、顺序保�
 - `func (service *Service) syncSessionReasoningEffort(level string) int` — syncSessionReasoningEffort 把档位对应的 wire 思考强度下发给**跟随会话**的账号
 - `func (service *Service) permissionProfileForSession(sessionID string) string` — permissionProfileForSession 返回指定会话生效的权限模式（G4：Unit 内选择优先；
 - `func (service *Service) permissionAllowDesktopForSession(sessionID string) bool` — permissionAllowDesktopForSession 返回指定会话的「允许操作电脑」开关（默认 false）。
+- `func (service *Service) permissionAllowNetForSession(sessionID string) bool` — permissionAllowNetForSession 返回指定会话的「允许联网」开关（默认 false）。
 - `func (service *Service) fullAccessForSession(sessionID string) bool` — fullAccessForSession 是模式的**兼容派生读面**：full 模式 ⇔ 旧的全权开启。
 - `func (service *Service) syncFullAccessFor(sessionID string)` — syncFullAccessFor 按会话模式同步执行门（G4：chat 起点调用，保证每个
 - `func (service *Service) anyChatRunningLocked() bool` — anyChatRunningLocked 报告是否存在任意会话的运行中聊天。M1 单飞执行

@@ -8,9 +8,12 @@ import (
 )
 
 const (
-	PolicyOpFullAccess              = "switch.full_access"
-	PolicyOpSetPermissionProfile    = "switch.permission_profile"
-	PolicyOpSetAllowDesktop         = "switch.allow_desktop"
+	PolicyOpFullAccess           = "switch.full_access"
+	PolicyOpSetPermissionProfile = "switch.permission_profile"
+	PolicyOpSetAllowDesktop      = "switch.allow_desktop"
+	// PolicyOpSetAllowNet 切会话级「允许联网」开关（默认关）。它是**新增** op：
+	// 旧驱动不发它；旧板收到会显式回 unknown policy op，不会静默当成切换。
+	PolicyOpSetAllowNet             = "switch.allow_net"
 	PolicyOpEffort                  = "switch.effort"
 	PolicyOpReasoningEffort         = "switch.reasoning_effort"
 	PolicyOpLoopLimit               = "switch.loop_limit"
@@ -54,6 +57,7 @@ func (p PolicyParams) Validate() error {
 	}
 	switch strings.TrimSpace(p.Op) {
 	case PolicyOpFullAccess, PolicyOpSetPermissionProfile, PolicyOpSetAllowDesktop,
+		PolicyOpSetAllowNet,
 		PolicyOpEffort, PolicyOpReasoningEffort,
 		PolicyOpLoopLimit, PolicyOpSetSessionReleaseWindow, PolicyOpSessionReleaseWindow,
 		PolicyOpPlugin, PolicyOpPluginsReload, PolicyOpPluginDocument, PolicyOpRoleAccount, PolicyOpSetRoleAccount,
@@ -72,11 +76,13 @@ type PolicyResult struct {
 	StringValue string `json:"string_value,omitempty"`
 	// FoldedFrom 非空表示写侧收到的是旧档位值且已折算：它是原值，StringValue 是
 	// 真正生效的四模式 id（回执据此如实报告折算）。
-	FoldedFrom      string              `json:"folded_from,omitempty"`
-	IntValue        int                 `json:"int_value,omitempty"`
-	Account         string              `json:"account,omitempty"`
-	AccountSet      *bool               `json:"account_set,omitempty"`
-	AllowDesktop    *bool               `json:"allow_desktop,omitempty"`
+	FoldedFrom   string `json:"folded_from,omitempty"`
+	IntValue     int    `json:"int_value,omitempty"`
+	Account      string `json:"account,omitempty"`
+	AccountSet   *bool  `json:"account_set,omitempty"`
+	AllowDesktop *bool  `json:"allow_desktop,omitempty"`
+	// AllowNet 是「允许联网」开关的生效值回执（缺字段 = 没回执，调用方显式报错）。
+	AllowNet        *bool               `json:"allow_net,omitempty"`
 	SettingsVersion uint64              `json:"settings_version,omitempty"`
 	SettingsError   string              `json:"settings_error,omitempty"`
 	PluginDocument  *dto.PluginDocument `json:"plugin_document,omitempty"`

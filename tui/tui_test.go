@@ -62,6 +62,7 @@ func (*fakeApp) SetPermissionProfile(context.Context, string) (string, error) {
 	return "", nil
 }
 func (*fakeApp) SetAllowDesktop(context.Context, bool) (bool, error)       { return false, nil }
+func (*fakeApp) SetAllowNet(context.Context, bool) (bool, error)           { return false, nil }
 func (*fakeApp) SetReasoningEffort(context.Context, string) error          { return nil }
 func (*fakeApp) SetLoopLimit(context.Context, int) error                   { return nil }
 func (*fakeApp) SetSessionReleaseWindow(context.Context, int) (int, error) { return 0, nil }

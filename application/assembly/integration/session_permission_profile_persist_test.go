@@ -27,10 +27,11 @@ type profileMemSessions struct {
 	mu       sync.Mutex
 	profiles map[string]string
 	desktops map[string]bool
+	nets     map[string]bool
 }
 
 func newProfileMemSessions() *profileMemSessions {
-	return &profileMemSessions{profiles: map[string]string{}, desktops: map[string]bool{}}
+	return &profileMemSessions{profiles: map[string]string{}, desktops: map[string]bool{}, nets: map[string]bool{}}
 }
 
 // SessionPermissionProfile 读回会话级模式设置（空 = 该会话从未选择，回退进程默认）。
@@ -66,6 +67,24 @@ func (sessions *profileMemSessions) SetSessionPermissionAllowDesktop(sessionID s
 		sessions.desktops = map[string]bool{}
 	}
 	sessions.desktops[sessionID] = allow
+	return nil
+}
+
+// SessionPermissionAllowNet 读回会话级「允许联网」开关（缺省 false）。
+func (sessions *profileMemSessions) SessionPermissionAllowNet(sessionID string) (bool, error) {
+	sessions.mu.Lock()
+	defer sessions.mu.Unlock()
+	return sessions.nets[sessionID], nil
+}
+
+// SetSessionPermissionAllowNet 写入会话级「允许联网」开关。
+func (sessions *profileMemSessions) SetSessionPermissionAllowNet(sessionID string, allow bool) error {
+	sessions.mu.Lock()
+	defer sessions.mu.Unlock()
+	if sessions.nets == nil {
+		sessions.nets = map[string]bool{}
+	}
+	sessions.nets[sessionID] = allow
 	return nil
 }
 
@@ -144,6 +163,35 @@ func TestPermissionAllowDesktopSurvivesReload(t *testing.T) {
 	}
 	if !after.permissionAllowDesktopForSession("session-1") {
 		t.Fatal("重启后「允许操作电脑」开关未恢复")
+	}
+}
+
+// TestPermissionAllowNetSurvivesReload：「允许联网」与「允许操作电脑」同一套会话级持久化，
+// 跨重启记住且与模式互不覆盖。
+func TestPermissionAllowNetSurvivesReload(t *testing.T) {
+	store := newProfileMemSessions()
+
+	before := newLegacyTestService(t, &fakeEngine{}, withTestSessions(store))
+	if _, _, err := before.components.policyApplication.SetPermissionProfile(string(dto.PermissionProfileConfirm)); err != nil {
+		t.Fatalf("SetPermissionProfile(confirm): %v", err)
+	}
+	if enabled, err := before.components.policyApplication.SetAllowNet(true); err != nil || !enabled {
+		t.Fatalf("SetAllowNet(true) = %v, %v", enabled, err)
+	}
+	if got := store.nets["session-1"]; !got {
+		t.Fatal("「允许联网」开关必须写入会话级设置")
+	}
+	before.components.lifecycleApplication.Shutdown()
+
+	after := newLegacyTestService(t, &fakeEngine{}, withTestSessions(store))
+	if got := after.permissionProfileForSession("session-1"); got != string(dto.PermissionProfileConfirm) {
+		t.Fatalf("重启后模式 = %q, want confirm", got)
+	}
+	if !projectedAllowNet(t, after, "session-1") {
+		t.Fatal("重启后「允许联网」开关未恢复")
+	}
+	if projectedAllowDesktop(t, after, "session-1") {
+		t.Fatal("联网开关恢复不得顺手打开「允许操作电脑」")
 	}
 }
 

@@ -75,7 +75,7 @@ flowchart TB
 | `Command` | 声明含 `Proc` 时取入参 `command` | 同左 |
 | `Escapes` | `ClassifyExec(cmd)` 的 escapes + 路径解析失败 | 同左 |
 | `Opaque` | `PathArgs` 为空且 Effect 含 `FSWrite`/`Proc` | 同左 |
-| `AllowNet` | 宿主网络策略开关（当前无产品入口 → 恒 false） | 同左 |
+| `AllowNet` | 会话级「允许联网」开关（默认 false；`AllowNetFor` 注入读面优先，否则读本门 `sessionAllowNet`）；只交给上游沙箱效果表（`workspace_write` 开关开才含 `Net`，`read_only` 永不含，`full_access` 恒含） | 恒 false（被委派面永不放开出网） |
 
 **两条不可退让的行为**：
 

@@ -23,8 +23,10 @@ import (
 type SettingStore interface {
 	SessionPermissionProfile(sessionID string) (string, error)
 	SessionPermissionAllowDesktop(sessionID string) (bool, error)
+	SessionPermissionAllowNet(sessionID string) (bool, error)
 	SetSessionPermissionProfile(sessionID, profile string) error
 	SetSessionPermissionAllowDesktop(sessionID string, allow bool) error
+	SetSessionPermissionAllowNet(sessionID string, allow bool) error
 }
 
 // Units 是会话槽的读写口（Unit 自带锁）。
@@ -33,6 +35,8 @@ type Units interface {
 	SetUnitPermissionProfile(sessionID, profile string)
 	UnitPermissionAllowDesktop(sessionID string) (bool, bool)
 	SetUnitPermissionAllowDesktop(sessionID string, allow bool)
+	UnitPermissionAllowNet(sessionID string) (bool, bool)
+	SetUnitPermissionAllowNet(sessionID string, allow bool)
 }
 
 // View 是视图侧读写口。
@@ -42,12 +46,12 @@ type Units interface {
 type View interface {
 	ViewSessionID() string
 	SnapshotSessionID() string
-	WriteProfile(sessionID, profile string, allowDesktop bool)
+	WriteProfile(sessionID, profile string, allowDesktop, allowNet bool)
 }
 
-// Gate 把目标会话的生效模式与「允许操作电脑」开关写进执行门（按会话解析）。
-// nil = 不装配。
-type Gate func(sessionID, profile string, allowDesktop bool)
+// Gate 把目标会话的生效模式与两个能力开关（「允许操作电脑」「允许联网」）写进执行门
+// （按会话解析）。nil = 不装配。
+type Gate func(sessionID, profile string, allowDesktop, allowNet bool)
 
 // AutoApproval 是审批面的**窄可选**端口：只需要"按会话开关自动放行"这一件事
 // （结构满足 `contract.ApprovalBroker` / `backend/limit/approval.ApprovalBroker`，
@@ -121,6 +125,20 @@ func (d Deps) EffectiveAllowDesktop(sessionID string) bool {
 	return false
 }
 
+// EffectiveAllowNet 返回指定会话的「允许联网」开关（默认 false）。
+//
+// 它是上游 Env.AllowNet 的宿主取值：workspace_write 档的沙箱效果表只有在这个开关
+// 为 true 时才含 Net（read_only 永不含、full_access 恒含——那两档由上游说了算）。
+func (d Deps) EffectiveAllowNet(sessionID string) bool {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID != "" && d.Units != nil {
+		if allow, ok := d.Units.UnitPermissionAllowNet(sessionID); ok {
+			return allow
+		}
+	}
+	return false
+}
+
 // FullAccessFor 是模式的**兼容派生读面**：full 模式 ⇔ 旧的全权开启。
 // 注意它与「允许操作电脑」无关：full + 开关关闭 = 除电脑操作外全通。
 func (d Deps) FullAccessFor(sessionID string) bool {
@@ -150,6 +168,18 @@ func (d Deps) PersistAllowDesktop(sessionID string, allow bool) error {
 		return nil
 	}
 	return d.Settings.SetSessionPermissionAllowDesktop(sessionID, allow)
+}
+
+// PersistAllowNet 把「允许联网」开关写进会话级设置。
+func (d Deps) PersistAllowNet(sessionID string, allow bool) error {
+	if d.Settings == nil {
+		return nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil
+	}
+	return d.Settings.SetSessionPermissionAllowNet(sessionID, allow)
 }
 
 // Read 读取该会话持久化的权限模式（"" = 从未选择 / 未装配设置端口 / 读失败）。
@@ -212,7 +242,23 @@ func (d Deps) ReadAllowDesktop(sessionID string) bool {
 	return allow
 }
 
-// ApplyStored 把持久化模式与桌面开关落到该会话的内存槽 + 执行门 + 审批自动放行，
+// ReadAllowNet 读取该会话的「允许联网」开关（未装配/读失败 = false）。
+func (d Deps) ReadAllowNet(sessionID string) bool {
+	if d.Settings == nil {
+		return false
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return false
+	}
+	allow, err := d.Settings.SessionPermissionAllowNet(sessionID)
+	if err != nil {
+		return false
+	}
+	return allow
+}
+
+// ApplyStored 把持久化模式与两个能力开关落到该会话的内存槽 + 执行门 + 审批自动放行，
 // 并把**视图会话**的生效模式重算进进程快照。
 //
 // 只写内存态（会话槽/门/审批表/快照字段各自持锁），不阻塞 I/O，因此调用方可以在视图锁
@@ -221,7 +267,7 @@ func (d Deps) ReadAllowDesktop(sessionID string) bool {
 // storedProfile 为空表示"从未选择"：**不写会话槽的模式**（未选择 = 回退进程默认），
 // 但桌面开关与视图快照仍要落地/重算——切换会话后快照里若留着上一个会话的值，
 // 用户看到的就是错的（"以为免审其实要问人"只是别扭，"以为要问人其实免审"是安全问题）。
-func (d Deps) ApplyStored(sessionID, storedProfile string, allowDesktop bool) {
+func (d Deps) ApplyStored(sessionID, storedProfile string, allowDesktop, allowNet bool) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return
@@ -231,6 +277,7 @@ func (d Deps) ApplyStored(sessionID, storedProfile string, allowDesktop bool) {
 		d.setUnitProfile(sessionID, d.fold(trimmed))
 	}
 	d.setUnitAllowDesktop(sessionID, allowDesktop)
+	d.setUnitAllowNet(sessionID, allowNet)
 	d.SyncGateFor(sessionID)
 	d.syncApproval(sessionID)
 	if d.View == nil || d.View.SnapshotSessionID() != sessionID {
@@ -243,13 +290,14 @@ func (d Deps) ApplyStored(sessionID, storedProfile string, allowDesktop bool) {
 // ApplyProfile 把**已校验**的模式与桌面开关落到会话槽 + 执行门 + 审批面（不改视图
 // 快照；快照由调用方按自己的发布口径写）。session 切换恢复（ApplyStored）与用户显式
 // 切模式（门面 SetPermissionProfile）共用这一处落地动作。
-func (d Deps) ApplyProfile(sessionID, profile string, allowDesktop bool) {
+func (d Deps) ApplyProfile(sessionID, profile string, allowDesktop, allowNet bool) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return
 	}
 	d.setUnitProfile(sessionID, d.fold(profile))
 	d.setUnitAllowDesktop(sessionID, allowDesktop)
+	d.setUnitAllowNet(sessionID, allowNet)
 	d.SyncGateFor(sessionID)
 	d.syncApproval(sessionID)
 }
@@ -257,7 +305,7 @@ func (d Deps) ApplyProfile(sessionID, profile string, allowDesktop bool) {
 // RestoreFor 读回并落地该会话的模式与桌面开关（非锁内衔接场合的便捷入口）。
 func (d Deps) RestoreFor(sessionID string) {
 	profile, legacy := d.readStored(sessionID)
-	d.ApplyStored(sessionID, profile, d.ReadAllowDesktop(sessionID))
+	d.ApplyStored(sessionID, profile, d.ReadAllowDesktop(sessionID), d.ReadAllowNet(sessionID))
 	if legacy != "" && profile != "" {
 		// 一次性迁移写回（doc §4.1 S5）：只有旧档位的会话在恢复时改写为模式；
 		// store 的 SetSessionPermissionProfile 同一次写入会清空 legacy 字段，因此
@@ -285,7 +333,7 @@ func (d Deps) SyncViewLocked(sessionID string) {
 	if sessionID == "" || d.View.SnapshotSessionID() != sessionID {
 		return
 	}
-	d.View.WriteProfile(sessionID, d.EffectiveProfile(sessionID), d.EffectiveAllowDesktop(sessionID))
+	d.View.WriteProfile(sessionID, d.EffectiveProfile(sessionID), d.EffectiveAllowDesktop(sessionID), d.EffectiveAllowNet(sessionID))
 }
 
 // SyncGateFor 按会话模式同步执行门（G4：chat 起点调用，保证每个会话都按自己的选择
@@ -302,7 +350,7 @@ func (d Deps) SyncGateFor(sessionID string) {
 	if sessionID == "" {
 		return
 	}
-	d.Gate(sessionID, d.EffectiveProfile(sessionID), d.EffectiveAllowDesktop(sessionID))
+	d.Gate(sessionID, d.EffectiveProfile(sessionID), d.EffectiveAllowDesktop(sessionID), d.EffectiveAllowNet(sessionID))
 }
 
 func (d Deps) setUnitProfile(sessionID, profile string) {
@@ -314,6 +362,12 @@ func (d Deps) setUnitProfile(sessionID, profile string) {
 func (d Deps) setUnitAllowDesktop(sessionID string, allow bool) {
 	if d.Units != nil {
 		d.Units.SetUnitPermissionAllowDesktop(sessionID, allow)
+	}
+}
+
+func (d Deps) setUnitAllowNet(sessionID string, allow bool) {
+	if d.Units != nil {
+		d.Units.SetUnitPermissionAllowNet(sessionID, allow)
 	}
 }
 

@@ -570,6 +570,7 @@ func (service *Service) assemblePolicySwitchApplication(skillActivation applicat
 		CurrentViewSessionID: service.currentViewSessionID,
 		PersistProfile:       service.persistPermissionProfile,
 		PersistAllowDesktop:  service.persistPermissionAllowDesktop,
+		PersistAllowNet:      service.persistPermissionAllowNet,
 		SetUnitProfile: func(sessionID, profile string) {
 			service.ViewMu.Lock()
 			defer service.ViewMu.Unlock()
@@ -579,6 +580,11 @@ func (service *Service) assemblePolicySwitchApplication(skillActivation applicat
 			service.ViewMu.Lock()
 			defer service.ViewMu.Unlock()
 			service.sessionUnitLocked(sessionID).SetPermissionAllowDesktop(allow)
+		},
+		SetUnitAllowNet: func(sessionID string, allow bool) {
+			service.ViewMu.Lock()
+			defer service.ViewMu.Unlock()
+			service.sessionUnitLocked(sessionID).SetPermissionAllowNet(allow)
 		},
 		SetApprovalAuto: func(sessionID string, full bool) {
 			if service.Approval != nil {
@@ -598,17 +604,26 @@ func (service *Service) assemblePolicySwitchApplication(skillActivation applicat
 			service.Deps.Runtime.SetAllowDesktopFor(sessionID, allow)
 			return nil
 		},
+		SetRuntimeAllowNet: func(sessionID string, allow bool) error {
+			if service.Deps.Runtime == nil {
+				return nil
+			}
+			service.Deps.Runtime.SetAllowNetFor(sessionID, allow)
+			return nil
+		},
 		EffectiveProfile:      service.permissionProfileForSession,
 		EffectiveAllowDesktop: service.permissionAllowDesktopForSession,
+		EffectiveAllowNet:     service.permissionAllowNetForSession,
 		ResolveApprovals: func(sessionID string) {
 			if service.Approval != nil {
 				service.Approval.ResolveAllFor(sessionID, contract.ApprovalDecision{OptionID: "allow"})
 			}
 		},
-		PublishProfile: func(sessionID, effective string, allowDesktop bool) {
+		PublishProfile: func(sessionID, effective string, allowDesktop, allowNet bool) {
 			service.ViewMu.Lock()
 			service.Core.Snapshot.Runtime.PermissionProfile = effective
 			service.Core.Snapshot.Runtime.AllowDesktop = allowDesktop
+			service.Core.Snapshot.Runtime.AllowNet = allowNet
 			service.Core.Snapshot.Runtime.FullAccess = dto.PermissionProfileIsFullAccess(effective)
 			revision := service.components.view.BumpLocked()
 			runtime := model.CloneRuntimeState(service.Core.Snapshot.Runtime)

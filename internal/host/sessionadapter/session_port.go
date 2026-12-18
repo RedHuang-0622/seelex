@@ -159,6 +159,34 @@ func (port SessionPort) SetSessionPermissionAllowDesktop(sessionID string, allow
 	return err
 }
 
+// SessionPermissionAllowNet 实现 session.SessionSettingPort：读单会话的
+// 「允许联网」开关（缺省 false）。
+func (port SessionPort) SessionPermissionAllowNet(sessionID string) (bool, error) {
+	if port.Meta == nil {
+		return false, errors.New("session meta storage is not assembled")
+	}
+	projectID := port.resolveMetaProjectForWrite(sessionID)
+	val, err := port.Meta.PermissionAllowNet(projectID, sessionID)
+	if err != nil || val || projectID == "" {
+		return val, err
+	}
+	return port.Meta.PermissionAllowNet("", sessionID)
+}
+
+// SetSessionPermissionAllowNet 实现 session.SessionSettingPort：写单会话的
+// 「允许联网」开关（只动这一格）。
+func (port SessionPort) SetSessionPermissionAllowNet(sessionID string, allow bool) error {
+	if port.Meta == nil {
+		return errors.New("session meta storage is not assembled")
+	}
+	projectID := port.resolveMetaProjectForWrite(sessionID)
+	if projectID != "" {
+		_, _ = port.Meta.MigrateSession("", projectID, sessionID)
+	}
+	_, err := port.Meta.SetPermissionAllowNet(projectID, sessionID, allow)
+	return err
+}
+
 // applySessionMetas 把项目 blob 里的展示元数据盖到目录枚举结果上。缺 blob 或
 // 读失败都不阻断目录：元数据只影响排序与标题显示。
 func (port SessionPort) applySessionMetas(projectID string, infos []model.SessionInfo) []model.SessionInfo {

@@ -73,15 +73,16 @@ func (unit *SessionUnit) SetPermissionProfile(profile string) {
 	unit.mu.Unlock()
 }
 
-// PermissionAllowDesktop 返回本会话的「允许操作电脑」开关（ok=false = 未选择，
-// 等价默认 false）。
+// PermissionAllowDesktop 返回本会话的「允许操作电脑」开关（ok=false = 无会话单元，
+// 等价默认 false；开关与模式选择相互独立，不能拿 permissionProfileSet 当读取门禁，
+// 否则从未显式选过模式的新会话会永远读回 false）。
 func (unit *SessionUnit) PermissionAllowDesktop() (allow bool, ok bool) {
 	if unit == nil {
 		return false, false
 	}
 	unit.mu.Lock()
 	defer unit.mu.Unlock()
-	return unit.permissionAllowDesktop, unit.permissionProfileSet
+	return unit.permissionAllowDesktop, true
 }
 
 // SetPermissionAllowDesktop 写入本会话的「允许操作电脑」开关。
@@ -91,6 +92,27 @@ func (unit *SessionUnit) SetPermissionAllowDesktop(allow bool) {
 	}
 	unit.mu.Lock()
 	unit.permissionAllowDesktop = allow
+	unit.mu.Unlock()
+}
+
+// PermissionAllowNet 返回本会话的「允许联网」开关（ok=false = 无会话单元，等价默认
+// false；与模式选择相互独立，不能拿 permissionProfileSet 当读取门禁）。
+func (unit *SessionUnit) PermissionAllowNet() (allow bool, ok bool) {
+	if unit == nil {
+		return false, false
+	}
+	unit.mu.Lock()
+	defer unit.mu.Unlock()
+	return unit.permissionAllowNet, true
+}
+
+// SetPermissionAllowNet 写入本会话的「允许联网」开关。
+func (unit *SessionUnit) SetPermissionAllowNet(allow bool) {
+	if unit == nil {
+		return
+	}
+	unit.mu.Lock()
+	unit.permissionAllowNet = allow
 	unit.mu.Unlock()
 }
 

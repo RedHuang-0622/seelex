@@ -68,6 +68,7 @@ type SwitchActions interface {
 	SetFullAccessFor(ctx context.Context, sessionID string, on bool) (bool, error)
 	SetPermissionProfileFor(ctx context.Context, sessionID, profile string) (string, error)
 	SetAllowDesktopFor(ctx context.Context, sessionID string, on bool) (bool, error)
+	SetAllowNetFor(ctx context.Context, sessionID string, on bool) (bool, error)
 	SwitchEffortFor(ctx context.Context, sessionID, level string) error
 	SetReasoningEffortFor(ctx context.Context, sessionID, effort string) error
 	SetLoopLimitFor(ctx context.Context, sessionID string, limit int) error

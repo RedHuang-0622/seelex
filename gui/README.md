@@ -65,7 +65,7 @@ flowchart TB
     subgraph FACES["Bridge 暴露的调用面"]
         F1["聊天与会话：Submit / BeginNewSession / ResumeSession / ForkSessionLatest / EditUserMessageAndFork"]
         F2["审批：ResolveInteraction"]
-        F3["运行时：SetPermissionProfile（四模式） / SetAllowDesktop（允许操作电脑）"]
+        F3["运行时：SetPermissionProfile（四模式） / SetAllowDesktop（允许操作电脑） / SetAllowNet（允许联网）"]
         F4["团队与目标：team.* / goal.*"]
         F5["文件：工作树列举与内容详情"]
     end
@@ -511,20 +511,23 @@ Bridge 不保存 `currentSessionID` 副本。顺序的唯一事实是会话
 
 Bridge 方法只做参数转换和调用，不维护镜像业务状态。DSN 等敏感配置必须由 backend redaction 后再返回 renderer。
 
-**主会话权限模式与桌面开关（会话粒度）**：`Bridge.SetPermissionProfile(profile)` 转发到
+**主会话权限模式与能力开关（会话粒度）**：`Bridge.SetPermissionProfile(profile)` 转发到
 `Application.SetPermissionProfile`，返回**真正生效**的四模式（`confirm` / `auto_high` /
 `plan` / `full`；前端不得靠"取反本地旧状态"猜方向：快照滞后一格时会把模式画错）；旧档位
 值由后端折算，未识别值显式报错。`Bridge.SetAllowDesktop(on)` 是同一会话上的「允许操作
 电脑」收窄开关，**不是第五个模式**，同样返回真正生效值（`full` + 关闭 = 除电脑操作外全通）。
-headless 上也暴露同名 `SetPermissionProfile` / `SetAllowDesktop` RPC
+`Bridge.SetAllowNet(on)` 是同级的「允许联网」开关（默认关）：它不是第五个模式，只决定
+`confirm` / `auto_high`（`workspace_write`）下能否出网；`plan` 永不可联网、`full` 恒可联网，
+开关在这两档无实际作用（前端按 `netToggleAppliesTo` / `netToggleHint` 如实说明）。
+headless 上也暴露同名 `SetPermissionProfile` / `SetAllowDesktop` / `SetAllowNet` RPC
 （`headless/driver_actions.go`），用例
 `gui/headless_permission_test.go:TestHeadlessSetPermissionProfileDispatch`。四模式目录由后端
 下发（`RuntimeState.permission_profiles`），前端只按序渲染；chip / 开关的纯解析口径抽在
 `frontend/dist/permission-profile.js`（`node --test` 用例
 `frontend/dist/permission-profile.test.mjs`），app.js 只负责 DOM 写入。模式与开关的**归属与
 落盘**不在 GUI：由 `application/assembly` 按会话写入会话级设置并跨重启读回（见
-`store/README.md`），GUI 只是三个切换入口之一（composer 四模式 chip + `#allow-desktop`
-开关、CLI `/permission`、headless RPC）。
+`store/README.md`），GUI 只是切换入口之一（composer 四模式 chip + `#allow-desktop` +
+并列的「允许联网」开关、CLI `/permission`、headless RPC）。
 
 ## masteragent 工作台（Dot 面板，v26/v26.1）
 
@@ -838,6 +841,7 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (bridge *Bridge) SetFullAccess(on bool) (bool, error)` — SetFullAccess 切换全权模式并返回**真正生效的值**：前端据此渲染开关，
 - `func (bridge *Bridge) SetPermissionProfile(profile string) (string, error)` — SetPermissionProfile 切换视图会话的权限模式（confirm / auto_high / plan / full，
 - `func (bridge *Bridge) SetAllowDesktop(on bool) (bool, error)` — SetAllowDesktop 切换视图会话的「允许操作电脑」收窄开关并返回**真正生效的值**。
+- `func (bridge *Bridge) SetAllowNet(on bool) (bool, error)` — SetAllowNet 切换视图会话的「允许联网」开关并返回**真正生效的值**。
 - `func (bridge *Bridge) SetRoleAccount(role, account string) (dto.PermissionRoleInfo, error)` — SetRoleAccount 设置某个角色优先使用的账号，并返回落盘后读回的整行。
 - `func permissionRoleGroups(accounts []model.AccountInfo) ([]string, map[string][]model.AccountInfo)` — permissionRoleGroups 把账号列表按角色归并：返回角色顺序（按账号出现顺序，稳定）
 - `func permissionRoleInfoFor(role string, accounts []model.AccountInfo, current string) dto.PermissionRoleInfo` — permissionRoleInfoFor 组装「按角色」的一行：账号名 + 展示用供应商/模型 + 当前账号。
@@ -973,6 +977,7 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (fake *fakeApplication) SetFullAccess(_ context.Context, on bool) (bool, error)`
 - `func (fake *fakeApplication) SetPermissionProfile(_ context.Context, profile string) (string, error)`
 - `func (fake *fakeApplication) SetAllowDesktop(_ context.Context, on bool) (bool, error)`
+- `func (fake *fakeApplication) SetAllowNet(_ context.Context, on bool) (bool, error)`
 - `func (fake *fakeApplication) SubagentSessionDetail(string) (*application.SubagentDetail, error)`
 - `func (fake *fakeApplication) ScheduleTask(_ context.Context, spec assemble.ScheduledTaskSpec) (*assemble.ScheduledTaskStatus, error)`
 - `func (fake *fakeApplication) UpdateScheduledTask(_ context.Context, id string, spec assemble.ScheduledTaskSpec) (*assemble.ScheduledTaskStatus, error)`
@@ -1110,6 +1115,7 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (fake fakeSwitches) SetFullAccess(ctx context.Context, on bool) (bool, error)`
 - `func (fake fakeSwitches) SetPermissionProfile(ctx context.Context, profile string) (string, error)`
 - `func (fake fakeSwitches) SetAllowDesktop(ctx context.Context, on bool) (bool, error)`
+- `func (fake fakeSwitches) SetAllowNet(ctx context.Context, on bool) (bool, error)`
 - `func (fake fakeSwitches) SwitchEffort(level string) error`
 - `func (fake fakeSwitches) SetReasoningEffort(effort string) error`
 - `func (fake fakeSwitches) SetLoopLimit(limit int) error`
@@ -1194,6 +1200,7 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (fake *fakePerf) PerfStats() application.PerfStats`
 - `func (fake *fakePolicy) SetPermissionProfile(profile string) (string, error)`
 - `func (fake *fakePolicy) SetAllowDesktop(on bool) (bool, error)`
+- `func (fake *fakePolicy) SetAllowNet(on bool) (bool, error)`
 - `func newHeadlessTestOwners() *headlessTestOwners`
 
 ### headless_role_test.go
@@ -1341,6 +1348,7 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (*guiChainRuntime) SetParentEvidenceProjection(assemble.ParentEvidenceProjection)`
 - `func (runtime *guiChainRuntime) PermissionProfile() string`
 - `func (runtime *guiChainRuntime) SetAllowDesktopFor(sessionID string, allow bool)`
+- `func (runtime *guiChainRuntime) SetAllowNetFor(sessionID string, allow bool)`
 - `func (runtime *guiChainRuntime) SetPermissionProfileFor(sessionID, profile string) error`
 - `func (*guiChainRuntime) DrainSubagentContexts() []string`
 - `func (*guiChainRuntime) SetSubagentPolicy(dto.SubagentPolicy)`

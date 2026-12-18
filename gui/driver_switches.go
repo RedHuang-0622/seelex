@@ -48,6 +48,14 @@ func (d *driverSwitches) SetAllowDesktop(ctx context.Context, on bool) (bool, er
 	return d.actions.SetAllowDesktopFor(ctx, id, on)
 }
 
+func (d *driverSwitches) SetAllowNet(ctx context.Context, on bool) (bool, error) {
+	id, err := d.sessionID()
+	if err != nil {
+		return false, err
+	}
+	return d.actions.SetAllowNetFor(ctx, id, on)
+}
+
 func (d *driverSwitches) SwitchEffort(ctx context.Context, level string) error {
 	id, err := d.sessionID()
 	if err != nil {

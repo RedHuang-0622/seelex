@@ -15,8 +15,10 @@ import (
 type fakeUnits struct {
 	profiles map[string]string
 	desktops map[string]bool
+	nets     map[string]bool
 	sets     []string
 	deskSets []string
+	netSets  []string
 }
 
 func (units *fakeUnits) UnitPermissionProfile(sessionID string) (string, bool) {
@@ -49,6 +51,23 @@ func (units *fakeUnits) SetUnitPermissionAllowDesktop(sessionID string, allow bo
 	units.deskSets = append(units.deskSets, sessionID+"="+value)
 }
 
+func (units *fakeUnits) UnitPermissionAllowNet(sessionID string) (bool, bool) {
+	value, ok := units.nets[sessionID]
+	return value, ok
+}
+
+func (units *fakeUnits) SetUnitPermissionAllowNet(sessionID string, allow bool) {
+	if units.nets == nil {
+		units.nets = map[string]bool{}
+	}
+	units.nets[sessionID] = allow
+	value := "off"
+	if allow {
+		value = "on"
+	}
+	units.netSets = append(units.netSets, sessionID+"="+value)
+}
+
 type fakeView struct {
 	viewID     string
 	snapshotID string
@@ -59,21 +78,27 @@ func (view *fakeView) ViewSessionID() string { return view.viewID }
 
 func (view *fakeView) SnapshotSessionID() string { return view.snapshotID }
 
-func (view *fakeView) WriteProfile(sessionID, profile string, allowDesktop bool) {
+func (view *fakeView) WriteProfile(sessionID, profile string, allowDesktop, allowNet bool) {
 	desktop := "off"
 	if allowDesktop {
 		desktop = "on"
 	}
-	view.writes = append(view.writes, sessionID+"="+profile+"/"+desktop)
+	net := "off"
+	if allowNet {
+		net = "on"
+	}
+	view.writes = append(view.writes, sessionID+"="+profile+"/"+desktop+"/"+net)
 }
 
 type fakeSettings struct {
 	stored    map[string]string
 	desktops  map[string]bool
+	nets      map[string]bool
 	readErr   error
 	writeErr  error
 	writes    []string
 	deskWrits []string
+	netWrits  []string
 }
 
 func (settings *fakeSettings) SessionPermissionProfile(sessionID string) (string, error) {
@@ -115,6 +140,29 @@ func (settings *fakeSettings) SetSessionPermissionAllowDesktop(sessionID string,
 		value = "on"
 	}
 	settings.deskWrits = append(settings.deskWrits, sessionID+"="+value)
+	return nil
+}
+
+func (settings *fakeSettings) SessionPermissionAllowNet(sessionID string) (bool, error) {
+	if settings.readErr != nil {
+		return false, settings.readErr
+	}
+	return settings.nets[sessionID], nil
+}
+
+func (settings *fakeSettings) SetSessionPermissionAllowNet(sessionID string, allow bool) error {
+	if settings.writeErr != nil {
+		return settings.writeErr
+	}
+	if settings.nets == nil {
+		settings.nets = map[string]bool{}
+	}
+	settings.nets[sessionID] = allow
+	value := "off"
+	if allow {
+		value = "on"
+	}
+	settings.netWrits = append(settings.netWrits, sessionID+"="+value)
 	return nil
 }
 
@@ -204,28 +252,35 @@ func TestApplyProfileTouchesSlotGateAndApproval(t *testing.T) {
 	deps := Deps{
 		Units:    units,
 		Approval: approval,
-		Gate: func(sessionID, profile string, allowDesktop bool) {
+		Gate: func(sessionID, profile string, allowDesktop, allowNet bool) {
 			desktop := "off"
 			if allowDesktop {
 				desktop = "on"
 			}
-			gates = append(gates, sessionID+"="+profile+"/"+desktop)
+			net := "off"
+			if allowNet {
+				net = "on"
+			}
+			gates = append(gates, sessionID+"="+profile+"/"+desktop+"/"+net)
 		},
 	}
 
-	deps.ApplyProfile("s1", string(dto.PermissionProfileFull), false)
+	deps.ApplyProfile("s1", string(dto.PermissionProfileFull), false, true)
 	if len(units.sets) != 1 || units.sets[0] != "s1=full" {
 		t.Fatalf("会话槽应被写，got %v", units.sets)
 	}
-	if len(gates) != 1 || gates[0] != "s1=full/off" {
-		t.Fatalf("执行门应按会话写（含桌面开关），got %v", gates)
+	if len(units.netSets) != 1 || units.netSets[0] != "s1=on" {
+		t.Fatalf("联网开关应落到会话槽，got %v", units.netSets)
+	}
+	if len(gates) != 1 || gates[0] != "s1=full/off/on" {
+		t.Fatalf("执行门应按会话写（含两个能力开关），got %v", gates)
 	}
 	if len(approval.auto) != 1 || approval.auto[0] != "s1=on" {
 		t.Fatalf("full 模式应打开审批自动放行，got %v", approval.auto)
 	}
 	// 门未装配时其余两处照旧（降级而不是报错）。
 	deps.Gate = nil
-	deps.ApplyProfile("s2", string(dto.PermissionProfileConfirm), false)
+	deps.ApplyProfile("s2", string(dto.PermissionProfileConfirm), false, false)
 	if len(approval.auto) != 2 || approval.auto[1] != "s2=off" {
 		t.Fatalf("confirm 模式应关掉自动放行，got %v", approval.auto)
 	}
@@ -241,25 +296,25 @@ func TestApplyStoredFoldsDirtyValueAndMirrorsView(t *testing.T) {
 		DefaultProfile: func() string { return string(dto.PermissionProfileConfirm) },
 	}
 
-	deps.ApplyStored("s1", "superuser", false)
+	deps.ApplyStored("s1", "superuser", false, false)
 	if len(units.sets) != 1 || units.sets[0] != "s1=confirm" {
 		t.Fatalf("脏值应 fail-closed 到 confirm 并落槽，got %v", units.sets)
 	}
-	if len(view.writes) != 1 || view.writes[0] != "s1=confirm/off" {
+	if len(view.writes) != 1 || view.writes[0] != "s1=confirm/off/off" {
 		t.Fatalf("视图快照仍要重算成生效模式，got %v", view.writes)
 	}
 
 	// 旧档位值：经映射折成 auto_high。
-	deps.ApplyStored("s1", dto.PermissionTierEdit, false)
+	deps.ApplyStored("s1", dto.PermissionTierEdit, false, false)
 	if len(units.sets) != 2 || units.sets[1] != "s1=auto_high" {
 		t.Fatalf("legacy edit 应折成 auto_high，got %v", units.sets)
 	}
-	if view.writes[1] != "s1=auto_high/off" {
+	if view.writes[1] != "s1=auto_high/off/off" {
 		t.Fatalf("快照应重算成新模式，got %v", view.writes)
 	}
 
 	// 空值：不写模式槽，但桌面开关与快照仍落地。
-	deps.ApplyStored("s2", "", true)
+	deps.ApplyStored("s2", "", true, true)
 	if len(units.sets) != 2 {
 		t.Fatalf("空值不得写模式槽，got %v", units.sets)
 	}
@@ -286,7 +341,7 @@ func TestSyncViewLockedOnlyForViewSession(t *testing.T) {
 		t.Fatalf("非视图会话/空 ID 不得写快照，got %v", view.writes)
 	}
 	deps.SyncViewLocked("s1")
-	if len(view.writes) != 1 || view.writes[0] != "s1=full/on" {
+	if len(view.writes) != 1 || view.writes[0] != "s1=full/on/off" {
 		t.Fatalf("视图会话应重算成生效模式与桌面开关，got %v", view.writes)
 	}
 }
@@ -318,6 +373,34 @@ func TestAllowDesktopDefaultsOffAndPersists(t *testing.T) {
 	}
 }
 
+// TestAllowNetDefaultsOffAndPersists：「允许联网」默认 false；持久化后读回；
+// 读失败 fail-closed 到 false（它决定能不能出网，绝不按"宽松"猜）。
+func TestAllowNetDefaultsOffAndPersists(t *testing.T) {
+	units := &fakeUnits{}
+	if got := (Deps{Units: units}).EffectiveAllowNet("s1"); got {
+		t.Fatal("联网开关默认必须是 false")
+	}
+	if got := (Deps{}).EffectiveAllowNet("s1"); got {
+		t.Fatal("空 Deps 的联网开关必须是 false")
+	}
+
+	settings := &fakeSettings{}
+	deps := Deps{Settings: settings}
+	if got := deps.ReadAllowNet("s1"); got {
+		t.Fatal("未写入时读回应是 false")
+	}
+	if err := deps.PersistAllowNet("s1", true); err != nil {
+		t.Fatal(err)
+	}
+	if !deps.ReadAllowNet("s1") {
+		t.Fatal("写入 true 后应读回 true")
+	}
+	settings.readErr = errors.New("unreadable")
+	if deps.ReadAllowNet("s1") {
+		t.Fatal("读失败必须 fail-closed 到 false")
+	}
+}
+
 // TestPersistAndReadDegradeWithoutSettings：未装配端口 = 内存态降级（不报错、读回空）。
 func TestPersistAndReadDegradeWithoutSettings(t *testing.T) {
 	deps := Deps{}
@@ -328,6 +411,9 @@ func TestPersistAndReadDegradeWithoutSettings(t *testing.T) {
 		t.Fatalf("未装配端口应读回空，got %q", got)
 	}
 	if err := deps.PersistAllowDesktop("s1", true); err != nil {
+		t.Fatalf("未装配端口不该报错：%v", err)
+	}
+	if err := deps.PersistAllowNet("s1", true); err != nil {
 		t.Fatalf("未装配端口不该报错：%v", err)
 	}
 

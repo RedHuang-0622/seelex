@@ -746,6 +746,7 @@ content never enters engine history, the visible conversation, or storage.
 - `func (r *Runtime) PermissionProfile() string` — PermissionProfile 返回进程级默认权限模式（装配/诊断面）。
 - `func (r *Runtime) SetPermissionProfileFor(sessionID, profile string) error` — SetPermissionProfileFor 按会话设置权限模式（G4 归属面）：执行门按工具调度 ctx
 - `func (r *Runtime) SetAllowDesktopFor(sessionID string, allow bool)` — SetAllowDesktopFor 按会话设置「允许操作电脑」开关（默认 false）。它不是第五个
+- `func (r *Runtime) SetAllowNetFor(sessionID string, allow bool)` — SetAllowNetFor 按会话设置「允许联网」开关（默认 false）。它不是第五个模式：只决定
 
 ### runtime_plugin.go
 

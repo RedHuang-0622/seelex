@@ -239,6 +239,11 @@ func (service *Service) permissionAllowDesktopForSession(sessionID string) bool 
 	return service.profileDeps().EffectiveAllowDesktop(sessionID)
 }
 
+// permissionAllowNetForSession 返回指定会话的「允许联网」开关（默认 false）。
+func (service *Service) permissionAllowNetForSession(sessionID string) bool {
+	return service.profileDeps().EffectiveAllowNet(sessionID)
+}
+
 // fullAccessForSession 是模式的**兼容派生读面**：full 模式 ⇔ 旧的全权开启。
 func (service *Service) fullAccessForSession(sessionID string) bool {
 	return service.profileDeps().FullAccessFor(sessionID)

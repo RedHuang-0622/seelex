@@ -212,6 +212,45 @@ func TestSessionMetaStoreAllowDesktopIsolation(t *testing.T) {
 	}
 }
 
+// TestSessionMetaStoreAllowNetIsolation：「允许联网」是独立开关——写它不动模式、不动
+// 「允许操作电脑」，写模式也不动它；缺省为 false；关掉后条目在无其它信息时清空。
+func TestSessionMetaStoreAllowNetIsolation(t *testing.T) {
+	router := newSessionGranularRouter(t)
+	meta := NewSessionMetaStore(router)
+
+	if allow, err := meta.PermissionAllowNet("project-net", "sess-a"); err != nil || allow {
+		t.Fatalf("default allowNet = %v err=%v, want false", allow, err)
+	}
+	if _, err := meta.SetPermissionAllowNet("project-net", "sess-a", true); err != nil {
+		t.Fatalf("set allow net: %v", err)
+	}
+	if _, err := meta.SetPermissionProfile("project-net", "sess-a", "plan"); err != nil {
+		t.Fatalf("set profile: %v", err)
+	}
+	if _, err := meta.SetPermissionAllowDesktop("project-net", "sess-a", true); err != nil {
+		t.Fatalf("set allow desktop: %v", err)
+	}
+	metas, err := meta.Meta("project-net")
+	if err != nil {
+		t.Fatalf("meta read: %v", err)
+	}
+	if got := metas["sess-a"]; !got.PermissionAllowNet || !got.PermissionAllowDesktop || got.PermissionProfile != "plan" {
+		t.Fatalf("meta = %+v, want net+desktop on and profile plan", got)
+	}
+	if _, err := meta.SetPermissionAllowNet("project-net", "sess-a", false); err != nil {
+		t.Fatalf("clear allow net: %v", err)
+	}
+	if _, err := meta.SetPermissionAllowDesktop("project-net", "sess-a", false); err != nil {
+		t.Fatalf("clear allow desktop: %v", err)
+	}
+	if _, err := meta.SetPermissionProfile("project-net", "sess-a", ""); err != nil {
+		t.Fatalf("clear profile: %v", err)
+	}
+	if metas, err = meta.Meta("project-net"); err != nil || len(metas) != 0 {
+		t.Fatalf("meta after clearing all switches = %+v err=%v, want empty (Empty() must include PermissionAllowNet)", metas, err)
+	}
+}
+
 // TestSessionMetaStorePermissionProfileReadsLegacyTier：旧会话只有 permission_tier
 // 时，读面把它原样返回（由消费方经唯一映射函数折算成模式）；写入模式后旧键消失，
 // 不会再产生第二份状态。
