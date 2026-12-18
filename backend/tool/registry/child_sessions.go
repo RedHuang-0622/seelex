@@ -33,8 +33,10 @@ const (
 	childOutputWaitCap = 30 * time.Second
 
 	// DefaultSubagentProfileID 是"通用子代理"（内置 Agent Profile `general-purpose`）：
-	// 派发请求里的角色（`profile`）不存在或语法非法时，该子代理回退到它继续派发，
-	// 同时派发回执以异常点名是哪一个子代理没有对应的角色。
+	// **调用方没指定角色**（`profile` 省略或空串）时唯一保留的缺省——空装配的子会话没有
+	// system prompt、没有 plugins，等于"裸跑"，而调用方看到的却是"派发成功"。显式点名了
+	// **不成立**的角色（不存在 / 不可派发 / 语法非法）不回退到这里：那是调用方的决策
+	// 失误，当场报错、不派发（2026-12-18 用户裁决）。
 	DefaultSubagentProfileID = "general-purpose"
 )
 
@@ -65,8 +67,8 @@ type SpawnRequest struct {
 	// Input 是首个回合正文（必填）。
 	Input string
 	// Profile / ToolsPolicy 是可选的下级装配。
-	// Profile 到实现手里时**已经不是空串**：调用方省略 profile 由
-	// ResolveSubagentRole 回退成 general-purpose（空装配 = 裸跑，不留这条路）。
+	// Profile 到实现手里时**已经不是空串**：省略 profile 由 checkSubagentRole 回退成
+	// general-purpose（空装配 = 裸跑）；显式点名了不成立的角色**不会走到这里**（被拒绝）。
 	// ToolsPolicy 到实现手里时已经过 NormalizeToolPolicy 的闭集归一
 	// （"" | readonly | readwrite）；实现不必再判闭集。
 	Profile     string
@@ -170,7 +172,7 @@ func sessionSpawnSchema() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"title":        map[string]interface{}{"type": "string", "description": "行标题兼新会话标题（必填）"},
 			"input":        map[string]interface{}{"type": "string", "description": "首个回合正文（必填）"},
-			"profile":      map[string]interface{}{"type": "string", "description": "可选子代理角色（Agent Profile id，如 backend-coding / general-purpose）；省略或空串 = general-purpose（不会裸跑）；不存在的角色同样回退到 general-purpose，并在回执里点名报错"},
+			"profile":      map[string]interface{}{"type": "string", "description": "可选子代理角色（Agent Profile id，如 backend-coding / general-purpose）；省略或空串 = general-purpose（不会裸跑）；显式指定了不存在或不可派发的角色 = 报错且不派发（请改用已存在的角色 id，或省略本项走通用子代理）"},
 			"tools_policy": map[string]interface{}{"type": "string", "description": "可选工具策略，闭集：readonly（不写盘、不执行命令）|readwrite（沙箱内读/写/执行）；省略或空串 = 交给子会话默认 readonly。其它值（含 full）在派发前显式拒绝"},
 			"milestone":    map[string]interface{}{"type": "string", "description": "可选里程碑 ID 或标题；缺省不挂里程碑，直接挂在上级会话下"},
 		},
@@ -195,9 +197,10 @@ func sessionSpawnDescription() string {
 		"child is attached directly to this session — no plan, milestone, or work item is needed. " +
 		"Pass milestone (id or title) only when the child belongs to one; the milestone gate runs " +
 		"before dispatch and refuses unready dependencies. profile names the child's role (an Agent " +
-		"Profile id); omitting it (or an unknown / malformed role) falls back to general-purpose — a " +
-		"child is never dispatched with no assembly at all — and an unknown role still dispatches " +
-		"with the error naming that child. Manage the child with job_list / " +
+		"Profile id); omitting it falls back to general-purpose — a child is never dispatched with no " +
+		"assembly at all. A profile that names a role which does not exist (or cannot be dispatched) is " +
+		"rejected before dispatch: no child is created and the error names that role, so you can correct " +
+		"the role id and retry. Manage the child with job_list / " +
 		"job_output / job_send / job_kill / job_close."
 }
 
@@ -239,36 +242,64 @@ func ValidSubagentRoleSyntax(role string) bool {
 	return true
 }
 
-// ResolveSubagentRole 做派发期角色校验并给出实际写进 SpawnRequest 的 profile：
+// checkSubagentRole 是派发期角色校验的**唯一判据**（AGENTS.md §8）：空串 = 没指定
+// 角色 → 回退 general-purpose（唯一保留的缺省；省略 profile 是合法用法）；语法非法 /
+// 目录判定不存在或不可派发 → 角色不成立（理由由**目录端口**原样给出）；合法且存在 →
+// 原样返回。
 //
-//   - 空串 = 调用方没指定角色 → **回退到通用子代理 general-purpose**（判据只有一条缺省，
-//     且它不出现在 fault 里：省略 profile 是合法用法，不是异常）；
-//   - 语法非法，或目录里查不到 / 不可派发（如 main）→ 回退到通用子代理
-//     general-purpose，并把"哪一个角色不行、为什么"写进 fault（派发完成后由调用方
-//     作为异常返回；这次派发不回滚——其它有对应角色的子代理照常派发）；
-//   - 合法且存在 → 原样返回，fault 为空。
+// 返回 (profile, reason)：reason 非空 = 角色不成立，调用方必须据此报错且**不派发**。
 //
-// 为什么空串也要回退（而不是原样透传空串 = 不做任何装配）：空装配的子会话没有
-// system prompt、没有 plugins，等于"裸跑"，而调用方看到的是"派发成功"。同一个
-// session_spawn 参数格留出"什么都不装配"的隐式分支，是漏传 profile 时最坏的落点。
-// 因此"没指定"与"指定了一个查不到的角色"在这里归到同一个缺省：general-purpose。
+// 空串要回退（而不是透传 = 不做任何装配）：空装配的子会话没有 system prompt、没有
+// plugins，等于"裸跑"，而调用方看到的却是"派发成功"。
 //
-// resolve 为 nil = 本角色没有可查的角色目录（Dot 纯管家不装配 Agent Profile）：
-// 只做语法检查，profile 原样透传（空串仍按上面的规则回退）。
-func ResolveSubagentRole(role string, resolve func(string) error) (actual, fault string) {
+// 判据与理由词表都留在目录端口那一侧："真实存在且可派发"只有 Agent Profile 目录的
+// ResolveForDispatch 一份（hub 拉起下级读同一份），tool 层不得 import engine 层
+// （backend 内部依赖边是冻结台账），registry 因此不自建角色名单或词表，只透传。
+//
+// resolve 为 nil = 没有可查的角色目录（Dot 纯管家不装配 Agent Profile）：只做语法检查。
+func checkSubagentRole(role string, resolve func(string) error) (profile, reason string) {
 	if role == "" {
 		return DefaultSubagentProfileID, ""
 	}
 	if !ValidSubagentRoleSyntax(role) {
-		return DefaultSubagentProfileID, fmt.Sprintf(
+		return "", fmt.Sprintf(
 			"角色 %q 语法非法（只允许字母、数字与 - _ .，且首字符须为字母或数字；不能含空白或路径分隔符）", role)
 	}
 	if resolve != nil {
 		if err := resolve(role); err != nil {
-			return DefaultSubagentProfileID, fmt.Sprintf("角色 %q 不存在或不可派发（%v）", role, err)
+			return "", fmt.Sprintf("角色 %q 不存在或不可派发：%v", role, err)
 		}
 	}
 	return role, ""
+}
+
+// ResolveSubagentRole 是**既有导出契约**（hub 批量派发 dot.dispatch.create 在用，见
+// boot/hubapp/hub_roles.go）：返回 (effective, fault)——fault 非空 = 角色不成立（附点名
+// 角色的理由），effective 是**回退后**实际生效的角色。
+//
+// 判据只有一份（checkSubagentRole）；"不成立时怎么办"是**调用点策略**：本函数回退，
+// 工具路径 session_spawn 用 resolveStrictSubagentRole（直接拒绝、不派发）。
+func ResolveSubagentRole(role string, resolve func(string) error) (actual, fault string) {
+	profile, reason := checkSubagentRole(role, resolve)
+	if reason != "" {
+		return DefaultSubagentProfileID, reason
+	}
+	return profile, ""
+}
+
+// resolveStrictSubagentRole 是**工具路径**（session_spawn）的角色校验口径：角色不成立
+// 时**当场拒绝**（返回 error），调用方据此**不派发任何子代理**（与 ResolveSubagentRole
+// 的差别只有这条策略，判据同一份）。
+//
+// 为什么工具路径要拒绝（2026-12-18 用户裁决）：显式点名了查不到的角色是"之前的决策
+// 失误"——回退到 general-purpose 会开出一个调用方没点名的工种，还把错误藏进回执。
+func resolveStrictSubagentRole(role string, resolve func(string) error) (profile string, err error) {
+	profile, reason := checkSubagentRole(role, resolve)
+	if reason != "" {
+		return "", fmt.Errorf("%s: %s，未派发任何子代理（请改用已存在的角色 id，或省略 profile 使用通用子代理 %q）",
+			sessionSpawnToolName, reason, DefaultSubagentProfileID)
+	}
+	return profile, nil
 }
 
 // scopedSessionSpawn 派发一个下级会话：里程碑闸门 → 端口 Spawn → 受理回执。
@@ -293,18 +324,21 @@ func (r *Router) scopedSessionSpawn(ctx context.Context, argsJSON string) (strin
 	if r.deps.ChildSessions == nil {
 		return "", fmt.Errorf("%s: 下级会话端口未装配", sessionSpawnToolName)
 	}
-	// 派发期角色校验：请求的角色先过语法检查，再对 Agent Profile 目录落"真实存在
-	// 且可派发"的判据；不成立的子代理回退到通用子代理，异常在派发完成后点名它。
-	profile, roleFault := ResolveSubagentRole(strings.TrimSpace(input.Profile), r.deps.ResolveSubagentProfile)
+	// 派发期角色校验（判据在目录端口那一份，registry 不自建名单）：角色不成立 = 显式
+	// 点名了查不到的角色 → **当场拒绝**，不创建子代理、不落"失败但仍派发"的记录。
+	profile, err := resolveStrictSubagentRole(strings.TrimSpace(input.Profile), r.deps.ResolveSubagentProfile)
+	if err != nil {
+		return "", err
+	}
 	// 派发期工具策略闭集：与 delegatedSandboxFor 共用 NormalizeToolPolicy 那一份归一
 	// （不另写第二份可接受集）。闭集之外的值（含 full）必须在这里就拒绝——放行会让
 	// 它先 accepted 派发成功、到子进程启动期才被拒（sessiondapp 只接受
 	// readonly|readwrite），留下"派发成功但起不来"的破状态；而 delegatedSandboxFor
 	// 对未知值返回 ""（= 不收窄），等于把乱写的值读成 workspace_write。这次拒绝发生在
 	// 调 Spawn 端口之前：没有派发副作用（假端口计数 = 0 可为证）。
-	toolsPolicy, err := NormalizeToolPolicy(input.ToolsPolicy)
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", sessionSpawnToolName, err)
+	toolsPolicy, policyErr := NormalizeToolPolicy(input.ToolsPolicy)
+	if policyErr != nil {
+		return "", fmt.Errorf("%s: %w", sessionSpawnToolName, policyErr)
 	}
 	request := SpawnRequest{
 		Title:       title,
@@ -333,13 +367,6 @@ func (r *Router) scopedSessionSpawn(ctx context.Context, argsJSON string) (strin
 	// 对账是只读发现：Spawn 已在 hub 侧建档，下一次 List 就能看到；这里立刻刷新
 	// 只为了让紧随其后的 job_list 不必再等一轮。失败不影响派发回执。
 	_, _ = r.reconcileChildSessions(ctx)
-	if roleFault != "" {
-		// 角色不存在/非法的子代理**照样派发**（回退到通用子代理），但异常必须点
-		// 名是哪一个子代理、请求的是什么角色，并带上句柄供调用方继续管理；同批
-		// 其它子代理不受影响（每个派发各自过自己的校验）。
-		return "", fmt.Errorf("%s: 子代理「%s」的%s；已改用通用子代理 %q 完成派发（句柄 %s，同批其它子代理不受影响）",
-			sessionSpawnToolName, title, roleFault, DefaultSubagentProfileID, created.SessionID)
-	}
 	return string(mustEncodePayload(asyncPayload{
 		Status: "accepted", Handle: created.SessionID, Kind: "child_session",
 		State:   asyncStateRunning,

@@ -8,6 +8,7 @@
 
 import { escapeHtml, icon } from "./components.js";
 import { renderAvatar } from "./identicon.js";
+import { sectionHeadHtml } from "./section-head.js";
 
 export const ROLE_CATEGORIES = [
   { id: "all", label: "全部" },
@@ -136,6 +137,34 @@ function clean(value) {
   return String(value ?? "").trim();
 }
 
+// ── 图标化的元信息（2026-12-18：不要小字说明，直接用 icon 解释）────────────────
+//
+// 元信息（沙箱档 / 来源）一律用**已注册**图标表达，冗余解释小字删掉；但图形本体是
+// aria-hidden 的，所以每枚图标都必须带可访问名称（aria-label + title）：读屏读到的是
+// 完整文案，hover 也拿得到全文。图标名只从 icon-registry.js 的已注册语义名里取
+// （经 components.js 的 icon() 转发口），本模块不持有第二份图标名单。
+
+// ROLE_POLICY_META 是沙箱档的图标词表（只读 = 锁，读写 = 开锁）。
+// modifier 复用既有 .role-policy-chip 的语义色（只读中性 / 读写成功色）。
+const ROLE_POLICY_META = {
+  readonly: { icon: "lock", label: "沙箱策略：只读", modifier: "is-readonly" },
+  readwrite: { icon: "lock-open", label: "沙箱策略：读写", modifier: "is-readwrite" }
+};
+
+// roleSourceMeta 是来源的图标词表：预置 / 后端下发 / 已定制 / 自定义。
+function roleSourceMeta(role) {
+  if (role?.customized) return { icon: "refresh", label: "来源：已定制" };
+  if (role?.source === "backend") return { icon: "star-outline", label: "来源：后端目录" };
+  if (role?.source === "preset") return { icon: "star", label: "来源：预置目录" };
+  return { icon: "user", label: "来源：自定义" };
+}
+
+// roleMetaIcon 渲染一枚"图标化元信息"：图形 + 可访问名称（aria-label / title）。
+// className 用来挂既有语义 class（如 .role-policy-chip 的只读 / 读写色）。
+function roleMetaIcon(iconName, label, className = "") {
+  return `<span class="chip role-meta-chip${className ? ` ${className}` : ""}" role="img" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${icon(iconName, 13)}</span>`;
+}
+
 function categoryLabelFor(category) {
   const found = ROLE_CATEGORIES.find(c => c.id === category);
   return found ? found.label : (category || "自定义");
@@ -218,14 +247,18 @@ export function renderRoleList(roles = [], selectedID = "", categoryFilter = "al
 
   const rows = filtered.map(role => {
     const isSelected = role.id === selectedID;
-    const policyLabel = role.tools_policy === "readonly" ? "只读" : "读写";
-    return `<button class="stack-button role-entry${isSelected ? " selected" : ""}" type="button" data-role-id="${escapeHtml(role.id)}" aria-pressed="${isSelected}">
+    const policy = ROLE_POLICY_META[role.tools_policy] || ROLE_POLICY_META.readwrite;
+    const source = roleSourceMeta(role);
+    return `<button class="stack-button role-entry${isSelected ? " selected" : ""}" type="button" data-role-id="${escapeHtml(role.id)}" aria-pressed="${isSelected}" title="${escapeHtml(`${role.name}（${role.id}）`)}">
       <span class="role-entry-avatar">${roleAvatar(role.id, 22)}</span>
       <span class="role-entry-copy">
-        <span class="role-entry-title">${escapeHtml(role.name)}</span>
-        <span class="role-entry-id muted">${escapeHtml(role.id)}</span>
+        <span class="role-entry-title" title="${escapeHtml(role.name)}">${escapeHtml(role.name)}</span>
+        <span class="role-entry-id muted" title="${escapeHtml(role.id)}">${escapeHtml(role.id)}</span>
       </span>
-      <span class="chip role-policy-chip is-${escapeHtml(role.tools_policy)}">${escapeHtml(policyLabel)}</span>
+      <span class="role-entry-meta">
+        ${roleMetaIcon(policy.icon, policy.label, `role-policy-chip ${policy.modifier}`)}
+        ${roleMetaIcon(source.icon, source.label)}
+      </span>
     </button>`;
   }).join("");
 
@@ -252,67 +285,82 @@ export function renderRoleManagementPane(role, { plugins = [], presets = PRESET_
   ).join("");
 
   const avatar = roleAvatar(target?.id || "custom-role", 36);
-  const policyBadge = target?.tools_policy === "readonly" ? "只读沙箱" : "读写沙箱";
-  const sourceBadge = isCreating ? "新建自定义" : (target?.customized ? "已定制" : (isPreset ? "预置目录" : "自定义"));
+  const policy = ROLE_POLICY_META[target?.tools_policy] || ROLE_POLICY_META.readwrite;
+  const source = isCreating ? { icon: "plus", label: "来源：新建自定义" } : roleSourceMeta(target);
 
   return `<header class="plugin-management-head role-management-head">
       <div class="role-head-identity">
         <span class="role-head-avatar">${avatar}</span>
-        <div>
+        <div class="role-head-text">
           <span class="eyebrow">Subagent Role</span>
           <h2 id="role-management-title">${isCreating ? "新建子代理 Role" : escapeHtml(target?.name || "子代理 Role 管理")}</h2>
           <p id="role-management-description">${escapeHtml(target?.description || "从预置目录选择子代理 Role 模板，或按项目需求定制系统提示词与能力包。")}</p>
         </div>
       </div>
       <div class="role-head-badges">
-        <span class="chip">${escapeHtml(sourceBadge)}</span>
-        <span class="chip role-policy-chip is-${escapeHtml(target?.tools_policy || "readwrite")}">${escapeHtml(policyBadge)}</span>
+        ${roleMetaIcon(source.icon, source.label)}
+        ${roleMetaIcon(policy.icon, policy.label, `role-policy-chip ${policy.modifier}`)}
       </div>
     </header>
     <div class="role-preset-toolbar">
       <label class="role-preset-picker">
-        <span>预置模板</span>
+        <span class="role-toolbar-label">预置模板</span>
         <select id="role-preset-select" aria-label="从预置目录选择 Role 模板">
           ${presetOptions}
         </select>
       </label>
-      <button id="role-apply-preset" class="secondary" type="button">载入模板</button>
+      <button id="role-apply-preset" class="secondary" type="button">${icon("restore", 14)} 载入模板</button>
     </div>
     <form id="role-editor-form" class="role-editor-form" data-role-editing-id="${escapeHtml(isCreating ? "" : (target?.id || ""))}">
-      <div class="role-editor-grid">
-        <label class="settings-field">Role 标识（ID）
-          <input id="role-edit-id" type="text" value="${escapeHtml(isCreating ? "" : (target?.id || ""))}" placeholder="例如：security-auditor" ${!isCreating && isPreset ? "readonly" : ""} autocomplete="off" />
-        </label>
-        <label class="settings-field">展示名称
-          <input id="role-edit-name" type="text" value="${escapeHtml(isCreating ? "" : (target?.name || ""))}" placeholder="例如：安全审计专家" autocomplete="off" />
-        </label>
-        <label class="settings-field">领域分类
-          <select id="role-edit-category">${categoryOptions}</select>
-        </label>
-        <label class="settings-field">沙箱策略
-          <select id="role-edit-policy">
-            <option value="readwrite"${target?.tools_policy !== "readonly" ? " selected" : ""}>readwrite（读写）</option>
-            <option value="readonly"${target?.tools_policy === "readonly" ? " selected" : ""}>readonly（只读）</option>
-          </select>
-        </label>
-        <label class="settings-field">默认挂载插件（Plugin）
-          <select id="role-edit-plugin">${pluginOptions}</select>
-        </label>
-        <label class="settings-field">技能白名单（Skills，逗号分隔）
-          <input id="role-edit-skills" type="text" value="${escapeHtml((target?.skills || []).join(", "))}" placeholder="可空，例如：impeccable, pdf" autocomplete="off" />
-        </label>
+      <div class="role-form-section">
+        ${sectionHeadHtml("source", "标识")}
+        <div class="role-editor-grid">
+          <label class="settings-field">Role 标识（ID）
+            <input id="role-edit-id" type="text" value="${escapeHtml(isCreating ? "" : (target?.id || ""))}" placeholder="例如：security-auditor" ${!isCreating && isPreset ? "readonly" : ""} autocomplete="off" />
+          </label>
+          <label class="settings-field">展示名称
+            <input id="role-edit-name" type="text" value="${escapeHtml(isCreating ? "" : (target?.name || ""))}" placeholder="例如：安全审计专家" autocomplete="off" />
+          </label>
+          <label class="settings-field">领域分类
+            <select id="role-edit-category">${categoryOptions}</select>
+          </label>
+        </div>
       </div>
-      <label class="settings-field">职责简介
-        <input id="role-edit-desc" type="text" value="${escapeHtml(isCreating ? "" : (target?.description || ""))}" placeholder="一句话说明该子代理的职责边界" autocomplete="off" />
-      </label>
-      <label class="settings-field">岗位系统提示词（System Prompt）
-        <textarea id="role-edit-prompt" rows="6" placeholder="定义该子代理的角色定位、工作纪律与交付标准">${escapeHtml(isCreating ? "" : (target?.system_prompt || ""))}</textarea>
-      </label>
-      <!-- v30 M4/D11：Role 提示词的优化入口（弹出可编辑对比预览卡，确认才回填） -->
-      <button type="button" class="secondary role-optimize-prompt" data-optimize-prompt="subagent_role">${icon("pen-line", 14)} 优化提示词</button>
+      <div class="role-form-section">
+        ${sectionHeadHtml("shield", "能力与策略")}
+        <div class="role-editor-grid">
+          <label class="settings-field">沙箱策略
+            <select id="role-edit-policy">
+              <option value="readwrite"${target?.tools_policy !== "readonly" ? " selected" : ""}>readwrite（读写）</option>
+              <option value="readonly"${target?.tools_policy === "readonly" ? " selected" : ""}>readonly（只读）</option>
+            </select>
+          </label>
+          <label class="settings-field">默认挂载插件（Plugin）
+            <select id="role-edit-plugin">${pluginOptions}</select>
+          </label>
+          <label class="settings-field">技能白名单（Skills，逗号分隔）
+            <input id="role-edit-skills" type="text" value="${escapeHtml((target?.skills || []).join(", "))}" placeholder="可空，例如：impeccable, pdf" autocomplete="off" />
+          </label>
+        </div>
+      </div>
+      <div class="role-form-section">
+        ${sectionHeadHtml("prompt", "提示词")}
+        <label class="settings-field">职责简介
+          <input id="role-edit-desc" type="text" value="${escapeHtml(isCreating ? "" : (target?.description || ""))}" placeholder="一句话说明该子代理的职责边界" autocomplete="off" />
+        </label>
+        <label class="settings-field">岗位系统提示词（System Prompt）
+          <textarea id="role-edit-prompt" rows="6" placeholder="定义该子代理的角色定位、工作纪律与交付标准">${escapeHtml(isCreating ? "" : (target?.system_prompt || ""))}</textarea>
+        </label>
+        <div class="role-prompt-actions">
+          <!-- v30 M4/D11：Role 提示词的优化入口（弹出可编辑对比预览卡，确认才回填） -->
+          <button type="button" class="secondary role-optimize-prompt" data-optimize-prompt="subagent_role">${icon("pen-line", 14)} 优化提示词</button>
+        </div>
+      </div>
       <footer class="role-editor-actions">
-        ${!isCreating && isPreset && target?.customized ? `<button id="role-reset-btn" class="secondary" type="button">恢复预置默认</button>` : ""}
-        ${!isCreating && !isPreset ? `<button id="role-delete-btn" class="secondary" type="button">删除 Role</button>` : ""}
+        <div class="role-action-group">
+          ${!isCreating && isPreset && target?.customized ? `<button id="role-reset-btn" class="secondary" type="button">${icon("refresh", 14)} 恢复预置默认</button>` : ""}
+          ${!isCreating && !isPreset ? `<button id="role-delete-btn" class="danger-button" type="button">${icon("trash", 14)} 删除 Role</button>` : ""}
+        </div>
         <span class="role-editor-spacer"></span>
         <button id="role-save-btn" class="primary" type="submit">${icon("check", 14)} ${isCreating ? "创建 Role" : "保存配置"}</button>
       </footer>

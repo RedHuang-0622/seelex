@@ -154,6 +154,9 @@ GUI 时仍保留原有 systray 语义：`关闭当前前端` 只终止自己；`
 | `dist/page-settings.js` | **设置页**：不另建设置控制器、不复制设置 DOM——把 `index.html` 既有 `#settings-page` 源节点（`.right-detail-source`）原样搬进页面宿主（节点身份不变，app.js 启动时捕获的元素引用与设置控制器继续有效）；控制器装配由 app.js 的 `ensureSettingsView` 在页面挂载完成后经 `onChange` 触发（唯一初始化点），页面模块不调用设置端口。剥离遮罩类与 dialog 角色，`destroy` 归还节点并恢复原状。 |
 | `dist/bridge-api.js` | **前端访问 Wails Bridge 的唯一出口**：`bridgeAPI()` 取 `window.go.gui.Bridge`，`invokeBridge(method, ...args)` 是端口调用的唯一入口；方法不存在或宿主未就绪 = 明确抛错，不假装成功。app.js 与各 `page-*.js` 都从这里取，不各写一份「怎么拿 bridge、失败怎么报」。 |
 | `dist/workspace-changes.js` | 工作区更改的归一化与渲染（Git 页 `page-git.js` 消费）：数据源 `Bridge.WorkspaceChanges(limit)`（后端权威只读元数据：状态字符/路径/重命名原路径/统计，不含 diff/补丁/文件内容）；状态字母与中文标签只从后端 `Kind` 派生，前端不重推 git 语义；已删除文件无字节可读，行不可点。全部文本 escape。 |
+| `dist/roles-view.js` | **子代理 Role 管理视图**（预置目录 + 左栏列表 + 右栏详情表单）。左栏每行是头像 + 名称 + id + **图标化元信息**（沙箱档 / 来源：图形走 `icon-registry.js` 已注册语义名，可访问名称由 `aria-label` + `title` 承载，冗余解释小字不再出现）。右栏详情按**三块语义**分组——「标识 / 能力与策略 / 提示词」——分组头复用 `section-head.js` 的 `sectionHeadHtml`（本视图不写第二套抬头）；表单控件 id（`role-edit-*` / `role-preset-select` / `role-save-btn` 等）与 `data-optimize-prompt="subagent_role"` 钩子保持不变（`app.js` 按 id 取用）。按钮分两层：模板行（选择器 + 载入模板）与底部动作行（次要 / 危险在左、主按钮在右），复用既有 `primary` / `secondary` / `danger-button` class，不新造按钮体系。判据用例：`role-panel-layout.test.mjs` + `roles-view.test.mjs`。 |
+| `dist/role-panel-layout.test.mjs` | **Role 面板重排门禁**（2026-12-18）：分组头逐字等于 `sectionHeadHtml` 的输出（不写第二套抬头）、面板里的图标全部是 `icon-registry.js` 的**注册渲染**（名字写错会静默回落到兜底图标，这条断言专防它）、元信息只留图标 + 可访问名称、按钮按主 / 次 / 危险分层、既有表单 id 与优化钩子不破。 |
+| `dist/horizontal-overflow-gate.test.mjs` | **横向溢出门禁**（2026-12-18）：读**真实** `styles.css`（复用 `css-constitution-gates.mjs` 的 `cssRules`），断言外壳滚动容器的有效 `overflow-x` 不是 `auto|scroll`（只写 `overflow-y` 时它会按规范计算成 `auto`）、列表行带 `min-width: 0` + 尾部省略号契约、Role 面板控件限宽、以及 `overflow-x: auto|scroll` 只出现在白名单里（新增即红，防回潮）。不造 DOM。 |
 | `dist/*.test.mjs` | Node 内置 test runner 契约测试。`trajectory.test.mjs` 覆盖轨迹响应类型分类、配对、过滤、统计、上下文轴分轨布局、前缀注入轨与压缩刻度、轴详情与转义安全。 |
 
 ## 会话切换耗时与角色权限面板退场（2026-11-14 / 2026-11-22）
@@ -201,6 +204,7 @@ GUI 时仍保留原有 systray 语义：`关闭当前前端` 只终止自己；`
 
 - token 层分两条轴：**深浅**（`:root` 浅色 / `:root[data-theme="dark"]` 深色）给表面色（`--bg/panel/surface`）、文本色、描边、语义色（`--status-running/done/failed/info`）、刻度线（`--tick`）、半透明面与投影；**皮肤**（`themes/<skin>.css`）只给品牌（主信号 + 环境渐变，8 个 `--skin-*`），由 styles.css 桥接成 `--accent`/`--on-accent`/`--shell-gradient`。字阶、圆角与间距属基座，不分轴。组件不得硬编码色值；同义状态只允许使用对应语义变量，禁止色值漂移。
 - 字体三角色：界面正文 `--font-ui`，数据/时间戳/状态 `--font-mono`，标签与数字 `--font-display`（Bahnschrift 系测量字）；最小可见字号 10px，数据行 ≥11px，正文不低于 12px。
+- **横向溢出契约（2026-12-18 用户裁决）**：全局不欢迎横向滚动条。两条规则写在 `styles.css` 末尾的「横向溢出契约 + 子代理 Role 面板重排」区块里，**只有这一处**：① 外壳滚动容器**只滚纵向**——原先只写 `overflow-y: auto` 的容器，`overflow-x` 会按 CSS 规范计算成 `auto`（左栏 Role / 联系人列表底部那条横向滚动条就是这么来的：容器 224px、内容 279px），现在显式声明 `overflow-x: hidden`；② 内容**自适应**——网格 / 弹性项补 `min-width: 0`（网格项的 `min-width: auto` 会解析成最小内容尺寸，长 id / 长标题把轨道撑宽），长文本补 `overflow: hidden` + `text-overflow: ellipsis` + `white-space: nowrap`，完整文案由 `title` / hover / 详情页承载（**不删功能**）。故意保留横向滚动的地方只有一处名单：代码块、页签行、宽表、差异视图，以及窄屏下变成横向页签行的设置导航 `.settings-nav`。门禁：`dist/horizontal-overflow-gate.test.mjs`（读真实 `styles.css`，不造 DOM）。
 - 中栏签名：`#trace-rail` 是一条垂直时间基线，消息与 Plan 卡片以打点（`::before` 圆点）挂线；运行中的 Plan 节点只用静态语义线，唯一的循环活动信号是工具名字段上的 1.8s 文字 Shimmer。
 - 界面词统一为中文：就绪 / 执行中 / 排队 / 手动 / 自动改文件 / 自动执行 / 全权；弹窗 eyebrow 不再使用英文机器词。
 - 图标管线：静态按钮以 `data-icon` 占位，启动时由 `components.js` 的

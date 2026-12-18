@@ -12041,3 +12041,160 @@ html[data-workspace-mode="dots"] .agent-conversation-host { display: none !impor
   line-height: 1.5;
 }
 
+/* ============================================================
+   横向溢出契约 + 子代理 Role 面板重排（2026-12-18）
+   ------------------------------------------------------------
+   用户裁决：「全局审查红框出现的横向滚轮支持的问题，我们不欢迎这个
+   布局，并且不要让内容越界，需要做的是自适应布局以及在空间不够的情况下
+   通过省略号省略 tail n 个字」。
+
+   两条规则，**只有这一处**（AGENTS.md §8：同一件事不许有第二份实现）：
+
+   ① 外壳滚动容器**只滚纵向**。原先只写 `overflow-y: auto` 的容器，按 CSS 规范
+      `overflow-x` 会计算成 `auto` —— 于是内容一比容器宽就长出横向滚动条。
+      左栏 Role / 联系人列表底部那条就是这条成因（容器 224px、内容 279px）。
+   ② 内容**自适应**：网格 / 弹性项补 `min-width: 0`（网格项的 `min-width: auto`
+      会解析成最小内容尺寸，长 id / 长标题把轨道撑宽），长文本补
+      `overflow: hidden` + `text-overflow: ellipsis` + `white-space: nowrap`，
+      完整文案由 `title` / hover / 详情页承载（不删功能）。
+
+   例外（故意保留横向滚动的地方，闸门白名单）：代码块、页签行、宽表、差异视图
+   —— 它们的内容本来就比容器宽，横向滚动是功能本身。**设置页导航 `.settings-nav` 也在
+   白名单里**：窄屏（max-width: 640px）它是横向页签行，横向滚动是功能本身。
+   ============================================================ */
+
+/* ① 外壳滚动容器：只滚纵向，不横向。 */
+.contacts-scroll,
+.left-page-section,
+.sessions-section .stack-list,
+.plugin-management,
+.settings-pages,
+.command-results,
+.inline-suggestions,
+.new-project-drafts,
+.composer-file-results,
+.account-add-card,
+.dot-ops-grid,
+.dot-dock-panel,
+.dot-stage-form-body,
+.dot-task-strip,
+#dot-section > .dot-view,
+#dot-windows,
+#team-view {
+  overflow-x: hidden;
+}
+
+/* ② 自适应：网格 / 弹性项不撑宽，长文本走尾部省略号。 */
+.stack-list > .stack-button {
+  min-width: 0;
+}
+
+.role-entry {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.role-entry-copy {
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* ------------------------------------------------------------
+   子代理 Role 面板重排（2026-12-18：分组 / icon 化 / 按钮分层）
+   ------------------------------------------------------------ */
+
+/* 元信息图标：图形本体 aria-hidden，可访问名称由 aria-label + title 承载。 */
+.role-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0 5px;
+}
+
+.role-entry-meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 详情抬头：文字块可收缩（长名省略号由 .role-head-title 之外的 h2 自带）。 */
+.role-head-text {
+  min-width: 0;
+}
+
+/* 表单三组（标识 / 能力与策略 / 提示词）各自成块，块内自适应。 */
+.role-form-section {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.role-editor-grid {
+  min-width: 0;
+}
+
+.role-editor-grid > .settings-field,
+.role-editor-form > .settings-field {
+  min-width: 0;
+}
+
+.role-editor-form input,
+.role-editor-form select,
+.role-editor-form textarea {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* 模板行：选择器可收缩（option 文本很长时不撑宽），按钮固定一档。 */
+.role-preset-toolbar {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.role-preset-picker {
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.role-preset-picker select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.role-toolbar-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* 提示词组的次要动作靠右收口。 */
+.role-prompt-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* 底部动作行：次要 / 危险一组在左，主按钮在右；窄栏允许换行。 */
+.role-editor-actions {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.role-action-group {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 危险按钮在角色面板里显出危险色（复用既有 .danger-button 与语义 token）。 */
+.app-shell .role-editor-actions button.danger-button {
+  color: var(--status-failed);
+  border-color: var(--border-failed);
+  background: var(--tint-failed);
+}

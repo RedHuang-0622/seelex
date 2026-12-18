@@ -236,13 +236,24 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
 
 | 工具 | 副作用 | 口径 |
 |---|---|---|
-| `session_spawn` | 派发 | 建一个下级会话并立刻返回句柄；`title` + `input` 必填，`profile`（子代理角色 = Agent Profile id）与 `milestone` 可选（未就绪的里程碑在派发前拒绝；不带里程碑也能派发）。`profile` 先过语法检查再对 Agent Profile 目录落"真实存在且可派发"判据：不成立时该子代理回退到通用子代理 `general-purpose` 照常派发，回执异常点名称是哪一个子代理缺对应角色（同批其它子代理不受影响） |
+| `session_spawn` | 派发 | 建一个下级会话并立刻返回句柄；`title` + `input` 必填，`profile`（子代理角色 = Agent Profile id）与 `milestone` 可选（未就绪的里程碑在派发前拒绝；不带里程碑也能派发）。`profile` 先过语法检查再对 Agent Profile 目录落"真实存在且可派发"判据：**省略 / 空串** = 未指定角色 → 回退通用子代理 `general-purpose` 照常派发（回执不带异常）；**显式指定但不成立**（不存在 / 不可派发 / 语法非法）→ **派发前直接报错**，不创建子代理、不落一条"失败但仍派发"的记录，错误点名该角色与目录给出的理由（同批其它子代理不受影响） |
 | `goal_milestone` | 写拓扑表 | 在上级会话自己的拓扑表里增改一条里程碑：`id?` / `title?` / `depends_on?` / `status?`，标题与 ID 至少给一个；不要求先有计划，无成员与工作项 |
 | `job_send` | 派发 | 只对下级会话句柄有效，经 `ChildSessions.Send` 投递；`bt-*` 显式报错 |
 | `job_list` | 只读 | 本会话一张表：`bt-*` / `bs-*` 与下级会话行；`state` 过滤；`handle`/`handles` 收窄。不等待、不消费 |
 | `job_output` | 只读 | `bt-*`：未交付增量，**缺省非消费**（游标不动、终态不销项）；`consume:true` 才提交。下级会话：最近一轮读数，`wait_ms` 有界等待（上限 30000，0 = 不等待） |
 | `job_kill` | 停 | `bt-*` 终止进程树/取消级联；下级会话走 `ChildSessions.Stop`。已产出内容**保留可读** |
 | `job_close` | 归档 | `bt-*` 在途先拒、终态销项；下级会话走 `ChildSessions.Close`。**产出/正文保留**（归档 ≠ 删除） |
+
+**派发期角色校验的两种口径**（判据只有一份，"不成立时怎么办"是调用点策略）：
+
+- 判据：`child_sessions.go` 的 `checkSubagentRole` —— 空串 = 未指定 → 回退
+  `general-purpose`；语法非法 / 目录判定不存在或不可派发 → 角色不成立。目录侧的
+  "真实存在且可派发"只有 Agent Profile 目录的 `ResolveForDispatch` 一份（tool 层不得
+  import engine 层，backend 内部依赖边是冻结台账），因此"不存在 / 不可派发"的理由
+  由目录端口原样给出、registry 只透传，不自建第二份名单或词表。
+- **工具路径**（`session_spawn`，`resolveStrictSubagentRole`）：角色不成立 → **当场拒绝、
+  不派发**（2026-12-18 用户裁决：显式点名查不到的角色是调用方的决策失误，回退只会开出
+  一个没点名的工种、还把错误藏进回执）。
 
 两处收尾的差别是刻意的一处：`job_close`/`job_output(consume=true)` 里的**归档**走
 `archiveKeepLog`（保文件），只有"最后一段增量已交付进 transcript"的 `fetch` 终点才走
@@ -476,6 +487,10 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func jobSendSchema() map[string]interface{}`
 - `func sessionSpawnDescription() string`
 - `func jobSendDescription() string`
+- `func ValidSubagentRoleSyntax(role string) bool` — 是角色名的**语法检查**（角色是否真实存在由目录端口判）。
+- `func checkSubagentRole(role string, resolve func(string) error) (profile, reason string)` — 派发期角色校验的**唯一判据**（AGENTS.md §8）。
+- `func ResolveSubagentRole(role string, resolve func(string) error) (actual, fault string)` — 是**既有导出契约**（hub 批量派发 dot.dispatch.create 在用）。
+- `func resolveStrictSubagentRole(role string, resolve func(string) error) (profile string, err error)` — 是**工具路径**（session_spawn）的角色校验口径。
 - `func (r *Router) scopedSessionSpawn(ctx context.Context, argsJSON string) (string, error)` — 派发一个下级会话：里程碑闸门 → 端口 Spawn → 受理回执。
 - `func (r *Router) milestoneGate(ctx context.Context, idOrTitle string) (string, error)` — 在上级进程里查里程碑就绪性；返回要写进指针行的里程碑 ID。
 - `func displayMilestone(milestone Milestone, fallback string) string`
