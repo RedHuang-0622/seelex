@@ -64,9 +64,13 @@ func TestBridgeViewSwitchReadsSnapshotOnce(t *testing.T) {
 			}
 			app.snapshotMu.Lock()
 			calls := app.snapshotCalls - callsBefore
+			invalidations := app.invalidateCalls
 			app.snapshotMu.Unlock()
 			if calls != 1 {
 				t.Fatalf("%s 期间视图快照读面被调用 %d 次，want 1（同一份快照只读一遍：比较、订阅键、ready 基线必须复用）", testCase.name, calls)
+			}
+			if invalidations == 0 {
+				t.Fatalf("%s 切换后没有作废附加读面缓存：旧 observer filter 下投影的目录（empty-draft attached 优先 + 1s TTL）会在新会话首帧复用，导致新建空草稿重复行/缺失", testCase.name)
 			}
 		})
 	}

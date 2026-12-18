@@ -36,7 +36,10 @@ type fakeApplication struct {
 	// 被调用的总次数（snapshotMu 保护）。"一次会话切换只读一遍快照"的读次数
 	// 断言用它对账（见 bridge_snapshot_once_test.go）。
 	snapshotCalls int
-	submitted     string
+	// invalidateCalls 记录观测到的附加读面缓存失效次数（Bridge 换代订阅后
+	// 必须作废旧目录缓存，见 bridge_snapshot_once_test.go）。
+	invalidateCalls int
+	submitted       string
 	// submittedImages 是最近一次带图提交随行的图片元数据（桥面解析后交给 owner
 	// 的那一份）；纯文本提交留空。
 	submittedImages []dto.ComposerImage
@@ -153,6 +156,12 @@ func (fake *fakeApplication) Snapshot(_ context.Context) (application.Snapshot, 
 	snapshot := fake.snapshot
 	fake.snapshotMu.Unlock()
 	return snapshot, nil
+}
+
+func (fake *fakeApplication) InvalidateReadCaches() {
+	fake.snapshotMu.Lock()
+	fake.invalidateCalls++
+	fake.snapshotMu.Unlock()
 }
 func (*fakeApplication) BeginGracefulShutdown(_ context.Context) {}
 func (*fakeApplication) WaitForIdle(context.Context) error       { return nil }

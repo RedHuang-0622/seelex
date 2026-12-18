@@ -461,6 +461,14 @@ func (bridge *Bridge) resubscribeWithSnapshot(snapshot protocol.Snapshot) {
 	bridge.resendTries = 0
 	bridge.stopResendLocked()
 	bridge.mu.Unlock()
+	// 订阅换代后作废驱动侧附加读面缓存：切换前那次快照是在旧 observer filter
+	// 下算的——hub 的 empty-draft 可见性按 attachedSessionIDs 去重（旧空草稿
+	// 优先），且 sessions 读面有 1s TTL。不失效的话切换后的首次 refresh 会复用
+	// 这份陈旧目录（新建空草稿重复行/当前草稿缺失）。新 observer 注册后下一次
+	// 读取由新 filter 重新投影。
+	if invalidator, ok := bridge.deps.ViewSnapshot.(readCacheInvalidator); ok {
+		invalidator.InvalidateReadCaches()
+	}
 	// 换代：旧 relay 在下次取事件时发现代际过期即退出，不投递余量事件。
 	bridge.startRelay(loopContext, emit, subscription, bridge.nextRelayGeneration(), snapshot)
 }

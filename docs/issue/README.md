@@ -13,6 +13,5 @@
 
 ## 当前条目
 
-| 文件 | 主题 | 状态 |
-|---|---|---|
-| [new-session-state-stall.md](new-session-state-stall.md) | 新建会话后界面状态停在等待态，需切换会话才刷新 | 未修复 |
+无（`new-session-state-stall.md` 已于 2026-12-18 修复，结论见
+[`docs/devlog/2026-12-18-new-session-first-turn-convergence.md`](../devlog/2026-12-18-new-session-first-turn-convergence.md)）。

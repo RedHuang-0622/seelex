@@ -78,6 +78,10 @@ export function createGUIClient(options) {
   // 事件应用串行化：缺口补取与快照重拉都是异步的，两条事件并发落地会把
   // lastEventSeq 与 snapshot 交叉写坏。
   let eventChain = Promise.resolve();
+  // 终态对账独立串行链：它只观察收编结果（refresh）并按宽限窗轮询，**不得**
+  // 挂进 eventChain——宽限轮询期间后续实时事件（新回合/新会话首轮）会被串行
+  // 挡住，界面停在等待态、切会话或刷新整页才恢复（docs/issue/new-session-state-stall.md）。
+  let reconcileChain = Promise.resolve();
   // 会话新鲜度诊断计数（只进不出，供角标/控制台；不参与业务状态）。
   // message.delta 流式探针（诊断，不改分发语义；绝不记录 delta 正文）：
   // deltaEvents/deltaChars = 收到次数/字符累计；lastKind/lastDeliverySeq = 最近
@@ -602,7 +606,7 @@ export function createGUIClient(options) {
       diag.terminalReconciles = (diag.terminalReconciles || 0) + 1;
     }
     if (!scheduled) return;
-    eventChain = eventChain.then(() => reconcileTerminalTurns()).catch(() => {});
+    reconcileChain = reconcileChain.then(() => reconcileTerminalTurns()).catch(() => {});
   }
 
   // reconcileTerminalTurns 在**链尾**执行：先轮询探测收编（提交落地即刻吸收，
@@ -1025,9 +1029,19 @@ export function createGUIClient(options) {
           !pendingQueued(entry, snapshot?.chat || {})
       );
       if (!stillWaiting) return;
-      if (snapshot?.session?.id !== sessionID || snapshot?.chat?.running) return;
+      if (snapshot?.session?.id !== sessionID) return;
+      // 即使 chat.running=true 也要刷新一次：事件流若在回合中途停滞（丢帧/
+      // 订阅静默），等待态不能靠用户切换会话才恢复（docs/issue/new-session-state-stall.md）。
+      const wasRunning = Boolean(snapshot?.chat?.running);
       void refresh({ scroll: false }).then(() => {
-        if (attempt < 1) {
+        const remaining = pendingSubmissions.some(entry =>
+          entry.clientMsgID === clientMsgID &&
+          entry.sessionID === sessionID &&
+          !pendingQueued(entry, snapshot?.chat || {}));
+        if (!remaining) return;
+        // 运行中最多再探两次（间隔 3s），非运行态维持原有的一次重试预算。
+        const maxAttempts = wasRunning ? 2 : 1;
+        if (attempt < maxAttempts) {
           schedulePendingWatchdog(clientMsgID, sessionID, 3000, attempt + 1);
         }
       });
@@ -1616,12 +1630,31 @@ function liveTurnProtectsUnsettledRows(candidate, liveTurn) {
     const id = String(row?.id || "");
     if (id === "") return false;
     const authority = authorityByID.get(id);
-    if (!authority || String(authority?.content || "").trim() === "") return true;
+    if (!authority) {
+      // 流式临时 assistant 身份（turn:<turnID>:assistant）在回合收尾后会被
+      // 持久行 message-N 取代；权威里已有覆盖其正文的同角色新行时不再守护它。
+      return !(row?.role === "assistant" && isProvisionalAssistantID(id) &&
+        contentCoveredByAuthority(candidate.conversation || [], row.role, row.content, liveTurn.baselineIDs));
+    }
+    if (String(authority?.content || "").trim() === "") {
+      // 权威同身份占位为空：若这是临时 assistant 身份且权威里已有覆盖正文的
+      // 持久行，同样视为已收编（不能把空占位当未持久化内容顶住整轮）。
+      return !(row?.role === "assistant" &&
+        contentCoveredByAuthority(candidate.conversation || [], row.role, row.content, liveTurn.baselineIDs));
+    }
     // 权威行在，但正文只是已显示的同一段流的旧前缀：overlay 仍有未收编内容，
     // 不得放行（否则收尾刷新把已经画出来的后半段吞掉）。
     return row?.role === "assistant" &&
       assistantContentExtends(authority?.content, row?.content);
   });
+}
+
+// isProvisionalAssistantID 判定 assistant 行身份是否是流式临时占位
+// （turn:<turnID>:assistant）：它只活在实时投影里，回合收尾后的权威快照用
+// 持久 id message-N 表示同一行。把它当成永久 durable 身份会让收编判据永远失败。
+function isProvisionalAssistantID(id) {
+  const value = String(id || "");
+  return value.startsWith("turn:") && value.endsWith(":assistant");
 }
 
 function streamedAssistantContent(liveTurn) {
@@ -1638,8 +1671,9 @@ function assistantSettledRow(message, liveTurn) {
   if (message?.role !== "assistant") return false;
   const durable = String(message?.content || "");
   if (durable.trim() === "") return false;
-  if (liveTurn.durableAssistant) {
-    if (String(message?.id || "") !== liveTurn.durableAssistant.id) return false;
+  const durableID = String(liveTurn.durableAssistant?.id || "");
+  if (durableID !== "" && !isProvisionalAssistantID(durableID)) {
+    if (String(message?.id || "") !== durableID) return false;
     // 同一身份下，已显示的 live 正文若比权威正文更远（同一段流的严格扩展），
     // 权威行还没有覆盖它——此时不能算"到位"。否则 durableTurnAcked 会清空
     // 回合，把提交前进度已经画出来的后半段正文永久丢掉。
@@ -1647,10 +1681,18 @@ function assistantSettledRow(message, liveTurn) {
       String(row?.id || "") === String(message?.id || ""));
     return authorityRowCoversLiveRow(message, liveRow);
   }
-  const streamed = streamedAssistantContent(liveTurn);
-  return streamed.trim() !== "" &&
-    normalizeText(durable).includes(normalizeText(streamed)) &&
-    !liveTurn.baselineIDs.has(String(message?.id || ""));
+  // 没有 durable 身份，或 durable 身份只是流式临时占位（turn:<id>:assistant）：
+  // 权威快照里的助手行可能已换成持久 id message-N，不能按 id 相等否决收编；
+  // 找本轮 live 助手行的正文，要求权威新行（排除回合基线旧行）覆盖它。
+  const liveRow = (liveTurn.rows || []).find(row =>
+    row?.role === "assistant" && String(row?.id || "") === durableID) ||
+    (liveTurn.rows || []).find(row =>
+      row?.role === "assistant" && String(row?.id || "") === `turn:${liveTurn.turnID}:assistant`);
+  const streamed = String(liveRow?.content || streamedAssistantContent(liveTurn) || "");
+  if (liveTurn.baselineIDs.has(String(message?.id || ""))) return false;
+  if (streamed.trim() === "") return true;
+  if (!authorityRowCoversLiveRow(message, liveRow)) return false;
+  return normalizeText(durable).includes(normalizeText(streamed));
 }
 
 // contentCoveredByAuthority 判定乐观行正文是否已被权威投影覆盖（空白规范化后）。
