@@ -1413,8 +1413,8 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .tool-run-head strong { overflow: hidden; font: 600 12px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
 .tool-duration { margin-left: auto; color: var(--muted); font: 12px var(--font-mono); }
 .tool-state { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font: 700 12px var(--font-mono); }
-.tool-run.is-error .tool-state { color: var(--status-failed); }
-.tool-run.is-cancelled .tool-state { color: var(--muted); }
+.tool-run.is-error > .tool-call-summary .tool-state { color: var(--status-failed); }
+.tool-run.is-cancelled > .tool-call-summary .tool-state { color: var(--muted); }
 /* seelex-motion:
    purpose=feedback
    trigger=state-change
@@ -1442,7 +1442,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 }
 .tool-call-summary::-webkit-details-marker { display: none; }
 .tool-call-summary:hover { border-color: var(--border); background: var(--surface-2); }
-.tool-call-row.is-error .tool-call-summary { border-color: var(--border-failed); }
+.tool-call-row.is-error > .tool-call-summary { border-color: var(--border-failed); }
 .tool-call-row:not([open]) {
   border-color: transparent;
   background: transparent;
@@ -5856,7 +5856,7 @@ input[type="checkbox"].ui-switch:disabled {
 .tool-meta { min-width: 0; color: var(--faint); font: 12px/1.35 var(--font-mono); }
 .tool-meta:empty { display: none; }
 .tool-symbol { display: inline-flex; flex: none; color: var(--faint); }
-.tool-run.is-error .tool-symbol { color: var(--status-failed); }
+.tool-run.is-error > .tool-call-summary .tool-symbol { color: var(--status-failed); }
 .tool-state:empty { display: none; }
 
 /* ---------- 轨迹上下文轴（多线谱分轨，横轴=对话顺序+体量） ---------- */
