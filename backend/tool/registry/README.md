@@ -254,6 +254,13 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
 - **工具路径**（`session_spawn`，`resolveStrictSubagentRole`）：角色不成立 → **当场拒绝、
   不派发**（2026-12-18 用户裁决：显式点名查不到的角色是调用方的决策失误，回退只会开出
   一个没点名的工种、还把错误藏进回执）。
+- **hub 批量派发路径**（`dot.dispatch.create`，`boot/hubapp/hub_roles.go` 调既有导出
+  `ResolveSubagentRole`，`application/hub/server/dot_dispatch_rpc.go` 做策略）：角色不成立 →
+  **派发前拒绝该 Worker**（不建会话、不落账）+ 逐项点名（哪个 Worker / 哪个 role / 目录给的
+  理由）的明确报错；同批其它 Worker 照常派发（一个失败不阻断整批）。2026-12-18 与工具路径
+  对齐：显式点名查不到的角色是调用方的决策失误，回退只会开出一个没点名的工种、还把错误藏进
+  回执。没点名角色的 Worker 仍回退 `general-purpose` 照常派发（"不会裸跑"的缺省，两条路径
+  一致）。判据仍是本包那一份 `checkSubagentRole`，hub 侧只转调、不建第二份名单或词表。
 
 两处收尾的差别是刻意的一处：`job_close`/`job_output(consume=true)` 里的**归档**走
 `archiveKeepLog`（保文件），只有"最后一段增量已交付进 transcript"的 `fetch` 终点才走

@@ -56,27 +56,115 @@ func handleDotDispatchList(ctx context.Context, s *Server, _ *connState, frame c
 	return &contracthub.DotDispatchListResult{Records: records}, nil
 }
 
-// resolveDispatchWorkerRole 把 Worker 请求的角色（role_id）过派发期校验：resolve 由
-// 组合根注入（数据根旁的 Agent Profile 目录 + backend/tool/registry.ResolveSubagentRole
-// 的语法检查与回退判据）。空角色 = 未指定，原样落账；未装配校验面（resolve nil）或
-// resolve 未给出有效角色时同样按请求原样落账，不编造角色。
-func resolveDispatchWorkerRole(roleID string, resolve func(string) (string, string)) (effective, fault string) {
-	trimmed := strings.TrimSpace(roleID)
-	if trimmed == "" || resolve == nil {
-		return trimmed, ""
+// dispatchWorkerPlan 是一个通过派发期角色校验的 Worker 的派发计划。
+type dispatchWorkerPlan struct {
+	// Index 是它在请求 workers 数组里的序号（0 起；对外文案用 1 起）。
+	Index int
+	// SessionID 是板侧预生成的 Worker 会话号（只给通过校验的 Worker 派号）。
+	SessionID string
+	// Spec 是落进派发账本的 Worker 规格（RoleID = 判据给出的生效角色）。
+	Spec apphub.DispatchWorkerSpec
+}
+
+// dispatchWorkerRejection 是一个在**派发前**被拒绝的 Worker：显式点名的 role 不成立。
+type dispatchWorkerRejection struct {
+	// Index 是它在请求 workers 数组里的序号（0 起；对外文案用 1 起）。
+	Index int
+	// RoleID 是管家点名的角色（空 = 没点名角色，不会走到拒绝这一支）。
+	RoleID string
+	// TargetWorkspaceID 是该 Worker 本来要挂载的项目工作区（报错点名用）。
+	TargetWorkspaceID string
+	// Reason 是判据给出的原样理由（语法非法 / 目录查不到 / 存在但不可派发）。
+	Reason string
+}
+
+// planDispatchWorkers 把一批 Worker 请求拆成「照常派发」与「派发前拒绝」两拨。
+//
+// 判据只有一份：注入的 ResolveSubagentRole 端口（组合根把它接到数据根旁的 Agent
+// Profile 目录 + backend/tool/registry 的 checkSubagentRole——工具路径 session_spawn
+// 用的是同一条判据）。本文件不自建角色名单、正则或词表，只做**策略**：
+//
+//   - 端口给出 fault（角色不成立）→ 该 Worker **派发前拒绝**：不派会话号、不建会话、
+//     不落账；理由原样交回调用方（不存在 / 存在但不可派发 / 语法非法由判据自己区分，
+//     这里不二次归类、不二次翻译）。
+//   - 端口给出 effective（角色成立；没点名角色时是通用子代理 general-purpose）→ 照常派发。
+//   - 端口未装配（nil）→ 没有角色目录可比对，如实按请求原样落账：不编造角色，也不误拒。
+//
+// 为什么不回退（2026-12-18 用户裁决）：显式点名了查不到的角色是"之前的决策失误"——
+// 回退到 general-purpose 会开出一个调用方没点名的工种，还把错误藏进回执。工具路径
+// session_spawn 已经是这个口径（resolveStrictSubagentRole），这里对齐它。
+func planDispatchWorkers(workers []contracthub.DotDispatchWorkerSpec,
+	resolve func(string) (string, string)) (plans []dispatchWorkerPlan, rejections []dispatchWorkerRejection, err error) {
+	for i, worker := range workers {
+		roleID := strings.TrimSpace(worker.RoleID)
+		effective, fault := roleID, ""
+		if resolve != nil {
+			effective, fault = resolve(roleID)
+		}
+		if fault != "" {
+			rejections = append(rejections, dispatchWorkerRejection{
+				Index:             i,
+				RoleID:            roleID,
+				TargetWorkspaceID: worker.TargetWorkspaceID,
+				Reason:            fault,
+			})
+			continue
+		}
+		if strings.TrimSpace(effective) == "" {
+			effective = roleID
+		}
+		sessionID, genErr := newSessionID()
+		if genErr != nil {
+			return nil, nil, fmt.Errorf("生成 worker 会话号失败: %w", genErr)
+		}
+		plans = append(plans, dispatchWorkerPlan{
+			Index:     i,
+			SessionID: sessionID,
+			Spec: apphub.DispatchWorkerSpec{
+				RoleID:            effective,
+				TargetWorkspaceID: worker.TargetWorkspaceID,
+				TaskPrompt:        worker.TaskPrompt,
+			},
+		})
 	}
-	effective, fault = resolve(trimmed)
-	if strings.TrimSpace(effective) == "" {
-		effective = trimmed
+	return plans, rejections, nil
+}
+
+// dispatchRoleRejectionError 把被拒的 Worker 汇总成一条明确报错：点名是哪个 Worker
+// （序号 + 目标工作区 + 点名的 role）、哪个 role、为什么不成立（判据给的理由原样
+// 带上，不二次翻译），并说明同批其它 Worker 的下场（已照常派发的给出派发单号）。
+//
+// 错误不藏进回执：回执结构逐字不变（批次回执 = 派发单投影），所以"这一批里有人
+// 没派出去"这件事必须走错误通道说清楚，而不是让管家对着少了一行的看板猜。
+func dispatchRoleRejectionError(rejections []dispatchWorkerRejection, dispatched int, dispatchID string) *contracthub.ProtocolError {
+	parts := make([]string, 0, len(rejections))
+	for _, rejection := range rejections {
+		parts = append(parts, fmt.Sprintf("第 %d 个 Worker（目标工作区 %s，role_id=%q）角色不成立：%s",
+			rejection.Index+1, strings.TrimSpace(rejection.TargetWorkspaceID), rejection.RoleID, rejection.Reason))
 	}
-	return effective, fault
+	message := "dot.dispatch.create: " + strings.Join(parts, "；") + "；这些 Worker 未派发（未建会话、未落账）"
+	if dispatched > 0 {
+		message += fmt.Sprintf("；同批其余 %d 个 Worker 已照常派发（派发单 %s）",
+			dispatched, strings.TrimSpace(dispatchID))
+	} else {
+		message += "；同批没有可派发的 Worker，本次未创建任何会话、未落账"
+	}
+	return protocolError(LocalCodeBadFrame, message,
+		"改用已存在的角色 id（Agent Profile 目录里的真实工种），或省略 role_id 使用通用子代理 general-purpose；"+
+			"已照常派发的 Worker 不用重发（用 dot_task_board 看派发单）")
 }
 
 // handleDotDispatchCreate 是 dot.dispatch.create：管家把一条聊天指令（K）派发为
-// 复数 Worker 任务会话（S13）。流程 = 账本落盘（派发即订阅）→ 逐 Worker 建档
-// （dormant 索引行 + 工作区绑定）→ Wake 拉起 seelex-sessiond → 投任务首回合。
-// 个别 Worker spawn 失败不回滚整单：失败者标 interrupted（诚实落账），整单照常
-// 返回——管家看板可见、可 dot_cancel_dispatch 收尾。
+// 复数 Worker 任务会话（S13）。流程 = 派发期角色校验（判据在注入端口那一侧）→
+// 账本落盘（派发即订阅）→ 逐 Worker 建档（dormant 索引行 + 工作区绑定）→
+// Wake 拉起 seelex-sessiond → 投任务首回合。
+//
+// 两条"一个失败不阻断整单"的语义，各有各的落点：
+//   - 个别 Worker spawn 失败不回滚整单：失败者标 interrupted（诚实落账），整单照常
+//     返回——管家看板可见、可 dot_cancel_dispatch 收尾；
+//   - 个别 Worker 的 role 不成立更早一步：**派发前**就把它剔出这一单（不建会话、
+//     不落账），同批其它 Worker 照常派发，剔掉谁、为什么剔，事后用一条明确报错
+//     说清楚（见 dispatchRoleRejectionError）。
 func handleDotDispatchCreate(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	board, refused := s.dispatchPort()
 	if refused != nil {
@@ -90,27 +178,26 @@ func handleDotDispatchCreate(ctx context.Context, s *Server, _ *connState, frame
 	if err := params.Validate(); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "dot.dispatch.create 参数非法: "+err.Error(), err.Error())
 	}
-	workerIDs := make([]string, len(params.Workers))
-	specs := make([]apphub.DispatchWorkerSpec, len(params.Workers))
-	for i := range params.Workers {
-		id, genErr := newSessionID()
-		if genErr != nil {
-			return nil, protocolError(LocalCodeBadFrame, "生成 worker 会话号失败: "+genErr.Error(),
-				"这台机器的 crypto/rand 不可用；这不是可重试的错误")
-		}
-		workerIDs[i] = id
-		// 派发期角色校验：Worker 的 role_id（工种 = 子代理角色）不存在/非法时回退
-		// 通用子代理 general-purpose；这一单照常落账、其它 Worker 照常开工，违规说明
-		// 写日志——管家侧按回执里的 role_id 与请求比对把异常拿回去。
-		roleID, roleFault := resolveDispatchWorkerRole(params.Workers[i].RoleID, s.opts.ResolveSubagentRole)
-		if roleFault != "" {
-			s.logf("dot.dispatch.create: worker[%d] %s", i, roleFault)
-		}
-		specs[i] = apphub.DispatchWorkerSpec{
-			RoleID:            roleID,
-			TargetWorkspaceID: params.Workers[i].TargetWorkspaceID,
-			TaskPrompt:        params.Workers[i].TaskPrompt,
-		}
+	// 派发期角色校验：显式点名的 role 必须真的存在且可派发，否则这个 Worker
+	// **派发前**被剔出这一单（不派会话号、不建会话、不落账）；同批其它 Worker
+	// 照常派发。判据只有一份（注入端口 → Agent Profile 目录 + 工具路径同一条
+	// checkSubagentRole），本层不建角色名单。
+	plans, rejections, planErr := planDispatchWorkers(params.Workers, s.opts.ResolveSubagentRole)
+	if planErr != nil {
+		return nil, protocolError(LocalCodeBadFrame, "dot.dispatch.create "+planErr.Error(),
+			"这台机器的 crypto/rand 不可用；这不是可重试的错误")
+	}
+	if len(plans) == 0 {
+		// 一个都派不出去：整单不落账、不建会话，直接报错（不给"派发成功"的假象）。
+		return nil, dispatchRoleRejectionError(rejections, 0, "")
+	}
+	workerIDs := make([]string, len(plans))
+	specs := make([]apphub.DispatchWorkerSpec, len(plans))
+	prompts := make(map[string]string, len(plans))
+	for i, plan := range plans {
+		workerIDs[i] = plan.SessionID
+		specs[i] = plan.Spec
+		prompts[plan.SessionID] = plan.Spec.TaskPrompt
 	}
 	record, err := board.Create(ctx, apphub.DispatchCreateInput{
 		OwnerDotID:         params.OwnerDotID,
@@ -129,9 +216,15 @@ func handleDotDispatchCreate(ctx context.Context, s *Server, _ *connState, frame
 	// （dormant 索引行 + 工作区绑定，不在这里造第二种建会话形状）。
 	// Worker 与 Dot master 的关系落在派工账本；v33 的自报 `owner_session_id`
 	// 已随契约 v34 删除，这里不再往索引行写父会话。
-	for i, worker := range record.Workers {
+	for _, worker := range record.Workers {
+		prompt, known := prompts[worker.WorkerSessionID]
+		if !known {
+			// 账本里出现了计划外的 Worker：不猜它要什么，如实跳过投递（不编造首回合）。
+			s.logf("dot.dispatch.create: 账本里有计划外的 worker %s，跳过投递首回合", worker.WorkerSessionID)
+			continue
+		}
 		if spawnErr := s.spawnDispatchWorker(ctx, worker.WorkerSessionID,
-			worker.TargetWorkspaceID, record.InstructionSummary, specs[i].TaskPrompt); spawnErr != nil {
+			worker.TargetWorkspaceID, record.InstructionSummary, prompt); spawnErr != nil {
 			// 个别 Worker spawn 失败不回滚整单：诚实落账 interrupted（看板可见、
 			// 可刹停收尾），其余 Worker 照常开工。
 			s.logf("dot.dispatch.create: worker %s spawn 失败: %v", worker.WorkerSessionID, spawnErr)
@@ -151,7 +244,13 @@ func handleDotDispatchCreate(ctx context.Context, s *Server, _ *connState, frame
 			break
 		}
 	}
-	s.logf("dot.dispatch.create: dispatch=%s owner=%s workers=%d", record.DispatchID, params.OwnerDotID, len(record.Workers))
+	s.logf("dot.dispatch.create: dispatch=%s owner=%s workers=%d rejected=%d",
+		record.DispatchID, params.OwnerDotID, len(record.Workers), len(rejections))
+	if len(rejections) > 0 {
+		// 这一批里有人没派出去：明确报错（点名 Worker / role / 原因），并说明同批
+		// 其它 Worker 已经照常派发——一个失败不阻断整批，但错误绝不藏进回执。
+		return nil, dispatchRoleRejectionError(rejections, len(plans), record.DispatchID)
+	}
 	return &contracthub.DotDispatchCreateResult{Record: record}, nil
 }
 

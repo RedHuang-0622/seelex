@@ -195,7 +195,7 @@ type Options struct {
 	BrowserActions apphub.BrowserActionHandler
 	// ResolveSubagentRole 是派发期角色（Agent Profile）校验面：dot.dispatch.create
 	// 批量派发 Worker 时逐条校验 role_id，返回实际生效的角色与违规说明（空 = 合法；
-	// 未知/非法角色回退通用子代理 general-purpose）。nil = 未装配角色目录，role_id
+	// 未知/非法角色返回「生效角色」与「不成立的理由」：fault 非空 = 角色不成立，调用点据此在派发前拒绝（不回退、不落账））。nil = 未装配角色目录，role_id
 	// 原样落账（旧行为）。
 	ResolveSubagentRole func(roleID string) (effective string, fault string)
 }
