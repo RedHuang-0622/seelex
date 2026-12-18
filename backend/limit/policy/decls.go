@@ -229,14 +229,23 @@ var toolDeclRows = []ToolDeclRow{
 		},
 	},
 
-	// ── backend/tool/websearch：出网搜索（每次均需询问确认，由用户/审查者把关搜索词）──
+	// ── backend/tool/websearch：出网搜索（只读检索，不开结构性审批卡）──
+	//
+	// 2026-12-18 用户裁决「web_search 本质不用 ask」：搜索是**读取公开信息**，
+	// 不是对外投递、也不是不可逆动作——"问一次"在这里只是噪音（真正撤不回来的是
+	// "已经发出去"）。因此这里**不声明** AlwaysAsk：
+	//   - full 档    → 放行、不开卡（full_access 含 Net，审批档 never）
+	//   - 非 full 档 → 被沙箱效果表拒绝（workspace_write / read_only 不含 Net，
+	//                  reason=effect_not_allowed），**不是开卡**
+	//   - 被委派面   → 同上：AllowNet 恒 false 且沙箱上限 workspace_write → 拒绝、零卡
+	// AlwaysAsk 只留给真正对外 / 不可逆 / 本地控制面动作（im_send、memory_delete、
+	// dot_*、dot_dispatch_workers 等）。
 	{
 		Package: "backend/tool/websearch",
 		Tools:   []string{"web_search"},
 		Decl: defaultpolicy.Decl{
-			Effect:    defaultpolicy.Net,
-			Risk:      defaultpolicy.Routine,
-			AlwaysAsk: true,
+			Effect: defaultpolicy.Net,
+			Risk:   defaultpolicy.Routine,
 		},
 	},
 

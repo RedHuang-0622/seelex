@@ -83,8 +83,11 @@ flowchart TB
    在**策略层**把 ask 折成 deny（不依赖"恰好没装 handler"这条装配细节）；拒绝由
    `permission_worker_gate.go` 的 `AccessRefusal` 落成一行结构化理由。
 2. **AlwaysAsk 结构性不可绕过**：`Decl.AlwaysAsk` 由 Judge 自己返回 ask（框架
-   `Gate.lift` 只是第二道保险）；被委派面同样折成 deny。现在只剩真正对外/不可逆动作
-   带它（`im_send` / `memory_delete` / `web_search` / `dot_*` / `dot_dispatch_workers` 等）。
+   `Gate.lift` 只是第二道保险）；被委派面同样折成 deny。现在只剩真正对外/不可逆/本地控制面
+   动作带它（`im_send` / `memory_delete` / `dot_*` / `dot_dispatch_workers` 等）。
+   `web_search` 自 2026-12-18 裁决起**不再**带 AlwaysAsk（只读检索不是对外投递）：
+   `full` 档直接放行、不开卡，非 `full` 档由沙箱效果表拒绝（`effect_not_allowed`），
+   被委派面同样拒绝且零卡。
    **委派点（`session_spawn` / `job_send`）不带 AlwaysAsk**，跟着会话权限档走（2026-12-17
    裁决）：`full` 放行不开卡、`confirm/auto_high` 问人一次、`plan` 沙箱拒绝、被委派面
    ask→deny 零卡；父子封顶仍由 `ParentCap` 生效（主会话/Dot 全权 → 子全权；worker 再派
@@ -831,7 +834,8 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func TestDelegatedPlaneNeverOpensApprovalCard(t *testing.T)` — 被委派面任何调用都不产生审批卡：沙箱内放行、沙箱外拒绝。
 - `func TestDelegatedPlaneIgnoresHostMode(t *testing.T)` — 宿主模式不传染给被委派面（mandate 优先）。
 - `func TestDelegationPointsFollowSessionProfile(t *testing.T)` — 委派点跟着权限档走（full 放行零卡 / confirm·auto_high 问人 / plan 拒绝）；被委派面父全权放行、父档封顶时 ask→deny 零卡。
-- `func TestAlwaysAskToolsStillAskUnderFullAccess(t *testing.T)` — 真正对外/不可逆的 AlwaysAsk 工具在 full 下仍开卡，委派点不在其中。
+- `func TestAlwaysAskToolsStillAskUnderFullAccess(t *testing.T)` — 真正对外/不可逆的 AlwaysAsk 工具在 full 下仍开卡，委派点与 web_search 不在其中。
+- `func TestWebSearchNeedsNoApprovalUnderFullAccess(t *testing.T)` — web_search 只读检索：full 放行零卡 / 非 full 沙箱拒绝 / 被委派面零卡拒绝。
 - `func TestJudgeIgnoresLegacyRuleTableAndEnforcer(t *testing.T)` — 旧规则表 / Enforcer 不再参与判定（过渡期语义）。
 - `func TestDelegatedPlaneConcurrentJudgementsStayIndependent(t *testing.T)` — 两个会话并发判定互不污染。
 - `func TestDelegatedDenyAskMapsAskToDeny(t *testing.T)` — 外壳在策略层把 ask 折成 deny 的结构证据。

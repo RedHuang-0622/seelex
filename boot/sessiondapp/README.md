@@ -89,8 +89,9 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 - 权限门桥接（`permission.go` 的 `NewPermissionBridge`）：构造 `application.ApprovalRequest`
   时用 `policy.LookupToolDecl(req.ToolName)` 的唯一声明表判据填入 `AlwaysAsk = decl.AlwaysAsk`
   （不复制工具名单；动态工具的保守声明恒为 false，与 `RegistryState.ToolDecl` 静态优先口径一致），
-  使 `web_search` / `im_send` / `dot_*` / `dot_dispatch_workers` 等结构性必须询问的工具在 full 档下仍开卡等用户决议；
-  普通工具（`write_file` 等）与委派点（`session_spawn` / `job_send`，跟着权限档走）的 `AlwaysAsk` 为 false，full 档下照常由 broker 自动放行。
+  使 `im_send` / `memory_delete` / `dot_*` / `dot_dispatch_workers` 等结构性必须询问的工具在 full 档下仍开卡等用户决议；
+  普通工具（`write_file` 等）、委派点（`session_spawn` / `job_send`，跟着权限档走）与只读检索
+  （`web_search`，2026-12-18 裁决起不再声明 AlwaysAsk）的 `AlwaysAsk` 为 false，full 档下照常由 broker 自动放行。
 - 审批卡提案（`proposal.go` 的 `BuildPermissionProposal`）：权限门请求被翻成完整十字段，
   其中会话标识只以不可读的 sha256 短摘要出现——`lineage` 为
   `fact:session-sha256:<16位十六进制>`，`idempotency_key` 的会话段为

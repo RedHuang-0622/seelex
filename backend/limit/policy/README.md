@@ -45,7 +45,7 @@ S3 分层删除。仍在的遗留面：
 
 | 文件 | 职责 |
 |---|---|
-| [`decls.go`](decls.go) | 权限 v2 的**工具事实声明表**（判定的唯一事实来源）：按注册包聚合的 `defaultpolicy.Decl`（Effect/Risk/AlwaysAsk/PathArgs）、静态查表、动态工具保守声明、缺失声明错误文案。`job_list` / `job_output` 按只读观测面声明为 `FSRead/Routine`，`job_kill` / `job_close` 按控制面声明为 `Proc/Routine`。委派点（`session_spawn` / `job_send`）的声明为 `FSWrite|Proc + Dangerous`、**不带** `AlwaysAsk`（跟着会话权限档走）；`AlwaysAsk` 只给真正对外/不可逆动作（`im_send` / `memory_delete` / `dot_*` / `dot_dispatch_workers` 等） |
+| [`decls.go`](decls.go) | 权限 v2 的**工具事实声明表**（判定的唯一事实来源）：按注册包聚合的 `defaultpolicy.Decl`（Effect/Risk/AlwaysAsk/PathArgs）、静态查表、动态工具保守声明、缺失声明错误文案。`job_list` / `job_output` 按只读观测面声明为 `FSRead/Routine`，`job_kill` / `job_close` 按控制面声明为 `Proc/Routine`。委派点（`session_spawn` / `job_send`）的声明为 `FSWrite|Proc + Dangerous`、**不带** `AlwaysAsk`（跟着会话权限档走）；只读检索 `web_search` 声明为 `Net/Routine`、**不带** `AlwaysAsk`（2026-12-18 裁决：出网搜索本质不用 ask）；`AlwaysAsk` 只给真正对外/不可逆/本地控制面动作（`im_send` / `memory_delete` / `dot_*` / `dot_dispatch_workers` 等） |
 | [`policy.go`](policy.go) | 路由组名与位常量（dto alias）、路由组目录表（LMRW）、按名字路由、glob 匹配；表只服务目录/分类，不是判据 |
 | [`policy_shell.go`](policy_shell.go) | 委派面识别名单（`DelegationTools`）与默认配置装配（规则表层已随 S3b 删除） |
 | [`profile_migrate.go`](profile_migrate.go) | 旧档位 → 四模式的**唯一映射**（`ProfileForLegacyTier` / `ProfileForLegacyTierMode` / `ProfileValueMode` / `ResolveProfileValue`；未知值 fail-closed 到 confirm） |
@@ -144,7 +144,9 @@ config/seelex.yaml 的 permission.mode ──→ MergePermissionConfig ──┐
   权限白名单已随 S3b 删除，不需要再补规则表。
 - 新增委派工具：加进 `DelegationTools` **并且**在声明表补 `FSWrite|Proc + Dangerous`
   （**不带** `AlwaysAsk`：`full` 放行不开卡、`confirm/auto_high` 问人一次、`plan`
-  沙箱拒绝、被委派面 ask→deny 零卡）；真正对外/不可逆工具才带 `AlwaysAsk: true`。
+  沙箱拒绝、被委派面 ask→deny 零卡）；真正对外/不可逆/本地控制面工具才带 `AlwaysAsk: true`。
+- 新增只读检索类工具（如 `web_search`）：**不带** `AlwaysAsk`——检索公开信息不是对外投递，
+  出网能力只由沙箱轴表达（2026-12-18 裁决）。
 - 新增路由组：同步 `decls.go` 的声明、`execution_class.go` 的分类与
   `backend/tool/registry` 的目录读面；组不再承载"谁能用"（那层已删除）。
 - 新增/调整旧档位映射：只改 `profile_migrate.go`（唯一实现），不要在应用层、调度器或

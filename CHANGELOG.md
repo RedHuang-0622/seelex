@@ -20,7 +20,7 @@ and will take its own version when it lands.
   `confirm` / `auto_high` 仍问人一次；`plan` 由只读沙箱拒绝；被委派面按父档封顶
   （父全权 → 放行零卡；父档 confirm/auto_high/plan → Judge ask 经 `delegatedDenyAsk` 折成
   `AccessRefusal`，零审批卡、不上报）。真正对外 / 不可逆动作（`im_send`、`memory_delete`、
-  `web_search`、`dot_*`、`dot_dispatch_workers` 等）仍带 `AlwaysAsk`，`full` 下照常开卡。
+  `dot_*`、`dot_dispatch_workers` 等）仍带 `AlwaysAsk`，`full` 下照常开卡。
   `policy.DelegationAskTools` 更名为 `policy.DelegationTools`（纯识别名单，判定只读声明表）。
   测试：`TestDelegationPointsFollowSessionProfile`、`TestAlwaysAskToolsStillAskUnderFullAccess`。
 - **审批卡提案贯通**：`ask_approve` 开卡前经 `BuildAskApproveProposal`（与权限门共用
@@ -71,6 +71,24 @@ and will take its own version when it lands.
   （5 条：中性占位 / 三态口径 / 签名变化 / 判据本体）。
   `gui/driver_snapshot_concurrency_test.go` 两条既有用例按新约定改期望（catalog 不再被
   跳过），其余断言未放宽。
+
+### Changed（破坏性：web_search 不再结构性询问，2026-12-18）
+
+- **出网搜索不再开审批卡**：用户裁决「web_search 本质不用 ask」。`backend/limit/policy/decls.go`
+  的 `web_search` 声明删掉 `AlwaysAsk: true`（保留 `Effect: Net` + `Risk: Routine`）——
+  只读检索不是对外投递、也不是不可逆动作；`AlwaysAsk` 从此只留给真正对外 / 不可逆 /
+  本地控制面动作（`im_send`、`memory_delete`、`dot_*`、`dot_dispatch_workers` 等）。
+- **旧行为 → 新行为**：`full` 档主代理面由 **ask（开卡等人点头）** 变为 **allow（直接放行、零卡）**；
+  非 `full` 档（`confirm` / `auto_high` / `plan`）仍是 **deny（`effect_not_allowed`）**——那是
+  **沙箱轴**的既有拒绝（`workspace_write` / `read_only` 不含 `Net`，宿主 `AllowNet` 恒 false），
+  **不是开卡**；被委派面（子代理 / 员工）同样拒绝且零审批卡（mandate 沙箱上限 `workspace_write`）。
+  `im_send` / `memory_delete` / `dot_*` / `dot_dispatch_workers` 的 AlwaysAsk 语义**完全不变**。
+- **配置面**：旧 `permission.rules`（含 `config/seele.yaml` 里那条 `web_search`）早已被忽略、
+  不参与判定（权限 v2 S3b 删除规则层）；**不新增任何配置规则**，要恢复"每次必问"只能改声明表。
+- 回归：`backend/tool/registry` 的 `TestWebSearchNeedsNoApprovalUnderFullAccess`（full → allow 零卡 /
+  非 full → deny 非 ask / 被委派面 → deny 零卡）、改写后的 `TestAlwaysAskToolsStillAskUnderFullAccess`、
+  `boot/sessiondapp` 的 `TestPermissionBridgeWebSearchAutoApprovedUnderFullAccess`。
+  设计说明：`docs/2026-12-18-web-search-no-approval/plan.md`。
 
 ### Changed（插件面收敛 + product 补链路，2026-12-03）
 

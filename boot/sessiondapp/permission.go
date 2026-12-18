@@ -135,8 +135,9 @@ func NewPermissionBridge(broker application.ApprovalBroker) toolspermission.Appr
 			summary := planned.Summary
 			executionSummary = &summary
 		}
-		// AlwaysAsk 是工具声明的结构性「必须问一次」（web_search/im_send/
-		// dot_* 等真正对外/不可逆动作；委派点跟着权限档走，不带 AlwaysAsk）：
+		// AlwaysAsk 是工具声明的结构性「必须问一次」（im_send/memory_delete/
+		// dot_* 等真正对外/不可逆/本地控制面动作；委派点跟着权限档走，只读检索
+		// web_search 本质不用 ask——两者都不带 AlwaysAsk）：
 		// 唯一判据是 policy 声明表 LookupToolDecl（静态表已覆盖
 		// 全部 AlwaysAsk 工具；运行时动态工具的保守声明 DynamicToolDecl 的
 		// AlwaysAsk 恒为 false，与 registry.ToolDecl 的"静态优先、动态叠加"口径

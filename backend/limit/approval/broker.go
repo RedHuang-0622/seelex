@@ -180,9 +180,9 @@ func (broker *ApprovalBroker) Request(ctx context.Context, request ApprovalReque
 	pending := &approvalPending{interaction: interaction, sessionID: request.SessionID, alwaysAsk: request.AlwaysAsk, result: make(chan ApprovalDecision, 1)}
 	broker.mu.Lock()
 	// full 档自动放行只覆盖普通权限请求；AlwaysAsk 是工具声明的结构性
-	// "必须问一次"（web_search/session_spawn/im_send/...），即使 full 也必须
-	// 开卡等用户决议——Judge 在 ApprovalNever 下也会先返回 ask，卡不能在这里
-	// 被自动吞掉。
+	// "必须问一次"（im_send/memory_delete/dot_*/dot_dispatch_workers 等真正对外、
+	// 不可逆或本地控制面动作），即使 full 也必须开卡等用户决议——Judge 在
+	// ApprovalNever 下也会先返回 ask，卡不能在这里被自动吞掉。
 	if request.PermissionRequest && !request.AlwaysAsk && broker.permissionAutoApprovedLocked(request.SessionID) {
 		broker.mu.Unlock()
 		// 自动放行返回 "allow"（**不**返回 "always"）：全权是会话级、可撤销

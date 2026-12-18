@@ -805,15 +805,18 @@ func TestDelegationPointsFollowSessionProfile(t *testing.T) {
 }
 
 // TestAlwaysAskToolsStillAskUnderFullAccess：full 档的委派点放宽**绝不放宽**真正
-// 对外 / 不可逆动作（im_send、dot_*、dot_dispatch_workers 等）。这些工具仍带
-// AlwaysAsk，full 下照常开卡问人一次；委派点本身不再带 AlwaysAsk。
+// 对外 / 不可逆动作（im_send、memory_delete、dot_*、dot_dispatch_workers 等）。
+// 这些工具仍带 AlwaysAsk，full 下照常开卡问人一次；委派点本身不再带 AlwaysAsk。
+//
+// 2026-12-18 用户裁决「出网搜索本质不用 ask」：web_search 退出这份清单——它是
+// 只读检索（Net + Routine），不是对外投递动作，full 档直接放行、不开卡。
 func TestAlwaysAskToolsStillAskUnderFullAccess(t *testing.T) {
 	root := t.TempDir()
 	probe := newJudgeProbe(t, root, dto.PermissionTierFull, nil, "deny")
 	ctx := toolspermission.WithSessionID(context.Background(), "sess-irreversible")
 
 	alwaysAsk := []string{
-		"im_send", "memory_delete", "web_search",
+		"im_send", "memory_delete",
 		"dot_summon", "dot_chat_create", "dot_chat_invite", "dot_chat_leave",
 		"dot_dispatch_workers", "dot_cancel_dispatch", "dot_resume_worker",
 	}
@@ -835,6 +838,65 @@ func TestAlwaysAskToolsStillAskUnderFullAccess(t *testing.T) {
 			t.Fatalf("[full] %s 委派点应直接放行、不开卡：got=%s", tool, got)
 		}
 	}
+	// 对称断言：web_search 不再是结构性 AlwaysAsk（2026-12-18 裁决），full 档直接放行。
+	webDecl, ok := policy.LookupToolDecl("web_search")
+	if !ok || webDecl.AlwaysAsk {
+		t.Fatalf("web_search 不得再声明 AlwaysAsk（只读检索不是对外投递）：ok=%v decl=%+v", ok, webDecl)
+	}
+	if got := verdict(probe.call(ctx, "web_search", `{}`)); got != "allow" {
+		t.Fatalf("[full] web_search 应直接放行、不开卡：got=%s", got)
+	}
+}
+
+// TestWebSearchNeedsNoApprovalUnderFullAccess：web_search 是只读检索，
+// 2026-12-18 用户裁决「出网搜索本质不用 ask」→ 声明表不再带 AlwaysAsk。
+//
+// 三种情境一次钉住（断言的是行为三态，不是 reason 字符串）：
+//   - full 档主代理面：allow，**零审批卡**（沙箱轴 full_access 含 Net，审批轴 never）；
+//   - 非 full 档（confirm）：**deny** —— 来自沙箱效果表（workspace_write 不含 Net），
+//     不是 ask、不是开卡；这是"沙箱轴"的既有行为，本次不改；
+//   - 被委派面：deny + AccessRefusal，**零审批卡**（mandate 沙箱上限 workspace_write）。
+func TestWebSearchNeedsNoApprovalUnderFullAccess(t *testing.T) {
+	decl, ok := policy.LookupToolDecl("web_search")
+	if !ok {
+		t.Fatal("web_search 必须有声明")
+	}
+	if decl.AlwaysAsk {
+		t.Fatalf("web_search 不得再声明 AlwaysAsk（只读检索不是对外投递）：%#v", decl)
+	}
+	if decl.Effect != defaultpolicy.Net || decl.Risk != defaultpolicy.Routine {
+		t.Fatalf("web_search 的声明必须保持 Net + Routine：%#v", decl)
+	}
+
+	root := t.TempDir()
+	ctx := toolspermission.WithSessionID(context.Background(), "sess-websearch")
+
+	// ① full 档主代理面：直接放行，零审批卡。
+	full := newJudgeProbe(t, root, dto.PermissionTierFull, nil, "deny")
+	err, ran, approvals := full.call(ctx, "web_search", `{"query":"golang"}`)
+	if got := verdict(err, ran, approvals); got != "allow" {
+		t.Fatalf("full 档 web_search 应直接放行、零卡：got=%s（err=%v ran=%d approvals=%d）",
+			got, err, ran, approvals)
+	}
+
+	// ② 非 full 档：被沙箱效果表拒绝（deny），不是开卡。
+	confirm := newJudgeProbe(t, root, dto.PermissionTierManual, nil, "allow")
+	err, ran, approvals = confirm.call(ctx, "web_search", `{"query":"golang"}`)
+	if got := verdict(err, ran, approvals); got != "deny" {
+		t.Fatalf("confirm 档 web_search 必须是 deny（沙箱轴，不是 ask）：got=%s（err=%v ran=%d approvals=%d）",
+			got, err, ran, approvals)
+	}
+
+	// ③ 被委派面：deny + 结构化拒绝，零审批卡。
+	worker := newJudgeProbe(t, root, dto.PermissionTierFull, nil, "allow")
+	err, ran, approvals = worker.call(delegatedProbeCtx("sess-websearch-worker"), "web_search", `{"query":"golang"}`)
+	if err == nil || ran != 0 {
+		t.Fatalf("被委派面 web_search 必须被拒：err=%v ran=%d", err, ran)
+	}
+	if approvals != 0 {
+		t.Fatalf("被委派面零审批卡：approvals=%d", approvals)
+	}
+	assertAccessRefusal(t, err, "web_search", AccessRefusalReasonOutsideGrant)
 }
 
 // TestJudgeIgnoresLegacyRuleTableAndEnforcer 钉住"只有一条判定"：旧规则表（checker）

@@ -161,7 +161,7 @@ func TestPermissionAutoApprovalClosesFullAccessEnqueueRace(t *testing.T) {
 }
 
 // TestAlwaysAskPermissionRequestNeverAutoApproved：AlwaysAsk 权限请求在 full 档下仍必须开卡等用户决议。
-// full 自动放行只覆盖 !AlwaysAsk 的权限请求；AlwaysAsk（web_search/im_send/dot_* 等对外/不可逆
+// full 自动放行只覆盖 !AlwaysAsk 的权限请求；AlwaysAsk（im_send/memory_delete/dot_* 等对外/不可逆
 // 动作）结构性必须开卡等用户决议，也不能被 ResolveAllFor 顺手结掉。
 func TestAlwaysAskPermissionRequestNeverAutoApproved(t *testing.T) {
 	broker := NewApprovalBroker(nil)

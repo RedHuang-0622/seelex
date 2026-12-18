@@ -194,13 +194,36 @@ mandate := Mandate{
 | 被委派面（父档封顶 confirm/auto_high/plan） | Judge ask → `delegatedDenyAsk` 折成 **deny**（`AccessRefusal`，零卡） | 子不得替父会话偷偷批 |
 | 被委派面（父档全权 / 不设上限） | allow，零审批卡 | worker ≤ 父时父全权则子全权 |
 
-`AlwaysAsk` 只保留给真正对外 / 不可逆动作（`im_send`、`memory_delete`、
-`web_search`、`dot_*`、`dot_dispatch_workers` 等），`full` 下仍必须开卡问一次；
+`AlwaysAsk` 只保留给真正对外 / 不可逆 / 本地控制面动作（`im_send`、`memory_delete`、
+`dot_*`、`dot_dispatch_workers` 等），`full` 下仍必须开卡问一次；
 `policy.DelegationAskTools` 随之更名为 `policy.DelegationTools`（纯识别名单，
 判定只读声明表）。测试：`TestDelegationPointsFollowSessionProfile`、
 `TestAlwaysAskToolsStillAskUnderFullAccess`、`TestDelegatedPlaneParentCapClampsMandate`。
 
+**出网搜索不再结构性询问（2026-12-18 用户裁决）**：裁决原文是"web_search 本质不用 ask"。
+`web_search` 的声明去掉 `AlwaysAsk: true`，只保留 `Effect: Net` + `Risk: Routine`——
+它是**只读检索**（读公开信息），不是对外投递、也不是不可逆动作；真正撤不回来的是
+"已经发出去"，那是 `im_send` 一类工具的性质。裁决后 `AlwaysAsk` 的准入收紧为
+"**这一步有没有对外或不可逆的后果**"，出网本身只由**沙箱轴**表达：
+
+| 会话权限档 | `web_search` 的判定 | 说明 |
+|---|---|---|
+| `full` | **allow，零审批卡** | `full_access` 含 `Net`，审批档 `never` |
+| `confirm` / `auto_high` | **deny**（`effect_not_allowed`） | `workspace_write` 不含 `Net`（宿主 `AllowNet` 恒 false）——**沙箱轴拒绝，不是开卡** |
+| `plan` | **deny**（`effect_not_allowed`） | `read_only` 永不含 `Net` |
+| 被委派面（子代理 / 员工） | **deny**（`effect_not_allowed`），零审批卡 | mandate 沙箱上限 `workspace_write`，`AllowNet` 恒 false |
+
+迁移口径与受影响的下游（broker 自动放行、卡片提案链、full 与非 full 的差异）见
+[`docs/2026-12-18-web-search-no-approval/plan.md`](../2026-12-18-web-search-no-approval/plan.md)。
+旧配置 `permission.rules`（含 `config/seele.yaml` 里那条 `web_search`）**早已被忽略**、
+不参与判定（权限 v2 S3b 删除规则层），因此**没有任何配置能让它恢复成"每次必问"**——
+要恢复只能改声明表。测试：`TestWebSearchNeedsNoApprovalUnderFullAccess`、
+`TestPermissionBridgeWebSearchAutoApprovedUnderFullAccess`。
+
 **与 Codex 的一处刻意偏离**：Codex 的 `never` 表示"一次都不问"；我们让 `AlwaysAsk` 在 `never` 下仍然问一次——因为弱沙箱档还不够强，不能把不可逆/对外动作完全交给边界。等 `strict` 沙箱普及后，这条退回 Codex 语义。
+
+这条偏离只针对**真正不可逆 / 对外投递 / 本地控制面**的动作；只读检索类工具
+（`web_search`，2026-12-18 裁决起）不声明 `AlwaysAsk`，在 `full` 档按 Codex 语义直接放行。
 
 ### 1.5 采用的设计模式
 
@@ -693,8 +716,8 @@ go test ./backend/limit/policy/ ./backend/tool/registry/ ./test/ \
 - 行为：`full` → allow 零卡；`confirm`/`auto_high` → ask；`plan` → deny；
   被委派面父全权 → allow 零卡；父档 confirm/auto_high/plan → Judge ask 经
   `delegatedDenyAsk` 折成 deny（`AccessRefusal`，零卡，不上报）。
-- 不放宽：`im_send`、`memory_delete`、`web_search`、`dot_*`、`dot_dispatch_workers`
-  等仍带 `AlwaysAsk: true`，`full` 下仍开卡。
+- 不放宽：`im_send`、`memory_delete`、`dot_*`、`dot_dispatch_workers`
+  等仍带 `AlwaysAsk: true`，`full` 下仍开卡（`web_search` 已于 2026-12-18 裁决移出该清单）。
 - 测试：`TestDelegationPointsFollowSessionProfile`、
   `TestAlwaysAskToolsStillAskUnderFullAccess`、`TestAlwaysAskCannotBeBypassedInFullMode`、
   `TestAlwaysAskDelegatedPlaneDenies`、`TestDelegatedPlaneParentCapClampsMandate`。
