@@ -11807,3 +11807,237 @@ html[data-workspace-mode="dots"] .agent-conversation-host { display: none !impor
   flex: none;
   margin-left: 8px;
 }
+
+/* ── 门禁卡（对话区拦截：权限卡 / 询问卡 / 阻塞卡）───────────────────────────
+   2026-12-18：门禁卡收敛成「标题行 / 关键信息行 / 操作行」三行——十字段证据面
+   （四问 / 影响面档位 / 依据 / 代价 / 到期 / 幂等键 / 执行面）全部下沉进折叠详情，
+   一个字段都没删；操作行仍是 #interaction-options（允许 / 拒绝，语义未动）。
+   卡片宽度不得宽过对话区：宽度取对话列实测值（--gate-card-max-width，由 app.js
+   的 syncGateCardWidth 写入），写死像素在窄窗口里必然撑破对话区。 */
+
+/* 宽度：对话区实测宽与视口宽取小；绝不宽过对话区。 */
+#interaction-modal .interaction-modal-card {
+  width: min(var(--gate-card-max-width, 680px), 100%);
+  max-width: 100%;
+}
+
+/* 弹窗头部那三行 chrome 不再与卡正文各写一份：风险档进标题行徽标，问题与预览
+   进卡面（询问卡的关键信息 / 折叠详情）。 */
+#interaction-risk { display: none; }
+#interaction-question { display: none; }
+#interaction-preview { display: none; }
+
+/* 门禁卡本体：三行结构。 */
+.gate-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.gate-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.gate-card-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-mid);
+}
+.gate-card-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-bright);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gate-card-action {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.gate-card-risk { flex: none; }
+
+/* 关键信息行：最多两条；窄宽度下换行而不是越界（不产生横向滚动）。 */
+.gate-card-args {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gate-card-arg-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.gate-card-arg-label {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+.gate-card-arg-value {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gate-card-arg-more {
+  flex: none;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+/* 折叠详情：证据面默认收起（A03：内容立即显示或隐藏，保留焦点，不自造动画）。 */
+.gate-card-detail { min-width: 0; }
+.gate-card-detail-summary {
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.gate-card-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  margin-top: var(--sp-2);
+}
+.gate-card-detail-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px var(--sp-2);
+  align-items: start;
+  min-width: 0;
+}
+.gate-card-detail-label {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.gate-card-detail-value {
+  min-width: 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.gate-card-detail-preview {
+  margin: 0;
+  padding: var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--text-soft);
+  background: var(--surface-2);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 提案缺席的显式提示：不编卡，但要说明信息不完整。 */
+.approval-card-missing {
+  padding: var(--sp-2);
+  border: 1px dashed var(--border-running);
+  border-radius: var(--r-md);
+  color: var(--text-soft);
+  background: var(--tint-running);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* 证据面（折叠详情里的读面）：行标签与值照旧，行内样式搬到这里。 */
+.approval-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.approval-card-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+  align-items: start;
+  min-width: 0;
+}
+.approval-card-row { min-width: 0; }
+.approval-card-label {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.approval-card-value {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.approval-card-value.is-unknown {
+  opacity: .72;
+  font-style: italic;
+}
+.approval-card-grade {
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  opacity: .85;
+}
+.approval-card-grade-violation {
+  color: var(--status-running);
+  font-size: 12px;
+}
+.approval-card-footer {
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.6;
+  opacity: .85;
+}
+
+/* 执行面徽标：批准 = 命令 + 这套隔离组合（缺席不渲染，不编假的执行面）。 */
+.approval-execution {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.approval-execution-title {
+  color: var(--muted);
+  font-size: 12px;
+}
+.approval-execution-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.approval-execution-chip {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  font-size: 12px;
+}
+.approval-execution-chip.is-warn { color: var(--status-running); }
+.approval-execution-warning {
+  color: var(--status-running);
+  font-size: 12px;
+  line-height: 1.5;
+}
+

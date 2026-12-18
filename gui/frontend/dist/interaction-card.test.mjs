@@ -9,7 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  approvalCardHtml,
+  gateCardHtml,
   approvalCardLines,
   approvalCardMissingHtml,
   approvalCardRows,
@@ -46,7 +46,27 @@ function proposal() {
   };
 }
 
+// interaction() 把一份提案包成一张待批交互（门禁卡的渲染入参是**交互**，
+// 不是裸提案：标题行要工具名与动作类型，关键信息要取触面）。
+function interaction(proposal, overrides = {}) {
+  return {
+    id: "int-1",
+    kind: "approval",
+    tool_name: "write_file",
+    risk: "high",
+    question: "允许执行 write_file 吗",
+    preview: 'write_file {"path":"docs/arch/hitl-control-plane.md"}',
+    options: [
+      { id: "allow", label: "允许执行", style: "primary" },
+      { id: "deny", label: "拒绝", style: "danger" }
+    ],
+    proposal,
+    ...overrides
+  };
+}
+
 // 判据 2（H0）：卡片必须能回答四个问题——做什么 / 凭什么 / 最坏如何 / 怎么撤。
+// （2026-12-18 起这四问收在折叠详情里：默认视野是三行，证据一个字段都没删。）
 test("卡片一屏回答四个问题", () => {
   const labels = approvalCardRows(proposal()).map(row => row.label);
   for (const want of ["做什么", "凭什么", "最坏如何", "怎么撤"]) {
@@ -85,7 +105,7 @@ test("影响面与依据都带档位，且 fog 的数量可数", () => {
 
   assert.match(impactGradeSummary(proposal()), /影响面档位：命令=Fog · 路径=Fact/);
   assert.match(evidenceGradeSummary(proposal()), /依据档位：Fact 4 · Proof 2 · Fog 1/);
-  assert.match(approvalCardHtml(proposal()), /class="approval-card-grade" data-grade="fact"/);
+  assert.match(gateCardHtml(interaction(proposal())), /class="approval-card-grade" data-grade="fact"/);
 });
 
 // 带值的影响面标成 Fog 违反 §3.4：契约会拒绝，读面遇到老数据仍要标出违规。
@@ -94,15 +114,15 @@ test("带值影响面标成 Fog 时卡片标违规而不是装作没看见", () 
   bad.touches.grades.paths = "fog";
   const paths = approvalCardRows(bad).find(row => row.field === "touches.paths");
   assert.equal(paths.gradeViolation, true);
-  assert.match(approvalCardHtml(bad), /影响面标成 Fog（§3\.4 要求 Fact 或 Proof）/);
+  assert.match(gateCardHtml(interaction(bad)), /影响面标成 Fog（§3\.4 要求 Fact 或 Proof）/);
 });
 
 // 提案缺席不许编卡：没有 proposal 时返回空串 + 显式提示，绝不拿 question/preview
 // 凑出一张看起来完整的卡。
 test("没有提案时不编卡", () => {
-  assert.equal(approvalCardHtml(null), "");
-  assert.equal(approvalCardHtml(undefined), "");
-  assert.equal(approvalCardHtml("write_file"), "");
+  assert.equal(gateCardHtml(null), "");
+  assert.equal(gateCardHtml(undefined), "");
+  assert.equal(gateCardHtml("write_file"), "");
   assert.deepEqual(approvalCardLines(null), ["（本卡没有提案）"]);
   assert.match(approvalCardMissingHtml(), /本卡没有提案/);
   // 传一个空对象时不许编内容：所有格都显式 unknown（诚实的空卡），

@@ -89,6 +89,7 @@ flowchart TB
 | `dist/trajectory-view.js` | 轨迹视图组件：对话区「轨迹」子页的上下文轴、轴详情、过滤条、摘要，以及 DevTools Network 式主从区。顶部轴底部和记录表/详情之间各有可拖拽分隔条（键盘方向键也可调），高度/宽度落本地偏好；轴上横向拖拽框选范围会过滤下方记录，抬起后可用“清除选区”恢复。右侧 inspector 的工具入参/出参默认展开以填满详情区，各面板头部可点叉号收起、再次点标题重新展开；内容层使用弹簧抽屉，已手动关闭的 key 会在同一记录的增量刷新中保持关闭。THINK 仍默认收起。轴仍支持滚轮翻页、Shift+滚轮调页大小，以及 `loadMore` 回读。 |
 | `dist/components.js` | message/tool/queue 等纯渲染组件。连续工具调用组成三级工具域：收束态显示最新一条的**工具类型 + 紧凑入参摘要**（入参缺失明确写「入参未记录」）；展开工具域后，该段每条子工具都显示自己的入参摘要、状态、耗时和体积；再展开单条工具才显示对应详情。工具摘要行行首只有一枚图标、没有折叠 caret（caret 已于 2026-11-11 去除，展开意图由 hover 与抽屉呈现）：图标按**权限组**判形状——渲染层按工具名查 `tool-permission-icon.js` 收到的快照目录 `runtime.tool_permission_groups`（后端权限路由组表的读数，经 `contract.ToolPermissionGroupsFor` 下发），组→形状的唯一展示表在 `tool-permission-icon.js`（ro→search、rw/rw_session→pen-line、rw_desktop→mouse-pointer-click、bash→terminal、ctl→hourglass、adm→puzzle；未分封/目录缺失/未知组回退 terminal，分组行取最新成员的名字判组），只换形状不换颜色——颜色通道留给状态。主对话先查 `tool-presenters.js` 的 presenter registry，已知工具显示时间、checklist、任务身份或结构化摘要；未注册工具回退通用 IN/OUT。`renderToolIODetail` 在轨迹 inspector 的 `mode="drawer"` 下展示完整原始 IN/OUT，因此已知工具的原始 JSON 不进入主对话。正文 article 不画外框；对话区不显示 Think，只在轨迹 inspector 保留 THINK。消息头（EXEC/轮次/时间）和路由行（agent/model）不再渲染。running 只让工具名字段播放文字 Shimmer；对话尾部按状态显示带 Shimmer 的 `Thinking… / Loading… / Loading tool…`，不再显示转圈或活动线。工具卡状态终态词表：失败/已取消/已中断/状态未知（interrupted 与 unknown 是 2026-11-12 的非终态收敛终态——回合已结束仍未配对结果的调用不再显示"正在运行"，判据唯一在导出的 `settledToolStatus`，轨迹页同源）。**行级渲染缓存（M5，2026-12-04 改 key）**：`renderMessage` 的 markdown 结果按「**行身份**（`message:<id>`）+ 值内指纹（正文/推理哈希、归属、图片、可编辑态、邻接状态、行 key）」存有界 LRU（上限 4000 **条行**；旧实现按内容指纹做 key，同一行每来一个 delta 就多一条版本条目，长会话立刻互相淘汰——实测每帧有几百行 markdown 被重跑），指纹未变的行直接复用上一次的 HTML 字符串，配合 conversation-view 的 keyed diff，整页刷新的渲染成本从 O(全部行正文) 降到 O(变化行正文)；`payloads` 的 copy 副作用命中时也重新登记。缓存有诊断面 `messageRenderCacheStats()`（size/hits/misses/max），markdown 对 (content, rowKey) 是纯函数（embed key = <行 key>#<n>），缓存不改变任何身份。对话尾部的 `renderChatActivity` 还承担**终态失败的持续呈现**（2026-11-13 QA 发现 4b）：非运行 + `chat.error` 在场即渲染 `role=alert` 的失败带（`is-error` + `--status-failed`，正文 = 失败原因原文，不参与 busy shimmer）——错误生命周期归后端 ChatState（下一回合的 `chat.changed` 不带 `error` 即清），前端不自造清除时机；持久错误行 `role="error"` 同色（`.message.error .message-body`）。**工具域抽屉只渲染一次（2026-12-18）**：`renderToolDomainParts` 是工具域抽屉（滑动窗口 + 窗口条 + 成员行）的唯一入口——成员行 HTML 在这里渲染一次，并随模型项的 `domainRows`（`[{key, html}]`）交给 `conversation-view.js` 按 key 对账；`renderToolDomainList` 只是"只要整段 HTML"时的兼容入口。**工具域轮级状态聚合（2026-12-18）**：轮级状态不再取"最后一条成员"——`aggregateToolDomainStatus` 对**全部成员**聚合一次（任一成员失败 → 轮级失败；否则任一成员在跑 → 轮级运行中；否则任一成员已取消 → 轮级已取消；否则完成），与成员顺序无关（`[success, error]` 与 `[error, success]` 得到同一轮级状态）。轮级容器**不承载成员状态类**（`is-error` / `is-success` / `is-running` / `is-cancelled`），只用域级专用类名 `tool-domain-has-error` 等，加上 `data-tool-domain-phase` / `data-tool-domain-failures` / `data-tool-domain-running` / `data-tool-domain-count` 表达——父域的 class 因此不会命中成员节点（`styles.css` 的失败染色是后代选择器），展开区里**成功的子条目不会被染红**；失败与运行态只落在各自那一条成员行上，折叠摘要用纯文本角标给出计数（如「失败 1/3」）。 |
 | `dist/tool-permission-icon.js` | 工具图标判据的**前端消费面**（纯模块）：`setToolPermissionGroups` 在快照到达时收一份「工具名 → 权限组」目录（app.js 的 onSnapshot 接缝，进程级、幂等），`toolPermissionIcon(name)` 按名查组、按组查图标键；组词表 = contract/dto 权限组，判据唯一在后端权限路由组表，本模块不复制任何名字判断，未分封/缺失一律回退 terminal。 |
+| `dist/interaction-card.js` | **对话区门禁卡（权限卡 / 询问卡 / 阻塞卡）的唯一渲染入口**（纯模块，零 DOM）。2026-12-18 极简化：默认视野只剩三行——标题行（工具名 + 动作类型 + 风险徽标）、关键信息行（≤2 条：命令 / 路径 / 主机；询问卡取问题本身）、操作行（落在 `#interaction-options`，由 app.js 渲染，审批语义未动）。十字段证据面（四问 / 影响面档位 / 依据 / 代价 / 到期 / 幂等键 / 执行面）**下沉**进 `<details>` 折叠详情（一个字段都没删；`approvalCardRows` / `approvalCardLines` / `approvalCardFooter` 仍是唯一投影，日志与界面同源）。动作类型只看提案自己的触面词表（`GATE_ACTION_TYPES`：commands→执行命令 / paths→文件操作 / hosts→连接主机，无触面→人工确认），不按工具名猜、不新造审批语义；图标只走 `icon-registry.js` 已注册语义名，风险标签复用 `interaction-risk.js`。提案缺席显式写「本卡没有提案」，绝不编卡。门禁：`gate-card-minimal.test.mjs`（三行结构 / 关键信息上限 / 三类卡同构 / 宽度口径 / 可访问名称）。 |
 
 生产 split 形态由 hub-owned tray 提供常驻入口：`打开 Seelex 窗口`、`关闭当前 GUI`、
 `收掉全部会话宿主` 与 `完全关闭 Seelex`。GUI 收到 `SEELEX_HUB_OWNS_TRAY=1` 后
@@ -349,6 +350,28 @@ task 即 worktable 条目（单一注册表 actor，保护粒度=task）：主�
 工具、被动 plan/subagent 生命周期同步都落到同一数据面；增量事件
 `task.changed` 按 task_id 单行 upsert，`board.changed` 按领域 upsert/remove/reset；
 retry 状态展示 `RETRY n`（retry_count）。
+
+## 门禁卡（对话区拦截）
+
+对话区的所有拦截门禁卡（权限卡 / 询问卡 / 阻塞卡）共用**一张卡、一套结构**
+（`#interaction-modal` → `#interaction-card` + `#interaction-options`）：
+
+- **三行**：标题行（`[icon] 工具名 · 动作类型` + 风险徽标）、关键信息行（≤2 条）、
+  操作行（允许 / 拒绝，选项来自 wire，审批语义未动）。
+- **证据下沉**：HITL 十字段、影响面档位、依据、代价、到期、幂等键、执行面全部收进
+  折叠详情 `<details>`（默认收起，一个字段都没删）；HITL §5 H0 的「一屏回答四问」
+  改为「默认三行 + 一键展开看四问」（用户裁决的可见性变更，不是删除）。
+- **宽度不宽过对话区**：门禁卡是浮在整窗上的弹层，而对话列有自己的宽度上限
+  （对话列 max-width 860px，窄窗口 / 右栏展开时更窄）。宽度由 app.js 的
+  `syncGateCardWidth()` **实测对话列内容宽**写进 `--gate-card-max-width`
+  （ResizeObserver 观察列宽变化，不在每帧渲染里读布局），CSS 只消费这一个变量。
+- **可访问名称不丢**：弹窗头部的风险 chip / 问题 / 预览不再单独渲染（内容已进卡面），
+  `#interaction-title` 仍写门禁卡标题并走 `.sr-only`（它是 `role=dialog` 的
+  `aria-labelledby`，视觉隐藏但保留在可访问性树里）。
+- 提示条（提交被拒 / 已失效）仍**就地**写在卡面上（`interactionNoticeHtml`），
+  兜底时钟与失效态清理路径见 `interaction-card-liveness.test.mjs`。
+
+设计说明：[docs/2026-12-18-gate-card-minimal/plan.md](../../docs/2026-12-18-gate-card-minimal/plan.md)。
 
 ## 一级导航与任务列表
 

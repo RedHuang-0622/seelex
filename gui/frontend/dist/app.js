@@ -93,7 +93,6 @@ import { buildTrajectory } from "./trajectory.js";
 import { createComposerKnobs, REASONING_EFFORT_LEVELS, REASONING_EFFORT_LABELS } from "./composer-knobs.js";
 // 权限 v2 四模式的纯计算口径（顺序 / 当前态 / 目录标签 / 开关适用性）。
 import { currentProfile, desktopToggleAppliesTo, isValidProfile, profileHint, profileOptions, profileOrder } from "./permission-profile.js";
-import { approvalRiskLabel } from "./interaction-risk.js";
 import { conversationRenderSignature } from "./conversation-view.js";
 import {
   accountsRenderSignature,
@@ -104,7 +103,7 @@ import {
   runtimeRenderSignature,
   sessionsRenderSignature
 } from "./panel-signatures.js";
-import { approvalCardHtml, approvalCardMissingHtml, executionSectionHtml, interactionNoticeHtml } from "./interaction-card.js";
+import { gateCardHtml, gateCardTitle, interactionNoticeHtml } from "./interaction-card.js";
 import { setToolPermissionGroups } from "./tool-permission-icon.js";
 import {
   planToDSL, renderNodeDetail, setNodeDetailConversation, bindNodeDetailTabs, subagentTreeNodeToDSL, workItemToDetailNode
@@ -291,14 +290,14 @@ const elements = Object.fromEntries([
   // 权限 v2 S4b：紧凑触发胶囊 + 弹出四模式单选 + 「允许操作电脑」收窄开关 + 计划模式静态提示。
   "perm-selector", "perm-selector-trigger", "perm-selector-label", "perm-selector-desktop-dot", "perm-selector-popover",
   "perm-profile-group", "allow-desktop", "perm-plan-hint",
-  "load-history", "latest-history", "interaction-modal", "interaction-risk", "interaction-title",
+  "load-history", "latest-history", "interaction-modal", "interaction-title",
   "new-session-modal", "new-session-close", "new-session-task", "new-session-workspace", "new-session-back", "new-session-workspace-list", "new-session-pick-folder", "new-session-step-1", "new-session-step-2", "new-project-drafts", "new-project-create", "new-project-path-form", "new-project-path-input", "new-project-path-add",
   "dot-workspace-picker-modal", "dot-ws-picker-close", "dot-ws-picker-folder", "dot-ws-picker-list", "dot-ws-picker-path-form", "dot-ws-picker-path-input", "dot-ws-picker-path-add",
-  "interaction-question", "interaction-preview", "interaction-diff", "interaction-options",
+  "interaction-diff", "interaction-options",
   // 改动弹层（H1）：review chip 与审批卡共用的 diff 落点之一（另一个是卡片内联的
   // #interaction-diff）。两个落点、**一个**渲染器（diff-view.js）。
   "diff-modal", "diff-modal-title", "diff-modal-body", "diff-modal-close",
-  "interaction-question", "interaction-preview", "interaction-options", "interaction-card",
+  "interaction-options", "interaction-card",
   "node-detail-page", "node-detail-close", "node-detail-title", "node-detail-content", "toast", "ui-tooltip",
   "toggle-left-panel",
   "message-queue",
@@ -5823,6 +5822,37 @@ function setInteractionOptionsDisabled(disabled) {
   });
 }
 
+// ── 门禁卡宽度：对话区实测口径（2026-12-18）─────────────────────────────
+// 门禁卡的交互区**不得宽过对话区**：门禁卡是浮在整窗上的弹层，而对话列有自己的
+// 宽度上限（对话列 max-width 860px，窄窗口 / 右栏展开时更窄）。写死像素必然在窄
+// 窗口里撑破对话区——所以宽度由**实测对话列内容宽**写进 --gate-card-max-width，
+// CSS 只消费这一个变量（styles.css 的门禁卡区块）。
+// 实测只发生在"列宽变了"的时候（ResizeObserver 观察对话列），不在每帧渲染里读
+// 布局——renderInteraction 每帧都跑，每帧读一次布局就是一次强制同步布局。
+let gateCardWidthObserver = null;
+
+// syncGateCardWidth 把对话列的可用宽度写进门禁卡宿主（--gate-card-max-width）。
+function syncGateCardWidth() {
+  const column = elements["conversation"];
+  const host = elements["interaction-modal"];
+  if (!column || !host) return;
+  const style = window.getComputedStyle(column);
+  const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+  const width = Math.max(0, Math.round(column.clientWidth - padding));
+  host.style.setProperty("--gate-card-max-width", width > 0 ? width + "px" : "");
+}
+
+// ensureGateCardWidthSync 装一次 ResizeObserver：对话列宽度一变（拖栏 / 收栏 /
+// 改窗口）就重算门禁卡的宽度上限——门禁卡开着的时候也不许宽过对话区。
+function ensureGateCardWidthSync() {
+  const column = elements["conversation"];
+  if (!column || gateCardWidthObserver) return;
+  if (typeof ResizeObserver !== "function") return;
+  gateCardWidthObserver = new ResizeObserver(() => syncGateCardWidth());
+  gateCardWidthObserver.observe(column);
+  syncGateCardWidth();
+}
+
 function renderInteraction(interaction) {
   // 用户本地关掉的失效卡：卡还在快照里时不得每帧重新弹出（否则点完"关闭"下一帧
   // 它就回来，等于没关）。换卡（不同 id）立刻清掉这条记忆——它只服务这一张。
@@ -5836,6 +5866,11 @@ function renderInteraction(interaction) {
     // 卡换人：上一张卡的提示条与兜底时钟都不属于新卡。
     if (interactionNotice.id !== nextID) interactionNotice = { id: "", message: "", tone: "warning", dismiss: false };
     if (nextID === "") clearInteractionResolveTimer();
+    // 新卡开出来：实测对话列宽度，门禁卡不许宽过对话区。
+    if (nextID !== "") {
+      ensureGateCardWidthSync();
+      syncGateCardWidth();
+    }
   }
   renderedInteraction = interaction || null;
   elements["interaction-modal"].classList.toggle("hidden", !interaction);
@@ -5857,26 +5892,21 @@ function renderInteraction(interaction) {
   lastInteractionSignature = interactionSignature;
   // 诊断日志（权限弹窗排查用；正常运行时无副作用）。
   console.info("[interaction] opened:", interaction.id, interaction.tool_name || interaction.kind);
-  elements["interaction-risk"].textContent = approvalRiskLabel(interaction.risk);
-  elements["interaction-title"].textContent = interaction.title || "需要确认";
-  elements["interaction-question"].textContent = interaction.question || interaction.tool_name || "是否继续？";
-  elements["interaction-preview"].textContent = interaction.preview || "";
-  elements["interaction-preview"].classList.toggle("hidden", !interaction.preview);
+  // 门禁卡极简（2026-12-18）：弹窗头部那几行 chrome 不再与卡正文各写一份——
+  // 风险档进卡面标题行的徽标，问题与预览进卡面（询问卡的关键信息 / 折叠详情）。
+  // #interaction-title 仍写：它是 role=dialog 的 aria-labelledby，可访问名称不能
+  // 跟着小字一起删掉；视觉上走 .sr-only（标题由卡面那一行承担）。
+  elements["interaction-title"].classList.add("sr-only");
+  elements["interaction-title"].textContent = gateCardTitle(interaction);
   // H1：审批卡上的改动可以直接看到 diff（不用先同意再去看文件）。证据是**异步**
   // 拉回来的一段只读补丁，卡片本身不等待它——等不及也不是阻塞审批的理由。
   renderInteractionDiff(interaction);
-  // 十字段卡片（HITL §5 H0 / wi-p5-proposal）：四问与证据面摆在选项**上面**——
-  // 人先看"凭什么、最坏如何、怎么撤"，再点同意。提案缺席时显式写"本卡没有提案"，
-  // 绝不拿 question/preview 凑一张看起来完整的卡（那是橡皮章审批的入口）。
+  // 门禁卡正文（interaction-card.js 的唯一渲染入口）：标题行 + 关键信息行 +
+  // 折叠证据面（十字段 / 依据 / 档位 / 执行面都收在折叠区，一个字段都没删）。
+  // 提示条就地写在最上面（宪法 §0.2 反馈就地发生）。
   if (elements["interaction-card"]) {
-    // 执行面徽标（2026-11-21 沙箱改造 M-D）：提案卡下面摆"批准 = 命令 + 沙箱
-    // 组合"的执行面行；execution 缺席（非进程类/老数据）时为空串不渲染。
-    const executionSection = interaction.execution ? executionSectionHtml(interaction.execution) : "";
     writePanelHTML(elements["interaction-card"], interactionSignature,
-      interactionNoticeHtml(notice)
-      + (interaction.proposal
-        ? approvalCardHtml(interaction.proposal) + executionSection
-        : approvalCardMissingHtml() + executionSection));
+      interactionNoticeHtml(notice) + gateCardHtml(interaction));
   }
   writePanelHTML(elements["interaction-options"], interactionSignature,
     (interaction.options || []).map(option =>
