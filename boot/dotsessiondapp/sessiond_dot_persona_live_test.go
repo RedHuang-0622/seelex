@@ -40,7 +40,7 @@ type personaStubPrompts struct {
 	prompts []string
 }
 
-func (s *personaStubPrompts) SetSystemPromptFor(sessionID, prompt string) {
+func (s *personaStubPrompts) PinSessionSystemPrompt(sessionID, prompt string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.prompts = append(s.prompts, prompt)
@@ -136,7 +136,7 @@ func buildPersonaRunner(t *testing.T) (*dotPersonaTurnRunner, *personaStubArmer,
 	runner := &dotPersonaTurnRunner{
 		Inner:     legs,
 		Runtime:   armer,
-		Engine:    prompts,
+		Prompts:   prompts,
 		Events:    router,
 		Dots:      dots,
 		DataRoot:  dataRoot,

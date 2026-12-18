@@ -1,6 +1,7 @@
 package dotsessiondapp
 
 import (
+	appassembly "github.com/RedHuang-0622/seelex/application/assembly"
 	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	storedot "github.com/RedHuang-0622/seelex/store/dot"
 )
@@ -14,7 +15,7 @@ func dotMasterHook(ctx sessiondapp.DotMasterContext) sessiondapp.TurnRunner {
 		turn = &dotPersonaTurnRunner{
 			Inner:     turn,
 			Runtime:   ctx.Assembly.Runtime,
-			Engine:    ctx.Assembly.Engine,
+			Prompts:   appassembly.ComponentsFor(ctx.Assembly.Application).Conversation.Prompts,
 			Events:    ctx.Assembly.Store.Router,
 			Dots:      storedot.New(),
 			DataRoot:  ctx.DataRoot,

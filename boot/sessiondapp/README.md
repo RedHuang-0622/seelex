@@ -73,6 +73,13 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   `session storage root=<abs>`，并用 `internal/startup.CheckSessionRootMarker` 与 hub 写在
   `<stateDir>/session-root.json` 的权威根比对；不一致显式拒绝并点名两个根。hub 拉起
   sessiond 时传的是绝对路径，子进程不再按自己的 CWD 二次解析。
+- **角色提示词归提示词协调器钉住（2026-12-19）**：`applyTeammateWiring`（普通角色与
+  Dot master 共用）不再直写 `engine.SetSystemPromptFor`，而是调用
+  `application/prompt.Coordinator.PinSessionSystemPrompt` 钉住「角色正文 + 装配技能目录」
+  （Dot master 再经 `composeDotStewardPrompt` 合成）。协调器让钉住优先于默认合成，
+  每回合起步的 `ApplyActiveTaskSystemPromptFor` 与 `context_runtime` 装配不再把
+  identity 提示词覆盖上去（缺陷 D4 回归用例：`sessiond_assembly_role_prompt_test.go`，
+  子会话与 Dot master 两条分支）。
 - 冷启动分段探针（观测先行）：`RunSessionAssembly` 对每个既有装配阶段打一行
   `[probe] stage=<name> ms=<n>`（阶段序：`start` / `runtime` / `skills` / `plugins` /
   `store` / `engine` / `workspace` / `history_inspect` / `activate` / `application` /

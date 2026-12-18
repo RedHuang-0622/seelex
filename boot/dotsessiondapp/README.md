@@ -54,6 +54,10 @@ Dream 主观摘要刷新接到共享宿主内核 `boot/sessiondapp.RunSessiond` 
   `DotMasterHook: dotMasterHook` 与 `DotDigestRefresher: refreshDotOwnershipDigestsHook`。
 - 装饰顺序即行为：`dotPersonaTurnRunner` 先包（人设/投影/接力），
   `pendingMergeTurnRunner` 后包（静默期归并后透传）；顺序与归位前逐字一致。
+- 人设切换提示词归提示词协调器钉住（2026-12-19）：每棒在跑子回合前调用
+  `PinSessionSystemPrompt`（`boot/dotsessiondapp` 经 `application/assembly` 组件图
+  取到会话提示词协调器），不再绕过协调器直写引擎槽——否则回合起步的默认合成会把
+  该棒 Dot 人设覆盖成 identity 提示词。
 - 工具白名单与「物理拔手」只在 `boot/sessiondapp` 维护一份；本包不得出现第二份词表。
 - 跨会话操作（派发 Worker、传唤其它 Dot）一律经 `tool calling → seelex-hub` 路由；
   本进程不直接写其它会话磁盘。

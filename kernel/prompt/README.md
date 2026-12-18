@@ -8,7 +8,9 @@ skill 层 + Plan 执行策略；前缀缓存友好（内容不变不重复 `SetS
 ## 职责与非职责
 
 - 做：`BuildSystemPrompt`、`ApplyActiveTaskSystemPrompt`、
-  `SystemPromptForActiveTaskLocked`。
+  `SystemPromptForActiveTaskLocked`、`PinSessionSystemPrompt`（会话钉住提示词：
+  角色 wiring / Dot master / Dot 人设棒的唯一入口；钉住优先于默认合成，默认合成
+  永不覆盖它）。
 - 不做：skill 请求信封编解码（根包）、prompt 栈实例所有权（组合根持有并
   注入）。
 
@@ -24,7 +26,7 @@ skill 层 + Plan 执行策略；前缀缓存友好（内容不变不重复 `SetS
 
 | 文件 | 职责 |
 |---|---|
-| `coordinator.go` | `BuildSystemPrompt` / `ApplyActiveTaskSystemPrompt` / `SystemPromptForActiveTaskLocked`（稳定 system 层组装 + 锁外同步引擎） |
+| `coordinator.go` | `BuildSystemPrompt` / `ApplyActiveTaskSystemPrompt` / `SystemPromptForActiveTaskLocked`（稳定 system 层组装 + 锁外同步引擎）+ `PinSessionSystemPrompt`（会话钉住提示词，默认合成不覆盖） |
 | `validation.go` | `ValidateAssets`：Application 启动期校验的窄入口，内部唯一转发 assets 校验。 |
 | `skill_catalog.go` | 激活插件的可用技能目录段 |
 | `role_prompt_optimize.go` | **员工提示词的一次有界改写**（P21-15 从 `backend/engine/assemble/runtime_role_prompt.go` 归位）：`RolePromptOptimizer` + `RolePromptOptimizerDeps{Complete, Model}` + 固定的改写器元指令 + `parseRolePromptOptimization`（宽松解码、`optimized` 必填、`notes` 去空截断到 5 条、每条 ≤60 rune）+ `ErrOptimizerUnavailable`。**只返回候选文本**：不落盘、不写会话消息 |
@@ -37,8 +39,11 @@ flowchart LR
     STACK["PromptStack（组合根注入）"] --> BUILD["BuildSystemPrompt<br/>只组装稳定 system 层"]
     CATALOG["skillCatalogPart<br/>激活插件的可用技能目录段"] --> BUILD
     TASK["TaskContextView<br/>活跃任务 + plan_ref"] --> BUILD
+    PIN["PinSessionSystemPrompt<br/>角色 wiring / Dot 人设"] --> SYNC
     BUILD --> APPLY["ApplyActiveTaskSystemPrompt<br/>锁内读任务状态"]
-    APPLY --> SYNC["setEngineSystemPrompt<br/>锁外同步引擎"]
+    APPLY --> READ{"该会话被钉住？"}
+    READ -->|是| PINNED["返回钉住文本<br/>不拼默认合成"]
+    READ -->|否| SYNC["setEngineSystemPrompt<br/>锁外同步引擎"]
     SYNC --> CACHE{"内容与上次相同？"}
     CACHE -->|是| SKIP["跳过 SetSystemPrompt<br/>保住前缀缓存"]
     CACHE -->|否| WRITE["写入引擎 system prompt"]
@@ -50,16 +55,22 @@ flowchart LR
 ## 并发/安全语义
 
 `ApplyActiveTaskSystemPrompt` 锁内读任务状态，锁外同步引擎；plan 投影只放
-稳定信息（`plan_ref`），不放随节点变化的 `current_node`。
+稳定信息（`plan_ref`），不放随节点变化的 `current_node`。会话钉住提示词用独立的
+`pinnedMu`（`SystemPromptForActiveTaskLockedFor` 在持有 `Core.ViewMu` 时也会读它），
+默认合成的应用缓存按会话分格（`lastBySession`），不再用单一进程级缓存跨会话比较。
 
 ## 扩展与 Review
 
 新增 prompt 层改 `BuildSystemPrompt`。Review 重点：skill 内容不得成为持久
-system 层、前缀缓存失效面、锁外 `SetSystemPrompt`。
+system 层、前缀缓存失效面、锁外 `SetSystemPrompt`、角色/Dot 人设是否经
+`PinSessionSystemPrompt` 进入（不允许绕过协调器直写引擎槽，否则回合起步会被
+默认合成覆盖）。
 
 ## 测试
 
-`go test ./kernel/prompt -count=1` 覆盖组装、缓存稳定性与端口注入。
+`go test ./kernel/prompt -count=1` 覆盖组装、缓存稳定性、端口注入与钉住语义
+（`pinned_prompt_test.go`：钉住不被每回合 apply 覆盖、BuildSystemPrompt 后补回、
+取消钉住回到默认合成、按会话隔离）。
 
 ## 文件与函数索引
 
@@ -69,14 +80,23 @@ system 层、前缀缓存失效面、锁外 `SetSystemPrompt`。
 ### coordinator.go
 
 - `func NewCoordinator(deps Deps) *Coordinator` — NewCoordinator 构造 prompt 域协调器。
+- `func (c *Coordinator) PinSessionSystemPrompt(sessionID, prompt string)` — PinSessionSystemPrompt 为指定会话钉住一份 system prompt（角色 wiring / Dot master / Dot 人设棒）。
+- `func (c *Coordinator) pinnedSystemPromptFor(sessionID string) string` — pinnedSystemPromptFor 返回该会话钉住的提示词（未钉住 = ""）。
 - `func (c *Coordinator) BuildSystemPrompt()` — BuildSystemPrompt 只组装稳定 system 层（激活技能正文由 context_runtime 作为
 - `func (c *Coordinator) ApplyActiveTaskSystemPrompt(requestID string)` — ApplyActiveTaskSystemPrompt 按活跃任务刷新 system prompt（锁内读取任务
 - `func (c *Coordinator) ApplyActiveTaskSystemPromptFor(sessionID, requestID string)` — ApplyActiveTaskSystemPromptFor 按指定会话活跃任务刷新 system prompt（锁内
+- `func (c *Coordinator) applySessionSystemPrompt(sessionID, promptText string)` — applySessionSystemPrompt 把该会话的提示词推给引擎；按会话缓存上一次下发的值，
 - `func (c *Coordinator) SystemPromptForActiveTaskLocked() string` — SystemPromptForActiveTaskLocked 组装活跃任务 system prompt（调用方持有
 - `func (c *Coordinator) SystemPromptForActiveTaskLockedFor(sessionID string) string` — SystemPromptForActiveTaskLockedFor 组装指定会话活跃任务 system prompt
 - `func (c *Coordinator) skillCatalogPart() string` — skillCatalogPart 返回当前激活插件的"可用技能"被动目录段（无技能/无插件
 - `func (c *Coordinator) setEngineSystemPrompt(sessionID, promptText string)` — setEngineSystemPrompt 设置指定会话引擎的 system prompt（支持会话路由的
 - `func (c *Coordinator) activeSessionID() string` — activeSessionID 返回当前活跃会话（快照归属会话）。
+
+### pinned_prompt_test.go
+
+- `func TestPinnedSessionPromptSurvivesPerTurnApply(t *testing.T)` — 钉住核心不变式：每回合 apply 与读取点都返回钉住文本，不被默认合成覆盖，且按会话隔离。
+- `func TestPinSurvivesBuildSystemPromptReapply(t *testing.T)` — 全局重建提示词后当前会话的钉住文本被补回。
+- `func TestUnpinRevertsToDefaultComposition(t *testing.T)` — 取消钉住后回到默认合成。
 
 ### environment_section_test.go
 

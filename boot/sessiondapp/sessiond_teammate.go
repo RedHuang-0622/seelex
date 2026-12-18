@@ -27,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	appassembly "github.com/RedHuang-0622/seelex/application/assembly"
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
@@ -274,8 +275,15 @@ func (a *SessiondApp) applyTeammateWiring(assembly *SessionAssembly) error {
 		prompt = composeDotStewardPrompt(prompt, a.wiring.Dot)
 	}
 	if prompt != "" {
-		// 提示词是会话级事实（不是每轮事实）：钉一次，回合内不再重算。
-		assembly.Engine.SetSystemPromptFor(a.opts.SessionID, prompt)
+		// 提示词是会话级事实（不是每轮事实）：钉一次，回合内不再重算。钉住归
+		// 提示词协调器所有（不再绕过它直写引擎槽）：默认合成不得覆盖角色/Dot 人设，
+		// 否则回合起步的 ApplyActiveTaskSystemPromptFor 会把 identity 提示词写回去。
+		if assembly.Application != nil {
+			appassembly.ComponentsFor(assembly.Application).Conversation.Prompts.PinSessionSystemPrompt(a.opts.SessionID, prompt)
+		} else {
+			// 没有 Application 的测试替身：直接写引擎槽（无每回合默认合成可覆盖）。
+			assembly.Engine.SetSystemPromptFor(a.opts.SessionID, prompt)
+		}
 	}
 	if worktree := strings.TrimSpace(a.wiring.Site.Worktree); worktree != "" {
 		if assembly.Runtime == nil {

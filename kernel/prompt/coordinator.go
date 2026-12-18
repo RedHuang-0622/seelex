@@ -71,7 +71,13 @@ type Coordinator struct {
 	// cacheMu 保护 lastSystemPrompt（prompt 域自有状态锁；G5 锁拆分：本层
 	// 只串行化自己的"前缀缓存 + 引擎同步"临界区，不借用 Core.ViewMu 护它）。
 	cacheMu          sync.Mutex
-	lastSystemPrompt string // 缓存前缀稳定：内容不变时不重复 SetSystemPrompt
+	lastSystemPrompt string            // 缓存进程默认合成前缀：内容不变时不重复 SetSystemPrompt
+	lastBySession    map[string]string // 会话级最近一次下发给引擎的提示词（按会话缓存）
+	// pinnedMu 保护会话钉住提示词：角色 wiring / Dot 人设按会话钉一次，默认合成
+	// 永不覆盖它。用独立锁，因为 SystemPromptForActiveTaskLockedFor 在持有
+	// Core.ViewMu 时也会读它。
+	pinnedMu    sync.RWMutex
+	pinnedBySID map[string]string
 }
 
 // NewCoordinator 构造 prompt 域协调器。
@@ -83,11 +89,67 @@ func NewCoordinator(deps Deps) *Coordinator {
 		tasks:         deps.Tasks,
 		skillSigil:    deps.SkillSigil,
 		environment:   deps.Environment,
+		pinnedBySID:   make(map[string]string),
+		lastBySession: make(map[string]string),
 	}
+}
+
+// PinSessionSystemPrompt 为指定会话钉住一份 system prompt（角色 wiring / Dot master /
+// Dot 人设棒经由此入口进入提示词域，不再绕过协调器直写引擎槽）。
+//
+// 语义：钉住的提示词是**这个会话此刻该有的 system prompt** 的最终答案——
+// SystemPromptForActiveTaskLockedFor 对它原样返回，默认合成（identity + 插件 base +
+// instructions + 技能目录）不会覆盖它；pin 会立即同步到该会话的引擎槽（未物化引擎时
+// 只记在协调器里，等引擎创建时由 port 的 per-session 槽补写）。传空串 = 取消钉住，
+// 回到默认合成。
+func (c *Coordinator) PinSessionSystemPrompt(sessionID, prompt string) {
+	if c == nil {
+		return
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return
+	}
+	c.pinnedMu.Lock()
+	if strings.TrimSpace(prompt) == "" {
+		delete(c.pinnedBySID, sessionID)
+	} else {
+		if c.pinnedBySID == nil {
+			c.pinnedBySID = make(map[string]string)
+		}
+		c.pinnedBySID[sessionID] = prompt
+	}
+	c.pinnedMu.Unlock()
+	c.cacheMu.Lock()
+	if c.lastBySession != nil {
+		delete(c.lastBySession, sessionID)
+	}
+	c.cacheMu.Unlock()
+	if strings.TrimSpace(prompt) != "" {
+		c.applySessionSystemPrompt(sessionID, prompt)
+	}
+}
+
+// pinnedSystemPromptFor 返回该会话钉住的提示词（未钉住 = ""）。
+func (c *Coordinator) pinnedSystemPromptFor(sessionID string) string {
+	if c == nil {
+		return ""
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return ""
+	}
+	c.pinnedMu.RLock()
+	prompt := c.pinnedBySID[sessionID]
+	c.pinnedMu.RUnlock()
+	return prompt
 }
 
 // BuildSystemPrompt 只组装稳定 system 层（激活技能正文由 context_runtime 作为
 // provider-only 前缀消息装配，不持久化、不进 system）。
+//
+// 1 参 SetSystemPrompt 同时更新进程默认值与当前会话槽；若当前会话钉住过提示词
+// （角色 / Dot 人设），这里把钉住的提示词补回去，默认合成不覆盖它。
 func (c *Coordinator) BuildSystemPrompt() {
 	c.cacheMu.Lock()
 	defer c.cacheMu.Unlock()
@@ -112,6 +174,14 @@ func (c *Coordinator) BuildSystemPrompt() {
 	}
 	c.lastSystemPrompt = promptText
 	c.Deps.Engine.SetSystemPrompt(promptText)
+	if sessionID := strings.TrimSpace(c.activeSessionID()); sessionID != "" {
+		if pinned := c.pinnedSystemPromptFor(sessionID); pinned != "" {
+			c.setEngineSystemPrompt(sessionID, pinned)
+			if c.lastBySession != nil {
+				c.lastBySession[sessionID] = pinned
+			}
+		}
+	}
 }
 
 // ApplyActiveTaskSystemPrompt 按活跃任务刷新 system prompt（锁内读取任务
@@ -130,12 +200,22 @@ func (c *Coordinator) ApplyActiveTaskSystemPromptFor(sessionID, requestID string
 	}
 	promptText := c.SystemPromptForActiveTaskLockedFor(sessionID)
 	c.ViewMu.RUnlock()
+	c.applySessionSystemPrompt(sessionID, promptText)
+}
+
+// applySessionSystemPrompt 把该会话的提示词推给引擎；按会话缓存上一次下发的值，
+// 没变就不重复写。钉住提示词走同一入口（PinSessionSystemPrompt → 这里）。
+func (c *Coordinator) applySessionSystemPrompt(sessionID, promptText string) {
 	c.cacheMu.Lock()
-	defer c.cacheMu.Unlock()
-	if promptText == c.lastSystemPrompt {
+	if c.lastBySession == nil {
+		c.lastBySession = make(map[string]string)
+	}
+	if previous, ok := c.lastBySession[sessionID]; ok && previous == promptText {
+		c.cacheMu.Unlock()
 		return
 	}
-	c.lastSystemPrompt = promptText
+	c.lastBySession[sessionID] = promptText
+	c.cacheMu.Unlock()
 	c.setEngineSystemPrompt(sessionID, promptText)
 }
 
@@ -148,7 +228,11 @@ func (c *Coordinator) SystemPromptForActiveTaskLocked() string {
 // SystemPromptForActiveTaskLockedFor 组装指定会话活跃任务 system prompt
 // （调用方持有 Core.ViewMu）。
 //
-// 前缀缓存纪律：system 只放"与任务/会话无关"的稳定字节——base
+// 会话钉住提示词（角色 wiring / Dot master / Dot 人设棒）优先：钉住了就直接
+// 返回那一份，不再拼默认合成——钉住的文本已含该会话的角色正文与装配技能目录，
+// 默认的 identity / 默认插件 base / instructions 不属于这个会话。
+//
+// 未钉住时走默认合成。前缀缓存纪律：system 只放"与任务/会话无关"的稳定字节——base
 // （identity→plugin→effort→instructions）+ 被动技能目录（仅随插件切换变化）。
 // 两个此前毒害开头的动态段已移出：
 //   - 激活技能正文（TrustedSkillLayers）→ 激活时作为 internal 事件 append 进
@@ -159,6 +243,9 @@ func (c *Coordinator) SystemPromptForActiveTaskLocked() string {
 // 效果：skill_activate/plan_load/节点推进/任务边界都不再改写 system 头部，
 // system 变成跨会话、跨任务共享的常量前缀。
 func (c *Coordinator) SystemPromptForActiveTaskLockedFor(sessionID string) string {
+	if pinned := c.pinnedSystemPromptFor(sessionID); pinned != "" {
+		return pinned
+	}
 	parts := []string{c.promptStack.Render()}
 	// 被动技能目录（插件级稳定）：base 之后插入"可用技能"清单。数据源随当前
 	// 激活插件装配，模型零调用即每轮可见 → 插件切换/技能表变化才改变本段字节。

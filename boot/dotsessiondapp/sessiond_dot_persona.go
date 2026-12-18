@@ -49,9 +49,11 @@ type personaHistoryArmer interface {
 	PrepareMainSessionHistory(sessionID string, messages []types.Message) bool
 }
 
-// personaPromptSetter 是人设切换的窄端口（生产 = host.EnginePort）。
-type personaPromptSetter interface {
-	SetSystemPromptFor(sessionID, prompt string)
+// personaPromptPinner 是人设切换的窄端口（生产 = application/prompt.Coordinator）：
+// 每棒的人设经协调器**钉住**会话提示词，不绕过它直写引擎槽——否则回合起步的默认
+// 合成（ApplyActiveTaskSystemPromptFor）会把 identity 提示词写回去。
+type personaPromptPinner interface {
+	PinSessionSystemPrompt(sessionID, prompt string)
 }
 
 // personaEventReader 是共享分片事件流的窄端口（生产 = store.Router）。
@@ -66,7 +68,7 @@ type personaEventReader interface {
 type dotPersonaTurnRunner struct {
 	Inner   sessiondapp.TurnRunner
 	Runtime personaHistoryArmer
-	Engine  personaPromptSetter
+	Prompts personaPromptPinner
 	Events  personaEventReader
 	// Dots 是 Dot 注册表读面（成员 Dot 的身份与提示词来源）。
 	Dots *storedot.Store
@@ -87,6 +89,9 @@ type dotPersonaTurnRunner struct {
 func (r *dotPersonaTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input string, emit func(contracthub.HostEvent)) error {
 	if r == nil || r.Inner == nil {
 		return errors.New("boot: dot persona 回合缺少执行器")
+	}
+	if r.Prompts == nil {
+		return errors.New("boot: dot persona 回合缺少提示词协调器（无法钉住人设提示词）")
 	}
 	wake := wakeLegsFromContext(ctx)
 	if len(wake) == 0 {
@@ -119,9 +124,8 @@ func (r *dotPersonaTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, i
 		if err != nil {
 			return fmt.Errorf("boot: 第 %d 棒（%s）人设合成失败: %w", legs, dotID, err)
 		}
-		// 会话级提示词可在回合开始时同步重设（单会话回合串行，无并发竞争；
-		// 既有先例：switch_plugin 同步调 SetSystemPrompt）。
-		r.Engine.SetSystemPromptFor(sessionID, prompt)
+		// 每棒的人设经协调器钉住会话提示词（单会话回合串行，无并发竞争）。
+		r.Prompts.PinSessionSystemPrompt(sessionID, prompt)
 		if err := r.armProjection(sessionID, dotID); err != nil {
 			return fmt.Errorf("boot: 第 %d 棒（%s）共享分片投影失败: %w", legs, dotID, err)
 		}
