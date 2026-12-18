@@ -90,7 +90,7 @@ func newToolInlineHarness(t *testing.T, AccountsPath, projectRoot string, toolTi
 			return nil
 		}
 		return fresh
-	}, runtimeBridge.Tracer())
+	}, runtimeBridge.Tracer(), productionEnginePortDeps(runtimeBridge))
 	workspaces, err := boot.InitWorkspaceRepo(launchFlags.StorePath)
 	if err != nil {
 		t.Fatal(err)

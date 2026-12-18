@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
+	"github.com/RedHuang-0622/Seele/types"
 	"github.com/RedHuang-0622/seelex/application"
 	applicationassembly "github.com/RedHuang-0622/seelex/application/assembly"
 	assembly "github.com/RedHuang-0622/seelex/application/assembly"
@@ -194,6 +195,18 @@ type fullChainHarness struct {
 	approval application.ApprovalBroker
 }
 
+// productionEnginePortDeps 是台架端口的宿主面依赖，与生产装配根
+// （boot/sessiondapp 的 runSessionAssemblyWithScope）同构：历史交接不接，全链路请求
+// 就不带 system prompt（事件尾窗里没有 system 行），台架测到的就不是生产的行为。
+func productionEnginePortDeps(runtime *assemble.Runtime) host.EnginePortDeps {
+	return host.EnginePortDeps{
+		PrepareHistory: func(sessionID string, messages []types.Message) {
+			runtime.PrepareMainSessionHistory(sessionID, messages)
+		},
+		ReleaseSessionBundle: runtime.ReleaseSessionBundle,
+	}
+}
+
 func newFullChainHarness(t *testing.T, AccountsPath, projectRoot string, toolTimeout time.Duration) fullChainHarness {
 	return newFullChainHarnessWithProjectBinding(t, AccountsPath, projectRoot, toolTimeout, true)
 }
@@ -298,7 +311,7 @@ func newFullChainHarnessWithLimits(t *testing.T, AccountsPath, projectRoot strin
 			return nil
 		}
 		return fresh
-	}, runtimeBridge.Tracer())
+	}, runtimeBridge.Tracer(), productionEnginePortDeps(runtimeBridge))
 	workspaces, err := boot.InitWorkspaceRepo(launchFlags.StorePath)
 	if err != nil {
 		t.Fatal(err)

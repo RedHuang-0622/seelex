@@ -67,7 +67,7 @@ func TestEngineTurnRunnerPreparesDraftBeforeStartingEngine(t *testing.T) {
 	port := host.NewEnginePort(nil, func(sessionID string) host.ReactorEngine {
 		engine.sessionID = sessionID
 		return engine
-	}, nil)
+	}, nil, host.EnginePortDeps{})
 	runner := &EngineTurnRunner{
 		Engine: port,
 		Prepare: func(sessionID, input string) error {
@@ -107,7 +107,7 @@ func TestHostTurnLandsConversationRows(t *testing.T) {
 	port := host.NewEnginePort(nil, func(sessionID string) host.ReactorEngine {
 		engine.sessionID = sessionID
 		return engine
-	}, nil)
+	}, nil, host.EnginePortDeps{})
 	assembly := &SessionAssembly{Engine: port, Store: &Store{Stores: stores}}
 
 	var kinds []string

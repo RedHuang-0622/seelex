@@ -65,29 +65,26 @@ type EnginePort struct {
 	releaseSessionBundle func(sessionID string) bool
 }
 
-// EnginePortDeps 是 EnginePort 的启动期装配（wiring/bootstrap 装配点一次注入；
-// 对应原散装单字段 setter，统一走 Deps 结构——禁止再新增单字段 setter）。
+// EnginePortDeps 是 EnginePort 的宿主面依赖，随构造一次给齐（禁止再新增单字段 setter，
+// 也不再有构造后的补注入口）。
+//
+// 为什么是构造参数而不是可后置注入的可选项（2026-12-19）：这两格是**生产正确性的必需
+// 依赖**——历史交接不接，框架每次 restore 都落回事件尾窗，模型收到的请求从此不带
+// system prompt；本体释放不接，驻留逐出在内存上等于空操作。2026-11-24 重写装配根时，
+// 当时的后置注入面（ApplyDeps）被整块漏掉，两条失灵同时静默了 25 天。必需依赖走构造
+// 参数，漏接就是编译错误，而不是又一次"用例里接上了、生产里没接"。
 type EnginePortDeps struct {
 	// PrepareHistory Runtime-owned one-shot handoff（framework Session 的
-	// DurableHistory.Load 使用；启动期配置，必须在并发开始前完成）。
+	// DurableHistory.Load 使用）：应用层每次替换引擎历史之后，把这份历史交给框架
+	// 下一次 restore 原样读回——system 行只在应用装配的历史里，事件流里没有它。
+	// 生产装配 = assemble.Runtime.PrepareMainSessionHistory。
+	// nil = 不交接（纯内存历史的用例替身；事件尾窗读回的会话会丢 system）。
 	PrepareHistory func(string, []types.Message)
-	// ReleaseSessionBundle 释放桥侧会话本体（assemble.Runtime.ReleaseSession）：
-	// 会话释放面把框架 Session + 会话上下文存储 + 主历史一起放掉；返回是否真的
+	// ReleaseSessionBundle 释放桥侧会话本体（assemble.Runtime.ReleaseSessionBundle）：
+	// 会话释放面把框架 Session + 上下文存储 + 主历史一起放掉；返回是否真的
 	// 释放（在飞 fork / 后台命令，或该会话仍是桥的活跃别名时返回 false）。
-	// nil = 未装配：释放面退化成"只丢引擎引用"（legacy 引擎的语义）。
+	// nil = 未装配：释放面退化成"只丢引擎引用"（legacy 引擎 / 用例替身的语义）。
 	ReleaseSessionBundle func(string) bool
-}
-
-// ApplyDeps 一次注入 EnginePort 启动期装配（幂等；覆盖旧值）。
-// 调用方保证在并发应用工作开始前完成注入。
-func (port *EnginePort) ApplyDeps(deps EnginePortDeps) {
-	if port == nil {
-		return
-	}
-	port.mu.Lock()
-	defer port.mu.Unlock()
-	port.prepareHistory = deps.PrepareHistory
-	port.releaseSessionBundle = deps.ReleaseSessionBundle
 }
 
 // ReactorEngine is the small framework surface the application adapter
@@ -189,15 +186,19 @@ type ReactorEngineFactory func(sessionID string) ReactorEngine
 // 次数却静默按进程默认值跑，正是那种最难查的读数与行为相反）。
 var _ contract.SessionLoopLimitPort = (*EnginePort)(nil)
 
-func NewEnginePort(eng ReactorEngine, newEngine ReactorEngineFactory, tracer *telemetry.MemoryTracer) *EnginePort {
+// NewEnginePort 构造会话路由端口。deps 是宿主面依赖（历史交接 / 本体释放），随构造
+// 一次给齐：生产装配必须两格都接（见 EnginePortDeps），用例替身可传空。
+func NewEnginePort(eng ReactorEngine, newEngine ReactorEngineFactory, tracer *telemetry.MemoryTracer, deps EnginePortDeps) *EnginePort {
 	port := &EnginePort{
-		engine:          eng,
-		newEngine:       newEngine,
-		tracer:          tracer,
-		engines:         make(map[string]ReactorEngine),
-		engineCalls:     make(map[string]int),
-		pendingHistory:  make(map[string][]types.Message),
-		sessionMaxLoops: make(map[string]int),
+		engine:               eng,
+		newEngine:            newEngine,
+		tracer:               tracer,
+		engines:              make(map[string]ReactorEngine),
+		engineCalls:          make(map[string]int),
+		pendingHistory:       make(map[string][]types.Message),
+		sessionMaxLoops:      make(map[string]int),
+		prepareHistory:       deps.PrepareHistory,
+		releaseSessionBundle: deps.ReleaseSessionBundle,
 	}
 	if eng == nil {
 		return port

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RedHuang-0622/Seele/types"
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/application/assembly"
 	applicationsessionhistory "github.com/RedHuang-0622/seelex/application/session/history"
@@ -332,13 +333,21 @@ func runSessionAssemblyWithScope(
 		return fail(fmt.Errorf("boot: 权限门装配失败: %w", err))
 	}
 	toolHooks := assembly.NewToolHookBridge()
+	// 宿主面依赖随构造给齐：历史交接让框架下一次 restore 原样读回应用装配的历史——
+	// system 行只在这份历史里，事件流里没有它；本体释放让驻留逐出真的放掉桥侧
+	// bundle。两格都是生产正确性的必需依赖，漏接不会报错、只会静默失灵。
 	engine := host.NewEnginePort(nil, func(sessionID string) host.ReactorEngine {
 		fresh, createErr := InitEngine(runtime, toolHooks, sessionID)
 		if createErr != nil {
 			return nil
 		}
 		return fresh
-	}, runtime.Tracer())
+	}, runtime.Tracer(), host.EnginePortDeps{
+		PrepareHistory: func(sessionID string, messages []types.Message) {
+			runtime.PrepareMainSessionHistory(sessionID, messages)
+		},
+		ReleaseSessionBundle: runtime.ReleaseSessionBundle,
+	})
 	if table.RegisterProductTools {
 		RegisterProductTools(runtime, pluginManager, engine, approval, skillRegistry)
 	} else if table.StewardToolWhitelist {

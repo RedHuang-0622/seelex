@@ -34,7 +34,7 @@ func (*captureReactorEngine) AppendHistory(types.Message) {}
 // 给 llm/tool intent-effect 事件打会话标签（生产侧此前无人注入）。
 func TestEnginePortInjectsTelemetrySessionID(t *testing.T) {
 	engine := &captureReactorEngine{sessionID: "sess-tag"}
-	port := host.NewEnginePort(engine, nil, nil)
+	port := host.NewEnginePort(engine, nil, nil, host.EnginePortDeps{})
 
 	if _, err := port.ChatStreamFor("sess-tag", context.Background(), "hi", nil); err != nil {
 		t.Fatal(err)

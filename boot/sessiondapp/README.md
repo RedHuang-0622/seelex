@@ -81,6 +81,14 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   的"冷启动：进程启动 → host.register 完成"读数落同一份文件。探针只观测：
   不改阶段顺序、不改错误语义；`logs/` 属用户数据区，禁止任何清理逻辑。
 - `host.resolve` 把用户裁决交给宿主 owner 的审批 broker，审批不以板侧记账代替执行。
+- **EnginePort 宿主面依赖随构造给齐（2026-12-19）**：`sessiond_assembly.go` 构造
+  `host.NewEnginePort` 时同时传 `PrepareHistory`（`runtime.PrepareMainSessionHistory`）
+  与 `ReleaseSessionBundle`（`runtime.ReleaseSessionBundle`）。前者把应用层每回合
+  装配好的「system 行 + 窗口内事件」交给框架下一次 restore 原样读回——system 只在这份
+  历史里，事件尾窗没有它，漏接会让模型请求从此不带 system prompt；后者让驻留逐出真的
+  释放桥侧会话本体。两格都是必需依赖，`NewEnginePort` 已不再有构造后补注入口；
+  装配回归见 `sessiond_assembly_history_handoff_test.go`（经生产装配入口 +
+  脚本化假模型录原始请求体，判"模型真的收到了 system"）。
 - 权限 v2 声明门禁（S1）：静态工具面注册完成（`RegisterBuiltins` / `RegisterProductTools` /
   `RegisterScheduledTaskTools`）后调用
   `runtime.ValidateToolDeclarations()`；任一已注册工具缺 `defaultpolicy.Decl`（Effect / Risk /

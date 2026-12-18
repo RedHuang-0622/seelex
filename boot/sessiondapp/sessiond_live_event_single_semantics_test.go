@@ -17,7 +17,7 @@ func TestEngineTurnRunnerFallbackUsesMessageDeltaOnly(t *testing.T) {
 	port := host.NewEnginePort(nil, func(sessionID string) host.ReactorEngine {
 		engine.sessionID = sessionID
 		return engine
-	}, nil)
+	}, nil, host.EnginePortDeps{})
 	runner := &EngineTurnRunner{Engine: port}
 
 	var events []contracthub.HostEvent
