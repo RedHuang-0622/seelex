@@ -219,6 +219,34 @@ func (c *Coordinator) applySessionSystemPrompt(sessionID, promptText string) {
 	c.setEngineSystemPrompt(sessionID, promptText)
 }
 
+// ReapplySessionSystemPrompt 重新解析指定会话此刻该有的 system prompt 并立即下发给
+// 引擎，返回下发的文本。用于模型侧在回合内切换插件（switch_plugin）：promptStack 的
+// base 段刷新后，本会话下一份请求的 system 立刻是新插件的完整合成（identity + 新插件
+// base + instructions + 新插件技能目录）。
+//
+// 与 applySessionSystemPrompt 的区别：不复用按会话缓存（即使文本恰好没变也强制下发
+// 一次，保证"切换完成后引擎里就是新合成"）。
+func (c *Coordinator) ReapplySessionSystemPrompt(sessionID string) string {
+	if c == nil {
+		return ""
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return ""
+	}
+	c.ViewMu.RLock()
+	promptText := c.SystemPromptForActiveTaskLockedFor(sessionID)
+	c.ViewMu.RUnlock()
+	c.cacheMu.Lock()
+	if c.lastBySession == nil {
+		c.lastBySession = make(map[string]string)
+	}
+	c.lastBySession[sessionID] = promptText
+	c.cacheMu.Unlock()
+	c.setEngineSystemPrompt(sessionID, promptText)
+	return promptText
+}
+
 // SystemPromptForActiveTaskLocked 组装活跃任务 system prompt（调用方持有
 // Core.ViewMu）。
 func (c *Coordinator) SystemPromptForActiveTaskLocked() string {

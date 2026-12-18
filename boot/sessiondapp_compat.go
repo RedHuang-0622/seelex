@@ -102,7 +102,6 @@ var (
 	RegisterTimeTool                = sessiondapp.RegisterTimeTool
 	RegisterPluginSwitchTools       = sessiondapp.RegisterPluginSwitchTools
 	RegisterPluginSelfTools         = sessiondapp.RegisterPluginSelfTools
-	ApplyPluginPrompt               = sessiondapp.ApplyPluginPrompt
 	RegisterAskApprove              = sessiondapp.RegisterAskApprove
 	ProjectBoardSinkFor             = sessiondapp.ProjectBoardSinkFor
 	PluginByName                    = sessiondapp.PluginByName

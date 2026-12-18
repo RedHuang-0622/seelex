@@ -104,7 +104,7 @@ func ActivateDefaultPlugin(manager *plugin.Manager, eng *frameworkSession.Sessio
 		return fmt.Errorf("激活 default Plugin 失败: %w", err)
 	}
 	// 系统提示词由 application.Service.buildSystemPrompt 在 InitApplication 时组装，
-	// 不要在启动时直接覆盖 session 的 system prompt。
-	// ApplyPluginPrompt(eng, manager)
+	// 不要在启动时直接覆盖 session 的 system prompt；模型侧切换由
+	// SwitchPluginInTurn（应用用例）重建 promptStack 并下发完整合成。
 	return nil
 }

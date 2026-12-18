@@ -10,7 +10,8 @@ skill 层 + Plan 执行策略；前缀缓存友好（内容不变不重复 `SetS
 - 做：`BuildSystemPrompt`、`ApplyActiveTaskSystemPrompt`、
   `SystemPromptForActiveTaskLocked`、`PinSessionSystemPrompt`（会话钉住提示词：
   角色 wiring / Dot master / Dot 人设棒的唯一入口；钉住优先于默认合成，默认合成
-  永不覆盖它）。
+  永不覆盖它）、`ReapplySessionSystemPrompt`（模型侧回合内切插件后强制下发最新
+  完整合成）。
 - 不做：skill 请求信封编解码（根包）、prompt 栈实例所有权（组合根持有并
   注入）。
 
@@ -86,6 +87,7 @@ system 层、前缀缓存失效面、锁外 `SetSystemPrompt`、角色/Dot 人�
 - `func (c *Coordinator) ApplyActiveTaskSystemPrompt(requestID string)` — ApplyActiveTaskSystemPrompt 按活跃任务刷新 system prompt（锁内读取任务
 - `func (c *Coordinator) ApplyActiveTaskSystemPromptFor(sessionID, requestID string)` — ApplyActiveTaskSystemPromptFor 按指定会话活跃任务刷新 system prompt（锁内
 - `func (c *Coordinator) applySessionSystemPrompt(sessionID, promptText string)` — applySessionSystemPrompt 把该会话的提示词推给引擎；按会话缓存上一次下发的值，
+- `func (c *Coordinator) ReapplySessionSystemPrompt(sessionID string) string` — ReapplySessionSystemPrompt 重新解析指定会话此刻该有的 system prompt 并立即下发给
 - `func (c *Coordinator) SystemPromptForActiveTaskLocked() string` — SystemPromptForActiveTaskLocked 组装活跃任务 system prompt（调用方持有
 - `func (c *Coordinator) SystemPromptForActiveTaskLockedFor(sessionID string) string` — SystemPromptForActiveTaskLockedFor 组装指定会话活跃任务 system prompt
 - `func (c *Coordinator) skillCatalogPart() string` — skillCatalogPart 返回当前激活插件的"可用技能"被动目录段（无技能/无插件

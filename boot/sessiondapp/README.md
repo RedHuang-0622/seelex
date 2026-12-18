@@ -96,6 +96,13 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   释放桥侧会话本体。两格都是必需依赖，`NewEnginePort` 已不再有构造后补注入口；
   装配回归见 `sessiond_assembly_history_handoff_test.go`（经生产装配入口 +
   脚本化假模型录原始请求体，判"模型真的收到了 system"）。
+- **模型侧 switch_plugin 走应用用例（2026-12-19）**：`RegisterPluginSwitchTools` 在
+  Application 装配之后注册（与 `RegisterSkillActivateTool` 同批），handler 把切换委托
+  给 `SwitchApplication.SwitchPluginInTurn`：激活/停用插件后重建 promptStack 的 base 段
+  并把本会话此刻该有的完整 system（identity + 新插件人设 + instructions + 新插件技能
+  目录）立即下发给引擎；工具 handler 不再用 `ApplyPluginPrompt` 直写 plugin.md 原文。
+  回归用例：`test/plugin_system_prompt_switch_test.go`
+  （`TestModelSideSwitchRebuildsComposedPrompt`：同回合与下一回合 system 都是完整合成）。
 - 权限 v2 声明门禁（S1）：静态工具面注册完成（`RegisterBuiltins` / `RegisterProductTools` /
   `RegisterScheduledTaskTools`）后调用
   `runtime.ValidateToolDeclarations()`；任一已注册工具缺 `defaultpolicy.Decl`（Effect / Risk /

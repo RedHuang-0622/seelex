@@ -691,6 +691,10 @@ func (service *Service) assemblePolicySwitchApplication(skillActivation applicat
 		SetPluginSystemPrompt: func(prompt string) {
 			service.Deps.Engine.SetSystemPrompt(prompt)
 		},
+		BuildSystemPrompt: func() { service.components.prompts.BuildSystemPrompt() },
+		ReapplySessionPrompt: func(sessionID string) string {
+			return service.components.prompts.ReapplySessionSystemPrompt(sessionID)
+		},
 		ResetConversation: func(message string) {
 			service.components.view.ResetConversation(message)
 		},

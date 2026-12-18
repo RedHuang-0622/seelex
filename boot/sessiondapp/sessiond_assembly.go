@@ -349,7 +349,7 @@ func runSessionAssemblyWithScope(
 		ReleaseSessionBundle: runtime.ReleaseSessionBundle,
 	})
 	if table.RegisterProductTools {
-		RegisterProductTools(runtime, pluginManager, engine, approval, skillRegistry)
+		RegisterProductTools(runtime, pluginManager, approval, skillRegistry)
 	} else if table.StewardToolWhitelist {
 		// M5：Dot 纯管家按白名单交集注册基础产品工具（get_time + ask_approve），不注册任何工程产品工具。
 		runtime.SetPluginCapabilitiesProvider(func(names []string) []dto.PluginCapabilityView {
@@ -470,6 +470,14 @@ func runSessionAssemblyWithScope(
 				return skill.Skill{}, err
 			}
 			return skill.Skill{Name: info.Name, Description: info.Description, Prompt: info.Prompt}, nil
+		})
+	}
+	// switch_plugin / switch_mode 同样在 Application 之后注册：模型侧切换插件走
+	// 应用用例 SwitchPluginInTurn——激活/停用插件后重建 promptStack 的 base 段并把
+	// 本会话此刻该有的完整 system 下发给引擎，不再直写 plugin.md 原文（缺陷 D5）。
+	if table.RegisterProductTools {
+		RegisterPluginSwitchTools(runtime, pluginManager, func(ctx context.Context, sessionID, name string) error {
+			return components.Policy.Switch.SwitchPluginInTurn(ctx, sessionID, name)
 		})
 	}
 	if err := runtime.ValidateToolDeclarations(); err != nil {

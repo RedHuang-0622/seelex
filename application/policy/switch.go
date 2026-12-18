@@ -58,9 +58,14 @@ type SwitchDeps struct {
 	CurrentPlugin         func() (model.PluginInfo, bool)
 	ReapplyEffort         func()
 	SetPluginSystemPrompt func(prompt string)
-	ResetConversation     func(message string)
-	CollectProjection     func(ctx context.Context) view_state.RuntimeStateProjection
-	CommitProjection      func(ctx context.Context, projection view_state.RuntimeStateProjection)
+	// BuildSystemPrompt / ReapplySessionPrompt 是模型侧回合内切换插件（SwitchPluginInTurn）
+	// 的提示词刷新两格：前者按新激活插件重建 promptStack 的 base 段（identity /
+	// instructions / 技能目录）；后者把指定会话此刻该有的完整合成重新下发给引擎。
+	BuildSystemPrompt    func()
+	ReapplySessionPrompt func(sessionID string) string
+	ResetConversation    func(message string)
+	CollectProjection    func(ctx context.Context) view_state.RuntimeStateProjection
+	CommitProjection     func(ctx context.Context, projection view_state.RuntimeStateProjection)
 }
 
 // SwitchApplication owns low-risk policy/session switches.
@@ -337,6 +342,35 @@ func (application *SwitchApplication) SwitchPlugin(ctx context.Context, name str
 	}
 	projection := application.deps.CollectProjection(ctx)
 	application.deps.CommitProjection(ctx, projection)
+	return nil
+}
+
+// SwitchPluginInTurn 是主代理在回合内经 switch_plugin 工具切换插件的用例。
+//
+// 与用户 # 路径 SwitchPlugin 的差别：调用者正在回合里（不要求空闲）、不清历史、不
+// 重置对话；只做能力面切换本身 + 让下一份请求的 system 立刻成为新插件的完整合成
+// （identity + 新插件 base + instructions + 新插件技能目录）。模型侧切换的唯一实现
+// 落在这里：工具 handler 不直写 plugin.md 原文（2026-12-19 缺陷 D5）。
+func (application *SwitchApplication) SwitchPluginInTurn(ctx context.Context, sessionID, name string) error {
+	if application == nil {
+		return errors.New("service is not initialized")
+	}
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "off" || name == "none" || name == "" {
+		if err := application.deps.DeactivatePlugin(ctx); err != nil {
+			return fmt.Errorf("deactivate plugin: %w", err)
+		}
+	} else {
+		if err := application.deps.ActivatePlugin(ctx, name); err != nil {
+			return fmt.Errorf("activate plugin: %w", err)
+		}
+	}
+	if application.deps.BuildSystemPrompt != nil {
+		application.deps.BuildSystemPrompt()
+	}
+	if application.deps.ReapplySessionPrompt != nil {
+		application.deps.ReapplySessionPrompt(strings.TrimSpace(sessionID))
+	}
 	return nil
 }
 

@@ -61,6 +61,15 @@ Limits facade 不复制默认表、Knobs 状态或窗口边界，所有语义仍
   AllowDesktop / AllowNet；写盘失败原样上报，不再压成 `false`。
 - `EffectivePermissionProfile` 读会话生效模式（含进程默认回退）。
 
+插件切换有两条路径（2026-12-19 缺陷 D5）：
+
+- `SwitchPlugin`：用户 `#` 路径，要求全部会话空闲，重建历史并重置对话；
+- `SwitchPluginInTurn`：模型侧 `switch_plugin` 工具体内调用，调用者正在回合里，
+  **不清历史、不重置对话**；激活/停用插件后调 `BuildSystemPrompt` 重建 promptStack
+  （identity + 新插件 base + instructions）并调 `ReapplySessionPrompt` 把本会话此刻
+  该有的完整 system（含新插件技能目录）立即下发给引擎。工具 handler 不再直写
+  plugin.md 原文（旧的 `ApplyPluginPrompt` 已删）。
+
 ## 数据流
 
 ```text
@@ -164,6 +173,7 @@ go test -race ./application/... -count=1
 - `func (application *SwitchApplication) effectiveAllowNet(sessionID string) bool` — effectiveAllowNet 读当前生效的联网开关（快照发布用；读面缺失 = false）。
 - `func (application *SwitchApplication) SwitchEffort(level string) error` — SwitchEffort applies a selected or cycled effort level.
 - `func (application *SwitchApplication) SwitchPlugin(ctx context.Context, name string) error` — SwitchPlugin activates/deactivates one process plugin and rebuilds history.
+- `func (application *SwitchApplication) SwitchPluginInTurn(ctx context.Context, sessionID, name string) error` — SwitchPluginInTurn 是主代理在回合内经 switch_plugin 工具切换插件的用例。
 - `func (application *SwitchApplication) ReloadPlugins(ctx context.Context) error` — ReloadPlugins 重新扫描插件根并把差异事务式应用（GUI「插件 Skill」页刷新键，
 
 ### reload_plugins_test.go

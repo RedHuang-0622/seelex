@@ -41,12 +41,6 @@ import (
 	storeproject "github.com/RedHuang-0622/seelex/store/project"
 )
 
-// pluginPromptEngine 是「能被推 system prompt 的引擎」这一格能力面（RegisterProductTools
-// 与 ApplyPluginPrompt 只用到它）：接口放在消费方，具体 Session 由组合根注入。
-type pluginPromptEngine interface {
-	SetSystemPrompt(string)
-}
-
 // argsOnly 把 owner 的 handler 提升到注册面要求的 func(context.Context, string) 形状。
 // 读面 owner 不消费调用上下文（旧兼容门面同样丢弃 ctx），因此形状适配留在组合根，
 // 不给 owner 加一个无人读取的参数。
@@ -459,7 +453,7 @@ func RegisterTaskTerminalTools(runtime *assemble.Runtime, app *application.Servi
 	runtime.RegisterTaskTerminalTools(appassembly.ComponentsFor(app).Execution.TerminalHandler.Handler)
 }
 
-func RegisterProductTools(runtime *assemble.Runtime, plugins *plugin.Manager, eng pluginPromptEngine, approval application.ApprovalBroker, skills *skill.Registry) {
+func RegisterProductTools(runtime *assemble.Runtime, plugins *plugin.Manager, approval application.ApprovalBroker, skills *skill.Registry) {
 	runtime.SetPluginCapabilitiesProvider(func(names []string) []dto.PluginCapabilityView {
 		return safePluginCapabilities(plugins, names)
 	})
@@ -467,7 +461,8 @@ func RegisterProductTools(runtime *assemble.Runtime, plugins *plugin.Manager, en
 	// web_search 已于 M4-2 下沉到工程入口（infra/sessiond），按 Q3 裁决仅 WorkerAgent 保留、Dot 剔除。
 	RegisterMCPServers(runtime, startup.EnsureConfigFile(bootseed.MCPConfigName, bootseed.MCPConfigPack())) // mcpstack/config 加载 + Runtime 冷启动登记
 	RegisterMCPLoadTool(runtime)
-	RegisterPluginSwitchTools(runtime, plugins, eng)
+	// switch_plugin / switch_mode 在 Application 装配之后由装配根另行注册
+	// （RegisterPluginSwitchTools）：它们要经应用用例 SwitchPluginInTurn 刷新提示词。
 	RegisterPluginSelfTools(runtime, plugins)
 	RegisterAskApprove(runtime, approval)
 }
@@ -607,7 +602,7 @@ func RegisterTimeTool(runtime *assemble.Runtime) {
 func RegisterPluginSwitchTools(
 	runtime *assemble.Runtime,
 	plugins *plugin.Manager,
-	eng pluginPromptEngine,
+	switchInTurn func(ctx context.Context, sessionID, name string) error,
 ) {
 	names := make([]interface{}, 0, len(plugins.All())+1)
 	for _, p := range plugins.All() {
@@ -635,17 +630,19 @@ func RegisterPluginSwitchTools(
 		if name == "" {
 			name = strings.ToLower(strings.TrimSpace(input.Mode))
 		}
-		if name == "off" || name == "none" || name == "" {
-			if err := plugins.Deactivate(ctx); err != nil {
-				return "", err
-			}
-		} else if err := plugins.Activate(ctx, name); err != nil {
+		// 切换本身与提示词刷新归应用用例（SwitchPluginInTurn）：激活/停用插件后重建
+		// promptStack 的 base 段（identity + 新插件人设 + instructions + 技能目录）并
+		// 把本会话此刻该有的完整 system 立即下发给引擎。不再直写 plugin.md 原文。
+		sessionID := strings.TrimSpace(coretask.SessionIDFromContext(ctx))
+		if sessionID == "" {
+			sessionID = strings.TrimSpace(runtime.MainSessionID())
+		}
+		if err := switchInTurn(ctx, sessionID, name); err != nil {
 			return "", err
 		}
 		// 工具注册面刚变过：丢掉会话级冻结视图，否则下一轮派发仍按旧列表判可见性，
 		// 插件刚注册的 MCP 工具会被拒成 "unavailable in toolset epoch 0"。
 		runtime.InvalidateToolEpochs()
-		ApplyPluginPrompt(eng, plugins)
 		result := map[string]interface{}{
 			"plugin":        runtime.ActivePlugin(),
 			"visible_tools": len(runtime.VisibleTools(ctx)),
@@ -916,18 +913,6 @@ func RegisterPluginSelfTools(runtime *assemble.Runtime, plugins *plugin.Manager)
 			return string(encoded), err
 		},
 	)
-}
-
-func ApplyPluginPrompt(eng pluginPromptEngine, plugins *plugin.Manager) {
-	if eng == nil {
-		return
-	}
-	current, ok := plugins.Current()
-	if !ok {
-		eng.SetSystemPrompt("")
-		return
-	}
-	eng.SetSystemPrompt(strings.TrimSpace(current.Prompt))
 }
 
 func RegisterAskApprove(runtime *assemble.Runtime, approval application.ApprovalBroker) {
