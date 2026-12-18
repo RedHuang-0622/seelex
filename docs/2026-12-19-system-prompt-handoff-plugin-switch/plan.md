@@ -279,4 +279,3 @@ go test ./test/ -run 'ModelSideSwitch' -count=1 -v
   两回合 3 次请求均为 `roles=[system user…]`，system 含 `<identity>`、`<base name="plugin-default">`、instructions、技能目录。
 - **已知既有红（与本次无关）**：`go test ./test/` 首次全跑时 `TestFrontendHubSessiondE2E/Scenario2` 一次
   `turn.failed (socket 已关闭)`，单测复跑与二次全跑通过（见交付记录）。
-
