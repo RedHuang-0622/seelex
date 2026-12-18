@@ -49,10 +49,14 @@ func TestEmbeddedGoalBoardWiring(t *testing.T) {
 		!strings.Contains(app, "openGoalDetail()") {
 		t.Fatal("看板卡片的点击落点必须经 WORKBENCH_DETAIL_EVENT 接上详情子页（否则点了没反应）")
 	}
-	for _, id := range []string{"goal-detail-page", "goal-detail-close", "goal-detail-title", "goal-detail-view"} {
+	for _, id := range []string{"goal-detail-page", "goal-detail-title", "goal-detail-view"} {
 		if !strings.Contains(string(index), `id="`+id+`"`) {
 			t.Fatalf("缺少目标详情子页元素 %s", id)
 		}
+	}
+	// 关闭入口唯一（2026-12-18）：关页只走右栏页签上的 ×；面板内的 goal-detail-close 已退场。
+	if strings.Contains(string(index), `id="goal-detail-close"`) {
+		t.Fatal("目标详情页不得再有第二个关闭入口（index.html 不得出现 goal-detail-close）")
 	}
 	// 看板的两行与详情面：大 active seq / 小字最近输入 / 完整打点流水。
 	// 「序号徽标」2026-10-02 抽成组件库件（components.js renderSeqBadge）：goal 看板与
