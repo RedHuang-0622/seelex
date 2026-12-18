@@ -104,7 +104,10 @@ test("T3.8 many consecutive tool calls collapse to one summary with all entries 
   assert.equal(tools.length, 1, "一个连续工具域只显示最新一条");
   assert.equal(tools[0].meta.toolCount, 40);
   const html = tools.map(entry => entry.html).join("");
-  assert.equal((html.match(/class="tool-run is-success tool-call-row/g) || []).length, 21);
+  // 轮级容器不再承载成员状态类（2026-12-18 轮级状态聚合）：状态类只落在
+  // 滑动窗口内的 20 条成员行上，域行本身是中性 class。
+  assert.equal((html.match(/class="tool-run is-success tool-call-row/g) || []).length, 20, "20 条成员行各自带自己的状态类");
+  assert.match(html, /class="tool-run tool-call-row tool-domain/, "轮级容器保持中性，不承载成员状态类");
   assert.equal((html.match(/class="tool-call-summary"/g) || []).length, 21);
   assert.doesNotMatch(html, /conversation-axis/);
   assert.match(html, /data-conversation-key="tools:tool:call-0"/);

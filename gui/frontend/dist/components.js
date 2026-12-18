@@ -504,6 +504,9 @@ function hasVisibleAssistantOutput(message) {
 
 // 连续工具调用组成一个“工具域”：对话区只露出该域最新的那一条，历史工具仍在
 // 轨迹页完整可查。消息、压缩分界与空 assistant 占位都会切断工具域。
+//
+// current 只是该域的**身份代表**（折叠摘要、轨迹锚点、权限图标取它）；轮级状态
+// 不再取代表，而是由 aggregateToolDomainStatus 对全部成员聚合得出。
 function groupConversationItems(items) {
   const grouped = [];
   let pendingTools = [];
@@ -894,6 +897,61 @@ export function formatToolDomainSummary(members, maxItems = 3) {
   return shown;
 }
 
+// aggregateToolDomainStatus 聚合工具域（工具轮）的**轮级状态**：轮级状态的唯一
+// 实现——视图层不重算，成员状态各算各的。
+//
+// 语义（2026-12-18）：轮级状态与成员顺序**无关**——
+//   任一成员失败 → 轮级失败；否则任一成员运行中 → 轮级运行中；
+//   否则任一成员已取消 → 轮级已取消；否则 → 轮级完成。
+// 旧实现取"最后一条成员"的状态给整轮染色（[success, error] 与 [error, success]
+// 的轮级状态相反），并且 styles.css 的后代选择器会把展开区里成功的子条目一起
+// 染红。
+//
+// 轮级 class 用**域级专用**类名（tool-domain-has-error 等），与成员状态类
+// （is-error / is-success / is-running / is-cancelled）不重名：父域的 class 不会
+// 命中成员节点，失败信息只落在成员行自己身上。折叠摘要用"失败 N/M"计数表达
+// 本轮失败（角标是纯文本：append-only 补丁只复制 textContent，内嵌图标会被丢掉）。
+function aggregateToolDomainStatus(members = []) {
+  const list = Array.isArray(members) ? members : [];
+  const counts = { total: list.length, error: 0, running: 0, cancelled: 0, success: 0 };
+  for (const member of list) {
+    const phase = statusMeta(member?.status, member?.error).phase;
+    if (phase === "error") counts.error += 1;
+    else if (phase === "running") counts.running += 1;
+    else if (phase === "cancelled") counts.cancelled += 1;
+    else counts.success += 1;
+  }
+  // 轮级相：失败优先，其次运行中，再次已取消，最后完成（与成员顺序无关）。
+  const phase = counts.error > 0
+    ? "error"
+    : counts.running > 0
+      ? "running"
+      : counts.cancelled > 0
+        ? "cancelled"
+        : "success";
+  // 标签与图标仍走 statusMeta（状态词表只有那一份），只把 class 换成域级专用类名。
+  const meta = statusMeta(phase, "");
+  const notes = [];
+  if (phase === "error") notes.push(`本轮 ${counts.error} 次失败`);
+  else if (phase === "cancelled") notes.push(`本轮 ${counts.cancelled} 次已取消`);
+  if (counts.running > 0) notes.push(`${counts.running} 次仍在运行`);
+  return {
+    phase,
+    counts,
+    // busy：本轮还有工具在跑（与轮级相无关——失败优先时轮级相仍是 error）。
+    busy: counts.running > 0,
+    status: {
+      phase: meta.phase,
+      label: meta.label,
+      icon: meta.icon,
+      className: phase === "success" ? "" : `tool-domain-has-${phase}`
+    },
+    // 折叠摘要角标（纯文本）与提示语（写进 summary 的 title）。
+    badge: phase === "success" ? "" : `${meta.label} ${counts[phase]}/${counts.total}`,
+    note: notes.length ? `（${notes.join("，")}）` : ""
+  };
+}
+
 // renderToolCall 渲染一条工具调用：summary 是与左栏会话行同族的单行摘要，
 // details 展开后才是入参/出参抽屉。摘要与抽屉共用一个 key，展开态由浏览器原生
 // <details> 保存，增量重绘时由 conversation-view 的 UI state 原样恢复。
@@ -902,18 +960,23 @@ export function formatToolDomainSummary(members, maxItems = 3) {
 // 的名字判组。行首刻意只有图标没有 caret：折叠箭头已去掉（2026-11-11），展开
 // 意图由 hover 与抽屉本身呈现，图标是这一行唯一的形状通道。
 function renderToolCall(tool, key, above = false, below = false, payloads = new Map(), toolCount = 1, nodeKey = key, domainMembers = null, domainVisibleLimit = TOOL_DOMAIN_WINDOW_SIZE, domainParts = null) {
-  const status = statusMeta(tool.status, tool.error);
   const joined = joinedAttrs(above, below);
-  const running = status.phase === "running";
   const invocation = toolInvocationSummary(tool);
   const invocationLabel = invocation || "入参未记录";
   const inputKey = `${key}-in`;
   const outputKey = `${key}-out`;
   const isDomain = Array.isArray(domainMembers) && domainMembers.length > 1;
+  // 工具域容器不承载成员的状态类：轮级状态由**全部成员聚合**得出（唯一判据在
+  // aggregateToolDomainStatus），与成员顺序无关。单条工具行仍用自己的状态。
+  const domain = isDomain ? aggregateToolDomainStatus(domainMembers) : null;
+  const status = domain ? domain.status : statusMeta(tool.status, tool.error);
+  const running = status.phase === "running";
+  // busy 是"本轮还有工具在跑"，与轮级相无关（失败优先的聚合相可能仍是 error）。
+  const busy = domain ? domain.busy : running;
   const domainSummaryText = isDomain ? formatToolDomainSummary(domainMembers) : "";
   const groupLabel = toolCount > 1 ? ` · 最近 1/${toolCount}` : "";
   const wheelLabel = isDomain
-    ? `${domainSummaryText} · ${status.label}`
+    ? `${domainSummaryText} · ${domain.badge || status.label}`
     : `${tool.name} · ${status.label} · ${invocationLabel}${groupLabel}`;
   const metrics = [formatDuration(tool.duration), chatChipSize(tool)].filter(Boolean).join(" · ");
   const presented = isDomain ? null : presentTool(tool);
@@ -931,10 +994,10 @@ function renderToolCall(tool, key, above = false, below = false, payloads = new 
         payloads
       });
   const summaryHTML = isDomain
-    ? `<summary class="tool-call-summary" title="${escapeHtml(domainSummaryText)}${running ? "（正在运行）" : ""}；展开查看 ${toolCount} 次工具调用详情">
+    ? `<summary class="tool-call-summary" title="${escapeHtml(domainSummaryText)}${domain.note ? escapeHtml(domain.note) : ""}；展开查看 ${toolCount} 次工具调用详情">
       <span class="tool-symbol">${icon(toolPermissionIcon(tool.name), 12)}</span>
-      <span class="tool-name-cluster"><span class="chat-chip-name tool-call-name tool-domain-summary-text" data-tool-label="${escapeHtml(domainSummaryText)}" data-motion-purpose="feedback" data-motion-trigger="state-change" data-motion-phase="${running ? "running" : status.phase}">${escapeHtml(domainSummaryText)}</span></span>
-      ${running ? `<span class="tool-domain-status">${status.label}</span>` : ""}
+      <span class="tool-name-cluster"><span class="chat-chip-name tool-call-name tool-domain-summary-text" data-tool-label="${escapeHtml(domainSummaryText)}" data-motion-purpose="feedback" data-motion-trigger="state-change" data-motion-phase="${status.phase}">${escapeHtml(domainSummaryText)}</span></span>
+      ${domain.badge ? `<span class="tool-domain-status">${escapeHtml(domain.badge)}</span>` : ""}
     </summary>`
     : `<summary class="tool-call-summary" title="${running ? `正在运行 ${escapeHtml(tool.name)}` : `${escapeHtml(tool.name)} ${escapeHtml(status.label)}`}；展开查看入参和出参">
       <span class="tool-symbol">${icon(toolPermissionIcon(tool.name), 13)}</span>
@@ -943,7 +1006,15 @@ function renderToolCall(tool, key, above = false, below = false, payloads = new 
       <span class="tool-state">${icon(status.icon, 11)} ${status.label}</span>
       <span class="tool-meta">${escapeHtml(metrics)}</span>
     </summary>`;
-  return `<details class="tool-run ${status.className} tool-call-row${isDomain ? " tool-domain" : ""}${joined.className}" data-conversation-key="${escapeHtml(nodeKey)}" data-trajectory-key="${escapeHtml(key)}" data-tool-id="${escapeHtml(tool.id || key)}" data-tool-count="${toolCount}"${isDomain ? ' data-tool-domain="true"' : ""} data-wheel-kind="tools" data-wheel-label="${escapeHtml(wheelLabel)}" aria-busy="${running ? "true" : "false"}"${joined.dataAttrs}>
+  // 轮级 class 与成员状态类**不重名**（tool-domain-has-error 等）：父域的 class
+  // 因此不会命中成员节点——styles.css 的失败染色是后代选择器
+  // （.tool-run.is-error .tool-state 等），父域带 is-error 会把展开区里成功的
+  // 子条目一起染红。
+  const stateClass = status.className ? ` ${status.className}` : "";
+  const domainAttrs = isDomain
+    ? ` data-tool-domain-phase="${domain.phase}" data-tool-domain-failures="${domain.counts.error}" data-tool-domain-running="${domain.counts.running}" data-tool-domain-count="${domain.counts.total}"`
+    : "";
+  return `<details class="tool-run${stateClass} tool-call-row${isDomain ? " tool-domain" : ""}${joined.className}" data-conversation-key="${escapeHtml(nodeKey)}" data-trajectory-key="${escapeHtml(key)}" data-tool-id="${escapeHtml(tool.id || key)}" data-tool-count="${toolCount}"${isDomain ? ' data-tool-domain="true"' : ""}${domainAttrs} data-wheel-kind="tools" data-wheel-label="${escapeHtml(wheelLabel)}" aria-busy="${busy ? "true" : "false"}"${joined.dataAttrs}>
     ${summaryHTML}
     <div class="tool-call-drawer${isDomain ? " tool-domain-drawer" : ""}">
       <header class="tool-call-drawer-head">

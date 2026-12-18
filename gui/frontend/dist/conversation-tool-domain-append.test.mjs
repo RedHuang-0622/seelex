@@ -345,7 +345,11 @@ test("工具域更新不整块重建：域行节点身份保持且整块替换�
     const domain = rowOf(container, DOMAIN_KEY);
     assert.ok(domain, "连成一段的工具调用收敛成一个工具域");
     assert.equal(domain.tagName, "DETAILS");
-    assert.ok(domain.classList.contains("is-running"), "轮级状态类来自最新一条工具");
+    // 轮级状态是**成员聚合**的结果（2026-12-18 轮级状态聚合）：轮级容器不再
+    // 承载成员状态类（is-error / is-success / is-running / is-cancelled），
+    // 失败与运行态只落在成员行自己身上；轮级相用 data-tool-domain-phase 表达。
+    assert.ok(!domain.classList.contains("is-running"), "轮级容器不承载成员状态类");
+    assert.equal(domain.getAttribute("data-tool-domain-phase"), "running", "任一成员在跑 → 轮级运行中");
     replaceLog.length = 0;
 
     view.render(toolFrame(["running", "success"]), { conversationCount: 3 });
@@ -353,8 +357,18 @@ test("工具域更新不整块重建：域行节点身份保持且整块替换�
     const next = rowOf(container, DOMAIN_KEY);
     assert.equal(next, domain, "工具域更新必须就地打补丁：域行节点身份不变");
     assert.deepEqual(domainReplacements(), [], "工具域更新不得整块替换 DOM");
-    assert.ok(!domain.classList.contains("is-running"), "轮级状态不再取运行中（最新一条是成功）");
-    assert.ok(domain.classList.contains("is-success"), "轮级状态跟着最新一条工具走");
+    assert.ok(!domain.classList.contains("is-success"), "轮级容器不承载成员状态类");
+    assert.ok(!domain.classList.contains("is-running"), "轮级容器不承载成员状态类");
+    assert.equal(
+      domain.getAttribute("data-tool-domain-phase"),
+      "running",
+      "仍有一条成员在跑 → 轮级保持运行中（不随最后一条静默翻转）"
+    );
+    assert.match(
+      domain.querySelector(".tool-domain-status").textContent,
+      /正在运行 1\/2/,
+      "轮级角标给出仍在运行的成员数（append-only 补丁只复制 textContent）"
+    );
     assert.match(
       domain.querySelector(".tool-domain-summary-text").textContent,
       /bash 了 2 次/,
