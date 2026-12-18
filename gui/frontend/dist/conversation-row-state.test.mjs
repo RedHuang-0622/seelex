@@ -334,7 +334,8 @@ test("工具域行自身展开后跨帧保持，且成员行按身份复原（�
     view.render(toolFrame("success", 21), { conversationCount: 22 });
 
     const nextDomain = rowOf(container, "tools:tool:call-1");
-    assert.notEqual(nextDomain, domain, "域行也走整行重建");
+    // 2026-12-18：工具域行走 append-only 补丁（域行节点身份不变），不再整行重建。
+    assert.equal(nextDomain, domain, "工具域行就地打补丁：域行节点身份不变");
     assert.equal(nextDomain.open, true, "域行自身的展开态必须还在");
     assert.equal(
       nextDomain.querySelector('[data-conversation-key="tool:call-3"]').open,

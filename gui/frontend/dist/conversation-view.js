@@ -9,7 +9,7 @@ import { isToolTurnMessage } from "./client-state.js";
 import {
   TOOL_DOMAIN_EXPAND_STEP,
   TOOL_DOMAIN_WINDOW_SIZE,
-  renderToolDomainList
+  renderToolDomainParts
 } from "./components.js";
 
 // PROBE_BUDGET_MS 是"流式期间多久量一次几何"的预算（不是渲染节拍）。
@@ -372,6 +372,9 @@ function buildProbe({ rowMetrics, container, options, sessionID, animateEnter, l
 export function createConversationView(container, options = {}) {
   const htmlByKey = new Map();
   const domainLimits = new Map();
+  // domainMemberCache 记"每个成员行当前展示的 HTML"：内容没变就完全不碰
+  // 成员节点（正在跑的流光动画不被打断）。换会话时清空。
+  const domainMemberCache = new Map();
   let lastModelItems = new Map();
   // renderedKeys 是**上一帧实际放进容器的行 key**（对账表的镜像）。它替掉了
   // "每帧 querySelectorAll 扫一遍 DOM 再建 Set"——那一步是 O(全部节点) 的 DOM
@@ -618,10 +621,11 @@ export function createConversationView(container, options = {}) {
       if (!item?.domainMembers || item.domainMembers.length <= 1) return item;
       const limit = domainLimits.get(item.key);
       if (limit === undefined) return item;
-      const nextListHTML = renderToolDomainList(item.domainMembers, itemPayloads, limit, item.key);
-      const nextHTML = replaceToolDomainListHTML(item.html, nextListHTML);
+      // 抽屉只渲染一次：窗口条 + 成员行一起交给视图层（成员行按 key 对账）。
+      const parts = renderToolDomainParts(item.domainMembers, itemPayloads, limit, item.key);
+      const nextHTML = replaceToolDomainListHTML(item.html, parts.listHTML);
       if (nextHTML === item.html) return item;
-      return { ...item, html: nextHTML };
+      return { ...item, html: nextHTML, domainRows: parts.rows };
     });
   }
 
@@ -634,31 +638,21 @@ export function createConversationView(container, options = {}) {
       ? Infinity
       : Math.min(members.length, currentLimit + TOOL_DOMAIN_EXPAND_STEP);
     domainLimits.set(domainKey, nextLimit);
-    const nextListHTML = renderToolDomainList(members, payloads, nextLimit, domainKey);
-    const nextItemHTML = replaceToolDomainListHTML(item.html, nextListHTML);
-    const nextItem = { ...item, html: nextItemHTML };
+    const parts = renderToolDomainParts(members, payloads, nextLimit, domainKey);
+    const nextItemHTML = replaceToolDomainListHTML(item.html, parts.listHTML);
+    const nextItem = { ...item, html: nextItemHTML, domainRows: parts.rows };
     lastModelItems.set(domainKey, nextItem);
     htmlByKey.set(domainKey, nextItemHTML);
     const escapedKey = typeof globalThis.CSS?.escape === "function" ? globalThis.CSS.escape(domainKey) : domainKey;
     const row = container.querySelector?.(`[data-conversation-key="${escapedKey}"]`);
-    const currentList = row?.querySelector?.(".tool-domain-list");
-    if (currentList) {
-      const openKeys = new Set(
-        [...currentList.querySelectorAll("details[open]")]
-          .map(details => String(details.dataset?.conversationKey || details.dataset?.toolId || ""))
-          .filter(Boolean)
-      );
-      const prevHeight = currentList.scrollHeight;
-      const prevTop = currentList.scrollTop;
-      const replacementList = elementFromHTML(nextListHTML);
-      if (replacementList) {
-        for (const details of replacementList.querySelectorAll("details")) {
-          const key = String(details.dataset?.conversationKey || details.dataset?.toolId || "");
-          if (key && openKeys.has(key)) details.open = true;
-        }
-        currentList.replaceWith(replacementList);
-        const delta = replacementList.scrollHeight - prevHeight;
-        replacementList.scrollTop = Math.max(0, prevTop + delta);
+    if (row) {
+      const replacement = elementFromHTML(nextItemHTML);
+      // 展开同样走 append only：更早的成员按 key 插到前面，既有成员不重建。
+      if (!patchToolDomainRow(row, replacement, nextItem, payloads, domainMemberCache)) {
+        const uiState = captureUIState(row);
+        row.replaceWith(replacement);
+        restoreUIState(replacement, uiState, payloads);
+        seedToolDomainMemberCache(nextItem, domainMemberCache);
       }
     }
     return true;
@@ -694,6 +688,7 @@ export function createConversationView(container, options = {}) {
         // full row rebuild, never a keyed patch.
         htmlByKey.clear();
         domainLimits.clear();
+        domainMemberCache.clear();
         lastModelItems.clear();
         previousMessageSignatures = new Set();
         previousItemsByIdentity = new Map();
@@ -729,7 +724,8 @@ export function createConversationView(container, options = {}) {
         streamPhase,
         embedBuffer,
         animateEnter,
-        previousItems: previousItemsByIdentity
+        previousItems: previousItemsByIdentity,
+        domainMembers: domainMemberCache
       }) || { patched: 0, replaced: 0, appended: 0 };
       renderedKeys = new Set(resolvedItems.map(item => item.key));
       // 行级重建计数暴露给诊断面（AX/控制台可读）：本帧与累计两套读数，
@@ -992,10 +988,17 @@ function reconcile(container, items, htmlByKey, payloads, buffers = {}) {
     } else if (!node || htmlByKey.get(item.key) !== item.html) {
       const replacement = elementFromHTML(item.html);
       const patched = Boolean(node && canPatchMessageBody(htmlByKey.get(item.key), item.html));
+      // 工具域行有自己的原地补丁（append only）：先试它——新成员只追加、既有
+      // 成员就地打补丁，域行节点身份不变；结构对不上才退回整行替换。
+      const domainPatched = Boolean(node && !patched &&
+        patchToolDomainRow(node, replacement, item, payloads, buffers.domainMembers));
       if (patched) {
         // 流式正文更新只替换稳定消息的 body；外壳、操作按钮、reasoning 展开态
         // 和焦点所在的 article 身份都保留，绝不按 token 重建整条消息。
         patchMessageBody(node, replacement, payloads, embedBuffer, { streaming });
+        stats.patched += 1;
+        stats.patchedKeys.push(String(item.key).slice(0, 28));
+      } else if (domainPatched) {
         stats.patched += 1;
         stats.patchedKeys.push(String(item.key).slice(0, 28));
       } else if (node) {
@@ -1019,8 +1022,11 @@ function reconcile(container, items, htmlByKey, payloads, buffers = {}) {
         }
         embedBuffer?.adopt(null, replacement, { streaming });
       }
-      if (!patched) node = replacement;
-      if (hadNode && !patched) {
+      // 成员行的"当前 HTML"基线：新建/整行重建后补一份，补丁路径据此判断
+      // 成员内容是否真的变了（没变就不碰 DOM）。
+      seedToolDomainMemberCache(item, buffers.domainMembers);
+      if (!patched && !domainPatched) node = replacement;
+      if (hadNode && !patched && !domainPatched) {
         if (item.meta?.motion === "tool-update") animateToolDomainUpdate(replacement);
         if (item.meta?.kind === "message" && item.meta.hasReasoning) animateThinkingUpdate(replacement);
       }
@@ -1035,6 +1041,12 @@ function reconcile(container, items, htmlByKey, payloads, buffers = {}) {
   while (cursor) {
     const next = cursor.nextElementSibling;
     htmlByKey.delete(cursor.dataset.conversationKey);
+    // 工具域行被移出对话流：它的成员基线一并清掉（否则成员缓存随会话无界增长）。
+    if (buffers.domainMembers && String(cursor.dataset?.toolDomain || "") === "true") {
+      for (const member of toolDomainMemberRows(cursor.querySelector?.(".tool-domain-list"))) {
+        buffers.domainMembers.delete(String(member.dataset.conversationKey));
+      }
+    }
     // 行被移出对话流：撤在途挂载、摘监听、清 pending 帧（不留在离屏容器里）。
     embedBuffer?.release(cursor);
     cursor.remove();
@@ -1129,6 +1141,182 @@ function copyMessageRowAttributes(node, replacement) {
   for (const attribute of replacement.attributes) {
     node.setAttribute(attribute.name, attribute.value);
   }
+}
+
+// ── 工具域（工具轮）的 append-only 落地 ─────────────────────────────────────
+//
+// 一行工具域代表一整段连续工具调用。旧实现里它每次内容变化都被整行
+// replaceWith 重建，并再对整行播一次 translateY(10px) 的 spring——用户看到的
+// 是"对话区闪一下"。这里改成前端缓冲 + append only：
+//
+//   · 域行 <details> 的节点身份不变：新渲染的值逐项写到既有节点上；
+//   · 成员行按 data-conversation-key 对账：新成员只追加（或按 key 插到前面），
+//     既有成员就地打补丁，成员节点不重建；
+//   · 外壳 class 逐字复制新渲染的值——轮级状态类（由全体成员**聚合**得出，
+//     唯一实现在 components.js 的 aggregateToolDomainStatus；域容器不再承载
+//     任何成员状态类）因此保持既有语义，视图层不重算状态判据。
+//
+// 结构对不上时返回 false，由调用方退回整行替换（宁可重建也不白屏）。
+
+// toolDomainMemberRows 取工具域抽屉里的成员行（带 data-conversation-key 的
+// 元素子节点；窗口条没有行身份，不算成员）。
+function toolDomainMemberRows(list) {
+  return (list?.children || []).filter(child => String(child?.dataset?.conversationKey || ""));
+}
+
+// seedToolDomainMemberCache 登记"这一行当前展示的成员 HTML"：域行首次落地
+// （或整行重建）时成员节点是新建的，没有这份基线，下一帧会误判成"内容变了"
+// 而重刷一遍成员（打断正在跑的流光动画）。
+function seedToolDomainMemberCache(item, memberCache) {
+  if (!memberCache) return;
+  for (const row of item?.domainRows || []) {
+    memberCache.set(String(row.key), String(row.html || ""));
+  }
+}
+
+// patchToolDomainSummary 就地更新工具域的折叠摘要：统计文案、title 与"正在
+// 运行"角标都在这一枚摘要里完成，不换摘要节点（换节点会打断正在跑的流光
+// 动画，也会让折叠态闪一下）。
+function patchToolDomainSummary(live, next) {
+  const liveSummary = live.querySelector(".tool-call-summary");
+  const nextSummary = next.querySelector(".tool-call-summary");
+  if (!liveSummary || !nextSummary) return false;
+  const liveText = liveSummary.querySelector(".tool-domain-summary-text");
+  const nextText = nextSummary.querySelector(".tool-domain-summary-text");
+  if (!liveText || !nextText) return false;
+  copyMessageRowAttributes(liveSummary, nextSummary);
+  copyMessageRowAttributes(liveText, nextText);
+  liveText.textContent = nextText.textContent;
+  const liveStatus = liveSummary.querySelector(".tool-domain-status");
+  const nextStatus = nextSummary.querySelector(".tool-domain-status");
+  if (liveStatus && !nextStatus) {
+    liveStatus.remove();
+  } else if (!liveStatus && nextStatus) {
+    liveSummary.appendChild(nextStatus);
+  } else if (liveStatus && nextStatus) {
+    liveStatus.textContent = nextStatus.textContent;
+  }
+  return true;
+}
+
+// patchToolDomainDrawerHead 更新抽屉头的调用计数文案（"本段 N 次工具调用"）。
+function patchToolDomainDrawerHead(live, next) {
+  const liveLabel = live.querySelector(".tool-call-drawer-head")?.querySelector("span");
+  const nextLabel = next.querySelector(".tool-call-drawer-head")?.querySelector("span");
+  if (!liveLabel || !nextLabel) return;
+  if (liveLabel.textContent !== nextLabel.textContent) liveLabel.textContent = nextLabel.textContent;
+}
+
+// patchToolDomainWindowBar 更新窗口条：折叠条数变了就改文案与按钮；条整个
+// 出现/消失时增删那一枚节点。
+function patchToolDomainWindowBar(liveList, nextList) {
+  const liveBar = liveList.querySelector(".tool-domain-window-bar");
+  const nextBar = nextList.querySelector(".tool-domain-window-bar");
+  if (!liveBar && !nextBar) return;
+  if (!liveBar && nextBar) {
+    liveList.insertBefore(nextBar, liveList.firstElementChild);
+    return;
+  }
+  if (liveBar && !nextBar) {
+    liveBar.remove();
+    return;
+  }
+  const selectors = [".tool-domain-window-summary", "[data-tool-domain-more]", "[data-tool-domain-all]"];
+  for (const selector of selectors) {
+    const liveNode = liveBar.querySelector(selector);
+    const nextNode = nextBar.querySelector(selector);
+    if (!liveNode || !nextNode) continue;
+    if (liveNode.textContent !== nextNode.textContent) liveNode.textContent = nextNode.textContent;
+  }
+}
+
+// patchToolDomainMember 就地更新一个成员行：成员 <details> 节点不重建。
+//   · 状态类变了（running → success 等）：摘要整枚换新（图标与文案随状态走）；
+//   · 抽屉内容（入参/出参/presenter）：换新那一枚抽屉节点；
+//   · 内容没变（成员缓存命中）：完全不碰 DOM。
+function patchToolDomainMember(live, row, memberCache) {
+  const key = String(row.key);
+  const html = String(row.html || "");
+  if (memberCache?.get(key) === html) return;
+  memberCache?.set(key, html);
+  const next = elementFromHTML(html);
+  if (!next) return;
+  const statusChanged = String(live.className || "") !== String(next.className || "");
+  copyMessageRowAttributes(live, next);
+  if (statusChanged) {
+    const liveSummary = live.querySelector(".tool-call-summary");
+    const nextSummary = next.querySelector(".tool-call-summary");
+    if (liveSummary && nextSummary) liveSummary.replaceWith(nextSummary);
+  }
+  const liveDrawer = live.querySelector(".tool-call-drawer");
+  const nextDrawer = next.querySelector(".tool-call-drawer");
+  if (liveDrawer && nextDrawer) liveDrawer.replaceWith(nextDrawer);
+}
+
+// patchToolDomainMembers 按 key 对账工具域的成员行：窗口滑动的"末尾追加 +
+// 头部移除"与"加载更早"的"头部插入"都走这一条路径，既有成员节点不被重建。
+function patchToolDomainMembers(liveList, rows, memberCache) {
+  const liveMembers = toolDomainMemberRows(liveList);
+  const liveByKey = new Map(liveMembers.map(node => [String(node.dataset.conversationKey), node]));
+  const nextKeys = new Set(rows.map(row => String(row.key)));
+  for (const member of liveMembers) {
+    const key = String(member.dataset.conversationKey);
+    if (nextKeys.has(key)) continue;
+    member.remove();
+    memberCache?.delete(key);
+  }
+  const desired = [];
+  for (const row of rows) {
+    const key = String(row.key);
+    const live = liveByKey.get(key);
+    if (!live) {
+      const created = elementFromHTML(String(row.html || ""));
+      if (!created) continue;
+      memberCache?.set(key, String(row.html || ""));
+      desired.push(created);
+      continue;
+    }
+    patchToolDomainMember(live, row, memberCache);
+    desired.push(live);
+  }
+  // 顺序对齐：新成员追加到末尾（更早的成员插到前面），既有成员不被搬动。
+  const bar = liveList.querySelector(".tool-domain-window-bar");
+  let cursor = bar ? bar.nextElementSibling : liveList.firstElementChild;
+  for (const node of desired) {
+    if (node === cursor) {
+      cursor = cursor.nextElementSibling;
+      continue;
+    }
+    liveList.insertBefore(node, cursor);
+  }
+  return desired;
+}
+
+// patchToolDomainRow 把新一轮渲染的工具域写回既有域行节点（append only）。
+// 返回 false = 结构对不上，调用方退回整行替换。
+export function patchToolDomainRow(live, next, item, payloads, memberCache) {
+  if (!live?.querySelector || !next?.querySelector) return false;
+  if (String(live.dataset?.toolDomain || "") !== "true") return false;
+  if (String(next.dataset?.toolDomain || "") !== "true") return false;
+  const rows = Array.isArray(item?.domainRows) ? item.domainRows : null;
+  if (!rows) return false;
+  const liveList = live.querySelector(".tool-domain-list");
+  const nextList = next.querySelector(".tool-domain-list");
+  if (!liveList || !nextList) return false;
+  const prevHeight = liveList.scrollHeight;
+  const uiState = captureUIState(live);
+  if (!patchToolDomainSummary(live, next)) return false;
+  // 外壳属性逐字复制（class / data-tool-count / data-wheel-label / aria-busy …）
+  copyMessageRowAttributes(live, next);
+  patchToolDomainDrawerHead(live, next);
+  patchToolDomainWindowBar(liveList, nextList);
+  patchToolDomainMembers(liveList, rows, memberCache);
+  restoreUIState(live, uiState, payloads);
+  // 列表高度变了（更早的成员插到前面）：补偿滚动位置，用户仍在看同一条内容。
+  const pane = uiState.scrolls?.get("tool-domain");
+  const delta = liveList.scrollHeight - prevHeight;
+  if (delta && pane && !pane.atBottom) liveList.scrollTop = Math.max(0, pane.top + delta);
+  return true;
 }
 
 // canAdoptMessageRow 判定领养行能否只做局部 patch：body 必须两边都有；

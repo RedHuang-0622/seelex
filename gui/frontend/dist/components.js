@@ -173,10 +173,15 @@ export function renderConversationModel(messages = [], chat = {}, draft = "", an
     const visibleLimit = item.kind === "tools"
       ? (domainLimits?.get(item.key) ?? TOOL_DOMAIN_WINDOW_SIZE)
       : TOOL_DOMAIN_WINDOW_SIZE;
+    // 工具域的抽屉（窗口条 + 成员行）只渲染一次：模型把行 HTML 与成员行
+    // 一起交给视图层，视图层按 key 对账时复用同一份成员 HTML。
+    const domainParts = item.kind === "tools"
+      ? renderToolDomainParts(item.members, payloads, visibleLimit, item.key)
+      : null;
     const html = item.kind === "frontier"
       ? item.html
       : item.kind === "tools"
-        ? renderToolCall(item.current, item.current.key, joinedAbove, joinedBelow, payloads, item.members.length, item.key, item.members, visibleLimit)
+        ? renderToolCall(item.current, item.current.key, joinedAbove, joinedBelow, payloads, item.members.length, item.key, item.members, visibleLimit, domainParts)
       : item.kind === "tool"
         ? renderToolCall(item, key, joinedAbove, joinedBelow, payloads)
         : cachedMessageHTML(item.message, key, joinedAbove, joinedBelow, payloads);
@@ -191,7 +196,7 @@ export function renderConversationModel(messages = [], chat = {}, draft = "", an
         ? { kind: "tool", toolCount: item.kind === "tools" ? item.members.length : 1, motion: item.kind === "tools" ? "tool-update" : "" }
         : { kind: item.kind };
     return item.kind === "tools"
-      ? { key, html, meta, domainMembers: item.members }
+      ? { key, html, meta, domainMembers: item.members, domainRows: domainParts?.rows ?? [] }
       : { key, html, meta };
   });
   // 页面 context = 既定 message + 本页未发送的草稿：草稿排在既有消息之后、
@@ -824,10 +829,16 @@ export function roleIdentity(message, role = message?.role || "assistant") {
   return role === "user" ? "YOU" : role === "assistant" ? "AGENT" : role.toUpperCase();
 }
 
-// renderToolDomainList 渲染工具域的抽屉列表：默认使用滑动窗口只渲染最近
-// visibleLimit（20）条，更早的调用折叠在顶部的 .tool-domain-window-bar 中，
-// 用户可按需本地展开（+30 / 全部），不触发后端 RPC 也不撑爆 DOM。
-export function renderToolDomainList(members, payloads = new Map(), visibleLimit = TOOL_DOMAIN_WINDOW_SIZE, domainKey = "") {
+// renderToolDomainParts 渲染工具域抽屉的**唯一入口**：滑动窗口（默认最近
+// TOOL_DOMAIN_WINDOW_SIZE 条）+ 顶部的窗口条 + 窗口内的成员行。
+//
+// 成员行的 HTML 在这里只渲染一次：模型（renderConversationModel）把 rows 交给
+// 视图层（conversation-view），视图层按 key 对账时复用同一份，不再重渲染
+// （单一实现：窗口条文案与成员标记规则只有这一处）。
+//
+// 返回：rows = [{ key, html }]（窗口内成员，按窗口顺序）、listHTML = 抽屉整体
+// HTML、hiddenCount = 被折叠的更早调用数。
+export function renderToolDomainParts(members, payloads = new Map(), visibleLimit = TOOL_DOMAIN_WINDOW_SIZE, domainKey = "") {
   const list = Array.isArray(members) ? members : [];
   const limit = visibleLimit === Infinity
     ? Infinity
@@ -846,7 +857,20 @@ export function renderToolDomainList(members, payloads = new Map(), visibleLimit
       </div>
     </div>`
     : "";
-  return `<div class="tool-domain-list" data-scroll-window="tool-domain" tabindex="0">${windowBar}${visibleMembers.map(member => renderToolCall(member, member.key, false, false, payloads)).join("")}</div>`;
+  const rows = visibleMembers.map(member => ({
+    key: String(member?.key || ""),
+    html: renderToolCall(member, member.key, false, false, payloads)
+  }));
+  const listHTML = `<div class="tool-domain-list" data-scroll-window="tool-domain" tabindex="0">${windowBar}${rows.map(row => row.html).join("")}</div>`;
+  return { rows, listHTML, hiddenCount, visibleCount: visibleMembers.length, total: list.length };
+}
+
+// renderToolDomainList 渲染工具域的抽屉列表（只要整段 HTML 的调用方用它）：
+// 默认使用滑动窗口只渲染最近 visibleLimit（20）条，更早的调用折叠在顶部的
+// .tool-domain-window-bar 中，用户可按需本地展开（+30 / 全部），不触发后端
+// RPC 也不撑爆 DOM。
+export function renderToolDomainList(members, payloads = new Map(), visibleLimit = TOOL_DOMAIN_WINDOW_SIZE, domainKey = "") {
+  return renderToolDomainParts(members, payloads, visibleLimit, domainKey).listHTML;
 }
 
 // formatToolDomainSummary 按工具名统计本段内各工具调用次数，产出自然语言摘要：
@@ -877,7 +901,7 @@ export function formatToolDomainSummary(members, maxItems = 3) {
 // 组 → 图标）；未分封 / 无目录回退 terminal。分组行取 current（最新一次）成员
 // 的名字判组。行首刻意只有图标没有 caret：折叠箭头已去掉（2026-11-11），展开
 // 意图由 hover 与抽屉本身呈现，图标是这一行唯一的形状通道。
-function renderToolCall(tool, key, above = false, below = false, payloads = new Map(), toolCount = 1, nodeKey = key, domainMembers = null, domainVisibleLimit = TOOL_DOMAIN_WINDOW_SIZE) {
+function renderToolCall(tool, key, above = false, below = false, payloads = new Map(), toolCount = 1, nodeKey = key, domainMembers = null, domainVisibleLimit = TOOL_DOMAIN_WINDOW_SIZE, domainParts = null) {
   const status = statusMeta(tool.status, tool.error);
   const joined = joinedAttrs(above, below);
   const running = status.phase === "running";
@@ -894,7 +918,7 @@ function renderToolCall(tool, key, above = false, below = false, payloads = new 
   const metrics = [formatDuration(tool.duration), chatChipSize(tool)].filter(Boolean).join(" · ");
   const presented = isDomain ? null : presentTool(tool);
   const drawer = isDomain
-    ? `<!--seelex-tool-domain-list-->${renderToolDomainList(domainMembers, payloads, domainVisibleLimit, nodeKey)}<!--/seelex-tool-domain-list-->`
+    ? `<!--seelex-tool-domain-list-->${domainParts?.listHTML ?? renderToolDomainList(domainMembers, payloads, domainVisibleLimit, nodeKey)}<!--/seelex-tool-domain-list-->`
     : presented
       ? renderToolPresenter(presented)
       : renderToolIODetail({
