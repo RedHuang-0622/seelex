@@ -47,6 +47,11 @@ type PolicyDeps struct {
 // （readonly → read_only，其余 → workspace_write），工具面按"声明副作用是否被这个
 // 沙箱允许"收窄（判据经 PolicyDeps.ToolFace 委托给权限门的 ToolFaceForContext，
 // 与 defaultpolicy.Judge 共用 SandboxMode.Allows）。主代理/子代理不受影响。
+//
+// 第三类例外是**能力面切换工具**（2026-12-19 用户裁决：子代理不能切 plugin，自己或
+// main 都不行；main agent 可自切、可切回）：switch_plugin / switch_mode /
+// skill_activate 只对主代理面可见，判据是 delegatedExecutionPlane(ctx) ×
+// capabilitySwitchTool(name)（见 Filter）。
 type Policy struct {
 	deps PolicyDeps
 }
@@ -56,15 +61,39 @@ func NewPolicy(deps PolicyDeps) *Policy {
 	return &Policy{deps: deps}
 }
 
-// Filter 按节点作用域与插件配置过滤可见工具集。
+// Filter 按执行面与插件配置过滤可见工具集。
+//
+// 能力面权限（2026-12-19 用户裁决，I3）是循环里的第一条规则：
+//
+//	if delegatedExecutionPlane(ctx) && capabilitySwitchTool(name): 丢弃
+//
+// 为什么不靠插件 include 兜：被委派面有两支——进程内子代理（SceneScope）与跨进程
+// 子会话（角色回合 / teammate 回合，ctx 里只有 WithDelegatedExecution 的派工单，没有
+// SceneScope）。sceneScopeExcludedTool 那条只认前一支；后一支的工具面由装配集合的
+// include 决定，而 `default` 这类插件不写 include（= 不收窄），于是 `general-purpose`
+// （plugins=[default]）、`mbd-studio` 系角色的子会话仍看得到 switch_plugin，父无上限时
+// 调用成功并翻了**进程全局**激活。所以"这次调用是不是被委派面"只读
+// delegatedExecutionPlane 这一份判据（它同时覆盖两支），不按角色名、不按插件集合猜。
+//
+// 隐藏发生在可见性策略这一处：模型拿到的工具面与派发侧的复核
+// （agent/bridge.RegistryRuntime：VisibleTools 与 Dispatch 读同一个已装配策略，隐藏
+// 工具返回 ErrToolNotVisible）算的是同一个函数——模型看不到的名字即使猜出来去调
+// 也会被拒，不存在"面里没有、调得通"的缝。
 func (p *Policy) Filter(ctx context.Context, tools []types.Tool) []types.Tool {
 	if p == nil {
 		return tools
 	}
+	// 执行面的事实只解析一次：下面每条规则问的都是同一个 ctx。
+	delegated := delegatedExecutionPlane(ctx)
 	scope := dto.SceneScopeFromContextOrEmpty(ctx)
 	filtered := make([]types.Tool, 0, len(tools))
 	for _, tool := range tools {
 		name := tool.Function.Name
+		// 能力面权限（I3）：被委派执行面看不到改变能力面本身的工具。每条规则都只做
+		// 丢弃，先后不改变结果；放在最前只是让它先于"按作用域 / 按插件"的收窄被读到。
+		if delegated && capabilitySwitchTool(name) {
+			continue
+		}
 		if scope.SceneID != "" && scope.Role == dto.RoleSubAgent && sceneScopeExcludedTool(name) {
 			continue
 		}
@@ -133,20 +162,47 @@ func isGoalTool(name string) bool {
 	}
 }
 
-// sceneScopeExcludedTool 判断子代理不可见的全局状态工具：这些工具操作
+// capabilitySwitchTool 判断「改变能力面本身」的工具：switch_plugin / switch_mode /
+// skill_activate。它是这个判据的**唯一实现**——被委派面的隐藏（Filter 的第一条规则）
+// 与进程内子代理的排除集（sceneScopeExcludedTool）读的都是这一份，不各写一遍名单。
+//
+// 2026-12-19 用户裁决：子代理（被委派执行面）不能切 plugin，自己或 main 都不行；
+// main agent（主代理面）可自切、可切回。动因是成本与模型注意力——切插件会改写
+// system prompt 与工具面，稳定前缀一变，上下文缓存整段失效。
+func capabilitySwitchTool(name string) bool {
+	switch name {
+	case "switch_plugin", "switch_mode", "skill_activate":
+		return true
+	default:
+		return false
+	}
+}
+
+// sceneScopeExcludedTool 判断**进程内子代理**不可见的全局状态工具：这些工具操作
 // runtime/会话级单例状态，并行子代理调用会造成语义冲突。其余工具与主代理
 // 一致可见。
 //
-// 2026-09-08 增补：switch_plugin/switch_mode/skill_activate 在子代理
-// ChatStream 持会话锁期间执行时，handler 会同步调 SetSystemPrompt 重入
+// 排除集由两段组成，两段的生效面不同：
+//   - 能力面切换工具（capabilitySwitchTool）：对**所有**被委派面隐藏——Filter 按
+//     delegatedExecutionPlane 判，进程内子代理也落在那一支上；
+//   - 会话级单例状态工具（task 终态 / agent 族 / compact_context）：只对进程内
+//     子代理隐藏（既有行为，本次不变）。
+//
+// 这里仍然**包含**前一段：本函数回答的是"进程内子代理的排除集"这个事实，不是
+// Filter 的执行顺序——规则怎么排、由谁先判，都不该改变这份集合。
+//
+// 2026-09-08 增补（历史成因，仍然成立）：switch_plugin/switch_mode/skill_activate 在
+// 子代理 ChatStream 持会话锁期间执行时，handler 会同步调 SetSystemPrompt 重入
 // 同一会话锁 → 自锁死锁（headless 真实 API 复现：一个子代理 done、另一个
 // running 卡死，行 Assignee 停留在 main）。子代理运行面不需要这些控制：
 // skill 已由节点装配自动注入，插件/技能切换属于会话/UI 级控制。
 func sceneScopeExcludedTool(name string) bool {
+	if capabilitySwitchTool(name) {
+		return true
+	}
 	switch name {
 	case "task_complete", "task_failed", "task_needs_user_decision",
 		"agent_list", "agent_get", "agent_create", "agent_update", "agent_delete",
-		"switch_plugin", "switch_mode", "skill_activate",
 		// compact_context 压缩的是**共享会话**的可变 transcript：子代理并行
 		// 执行时压缩会同时改写主会话的 provider 历史，属会话级单例状态。
 		"compact_context":
