@@ -1,7 +1,7 @@
 # 模型请求携带 system prompt 与插件切换权限收口（设计文档）
 
 - 日期：2026-12-19
-- 状态：**已定稿，实施中**（里程碑见第 4 章）
+- 状态：**已实施**（M1 `52d6ce80`、M3 `58a1a2a0`、M2 `742c0693`、M4 `de29ffb2`）
 - 起因：调研「`academic-writing active:false`、四个绘图 skill 靠直接读 SKILL.md 运行」时实测发现
   sessiond 发给模型的请求**完全不带 system prompt**，并顺带测得模型侧切插件 / 派发 role 的多处失灵。
 - 用户裁决（2026-12-19）：子代理不能切 plugin（自己或 main）；main agent（worker）可自切；用户可手动切；
@@ -262,3 +262,21 @@ go test ./test/ -run 'ModelSideSwitch' -count=1 -v
 ```
 
 判定标准是「行为变正确」：请求里真的出现 system、工具面真的没有切换工具，而不是断言被放宽。
+
+## 7 实施记录（2026-12-19）
+
+- **M1 `52d6ce80`**：`EnginePortDeps` 改为 `NewEnginePort` 构造参数并删除 `ApplyDeps`；装配根与全链路台架同构接线。
+  红测原文：`TestAssemblyModelRequestCarriesSystemPrompt` 修前 `请求角色序列 = [user]，期望 [system user]` / `system=""`；
+  `TestAssemblyReleaseSessionBundleReachesRuntime` 修前 `端口的 ReleaseSessionBundle 没有接到 Runtime`。
+- **M3 `58a1a2a0`**：委派面隐藏 `capabilitySwitchTool`；`navigationTool` 不被 include 吞。红测原文：
+  `被委派面看得到 "switch_plugin"：visible = [switch_plugin switch_mode skill_activate read_file bash]`、
+  `visible = [read_file write_file], want [read_file write_file switch_plugin switch_mode]`。
+- **M2 `742c0693`**：`PinSessionSystemPrompt` / `pinnedSystemPromptFor` / `applySessionSystemPrompt`；角色 wiring 与 Dot 人设改走协调器。
+  红测原文：`回合 1：system 缺少 "你是学术论文写作子代理。…"`（请求里是默认 identity + plugin-default）。
+- **M4 `de29ffb2`**：`SwitchPluginInTurn` + `ReapplySessionSystemPrompt`；删除 `ApplyPluginPrompt` 与 `pluginPromptEngine`。
+  红测原文：`同回合切换后：system 不是完整合成，缺少 "<identity>"`（system 是 `# Academic Writing` 原文）。
+- **真进程复验**：现编 dev 二进制 `dist/seelex-gui-dev/bin/seelex-sessiond.exe`（post-commit 同步）跑真 hub + 真 sessiond，
+  两回合 3 次请求均为 `roles=[system user…]`，system 含 `<identity>`、`<base name="plugin-default">`、instructions、技能目录。
+- **已知既有红（与本次无关）**：`go test ./test/` 首次全跑时 `TestFrontendHubSessiondE2E/Scenario2` 一次
+  `turn.failed (socket 已关闭)`，单测复跑与二次全跑通过（见交付记录）。
+
