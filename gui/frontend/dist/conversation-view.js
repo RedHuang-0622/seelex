@@ -1161,7 +1161,9 @@ function copyMessageRowAttributes(node, replacement) {
 // toolDomainMemberRows 取工具域抽屉里的成员行（带 data-conversation-key 的
 // 元素子节点；窗口条没有行身份，不算成员）。
 function toolDomainMemberRows(list) {
-  return (list?.children || []).filter(child => String(child?.dataset?.conversationKey || ""));
+  // 真实浏览器里 children 是 HTMLCollection（可迭代但没有 .filter），
+  // Node 用例的假 DOM 是数组——这里统一转成数组，不能直接 .filter。
+  return Array.from(list?.children || []).filter(child => String(child?.dataset?.conversationKey || ""));
 }
 
 // seedToolDomainMemberCache 登记"这一行当前展示的成员 HTML"：域行首次落地

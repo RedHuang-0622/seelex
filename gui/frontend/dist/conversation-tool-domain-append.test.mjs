@@ -324,7 +324,7 @@ function rowOf(container, key) {
 // domainMembers 取工具域抽屉里的成员行（带 data-conversation-key 的元素子节点）。
 function domainMembers(domain) {
   const list = domain?.querySelector?.(".tool-domain-list");
-  return list ? list.children.filter(child => String(child.dataset?.conversationKey || "")) : [];
+  return list ? Array.from(list.children).filter(child => String(child.dataset?.conversationKey || "")) : [];
 }
 
 function memberKeys(domain) {
@@ -484,6 +484,35 @@ test("窗口滑动与加载更早/全部：成员集合按 key 对账", () => {
       "展开后既有成员仍不得重建"
     );
     assert.deepEqual(domainReplacements(), [], "加载更早不得整块替换 DOM");
+  } finally {
+    mounted.restore();
+  }
+});
+
+test("工具域补丁兼容真实 HTMLCollection（children 没有数组 .filter）", () => {
+  const mounted = mountConversation();
+  try {
+    const { container, view } = mounted;
+    view.render(toolFrame(["success", "success"]), { conversationCount: 3 });
+    const domain = rowOf(container, DOMAIN_KEY);
+    const list = domain.querySelector(".tool-domain-list");
+    assert.ok(list, "工具域抽屉列表存在");
+    // 真浏览器里 Element.children 是 HTMLCollection（可索引/可迭代但没有 .filter）；
+    // 假 DOM 用数组模拟，故在实例上覆写一个无数组方法的集合，钉住数组转换。
+    Object.defineProperty(list, "children", {
+      configurable: true,
+      get() {
+        const arr = this.childNodes.filter(node => node.nodeType === 1);
+        const coll = { length: arr.length, indexOf: item => arr.indexOf(item) };
+        arr.forEach((node, i) => { coll[i] = node; });
+        coll[Symbol.iterator] = function* () { yield* arr; };
+        return coll;
+      }
+    });
+    view.render(toolFrame(["success", "running"]), { conversationCount: 3 });
+    const next = rowOf(container, DOMAIN_KEY);
+    assert.equal(next, domain, "HTMLCollection 下仍走就地补丁而不是抛错/整行替换");
+    assert.equal(memberKeys(domain).length, 2, "补丁后成员仍对账完整");
   } finally {
     mounted.restore();
   }
