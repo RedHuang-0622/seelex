@@ -6,9 +6,12 @@
 // 不依赖 jsdom。
 //
 // 红测对应 docs/2026-12-11-right-pages-refactor/plan.md §3.2 的 D1 与 §4 的 R3：
-//   · 工作台内容（目标 / 任务 / 工具记录 / 团队观察 / 打点表）从同一份 model.snapshot 渲染；
-//   · GoalPause / GoalContinue 真的被调用（注入 ports.invoke spy 断言方法名）；
-//   · 打点表列结构固定为 时间 / 事件 / 操作者 / 说明，行文本来自快照现有字段。
+//   · 工作台内容（目标 / 任务 / 工具记录）从同一份 model.snapshot 渲染；
+//   · GoalPause / GoalContinue 真的被调用（注入 ports.invoke spy 断言方法名）。
+//
+// 「打点表」已退场（2026-12-18 用户诉求）：打点事实在任务行上已经有一条读数，
+// 再挂一张四列表是同一事实的第二处展示，且用的是与本页其余部分不同族的表格样式。
+// 数据仍在快照里（runtime.work_table[].trace），只是不再以此形态展示。
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -211,7 +214,7 @@ function spyPorts(snapshot, table = {}) {
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
-test("从 model.snapshot 渲染等价：目标 / 任务 / 工具记录 / 打点表都在页面内（团队观察随 B10d 退场）", async () => {
+test("从 model.snapshot 渲染等价：目标 / 任务 / 工具记录都在页面内（团队观察随 B10d 退场）", async () => {
   const snapshot = baseSnapshot();
   const ports = spyPorts(snapshot);
   const host = fakeHost();
@@ -227,7 +230,7 @@ test("从 model.snapshot 渲染等价：目标 / 任务 / 工具记录 / 打点�
   assert.ok(section(host, "tasks"), "页面内有任务 / 作业行分区");
   assert.ok(section(host, "tools"), "页面内有工具记录分区");
   assert.equal(section(host, "team"), null, "B10d 退场：工作台页不再挂 team 分区");
-  assert.ok(section(host, "trace"), "页面内有打点表分区");
+  assert.equal(section(host, "trace"), null, "打点表已退场：工作台页不再挂 trace 分区");
 
   const goal = section(host, "goal").innerHTML;
   assert.match(goal, /整批保序/, "目标标题来自 runtime.goal_governance 栈帧");
@@ -246,37 +249,20 @@ test("从 model.snapshot 渲染等价：目标 / 任务 / 工具记录 / 打点�
   handle.destroy();
 });
 
-test("打点表列结构固定为 时间 / 事件 / 操作者 / 说明，行文本如实映射快照字段", async () => {
+test("打点表已退场：页面不再渲染 trace 分区（打点条数仍在任务行上）", async () => {
   const snapshot = baseSnapshot();
   const host = fakeHost();
   const handle = mount(host, spyPorts(snapshot));
   handle.update({ snapshot });
   await flush();
 
-  const html = section(host, "trace").innerHTML;
-  const head = [...html.matchAll(/<th[^>]*data-wb-trace-col="([a-z]+)"[^>]*>([^<]*)<\/th>/g)].map(match => [match[1], match[2]]);
-  assert.deepEqual(head, [
-    ["time", "时间"],
-    ["event", "事件"],
-    ["actor", "操作者"],
-    ["detail", "说明"]
-  ], "打点表四列：时间 / 事件 / 操作者 / 说明");
-
-  const rows = [...html.matchAll(/<tr data-wb-trace-row[^>]*>([\s\S]*?)<\/tr>/g)].map(match => match[1]);
-  assert.equal(rows.length, 2, "每个打点一行");
-  const cells = rows.map(row => [...row.matchAll(/<td data-wb-trace-col="([a-z]+)"[^>]*>([\s\S]*?)<\/td>/g)].map(match => [match[1], match[2]]));
-  assert.deepEqual(cells[0], [
-    ["time", "16:21"],
-    ["event", "go test"],
-    ["actor", "subagent:sa-1"],
-    ["detail", '<span class="wb-marquee" data-wb-marquee title="go test ./application/conversation"><span class="wb-marquee-text" data-wb-marquee-text>go test ./application/conversation</span></span>']
-  ], "time/operation/assignee/evidence 如实映射");
-  assert.deepEqual(cells[1], [
-    ["time", "16:10"],
-    ["event", "task_check_node"],
-    ["actor", "main:s-1"],
-    ["detail", '<span class="wb-marquee" data-wb-marquee title="&lt;b&gt;已落&lt;/b&gt;"><span class="wb-marquee-text" data-wb-marquee-text>&lt;b&gt;已落&lt;/b&gt;</span></span>']
-  ], "说明列按单行省略 + 悬停横向滚动动效 + HTML 转义输出，不注入正文");
+  assert.equal(section(host, "trace"), null, "工作台页不再有 trace 分区宿主");
+  const html = rootOf(host).innerHTML;
+  assert.equal(html.includes("data-wb-trace-table"), false, "不再渲染打点表");
+  assert.equal(html.includes("打点表"), false, "不再出现打点表抬头");
+  // 打点事实仍在任务行上（打点条数 + 悬停全文），不是被丢掉。
+  const tasks = section(host, "tasks").innerHTML;
+  assert.match(tasks, /workbench-trace-count|data-workbench-row/, "打点读数仍在任务行上");
   handle.destroy();
 });
 
@@ -367,14 +353,12 @@ test("右栏工作台自适应当前侧栏宽度：禁止横向滚动条，单�
     ".right-page 只允许纵向滚动，宽度由左侧分隔线拖拽控制");
   assert.match(pageSource, /\.page-workbench\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
     ".page-workbench 单列网格必须用 minmax(0, 1fr) 防止宽子项撑破页面");
-  assert.match(pageSource, /\[data-wb-trace-table\]\s*\{[^}]*table-layout:\s*fixed;/,
-    "打点表必须 table-layout: fixed 自适应容器宽度");
   assert.match(pageSource, /@keyframes\s+wb-marquee-pan\s*\{/,
     "单列超长条目必须通过 GPU transform 关键帧实现悬停横向滚动动效");
   assert.match(pageSource, /@media\s*\(prefers-reduced-motion:\s*reduce\)/,
     "悬停横向滚动动效必须尊重 prefers-reduced-motion");
   assert.equal(pageSource.includes("wb-trace-detail-scroll"), false,
-    "打点表说明列不得再引入局部横向滚动条");
+    "不得引入局部横向滚动条");
 
   const host = fakeHost();
   const handle = mount(host, { invoke: async () => null });

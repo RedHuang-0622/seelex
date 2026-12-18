@@ -83,9 +83,12 @@ test("开合与刷新走页面：不再 setModal，也不再看 .hidden", () => 
   for (const id of LEGACY_IDS) {
     assert.doesNotMatch(app, new RegExp(`setModal\\(\\s*"${id}"`), `不得再对 ${id} 调 setModal`);
   }
-  // 关闭函数改成关页面。
-  assert.match(app, /function closeGoalDetail\(\)\s*\{\s*rightPages\.closePage\("goal-detail"\);/,
-    "closeGoalDetail 关闭 goal-detail 页面");
+  // 目标详情页只有**一个**关闭入口（右栏页签上的 ×）：页内不得再有第二份关闭路径。
+  // 两个关闭入口会让用户犹豫按哪个（2026-12-18 用户诉求）。
+  assert.doesNotMatch(app, /function\s+closeGoalDetail\s*\(/,
+    "目标详情页不得再留第二份关闭路径（关页只走 rightPages 的页签 ×）");
+  assert.equal(html.includes("goal-detail-close"), false,
+    "目标详情源节点不得再放第二个关闭按钮");
   assert.match(app, /function closeRoleSessionDetail\(\)[\s\S]{0,200}?rightPages\.closePage\(/,
     "closeRoleSessionDetail 关闭角色会话页面");
   // 可见性判据只有 rightPages.isOpen（刷新 / 重绘 / 数据推进共用一条）。

@@ -8099,16 +8099,8 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 .goal-detail-card > .modal-header { flex: none; padding: 14px 24px; margin-bottom: 0; border-bottom: 1px solid var(--border-hairline); background: var(--panel); }
 .goal-detail-view { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0; background: var(--surface); }
 .goal-detail { display: flex; flex-direction: column; gap: 0; }
-.goal-detail-section { padding: 16px 24px 24px; border-top: 1px solid var(--border-hairline); }
-.goal-detail-section-title {
-  margin-bottom: 8px;
-  padding-bottom: 0;
-  border-bottom: 0;
-  color: var(--text-dim);
-  font: 700 11px var(--font-mono);
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
+/* 分区：抬头与内容都是它的直属内容（不再有「容器 → 卡片 → 卡片」） */
+.goal-detail-section { display: flex; flex-direction: column; gap: 10px; padding: 16px 24px 24px; border-top: 1px solid var(--border-hairline); }
 .goal-detail-text { padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text-strong); font-size: 13px; line-height: 1.65; white-space: pre-wrap; }
 .goal-detail-frame {
   padding: 0;
@@ -8119,15 +8111,18 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 }
 .goal-detail-frame + .goal-detail-frame { border-top: 1px solid var(--border); }
 .goal-detail-frame.is-active { border-color: transparent; background: transparent; }
-.goal-detail-frame-top {
+/* 帧头 = 抬头 + 页签行（合并成一段：旧的两层纯包装已删除） */
+.goal-detail-frame-head {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+  min-width: 0;
   padding: 10px 24px 0;
   border-bottom: 1px solid var(--border);
   background: var(--panel);
 }
-.goal-detail-frame-head { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 0; padding: 0; border-bottom: 0; background: transparent; }
+.goal-detail-frame-flags { flex: none; display: inline-flex; align-items: center; gap: 6px; }
 /* 单帧时弹窗头部已显示完整标题，帧头不再重复第二遍标题 */
 .goal-detail[data-goal-frames="1"] .goal-detail-frame-title { display: none; }
 .goal-detail-seq {
@@ -8140,7 +8135,8 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
   font-variant-numeric: tabular-nums;
 }
 .goal-detail-frame-title { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--text-bright); font-size: 15px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
-.goal-detail-tabs { display: flex; align-items: stretch; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+/* 页签行：自己占一整行（帧头是 flex-wrap 容器，页签行换行落底） */
+.goal-detail-tabs { flex: 1 0 100%; display: flex; align-items: stretch; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .goal-detail-tabs::-webkit-scrollbar { display: none; }
 .goal-detail-tab {
   flex: none;
@@ -8174,9 +8170,12 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
   background: var(--hl-fill);
   color: var(--hl-ink);
 }
-.goal-detail-panels { padding: 18px 24px 22px; background: var(--surface); }
-.goal-detail-panel { display: none; }
+.goal-detail-panel { display: none; padding: 18px 24px 22px; background: var(--surface); }
 .goal-detail-panel.is-active { display: block; }
+/* 图标件：状态 / 当前目标 / 时间（图标表达，可访问名称由 sr-only 与 title 承担） */
+.goal-detail-flag { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; color: var(--text-dim); }
+.goal-detail-flag.is-current { color: var(--accent-strong); }
+.goal-detail-time { display: inline-flex; align-items: center; gap: 5px; color: var(--text-strong); }
 .goal-detail-table { width: 100%; border-collapse: collapse; }
 .goal-detail-table tr + tr th,
 .goal-detail-table tr + tr td { border-top: 1px solid var(--border-hairline); }
@@ -8244,9 +8243,12 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 78px;
-  text-align: center;
-  font-size: 11px;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-dim);
 }
 .goal-detail-mark-text { grid-column: 3; min-width: 0; color: var(--text-strong); line-height: 1.6; }
 

@@ -182,9 +182,10 @@ test("renderGoalDetail 用属性表逐帧列全字段，栈顶标当前目标", 
   assert.match(html, /3（g-3）/);
   assert.match(html, /看板出到工作台的「目标」子页/);
   assert.match(html, /不做动画/);
-  assert.match(html, /我发出的最近一次任务/);
+  assert.match(html, /<h3>最近一次输入<\/h3>/);
   // 嵌套压栈（2 帧）时详情前面有栈总览；单帧不给冗余的一行表
-  assert.match(html, /活动栈总览（2 帧/);
+  assert.match(html, /<h3>活动栈<\/h3>/);
+  assert.match(html, /class="workbench-block-count"[^>]*>2 帧</);
   assert.match(html, /goal-stack-table/);
   const single = renderGoalDetail({ active: true, stack: [GOVERNANCE.stack[1]] }, "");
   assert.ok(!single.includes("goal-stack-table"), "单帧不渲染只含一行的栈总览表");

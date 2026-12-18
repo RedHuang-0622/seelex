@@ -1,5 +1,6 @@
 import { escapeHtml, icon, renderSeqBadge } from "./components.js";
 import { renderGoalInFlight, renderGoalStack } from "./goal-stack-view.js";
+import { sectionHeadHtml } from "./section-head.js";
 
 function goalStatusIcon(status, size = 13) {
   const s = String(status || "").trim().toLowerCase();
@@ -207,22 +208,33 @@ export function renderGoalGovernance(governance) {
   return `<div class="goal-governance"${quiet ? ' data-goal-governance-quiet="true"' : ""}><div class="goal-gov-meta">${meta}</div>${inFlight}${directive}</div>`;
 }
 
-// renderGoalDetail 渲染「点开看」的详情：按 Narabe-uta 二级页分 Tab 查看
-// （概览 / 验收与范围 / 打点流水），不再把所有内容塞进一张巨型表格。
-// 嵌套压栈（栈深 > 1）时，最前面多一块活动栈总览表。无帧 → ""。
+// renderGoalDetail 渲染「点开看」的详情：右栏详情子页的正文。
+//
+// 结构口径（2026-12-18 刷新）：**容器 + 直属内容**，最多两层。
+//   容器 1 = .goal-detail（内容根）
+//   容器 2 = .goal-detail-section（活动栈 / 最近一次输入）或 .goal-detail-frame（一帧）
+// 里面不再出现「容器 → 容器 → 容器」：旧的 .goal-detail-frame-top 与
+// .goal-detail-panels 是两层**纯包装**（没有自己的内容，只是把内容再包一层），已删除。
+//
+// 三个聚焦页签（概览 / 验收与范围 / 打点流水）保留：tabpanel 是内容切换区，不是
+// 分组容器，不计入嵌套层数。嵌套压栈（栈深 > 1）时，最前面多一块活动栈总览。
+// 无帧 → ""。
 export function renderGoalDetail(governance, goalText = "", activeTab = "overview") {
   const stack = Array.isArray(governance?.stack) ? governance.stack : [];
   if (stack.length === 0) return "";
   const task = String(goalText || "").trim();
   const overview = stack.length > 1
-    ? `<section class="goal-detail-section"><div class="goal-detail-section-title">活动栈总览（${stack.length} 帧，栈底 → 栈顶）</div>${renderGoalStack(stack)}</section>`
+    ? `<section class="goal-detail-section">
+        ${sectionHeadHtml("layer", "活动栈", `${stack.length} 帧`, "栈底 → 栈顶")}
+        ${renderGoalStack(stack)}
+      </section>`
     : "";
   const frames = stack
     .map((frame, index) => renderGoalFrameDetail(frame, index === stack.length - 1, index, activeTab))
     .join("");
   const taskSection = task
     ? `<section class="goal-detail-section">
-        <div class="goal-detail-section-title">我发出的最近一次任务</div>
+        ${sectionHeadHtml("prompt", "最近一次输入")}
         <div class="goal-detail-text">${escapeHtml(truncate(task, DETAIL_TEXT_LIMIT))}</div>
       </section>`
     : "";
@@ -231,6 +243,9 @@ export function renderGoalDetail(governance, goalText = "", activeTab = "overvie
 
 // renderGoalFrameDetail 把一帧拆成三个聚焦页签（概览 / 验收与范围 / 打点流水）：
 // 概览突出「目标正文」与基础属性，验收与非目标独立分卡，打点流水独立成时间线。
+//
+// 层级：帧是**容器**（第 2 层），页签行与三个 tabpanel 都是它的**直属内容**；
+// 旧的 .goal-detail-frame-top / .goal-detail-panels 两层纯包装已删除。
 export function renderGoalFrameDetail(frame, isTop = false, index = 0, activeTab = "overview") {
   if (!frame || typeof frame !== "object") return "";
   const active = Boolean(frame.active) || isTop;
@@ -246,11 +261,11 @@ export function renderGoalFrameDetail(frame, isTop = false, index = 0, activeTab
 
   const overviewRows = [
     detailRow("目标正文", textCell(frame.statement), "is-statement"),
-    detailRow("序号", `${seq}（${frame.id || "—"}）`),
-    detailRow("状态", `<span class="chip goal-frame-status is-${escapeHtml(status)}">${escapeHtml(status.toUpperCase())}</span>`),
+    detailRow("序号", `${seq}（${escapeHtml(String(frame.id || "—"))}）`),
+    detailRow("状态", statusFlag(status)),
     detailRow("标题", escapeHtml(String(frame.title || "—"))),
-    detailRow("创建", escapeHtml(formatGoalTime(frame.created_at))),
-    detailRow("更新", escapeHtml(formatGoalTime(frame.updated_at))),
+    detailRow("创建", timeCell(frame.created_at)),
+    detailRow("更新", timeCell(frame.updated_at)),
   ].join("");
 
   const criteriaRows = [
@@ -269,29 +284,24 @@ export function renderGoalFrameDetail(frame, isTop = false, index = 0, activeTab
   };
 
   return `<section class="goal-detail-frame${active ? " is-active" : ""}" data-goal-detail-frame="${escapeHtml(frame.id || "")}" data-goal-detail-status="${escapeHtml(status)}">
-      <div class="goal-detail-frame-top">
-        <div class="goal-detail-frame-head">
-          <span class="goal-detail-seq">#${escapeHtml(String(seq))}</span>
-          <span class="goal-detail-frame-title">${escapeHtml(String(frame.title || "未命名目标"))}</span>
-          <span class="chip goal-frame-status is-${escapeHtml(status)}">${escapeHtml(status.toUpperCase())}</span>
-          ${active ? '<span class="chip is-active">当前目标</span>' : ""}
-        </div>
+      <header class="goal-detail-frame-head">
+        <span class="goal-detail-seq">#${escapeHtml(String(seq))}</span>
+        <span class="goal-detail-frame-title">${escapeHtml(String(frame.title || "未命名目标"))}</span>
+        <span class="goal-detail-frame-flags">${statusFlag(status)}${active ? currentFlag() : ""}</span>
         <div class="goal-detail-tabs" role="tablist" aria-label="目标详情分区">
           ${tabButton("overview", "概览")}
           ${tabButton("criteria", "验收与范围", criteriaCount)}
           ${tabButton("marks", "打点流水", marks.length)}
         </div>
+      </header>
+      <div class="goal-detail-panel${tabKey === "overview" ? " is-active" : ""}" data-goal-panel="overview" role="tabpanel">
+        <table class="goal-detail-table"><tbody>${overviewRows}</tbody></table>
       </div>
-      <div class="goal-detail-panels">
-        <div class="goal-detail-panel${tabKey === "overview" ? " is-active" : ""}" data-goal-panel="overview" role="tabpanel">
-          <table class="goal-detail-table"><tbody>${overviewRows}</tbody></table>
-        </div>
-        <div class="goal-detail-panel${tabKey === "criteria" ? " is-active" : ""}" data-goal-panel="criteria" role="tabpanel">
-          <table class="goal-detail-table goal-detail-table--split"><tbody>${criteriaRows}</tbody></table>
-        </div>
-        <div class="goal-detail-panel${tabKey === "marks" ? " is-active" : ""}" data-goal-panel="marks" role="tabpanel">
-          <table class="goal-detail-table goal-detail-table--split"><tbody>${marksRows}</tbody></table>
-        </div>
+      <div class="goal-detail-panel${tabKey === "criteria" ? " is-active" : ""}" data-goal-panel="criteria" role="tabpanel">
+        <table class="goal-detail-table goal-detail-table--split"><tbody>${criteriaRows}</tbody></table>
+      </div>
+      <div class="goal-detail-panel${tabKey === "marks" ? " is-active" : ""}" data-goal-panel="marks" role="tabpanel">
+        <table class="goal-detail-table goal-detail-table--split"><tbody>${marksRows}</tbody></table>
       </div>
     </section>`;
 }
@@ -299,6 +309,45 @@ export function renderGoalFrameDetail(frame, isTop = false, index = 0, activeTab
 // detailRow 是一行"属性 → 值"。th 用 scope=row：这是属性表，不是数据表。
 function detailRow(label, valueHtml, rowClass = "") {
   return `<tr${rowClass ? ` class="${rowClass}"` : ""}><th scope="row">${escapeHtml(label)}</th><td>${valueHtml}</td></tr>`;
+}
+
+// statusFlag 是状态图标件：图标 + 可访问名称（sr-only）+ 悬停说明。
+//
+// 为什么不再画成大写英文文字胶囊：窄栏里一排小字胶囊是纯噪声，状态由图标表达，
+// 状态词留给读屏（sr-only）与悬停（title）——图标不吞掉可访问名称。
+function statusFlag(status) {
+  const raw = String(status || "").trim();
+  const label = raw.toUpperCase();
+  return `<span class="goal-detail-flag goal-frame-status is-${escapeHtml(raw)}" title="状态：${escapeHtml(label)}">${goalStatusIcon(raw, 13)}<span class="sr-only">状态：${escapeHtml(label)}</span></span>`;
+}
+
+// currentFlag 是「当前目标」标记：星标图标 + 可访问名称（栈顶帧才画）。
+function currentFlag() {
+  return `<span class="goal-detail-flag is-current" title="当前目标">${icon("star", 13)}<span class="sr-only">当前目标</span></span>`;
+}
+
+// timeCell 是时间单元格：时钟图标 + 时间文本。解析不出时间写 "—"（不编造）。
+function timeCell(at) {
+  const text = formatGoalTime(at);
+  if (text === "—") return '<span class="muted">—</span>';
+  return `<span class="goal-detail-time">${icon("clock", 12)}<span>${escapeHtml(text)}</span></span>`;
+}
+
+// MARK_KIND_ICONS 把打点类型词折成**已注册**图标名（icon-registry.js 是唯一判据）；
+// 词表外的类型退到中性的 dot，类型词本身仍由 sr-only / title 保留。
+const MARK_KIND_ICONS = {
+  milestone: "milestone",
+  finding: "info",
+  decision: "check",
+  risk: "error"
+};
+
+// kindFlag 是打点类型图标件：图标 + 可访问名称（类型词不丢）。
+function kindFlag(kind) {
+  const raw = String(kind || "").trim();
+  const label = raw || "打点";
+  const name = MARK_KIND_ICONS[raw.toLowerCase()] || "dot";
+  return `<span class="goal-mark-kind" title="${escapeHtml(label)}">${icon(name, 12)}<span class="sr-only">${escapeHtml(label)}</span></span>`;
 }
 
 function textCell(text) {
@@ -319,7 +368,7 @@ function marksCell(marks) {
   const rows = marks.map((item, index) => {
     const kind = String(item?.kind || "");
     const at = formatGoalTime(item?.at);
-    const label = kind ? `<span class="chip goal-mark-kind is-${escapeHtml(kind)}">${escapeHtml(kind)}</span>` : "";
+    const label = kindFlag(kind);
     return `<li class="goal-detail-mark" data-goal-mark="${index + 1}">
         <span class="goal-detail-mark-time muted">${escapeHtml(at)}</span>${label}<span class="goal-detail-mark-text">${escapeHtml(String(item?.content || ""))}</span>
       </li>`;

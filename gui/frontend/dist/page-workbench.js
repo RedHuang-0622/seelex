@@ -1,13 +1,11 @@
-import { escapeHtml, icon } from "./components.js";
 import { invokeBridge } from "./bridge-api.js";
 import { activeGoalFrame, renderGoalPanel } from "./goal-board-view.js";
 import { formatLiveElapsed, renderWorkbenchSummary } from "./workbench-summary.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
 import { ensurePageStyles } from "./page-factory.js";
-import { formatEventTime } from "./team-board-view.js";
-import { workItemStatusLabel, workTableView } from "./work-table.js";
+import { sectionHeadHtml } from "./section-head.js";
 
-// page-workbench.js — 右栏「工作台」页（R3：目标 / 任务 / 工具记录 / 打点表）。
+// page-workbench.js — 右栏「工作台」页（R3：目标 / 任务 / 工具记录）。
 //
 // 生态位：right-pages.js 的注册表按页面 id 找到本模块的 mount，把页面内容区（一个空
 // section）交给它。契约见 docs/2026-12-11-right-pages-refactor/plan.md §4（R3）：
@@ -26,8 +24,13 @@ import { workItemStatusLabel, workTableView } from "./work-table.js";
 //     workTableView 投影、同一份去重与会话收窄）。
 //   · 工具记录：tool-record-board.js 的 renderToolRecordBoard / TOOL_RECORD_CSS；
 //     数据来自端口 ToolRecordBoard（不进快照）。
-//   · 打点表：数据只取快照已有的 runtime.work_table[].trace（at / operation / evidence）
-//     + 行归属（assignee / role）。快照没有"操作者/说明"之外的第二来源，本页不自造字段。
+//   · 分区抬头：section-head.js 的 sectionHeadHtml（与目标详情页共用同一份实现）。
+//
+// 「打点表」已退场（2026-12-18 用户诉求）：打点事实在任务行上已经有一条读数
+// （workbench-summary.js 的打点条数 + 悬停全文），再挂一张四列表是同一事实的第二处
+// 展示，且用的是与本页其余部分不同族的表格样式。数据仍在快照里
+// （runtime.work_table[].trace），只是不再以此形态展示；工具记录与任务不是同一件事
+// （前者是工具成败计数，后者是工作项），故保留。
 
 // PAGE_CSS 是本页自己的布局（只吃 styles.css 的语义 token）。页面段样式归
 // styles.css，本批次不得改 God 文件，因此与 tool-record-board.js / team-board-view.js
@@ -46,19 +49,6 @@ const PAGE_CSS = `
 }
 .page-workbench > section { min-width: 0; max-width: 100%; }
 .page-workbench > [data-wb="tasks"] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
-.page-workbench [data-wb-trace-table] { table-layout: fixed; width: 100%; max-width: 100%; box-sizing: border-box; }
-.page-workbench [data-wb-trace-table] th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.page-workbench [data-wb-trace-table] th[data-wb-trace-col="time"] { width: 46px; }
-.page-workbench [data-wb-trace-table] th[data-wb-trace-col="event"] { width: 84px; }
-.page-workbench [data-wb-trace-table] th[data-wb-trace-col="actor"] { width: 56px; }
-.page-workbench [data-wb-trace-table] td { min-width: 0; }
-.page-workbench [data-wb-trace-table] td[data-wb-trace-col="time"],
-.page-workbench [data-wb-trace-table] td[data-wb-trace-col="event"],
-.page-workbench [data-wb-trace-table] td[data-wb-trace-col="actor"] {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 /* seelex-motion:
    purpose=feedback
    cast=wb-marquee-text; static=wb-marquee
@@ -123,15 +113,6 @@ function clearError(errorLine) {
   errorLine.hidden = true;
 }
 
-// sectionHeadHtml 是页内各分区的统一抬头（图标 + 标题 + 可选计数），复用
-// workbench-block-head 的既有排版语言，不新造一套标题样式。
-function sectionHeadHtml(iconName, title, countText = "") {
-  const count = countText
-    ? `<span class="workbench-block-count">${escapeHtml(countText)}</span>`
-    : "";
-  return `<div class="workbench-block-head"><div class="workbench-block-title"><span class="workbench-block-icon" aria-hidden="true">${icon(iconName, 14)}</span><h3>${escapeHtml(title)}</h3></div>${count}</div>`;
-}
-
 // goalHtml 渲染「目标」分区：判据只有一处（goal-board-view 的 activeGoalFrame），
 // 本页不另写"目标在不在跑"的第二次判断。
 function goalHtml(snapshot) {
@@ -152,49 +133,6 @@ function tasksHtml(snapshot) {
   const rows = snapshot?.runtime?.work_table;
   const viewSessionID = String(snapshot?.session?.id || "");
   return `${sectionHeadHtml("task-done", "任务")}<div class="workbench-summary" data-wb-tasks-body>${renderWorkbenchSummary(rows, { viewSessionID })}</div>`;
-}
-
-// tracePoints 是打点表的**唯一**行投影：时间 / 事件 / 操作者 / 说明 四列如实映射
-// runtime.work_table 的既有字段，不合成任何第二来源。
-//
-//   时间   = trace[].at（RFC3339，取 HH:MM，与团队审计同一格式）
-//   事件   = trace[].operation（后端写 node.lifecycle / task_check_node / tool 名等）
-//   操作者 = 行归属 assignee（main:<id> / subagent:<id> / role:<id>），缺失退 role
-//   说明   = trace[].evidence（后端已截断的证据文本）
-function tracePoints(snapshot) {
-  const points = [];
-  for (const row of workTableView(snapshot?.runtime?.work_table)) {
-    const actor = String(row.assignee || row.role || "").trim() || "—";
-    for (const point of row.trace || []) {
-      points.push({
-        id: row.id,
-        time: formatEventTime(point.at),
-        event: String(point.operation || "").trim() || workItemStatusLabel(point.status),
-        actor,
-        detail: String(point.evidence || "").trim() || "—"
-      });
-    }
-  }
-  return points;
-}
-
-function traceHtml(snapshot) {
-  const points = tracePoints(snapshot);
-  const head = "<thead><tr>"
-    + '<th scope="col" data-wb-trace-col="time">时间</th>'
-    + '<th scope="col" data-wb-trace-col="event">事件</th>'
-    + '<th scope="col" data-wb-trace-col="actor">操作者</th>'
-    + '<th scope="col" data-wb-trace-col="detail">说明</th>'
-    + "</tr></thead>";
-  const body = points.length
-    ? `<tbody>${points.map(point => `<tr data-wb-trace-row data-wb-trace-id="${escapeHtml(point.id)}">
-        <td data-wb-trace-col="time">${escapeHtml(point.time)}</td>
-        <td data-wb-trace-col="event">${escapeHtml(point.event)}</td>
-        <td data-wb-trace-col="actor">${escapeHtml(point.actor)}</td>
-        <td data-wb-trace-col="detail"><span class="wb-marquee" data-wb-marquee title="${escapeHtml(point.detail)}"><span class="wb-marquee-text" data-wb-marquee-text>${escapeHtml(point.detail)}</span></span></td>
-      </tr>`).join("")}</tbody>`
-    : '<tbody><tr><td colspan="4"><p class="team-caption" data-wb-trace-empty>还没有打点</p></td></tr></tbody>';
-  return `${sectionHeadHtml("timeline", "打点表", points.length ? String(points.length) : "")}<table class="team-table" data-wb-trace-table aria-label="打点表">${head}${body}</table>`;
 }
 
 export function mount(host, ports = { invoke: invokeBridge }) {
@@ -221,9 +159,7 @@ export function mount(host, ports = { invoke: invokeBridge }) {
   tasksHost.dataset.wb = "tasks";
   const toolsHost = doc.createElement("section");
   toolsHost.dataset.wb = "tools";
-  const traceHost = doc.createElement("section");
-  traceHost.dataset.wb = "trace";
-  for (const node of [goalHost, errorLine, tasksHost, toolsHost, traceHost]) {
+  for (const node of [goalHost, errorLine, tasksHost, toolsHost]) {
     root.appendChild(node);
   }
   host.appendChild(root);
@@ -291,7 +227,6 @@ export function mount(host, ports = { invoke: invokeBridge }) {
     goalHost.innerHTML = goalHtml(snapshot);
     tasksHost.innerHTML = tasksHtml(snapshot);
     paintTools();
-    traceHost.innerHTML = traceHtml(snapshot);
     syncElapsedTimer();
   }
 

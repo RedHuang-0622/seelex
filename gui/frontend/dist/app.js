@@ -274,7 +274,7 @@ const elements = Object.fromEntries([
   // 代理树索引：点击节点直接重定向主对话区到对应会话（父/子切换，不套叠层）。
   "agent-tree-host", "agent-tree-breadcrumb", "agent-tree-body", "agent-tree-toggle", "agent-tree-back",
   "composer-compact-status",  "role-session-page", "role-session-close", "role-session-title", "role-session-view",
-  "goal-detail-page", "goal-detail-close", "goal-detail-title", "goal-detail-view",
+  "goal-detail-page", "goal-detail-title", "goal-detail-view",
   "file-preview-pane", "file-preview-view", "file-preview-tabs", "file-preview-hide-panes", "file-preview-close", "file-preview-divider", "file-preview-collapse", "file-preview-rail", "code-split",
   "file-save-modal", "file-save-title", "file-save-message", "file-save-keep", "file-save-discard", "file-save-cancel",
   "runtime-modal", "runtime-close", "settings-button", "settings-page", "settings-close", "settings-nav", "settings-search-input", "settings-account-overview", "settings-account-add-btn", "settings-diag-version", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status",   "theme-picker", "mode-picker", "icon-set-picker", "icon-override-workbench", "icon-settings-status", "wallpaper-stage", "wallpaper-ambient", "wallpaper-image", "wallpaper-video", "wallpaper-workbench", "wallpaper-dropzone", "wallpaper-file-input", "wallpaper-upload-btn", "wallpaper-clear-btn", "wallpaper-status", "wallpaper-blur-range", "wallpaper-blur-value", "wallpaper-scrim-range", "wallpaper-scrim-value", "wallpaper-panel-range", "wallpaper-panel-value", "wallpaper-fit-group", "inline-suggestions",
@@ -4193,10 +4193,6 @@ function openGoalDetail() {
 
 let goalDetailActiveTab = "overview";
 
-function closeGoalDetail() {
-  rightPages.closePage("goal-detail");
-}
-
 // refreshGoalDetail 用最近一份只读输入重绘详情页。页面没开时**什么都不做**：
 // 没有 active goal（或没有帧）时也不留旧内容，避免下次打开看到上一轮的残留。
 function refreshGoalDetail() {
@@ -4208,22 +4204,22 @@ function refreshGoalDetail() {
   if (!body) {
     view.className = "goal-detail-view muted";
     view.innerHTML = "当前无可查看的目标";
-    if (title) title.innerHTML = "<span class=\"eyebrow\">目标</span><h2>目标详情</h2>";
+    if (title) title.innerHTML = "<h2>目标详情</h2>";
     return;
   }
   const active = governance.stack && governance.stack.length ? governance.stack[governance.stack.length - 1] : null;
   if (title) {
-    title.innerHTML = `<span class="eyebrow">目标 · 内容详情</span><h2>${escapeHtml(String(active?.title || governance.title || "目标"))}</h2>`;
+    // 页头只留标题：右栏页签已经写着「目标详情」，再写一行 eyebrow 小字是冗余说明。
+    title.innerHTML = `<h2>${escapeHtml(String(active?.title || governance.title || "目标"))}</h2>`;
   }
   view.className = "goal-detail-view";
   view.innerHTML = body;
 }
 
-// 详情页内点 ✕ 关闭（页面壳由 openDetailPage 搬进右栏页面宿主；它的打开者从
-// page-workbench 的看板卡片来，本批不在这里再接一份，避免第二份
-// GoalPause/GoalContinue 判据）。弹窗时代的遮罩点关闭 / Esc 语义随弹窗一起删除：
-// 页面有页签 ×，不抢全局 Esc。
-elements["goal-detail-close"]?.addEventListener("click", closeGoalDetail);
+// 目标详情页**不再有第二个关闭入口**（2026-12-18）：面板内的 ✕ 已删除，
+// 关页只走右栏页签上的 ×（right-pages.js 为每个页面生成的
+// .right-page-tab-close → rightPages.closePage）。两份关闭入口会让用户犹豫按哪个。
+// 弹窗时代的遮罩点关闭 / Esc 语义随弹窗一起删除：页面有页签 ×，不抢全局 Esc。
 elements["goal-detail-view"]?.addEventListener("click", event => {
   const tab = event.target.closest?.("[data-goal-tab]");
   if (!tab) return;
