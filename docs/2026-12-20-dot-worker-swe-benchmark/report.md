@@ -108,6 +108,6 @@
 
 ## 6. 复现与证据
 
-- 评测脚本（仓库外评测工作区）：`G:\seelex-eval\user-20261220-dot-worker\{finish_one_dot.py,continue_one_dot.py,batch_one_dot.py}`；侧边栏与 UI 证据脚本 `G:\seelex-eval\guiweb-operator\{sidebar_web_test.py,realtime_test.py,ui_lab.py,ui_shots.py}`。
-- 正式运行证据：`G:\seelex-eval\runs\dot-worker-one-dot-30swe-20261220\attempt-1\`，含 `suite_summary.json`、`finish_summary.json`、`one-dot-evidence/`、逐题 `grade.json` / `model.patch` / `guiweb_evidence/`。
+- 评测脚本（仓库外评测工作区）：`<eval-root>/user-20261220-dot-worker/{finish_one_dot.py,continue_one_dot.py,batch_one_dot.py}`；侧边栏与 UI 证据脚本 `<eval-root>/guiweb-operator/{sidebar_web_test.py,realtime_test.py,ui_lab.py,ui_shots.py}`。
+- 正式运行证据：`<eval-root>/runs/dot-worker-one-dot-30swe-20261220/attempt-1/`，含 `suite_summary.json`、`finish_summary.json`、`one-dot-evidence/`、逐题 `grade.json` / `model.patch` / `guiweb_evidence/`。
 - UI 截图：仓库 `docs/pictures/`（Dot 页、联系人/资料卡、设置、子代理详情、插件页、Role 页、聊天页）。
