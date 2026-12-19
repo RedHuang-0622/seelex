@@ -251,6 +251,10 @@ func handleDotDispatchCreate(ctx context.Context, s *Server, _ *connState, frame
 		// 其它 Worker 已经照常派发——一个失败不阻断整批，但错误绝不藏进回执。
 		return nil, dispatchRoleRejectionError(rejections, len(plans), record.DispatchID)
 	}
+	// 新派发单立即广播给打开着该 Dot 的前端，右栏看板无需刷新即可出现 running Worker。
+	s.publishBoardEvent(contracthub.MethodBoardEvent, "", map[string]any{
+		"kind": "dot.board.dispatched", "dot_id": params.OwnerDotID, "dispatch_id": record.DispatchID,
+	})
 	return &contracthub.DotDispatchCreateResult{Record: record}, nil
 }
 
@@ -318,8 +322,8 @@ func handleDotCancelDispatch(ctx context.Context, s *Server, _ *connState, frame
 			result.Discarded = append(result.Discarded, worker.WorktreePath)
 		}
 	}
-	s.publishBoardEvent("dot.board.cancelled", "", map[string]any{
-		"dot_id": params.ActorDotID, "dispatch_id": params.DispatchID,
+	s.publishBoardEvent(contracthub.MethodBoardEvent, "", map[string]any{
+		"kind": "dot.board.cancelled", "dot_id": params.ActorDotID, "dispatch_id": params.DispatchID,
 	})
 	s.logf("dot.cancel.dispatch: dispatch=%s actor=%s interrupted=%d discarded=%d",
 		params.DispatchID, params.ActorDotID, len(result.Interrupted), len(result.Discarded))

@@ -1323,12 +1323,17 @@ const client = createGUIClient({
     // 快照，不从广播载荷推状态（不新增第二份事实通道）。
     if (payload.kind === "sessions.changed") {
       refresh({ scroll: false }).catch(showToast);
-    }
-    if (payload.kind === "dot.board.worker_settled") {
-      const currentDot = (dotPanelDots || []).find(entry => entry?.id === dotPanelSelectedID);
-      if (currentDot) {
-        syncDotPanels(currentDot).catch(() => {});
+      if (document.documentElement.dataset.workspaceMode === "dots") {
+        const currentDot = (dotPanelDots || []).find(entry => entry?.id === dotPanelSelectedID);
+        if (currentDot) syncDotPanels(currentDot).catch(() => {});
       }
+    }
+    if (payload.kind === "dot.board.worker_settled" ||
+        payload.kind === "dot.board.dispatched" ||
+        payload.kind === "dot.board.cancelled") {
+      const currentDot = (dotPanelDots || []).find(entry => entry?.id === dotPanelSelectedID);
+      if (currentDot) syncDotPanels(currentDot).catch(() => {});
+      refresh({ scroll: false }).catch(showToast);
     }
     if (payload.kind === "prompt.optimize.delta") {
       handlePromptOptimizeStreamDelta(payload);

@@ -410,3 +410,10 @@ test("Worker chip 与 Worker 指针展示工作区名而不是裸 ws-id", () => 
   assert.ok(pointersHtml.includes("payments-api"), "Worker 指针行必须展示工作区名");
   assert.ok(!pointersHtml.includes("ws-raw-id"), "Worker 指针行不得主要展示裸 ws-id");
 });
+
+test("app.js 响应派发/完工/刹停板级事件刷新当前 Dot 看板", () => {
+  const appSrc = readFileSync(new URL("./app.js", import.meta.url), "utf8");
+  for (const kind of ["dot.board.worker_settled", "dot.board.dispatched", "dot.board.cancelled"]) {
+    assert.ok(appSrc.includes(kind), `app.js 必须响应 ${kind} 实时刷新看板`);
+  }
+});

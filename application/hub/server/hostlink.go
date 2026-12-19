@@ -532,7 +532,15 @@ func (s *Server) noteLiveFacts(ctx context.Context, sessionID string, events []c
 			// 定位订阅看板；不是派发 Worker 时零影响。广播载荷由实现给出。
 			if s.opts.DispatchSettlement != nil {
 				if payload := s.opts.DispatchSettlement.OnWorkerTurnTerminal(ctx, sessionID, event.Kind, events); payload != nil {
-					s.publishBoardEvent("dot.board.worker_settled", "", payload)
+					// 板级推送的帧 kind 恒为 board.event；业务 kind 放在载荷里：
+					// 直接把 "dot.board.worker_settled" 当帧 kind 会被 Fanout 判成
+					// unknown push kind 丢掉，前端实时看板永远收不到。
+					boardPayload := make(map[string]any, len(payload)+1)
+					for key, value := range payload {
+						boardPayload[key] = value
+					}
+					boardPayload["kind"] = "dot.board.worker_settled"
+					s.publishBoardEvent(contracthub.MethodBoardEvent, "", boardPayload)
 				}
 			}
 			s.requestSweep()
