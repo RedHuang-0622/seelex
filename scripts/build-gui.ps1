@@ -184,6 +184,7 @@ foreach ($transient in @($StageRoot, $PackRoot)) {
 }
 
 $hash = (Get-FileHash $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-"$hash  $PackageName.zip" | Set-Content "$ArchivePath.sha256"
+$checksumLine = "$hash  $PackageName.zip`n"
+[System.IO.File]::WriteAllText("$ArchivePath.sha256", $checksumLine, [System.Text.Encoding]::ASCII)
 
 Write-Host "[ok] GUI package: $ArchivePath"
