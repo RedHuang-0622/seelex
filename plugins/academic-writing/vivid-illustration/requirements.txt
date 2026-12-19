@@ -1,0 +1,34 @@
+# Plotting and helper runtime dependencies; use the host or portable Python environment.
+# Core quantitative figures and data input
+numpy
+pandas
+scipy
+matplotlib
+seaborn
+scikit-learn
+scikit-image
+networkx
+Pillow
+adjustText>=1.4.0
+openpyxl
+
+# Interactive / 3D / polar / synthetic-data figure recipes
+plotly
+kaleido
+pycirclize
+Faker
+
+# PDF preview and layout inspection
+PyMuPDF
+
+# Spatial recipes
+geopandas
+libpysal
+esda
+
+# SVG and HTML rendering / geometry checks
+CairoSVG
+playwright
+
+# Native architecture assets and editable PowerPoint export
+-r requirements-architecture.txt

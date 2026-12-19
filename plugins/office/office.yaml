@@ -1,0 +1,120 @@
+# office.yaml —— office 套件探测与打开配置（唯一事实源）
+#
+# 消费方（只有两处，且共用同一份实现）：
+#   1. `$open` 技能：open/open_office.py 读它选套件并起可见窗口；
+#   2. GUI 右侧文件详情的「用 Office 打开」：Bridge.OpenWorkspaceFile 调同一脚本。
+# 不要在别处再写一份"哪个套件优先 / 怎么探测"的判据（AGENTS.md §8）。
+#
+# 语法约束：open_office.py 内置一个**极小的 YAML 子集解析器**（不支持内联 map、
+# 锚点、多行标量），因此本文件只允许：缩进映射、`- ` 列表、`[a, b]` 内联列表、
+# 标量、引号字符串与 `#` 注释。改结构时先确认 Python 端仍能解析（见 README 测试）。
+#
+# 判据：
+#   - `priority` 自上而下，第一个"已安装 **且有可见窗口接管程序**"的套件胜出；
+#   - 探测只看安装事实（COM ProgID / 可执行文件 / 命令 / macOS App），不试启动；
+#   - 找不到任何套件 = 显式失败（exit 3），附安装/替代指引；**不回退文件关联**
+#     （用户口径：要么用选中的套件打开，要么说清为什么打不开）。
+
+schema_version: 1
+
+priority:
+  - office365
+  - wps
+  - onlyoffice
+  - libreoffice
+
+# open 技能只接受这些扩展名：脚本不是"任意程序启动器"，非 office 文件一律拒绝。
+extensions: [.docx, .doc, .xlsx, .xls, .pptx, .ppt, .odt, .ods, .odp, .rtf]
+
+# 扩展名 → 文档种类（决定用哪个应用：Word/Writer、Excel/Calc、PowerPoint/Impress）。
+kinds:
+  word: [.docx, .doc, .odt, .rtf]
+  excel: [.xlsx, .xls, .ods]
+  slides: [.pptx, .ppt, .odp]
+
+suites:
+  office365:
+    label: Microsoft Office
+    skill: office365
+    windows:
+      # COM 自动化（Visible=true；Word/Excel 会先强制禁用宏）。
+      com:
+        word: Word.Application
+        excel: Excel.Application
+        slides: PowerPoint.Application
+    mac:
+      apps:
+        word: Microsoft Word
+        excel: Microsoft Excel
+        slides: Microsoft PowerPoint
+
+  wps:
+    label: WPS Office
+    skill: wps
+    windows:
+      com:
+        word: KWPS.Application
+        excel: KET.Application
+        slides: KWPP.Application
+    linux:
+      commands:
+        word: wps
+        excel: et
+        slides: wpp
+
+  onlyoffice:
+    label: ONLYOFFICE Desktop Editors
+    skill: onlyoffice
+    windows:
+      # 打开用桌面版主程序 editors.exe（实测：DesktopEditors.exe 是启动器，收到文件参数
+      # 会立刻退出、不出窗口；editors.exe 才会真的打开文档）。x2t / docbuilder 只用于
+      # 探测安装事实（转换配方在 onlyoffice 技能）。
+      exe:
+        - '%ProgramFiles%\ONLYOFFICE\DesktopEditors\editors.exe'
+        - '%ProgramFiles(x86)%\ONLYOFFICE\DesktopEditors\editors.exe'
+        - '%ProgramFiles%\ONLYOFFICE\DesktopEditors\DesktopEditors.exe'
+        - '%ProgramFiles(x86)%\ONLYOFFICE\DesktopEditors\DesktopEditors.exe'
+      # 套件自带 DLL 可能不在 exe 根目录：实测 editors.exe 报「找不到 icuuc74.dll」，
+      # 而该 DLL 随安装包在 converter/ 下。把该目录前置进子进程 PATH 才能加载。
+      path_dirs:
+        - converter
+      # 启动前 if not exist：没有 editors.exe 实例时，先拉起应用本体并等它出窗口，
+      # 再投文件。实测无实例时 `editors.exe <file>` 会秒退（什么都不显示）。
+      ensure_running: true
+      # 启动后轮询窗口标题（最多 12s）：exe 在 / 进程有 PID ≠ 真的打开了目标文件，
+      # 标题里必须出现**目标文件名**才算成功（机器上已有别的文档窗口时不算）。
+      verify_window: true
+      detect:
+        - '%ProgramFiles%\ONLYOFFICE\DesktopEditors\converter\x2t.exe'
+        - '%ProgramFiles%\ONLYOFFICE\DocumentBuilder\docbuilder.exe'
+    linux:
+      commands:
+        word: desktopeditors
+        excel: desktopeditors
+        slides: desktopeditors
+    mac:
+      apps:
+        word: ONLYOFFICE
+        excel: ONLYOFFICE
+        slides: ONLYOFFICE
+
+  libreoffice:
+    label: LibreOffice
+    skill: libreoffice
+    windows:
+      exe:
+        - '%ProgramFiles%\LibreOffice\program\soffice.exe'
+        - '%ProgramFiles(x86)%\LibreOffice\program\soffice.exe'
+      # 同样先 if not exist 拉起本体；UI 进程是 soffice.bin（soffice.exe 只是启动器）。
+      ensure_running: true
+      watch: [soffice.exe, soffice.bin]
+    linux:
+      commands:
+        word: soffice
+        excel: soffice
+        slides: soffice
+    mac:
+      apps:
+        word: LibreOffice
+        excel: LibreOffice
+        slides: LibreOffice

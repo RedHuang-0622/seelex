@@ -1,0 +1,4 @@
+interface:
+  display_name: "EditaPlot"
+  short_description: "看样图、核对数据列，用本机 Origin 生成可编辑科研图"
+  default_prompt: "请用 $editaplot 帮我选图。如果我只想看看示例，请直接给出相关图和样表。如果我提供了数据，请只读检查表格，说明各列的用途、单位和需要我确认的科学问题。确认方案后，再通过本机 Origin Automation 绘图，检查可编辑工程和导出文件，并告诉我保存位置和验证结果。"

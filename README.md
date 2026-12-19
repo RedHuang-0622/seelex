@@ -69,7 +69,7 @@ node --test gui/frontend/dist/*.test.mjs
 | 后台作业 | `bash_bg` / `read_batch` 非阻塞派发，结果按句柄消费式取回（`job_output`），终态自动回填并唤醒父会话；串行 `bash` 只接受 ≤ 2 分钟的 `timeout` |
 | 上下文 | 稳定前缀 + 压缩帧 + 大结果引用（`read_tool_result` / `read_compressed_turn` / `search_history`）；`compact_context` 在回合边界兑换 |
 | 工具面 | 读/写/改文件、命令、`grep_search`/`glob`、记忆、任务与待办、日程、子代理、插件与 Skill、MCP（冷启动登记、按需加载）、桌面 computer use（11 个工具）、浏览器（11 个工具） |
-| 扩展 | **11** 个插件包（本地 `plugins/`，不入库、随发布包分发）、**23** 个 Agent Profile（[agents/](agents)）、`<skill>/SKILL.md` 目录分发 |
+| 扩展 | **11** 个内置插件包（[plugins/](plugins)，随源码与发布包分发）、**23** 个 Agent Profile（[agents/](agents)）、`<skill>/SKILL.md` 目录分发 |
 | 权限与沙箱 | 权限声明单一落点（102 个工具名 / 31 行表，见 `backend/limit/policy/decls.go`）；沙箱档 `off` / `cwd_gate`（出厂）/ `strict`，`strict` 档能力不足即 fail closed（返回结构化能力错误、拒绝该次执行，不降级成裸进程） |
 | 存储 | JSON 分区追加：消息行分片只追加、模块 head 原子发布、媒体按内容哈希寻址 |
 
@@ -114,5 +114,5 @@ node --test gui/frontend/dist/*.test.mjs
 - **Developer Alpha**（v0.1.3）：命令行参数、配置字段与持久化 schema 仍可能调整。
 - **平台**：构建目标 `windows/amd64`、`linux/amd64`、`darwin/amd64`、`darwin/arm64`（见 [Makefile](Makefile)）；CI 实跑 Linux + Windows（Go 1.26，含 `-race` 与覆盖率），见 [ci.yml](.github/workflows/ci.yml)。
 - **图标替换**：A 类（exe 自身图标）改 `gui/icons/seelex-logo.png` 后跑 `scripts/make-icon.sh`；B 类（运行期托盘图标）把 `tray.ico` 放进 `SEELEX_ICON_DIR` 指向的外置图标目录（详见 [gui/README.md](gui/README.md) 与 [scripts/README.md](scripts/README.md)）。
-- **已知边界**：桌面 GUI 依赖平台 WebView，属 Alpha；沙箱出厂档位是 `cwd_gate`，三平台 `strict` 能力基线不齐，远端 microVM provider 未实装；跨节点调度与跨机接管未实现；本地部署依赖宿主机在线；IM 前端目前只有 Telegram 一个平台适配器（`im/telegram.go`），凭据需把 `config/im.example.yaml` 复制成 `config/im.yaml` 填好（该文件不入库），经 `-frontend im` + `-im-config` 或 `$SEELEX_IM_CONFIG` 指定路径，其余平台适配、公网可达性与带鉴权/加密的公网入站端口仍待补齐；`plugins/` 不入库，克隆后需从发布包取。
+- **已知边界**：桌面 GUI 依赖平台 WebView，属 Alpha；沙箱出厂档位是 `cwd_gate`，三平台 `strict` 能力基线不齐，远端 microVM provider 未实装；跨节点调度与跨机接管未实现；本地部署依赖宿主机在线；IM 前端目前只有 Telegram 一个平台适配器（`im/telegram.go`），凭据需把 `config/im.example.yaml` 复制成 `config/im.yaml` 填好（该文件不入库），经 `-frontend im` + `-im-config` 或 `$SEELEX_IM_CONFIG` 指定路径，其余平台适配、公网可达性与带鉴权/加密的公网入站端口仍待补齐。
 - **许可**：[MIT](LICENSE)。安全漏洞走 [SECURITY.md](SECURITY.md)；参与开发先读 [CONTRIBUTING.md](CONTRIBUTING.md)。
