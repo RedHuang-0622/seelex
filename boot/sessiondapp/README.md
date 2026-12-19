@@ -58,9 +58,14 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   （`--role=subsession` + `--parents`）并经 `host.deliver` 驱动；`boot/sessiondapp`
   不再在进程内派生 `seelex-sessiond` 子进程，不再写旧 `store/workunit` 单元记录
   （`subsession_*`、`WritesSubsessionRecord`、`noteRound` 等已随 B9/B10 删除）。
-- **角色装配表（M1/B9/B10）**：角色差异只存在于 `boot/shared/role_assembly.go` 的三张
-  `RoleAssembly` 表（`session` / `subsession` / `dot-session`）；内核按 `opts.Role`
+- **角色装配表（M1/B9/B10）**：角色差异只存在于 `boot/shared/role_assembly.go` 的四张
+  `RoleAssembly` 表（`session` / `subsession` / `worker` / `dot-session`）；内核按 `opts.Role`
   查表（`RunSessiond` 定稿，裸构造走 `roleTable()` 懒解析），只读字段、不读角色名。
+  `worker` 是 Dot 派工 Worker 的顶层执行角色（2026-12-20）：无父、`TeammateSpec` +
+  `TeammateTurnFace`，以 `--role=worker --spec` 接 Agent Profile（role_name/prompt/
+  plugins/tools_policy），走既有被委派执行面（零审批卡、按插件 include 收窄工具）；
+  `mergeTeammateWiring` 只对 `SubsessionIdentity` 角色把 RoleName 合并进 opts，避免
+  顶层 Worker 被非 subsession 的装配旗标校验误拒。
   裁剪掉的 `host.invoke` 方法返回 `ErrCapabilityNotProvided`（"本宿主角色不提供 X"），
   不许静默成功；表里登记但本进程没装出来的方法保持缺席（`METHOD_NOT_IMPLEMENTED`）。
   装配链（`sessiond_assembly.go`）按表守卫工具面、默认插件、调度能力与

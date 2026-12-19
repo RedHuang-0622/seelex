@@ -113,6 +113,10 @@ type LaunchRequest struct {
 	// ChildLaunch 是档案里的启动信息（kind / profile / tools_policy / workspace / persistence），
 	// 由 hub 从下级的 guide 读出，随启动 spec 交给宿主（B3）。
 	ChildLaunch *dto.SessionLaunch `json:"child_launch,omitempty"`
+	// WorkerRole 是 Dot 派工 Worker 的生效 Agent Profile id（空 = 普通顶层会话）。
+	// 由 hub 从派工账本反查后随启动请求交给 launcher；launcher 按该 profile 生成
+	// 顶层 Worker spec，使 Worker 以角色装配面（提示词/插件/工具策略）运行。
+	WorkerRole string `json:"worker_role,omitempty"`
 }
 
 // HostLauncher 是"把 seelex-sessiond 拉起来"的端口。

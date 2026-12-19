@@ -68,7 +68,10 @@ owner、观察者、debug 面、hub-owned tray 和关闭顺序。托盘只管理
   会打告警。B3 起同一个启动器按档案拉起下级会话：`--role=subsession` + 父 UPID +
   `--parents`，并写一份 `hostspec.Spec`（kind / profile / tools_policy，Task 留空）；
   Agent Profile 走 `agentprofile.ResolveForDispatch`，档案里的 profile 不存在时显式失败。
-  该文件的启动命令分流因此有三个分支：普通会话 / Dot 会话 / 下级会话。
+  2026-12-20 起第四个分支是 Dot 派工 Worker：`LaunchRequest.WorkerRole` 非空时以
+  `--role=worker` + `<数据根>/worker/specs/<sessionID>.json`（TeamMember 来自账本
+  role_id 的 Agent Profile；顶层 surface=hub、无 parent）拉起，Worker 不写父子拓扑。
+  该文件的启动命令分流因此有四个分支：普通会话 / Dot 会话 / 下级会话 / Worker。
 - `hub.go` 的 `RunHub` 把权威数据根写入 `<stateDir>/session-root.json`（hub 是首写方），
   已有记录与本次解析不一致时显式拒绝并点名两个根；直接调用 `RunHub`（无 launcher）
   的装配由 `RunHub` 补首行日志。

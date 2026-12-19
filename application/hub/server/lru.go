@@ -419,6 +419,16 @@ func (s *Server) wakeOne(ctx context.Context, sessionID, reason string) (contrac
 		Reason:      reason,
 		WorkspaceID: workspaceID,
 	}
+	if s.opts.DispatchBoard != nil {
+		roleID, ok, roleErr := s.opts.DispatchBoard.WorkerRoleOf(ctx, sessionID)
+		if roleErr != nil {
+			s.markDormant(ctx, sessionID)
+			return contracthub.UPID{}, fmt.Errorf("%w（session=%s 的 Worker 角色反查失败）: %w", ErrLaunchFailed, sessionID, roleErr)
+		}
+		if ok {
+			request.WorkerRole = strings.TrimSpace(roleID)
+		}
+	}
 	if entry.IsSubsession && s.opts.Graph != nil {
 		parents := s.opts.Graph.ParentsOf(sessionID)
 		if len(parents) == 0 {

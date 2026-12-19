@@ -390,6 +390,35 @@ func dotTurnContext(ctx context.Context, dotID, sessionID string, runtime plugin
 	return ctx
 }
 
+// roleTurnContext 是**非 host.deliver 回合**（Application 发起的续跑 / GUI 对话 /
+// 定时触发）的角色装配面唯一入口：与 TeammateTurnRunner / MasterTurnRunner 写进
+// 回合 ctx 的是同一份权限轴（WithDelegatedExecution）与能力轴（插件装配 / Dot 语境）。
+// 漏掉它时，worker 的后台作业终态续跑会作为普通前台会话判定权限（开出审批卡）且
+// 丢掉插件工具面，会话因 awaiting_approval 永远躲过 LRU。
+func roleTurnContext(ctx context.Context, sessionID string, wiring TeammateWiring, runtime pluginAssembler, table shared.RoleAssembly) context.Context {
+	if wiring.IsMaster() {
+		var plugins []string
+		if table.MasterTurnPluginsFromWiring {
+			plugins = wiring.Plugins
+		}
+		return dotTurnContext(ctx, wiring.Dot.ID, sessionID, runtime, plugins)
+	}
+	if table.TeammateTurnFace && !wiring.IsZero() {
+		return wiring.turnContext(ctx, runtime)
+	}
+	return ctx
+}
+
+// applicationTurnContext 把 roleTurnContext 绑到本进程的 wiring 与角色表上，交给
+// Application 的 chatStream 入口；wiring 在 applyTeammateWiring 里才完成插件归一，
+// 因此按调用时读取而不是装配时拷贝。
+func (a *SessiondApp) applicationTurnContext(ctx context.Context, sessionID string, runtime pluginAssembler) context.Context {
+	if a == nil {
+		return ctx
+	}
+	return roleTurnContext(ctx, sessionID, a.wiring, runtime, a.roleTable())
+}
+
 func (r *MasterTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input string, emit func(contracthub.HostEvent)) error {
 	if r == nil || r.Inner == nil {
 		return errors.New("boot: dot master 回合缺少执行器")
@@ -460,8 +489,16 @@ func resolveTeammateWiring(opts SessiondOptions) (TeammateWiring, error) {
 		}
 		return wiring, nil
 	}
-	if !table.TeammateSpec ||
-		(opts.Kind != SessiondKindSubagent && opts.Kind != SessiondKindTeammate) {
+	if !table.TeammateSpec {
+		return wiring, nil
+	}
+	// resolve 发生在 normalize 之前：空 --kind 与 normalizeSessiond 的缺省一致
+	// （subagent），否则顶层 Worker 的 --spec 会在缺省参数下被静默解析成零 wiring。
+	kind := strings.TrimSpace(opts.Kind)
+	if kind == "" {
+		kind = SessiondKindSubagent
+	}
+	if kind != SessiondKindSubagent && kind != SessiondKindTeammate {
 		return wiring, nil
 	}
 	// 嵌套闸门（跨进程）在 normalizeSessiond 里判——那里不分 kind，是唯一一处。

@@ -103,6 +103,11 @@ type ExternalPorts struct {
 	// 零值 = 未装配（侧栏状态点只按 status 上色）；实现见 store/sessionstatus，
 	// 合并分类器的装配点在这里而不是应用层（应用层不许 import backend）。
 	SessionStatus SessionStatusPorts
+	// TurnContext 是 Application 发起回合的执行面装饰口（可空）：sessiond 用它把
+	// 角色装配面（委派权限轴 / 插件能力轴 / Dot 语境）带进任何绕过 host.deliver
+	// 的回合（后台作业终态续跑、GUI conversation.chat 等），与 TeammateTurnRunner
+	// 共用同一份 wiring；应用层只负责在唯一 chatStream 入口调用，不解读内容。
+	TurnContext func(ctx context.Context, sessionID string) context.Context
 }
 
 func New(deps contract.Dependencies, ports ExternalPorts) (*Service, error) {

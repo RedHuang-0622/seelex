@@ -17,6 +17,9 @@ func (service *Service) discardPendingSubagentContexts() {
 // chatStream 向指定会话引擎提交流式对话（会话路由引擎用 ChatStreamFor，
 // 否则回退活跃引擎）。
 func (service *Service) chatStream(ctx context.Context, sessionID, input string, onChunk func(string)) (string, error) {
+	if service.turnContext != nil {
+		ctx = service.turnContext(ctx, sessionID)
+	}
 	if routed, ok := contract.RoutedSessionEngine(service.Deps.Engine); ok {
 		return routed.ChatStreamFor(sessionID, ctx, input, onChunk)
 	}

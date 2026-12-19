@@ -165,7 +165,8 @@ func RunSessiond(opts SessiondOptions) (*SessiondApp, error) {
 // 已经由 resolveTeammateWiring 记成"被忽略"，这里不做第二套优先级）。
 //
 // RoleName 只对 subsession 合并：master 的 role_name 是 Dot 展示名（回显走 spec
-// 那一份），合并进 opts 会被 normalizeSessiond 的 session 旗标检查误拒。
+// 那一份），worker 是顶层角色、其 role_name 只留在生效 wiring 里；合并进 opts
+// 都会被 normalizeSessiond 的非 subsession 旗标检查误拒。
 func mergeTeammateWiring(opts SessiondOptions, wiring TeammateWiring) SessiondOptions {
 	if !wiring.FromSpec {
 		return opts
@@ -177,7 +178,9 @@ func mergeTeammateWiring(opts SessiondOptions, wiring TeammateWiring) SessiondOp
 		opts.SessionID = wiring.Execution.SessionID
 	}
 	if strings.TrimSpace(opts.RoleName) == "" && !wiring.IsMaster() {
-		opts.RoleName = wiring.RoleName
+		if table, ok := shared.RoleAssemblyFor(strings.TrimSpace(opts.Role)); ok && table.SubsessionIdentity {
+			opts.RoleName = wiring.RoleName
+		}
 	}
 	return opts
 }
@@ -312,6 +315,7 @@ func (a *SessiondApp) Serve() error {
 		a.wiring.Execution.ParentWorkspaceID,
 		scope,
 		a.roleTable(),
+		a.applicationTurnContext,
 		a.opts.DotDigestRefresher,
 		ports,
 		a.opts.ExtraToolRegistrars...,

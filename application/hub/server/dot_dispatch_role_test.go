@@ -175,6 +175,17 @@ func (b *fakeDispatchBoard) MarkSpawnFailed(context.Context, string, string, str
 	return nil
 }
 
+func (b *fakeDispatchBoard) WorkerRoleOf(_ context.Context, workerSessionID string) (string, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, worker := range b.view.Workers {
+		if worker.WorkerSessionID == workerSessionID {
+			return worker.RoleID, true, nil
+		}
+	}
+	return "", false, nil
+}
+
 // fakeDispatchBinder 记「会话 → 工作区」绑定：派发建档时会写这里，
 // 因此它能证明"某个 Worker 到底有没有被建出会话"。
 type fakeDispatchBinder struct {
@@ -216,11 +227,13 @@ type dispatchHostLauncher struct {
 	pipePath string
 	mu       sync.Mutex
 	launched []string
+	requests []apphub.LaunchRequest
 }
 
 func (l *dispatchHostLauncher) Launch(_ context.Context, request apphub.LaunchRequest) error {
 	l.mu.Lock()
 	l.launched = append(l.launched, request.SessionID)
+	l.requests = append(l.requests, request)
 	l.mu.Unlock()
 	go l.registerHost(request.SessionID)
 	return nil
@@ -230,6 +243,12 @@ func (l *dispatchHostLauncher) launchedSessions() []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return append([]string(nil), l.launched...)
+}
+
+func (l *dispatchHostLauncher) launchedRequests() []apphub.LaunchRequest {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]apphub.LaunchRequest(nil), l.requests...)
 }
 
 // registerHost 连回板子并注册成宿主（后台协程：失败不回传测试框架，
@@ -340,5 +359,61 @@ func TestDotDispatchCreateRejectsInvalidRoleWorkerWithoutBlockingBatch(t *testin
 	launched := launcher.launchedSessions()
 	if len(launched) != 2 {
 		t.Fatalf("同批其它 Worker 必须照常拉起宿主（2 个），实得 %d 个：%+v", len(launched), launched)
+	}
+}
+
+// TestWakePassesWorkerRoleFromDispatchLedger 钉住 Wake 对 Worker 会话的反查透传：
+// 拉起请求必须携带派工账本里的生效 role_id（backend-coding / general-purpose），
+// 且 Worker 仍是顶层请求（IsSubsession=false）。
+func TestWakePassesWorkerRoleFromDispatchLedger(t *testing.T) {
+	board := &fakeDispatchBoard{dispatchID: "dsp-test-role"}
+	binder := &fakeDispatchBinder{}
+	launcher := &dispatchHostLauncher{}
+	index := apphub.NewMemoryIndex()
+	h := newHarnessWithOptions(t, Options{
+		Index: index, Leases: apphub.NewMemoryLeases(),
+		DispatchBoard:       board,
+		WorkspaceBinder:     binder,
+		Launcher:            launcher,
+		ResolveSubagentRole: dispatchRoleResolverForTest,
+		WakeTimeout:         2 * time.Second,
+		Now:                 func() time.Time { return fixedNow },
+	})
+	launcher.pipePath = h.path
+	c := h.dialAndHello()
+	reply := c.request(contracthub.MethodDotDispatchCreate, contracthub.DotDispatchCreateParams{
+		OwnerDotID: "dot-atlas", KeySessionID: "cs-role", KeyMessageID: "m-role",
+		InstructionSummary: "派发两个不同角色",
+		Workers: []contracthub.DotDispatchWorkerSpec{
+			{RoleID: "backend-coding", TargetWorkspaceID: "ws-a", TaskPrompt: "活 A"},
+			{RoleID: "", TargetWorkspaceID: "ws-b", TaskPrompt: "活 B"},
+		},
+	})
+	if reply.Failed() {
+		t.Fatalf("dot.dispatch.create 失败：%+v", reply.Error)
+	}
+	board.mu.Lock()
+	input := board.inputs[0]
+	board.mu.Unlock()
+	wantRoles := map[string]string{}
+	for i, spec := range input.Workers {
+		wantRoles[input.WorkerSessionIDs[i]] = spec.RoleID
+	}
+	requests := launcher.launchedRequests()
+	if len(requests) != 2 {
+		t.Fatalf("应拉起 2 个 Worker，实得 %d 个：%+v", len(requests), requests)
+	}
+	for _, request := range requests {
+		if request.IsSubsession {
+			t.Fatalf("Worker 必须是顶层启动请求，实得 IsSubsession=true：%+v", request)
+		}
+		want, ok := wantRoles[request.SessionID]
+		if !ok {
+			t.Fatalf("拉起请求含未知会话 %q：%+v", request.SessionID, request)
+		}
+		if request.WorkerRole != want {
+			t.Fatalf("session=%s WorkerRole=%q，want %q（账本生效角色未透传到 LaunchRequest）",
+				request.SessionID, request.WorkerRole, want)
+		}
 	}
 }

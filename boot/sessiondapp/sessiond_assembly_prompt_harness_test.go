@@ -196,7 +196,7 @@ func assembleWithRecorder(t *testing.T, sessionID string, table shared.RoleAssem
 	}
 	dataRoot := t.TempDir()
 	assembly, err := runSessionAssemblyWithScope(
-		filepath.Join(dataRoot, "sessions"), sessionID, "", nil, table, nil, childSessionPorts{})
+		filepath.Join(dataRoot, "sessions"), sessionID, "", nil, table, nil, nil, childSessionPorts{})
 	if err != nil {
 		t.Fatalf("assembly: %v", err)
 	}

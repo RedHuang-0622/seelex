@@ -66,7 +66,7 @@ func RunRoleAssembly(storePath, sessionID, role string, ports DotChildSessionPor
 	return runSessionAssemblyWithScope(
 		storePath, sessionID, "",
 		storesession.SessionScope(sessionID),
-		table, nil,
+		table, nil, nil,
 		childSessionPorts{Children: ports.Children, Milestones: ports.Milestones, RegisterTools: table.RegisterChildSessionTools},
 	)
 }

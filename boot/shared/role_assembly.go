@@ -193,7 +193,31 @@ var subsessionRoleAssembly = RoleAssembly{
 	Methods:                    allHostInvokeMethods,
 }
 
-// dotRoleAssembly 是 Dot 纯管家宿主（M5：仅装白名单工具与 Q2 必需调用面，零工程死重量）。
+// workerRoleAssembly 是 Dot 派工 Worker 的顶层执行宿主（2026-12-20）：
+// 顶层无父（RejectsParent），但接受 Agent Profile spec 并走既有 teammate 装配/
+// 被委派执行面（零审批卡、按插件 include 收窄工具）。它不是 subsession：不建立
+// 父子拓扑、不写 parents，关系只落在 Dot 派工账本；也不是普通 session：默认的
+// 60+ 工具/主提示词必须被角色 profile 替换。
+var workerRoleAssembly = RoleAssembly{
+	Role:                       SessiondRoleWorker,
+	AppName:                    "seelex-sessiond",
+	RejectsParent:              true,
+	TeammateSpec:               true,
+	TeammateTurnFace:           true,
+	RegisterBuiltinTools:       true,
+	ActivateDefaultPlugin:      true,
+	RegisterProductTools:       true,
+	RegisterScheduledTaskTools: true,
+	RegisterAgentProfileTools:  true,
+	RegisterGoalTools:          true,
+	RegisterChildSessionTools:  true,
+	RegisterSkillActivateTool:  true,
+	ScheduledTaskCapability:    true,
+	AssembleDream:              true,
+	Methods:                    allHostInvokeMethods,
+}
+
+// dotRoleAssembly 是 Dot 纯管家宿主（M5：仅装白名单工具与 Q2 必需调用面，零工程死重）。
 var dotRoleAssembly = RoleAssembly{
 	Role:                      SessiondRoleDotSession,
 	AppName:                   "seelex-dot-sessiond",
@@ -209,6 +233,7 @@ var dotRoleAssembly = RoleAssembly{
 var roleAssemblyOrder = []RoleAssembly{
 	sessionRoleAssembly,
 	subsessionRoleAssembly,
+	workerRoleAssembly,
 	dotRoleAssembly,
 }
 

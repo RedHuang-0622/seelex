@@ -124,6 +124,23 @@ func (p *hubDispatchPort) Create(ctx context.Context, input apphub.DispatchCreat
 	return dispatchViewOf(rec), nil
 }
 
+// WorkerRoleOf 按 Worker 会话反查派工账本里的生效角色（Agent Profile id）。
+// 账本反向索引是磁盘事实，hub 重启后仍能按原角色拉起 Worker。
+func (p *hubDispatchPort) WorkerRoleOf(_ context.Context, workerSessionID string) (string, bool, error) {
+	workerSessionID = strings.TrimSpace(workerSessionID)
+	if workerSessionID == "" {
+		return "", false, nil
+	}
+	lookup, ok, err := p.store.FindDispatchByWorker(p.dataRoot, workerSessionID)
+	if err != nil {
+		return "", false, err
+	}
+	if !ok {
+		return "", false, nil
+	}
+	return strings.TrimSpace(lookup.Worker.RoleID), true, nil
+}
+
 // List 是 S14 的看板读面：同 Dot 跨窗口共享直读；跨 Dot 直读结构性拒绝。
 func (p *hubDispatchPort) List(ctx context.Context, dotID, targetDotID string, markRead bool) ([]dto.TaskDispatchKVView, error) {
 	dotID = strings.TrimSpace(dotID)

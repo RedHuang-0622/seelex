@@ -253,13 +253,16 @@ func sessionHostRuntimeLimits(base limit.RuntimeLimits) limit.RuntimeLimits {
 // 跨会话破坏性操作（删/淘汰/退役/保留策略）一律交给 hub（见 store/writescope.go）。
 func RunSessionAssembly(storePath, sessionID, parentWorkspaceID string) (*SessionAssembly, error) {
 	return runSessionAssemblyWithScope(storePath, sessionID, parentWorkspaceID,
-		storesession.SessionScope(sessionID), shared.DefaultRoleAssembly(), nil, childSessionPorts{})
+		storesession.SessionScope(sessionID), shared.DefaultRoleAssembly(), nil, nil, childSessionPorts{})
 }
 
 func runSessionAssemblyWithScope(
 	storePath, sessionID, parentWorkspaceID string,
 	scope *storesession.WriteScope,
 	table shared.RoleAssembly,
+	// turnContext 把本进程的角色装配面注入 Application 发起的回合（绕过
+	// host.deliver 的续跑/对话链路）；nil = 纯主会话/测试装配。
+	turnContext func(ctx context.Context, sessionID string, runtime pluginAssembler) context.Context,
 	dotDigestRefresher DotDigestRefresher,
 	ports childSessionPorts,
 	extraToolRegistrars ...func(runtime *assemble.Runtime, storePath string, table shared.RoleAssembly),
@@ -415,8 +418,15 @@ func runSessionAssemblyWithScope(
 	// 插件刷新改动占着。等那两处落地后再补 `application.*`（plan.md M6）。
 	appSpans := newStageSpans(stageMark)
 	applicationsessionhistory.SetStageProbe(appSpans.mark)
+	var sessionTurnContext func(context.Context, string) context.Context
+	if turnContext != nil {
+		sessionTurnContext = func(ctx context.Context, sid string) context.Context {
+			return turnContext(ctx, sid, runtime)
+		}
+	}
 	app, err := InitApplication(engine, runtime, pluginManager, sessionManager, skillRegistry,
-		workspaces, events, approval, st.Boards, st.RolePermissions, st.RoleSessions, taskStates, storePath,
+		workspaces, events, approval, st.Boards, st.RolePermissions, st.RoleSessions, taskStates,
+		sessionTurnContext, storePath,
 		InitialSessionOptions{
 			SessionID: sessionID, Draft: !hasPersistedHistory, LiveEvents: out.LiveEvents,
 			DisableDream:       !table.AssembleDream,

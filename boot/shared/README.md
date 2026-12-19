@@ -17,7 +17,7 @@ Runtime、连接或任何运行状态。
 | `health.go` | Health、NewHealth、WriteVersion。 |
 | `topology.go` | mono/split 拓扑解析。 |
 | `sessiond.go` | sessiond role/kind/policy 词表。 |
-| `role_assembly.go` | 角色装配表 `RoleAssembly`：三张表（session / subsession / dot-session）+ 查表 + 调用面协议方法并集。内核只读字段、不读角色名（AGENTS.md §8.5）。 |
+| `role_assembly.go` | 角色装配表 `RoleAssembly`：四张表（session / subsession / worker / dot-session）+ 查表 + 调用面协议方法并集。内核只读字段、不读角色名（AGENTS.md §8.5）。`worker` 是 Dot 派工 Worker 的顶层执行角色（无父、TeammateSpec、TeammateTurnFace、被委派执行面）。 |
 | `errors.go` | 跨组合根错误哨兵。 |
 
 ## 核心实现与数据流
@@ -36,6 +36,9 @@ Runtime、连接或任何运行状态。
 `session` 角色只暴露作业契约工具面（`session_spawn` / `job_*` / `goal_milestone`）；
 旧 `subagents_*`、`subagent_*` 与 `goal_plan` / `goal_work` / `goal_item` / `goal_join` /
 `goal_close` / `team_*` 不再注册。`subsession` 的旧执行面随 B10 整批删除。
+`worker` 角色（2026-12-20）是 Dot 派工 Worker 的顶层执行角色：`RejectsParent=true`（不建
+父子拓扑）、`TeammateSpec=true`（`--role=worker --spec` 接 Agent Profile）、
+`TeammateTurnFace=true`（每回合走被委派执行面：零审批卡、按插件 include 收窄工具）。
 
 ## 依赖方向
 

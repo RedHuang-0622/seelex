@@ -115,6 +115,7 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 		// 旧档位→四模式的注入映射（组合根提供唯一实现；nil = 不接受旧值）。
 		permissionLegacyProfile: assembler.ports.PermissionLegacyProfile,
 		dreamCommand:            assembler.ports.DreamCommand,
+		turnContext:             assembler.ports.TurnContext,
 	}
 	service := &Service{serviceState: svcState}
 	service.components.draftSnapshots = applicationexecution.NewDraftCursorRuntime()

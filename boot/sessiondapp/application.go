@@ -131,6 +131,8 @@ func InitApplication(
 	rolePermissions *storerole.PermissionStore,
 	roleSessions *store.RoleSessionAdapter,
 	taskStates applicationexecution.TaskStateStore,
+	// turnContext 把本进程的角色装配面带进 Application 发起的回合（见 ExternalPorts.TurnContext）。
+	turnContext func(ctx context.Context, sessionID string) context.Context,
 	// storePath 是数据根（`-store` 解析后的值）：运行期上限覆盖层与工具记录
 	// 计数开关都落在它下面的 runtime-limits.json，所以它是**显式输入**而不是
 	// 包级变量的隐含读取。
@@ -167,6 +169,7 @@ func InitApplication(
 	})
 	ports := ServicePorts(host.RuntimePort{Runtime: runtime})
 	ports.TaskStates = taskStates
+	ports.TurnContext = turnContext
 	var dreamExec func(context.Context, []string) (string, error)
 	disableDream := len(initialSession) > 0 && initialSession[0].DisableDream
 	ports.DreamCommand = func(ctx context.Context, args []string) (string, error) {

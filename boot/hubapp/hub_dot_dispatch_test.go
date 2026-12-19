@@ -38,6 +38,29 @@ func dispatchInput(owner string, workers ...string) apphub.DispatchCreateInput {
 	}
 }
 
+// TestHubDispatchPortWorkerRoleOf 钉住 Wake 反查所用的账本端口：命中返回账本
+// 生效 role_id、未命中返回 ok=false、空会话号不报错也不误命中。
+func TestHubDispatchPortWorkerRoleOf(t *testing.T) {
+	dataRoot := t.TempDir()
+	ctx := context.Background()
+	port := newTestDispatchPort(t, dataRoot)
+	input := dispatchInput("dot-atlas", "w-role")
+	input.Workers[0].RoleID = "backend-coding"
+	if _, err := port.Create(ctx, input); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	role, ok, err := port.WorkerRoleOf(ctx, "w-role")
+	if err != nil || !ok || role != "backend-coding" {
+		t.Fatalf("WorkerRoleOf(w-role) = (%q,%v,%v)，want (backend-coding,true,nil)", role, ok, err)
+	}
+	if _, ok, err := port.WorkerRoleOf(ctx, "w-not-a-worker"); err != nil || ok {
+		t.Fatalf("未命中应返回 ok=false 且无错误：ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := port.WorkerRoleOf(ctx, "   "); err != nil || ok {
+		t.Fatalf("空会话号应返回 ok=false 且无错误：ok=%v err=%v", ok, err)
+	}
+}
+
 // TestTaskDispatchKVSharedAcrossOwnSessionsAndIsolatedAcrossDots 是 D7 的端口层判据。
 func TestTaskDispatchKVSharedAcrossOwnSessionsAndIsolatedAcrossDots(t *testing.T) {
 	dataRoot := t.TempDir()

@@ -60,6 +60,7 @@ type serviceState struct {
 	// ExternalPorts.PermissionLegacyProfile 提供唯一实现；nil = 不接受旧值）。
 	permissionLegacyProfile func(raw string) (string, bool)
 	dreamCommand            func(context.Context, []string) (string, error)
+	turnContext             func(context.Context, string) context.Context
 
 	// livePublishMu protects per-session live-lane failures until the next turn
 	// starts. A failed tool event must not be cleared by a later event in the

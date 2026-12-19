@@ -171,6 +171,9 @@ func (l *SessiondLauncher) buildLaunchCommand(ctx context.Context, request apphu
 	if request.IsSubsession {
 		return l.buildChildLaunchCommand(request, binary, workspaceID)
 	}
+	if strings.TrimSpace(request.WorkerRole) != "" {
+		return l.buildWorkerLaunchCommand(request, binary, workspaceID)
+	}
 	if isDot {
 		role = shared.SessiondRoleDotSession
 		binary = l.opts.DotBinary
@@ -206,6 +209,36 @@ func (l *SessiondLauncher) buildLaunchCommand(ctx context.Context, request apphu
 		if specPath != "" {
 			args = append(args, "--spec="+specPath)
 		}
+	}
+	return binary, args, nil
+}
+
+// buildWorkerLaunchCommand 拉起 Dot 派工 Worker：顶层会话（无父、无持久化档），
+// 以 worker 角色 + Agent Profile spec 装配；不写父子拓扑/派工关系（关系只在账本）。
+func (l *SessiondLauncher) buildWorkerLaunchCommand(request apphub.LaunchRequest, binary, workspaceID string) (string, []string, error) {
+	sessionID := strings.TrimSpace(request.SessionID)
+	args := []string{
+		"--role=" + shared.SessiondRoleWorker,
+		"--session-id=" + sessionID,
+	}
+	if workspaceID != "" {
+		args = append(args, "--workspace="+workspaceID)
+	}
+	if l.opts.StorePath != "" {
+		args = append(args, "--store="+l.opts.StorePath)
+	}
+	if l.opts.StateDir != "" {
+		args = append(args, "--state-dir="+l.opts.StateDir)
+	}
+	if l.opts.PipePath != "" {
+		args = append(args, "--pipe-path="+l.opts.PipePath)
+	}
+	specPath, err := l.writeWorkerSpec(request, workspaceID)
+	if err != nil {
+		return "", nil, fmt.Errorf("boot: worker spec 生成失败（session=%s）: %w", sessionID, err)
+	}
+	if specPath != "" {
+		args = append(args, "--spec="+specPath)
 	}
 	return binary, args, nil
 }
@@ -275,25 +308,9 @@ func (l *SessiondLauncher) writeChildSpec(request apphub.LaunchRequest, workspac
 	if launch == nil {
 		return "", nil
 	}
-	member := dto.TeamMember{ToolsPolicy: strings.TrimSpace(launch.ToolsPolicy)}
-	if profileID := strings.TrimSpace(launch.Profile); profileID != "" {
-		profiles, err := agentprofile.NewRegistry(agentprofile.ResolveBuiltinDir(), filepath.Join(filepath.Dir(l.opts.StorePath), "agents"), "")
-		if err != nil {
-			return "", fmt.Errorf("boot: 打开 Agent Profile 注册表失败（profile=%s）: %w", profileID, err)
-		}
-		// ResolveDispatchInput 也认「老档案里存的显示名」（历史兼容，不改数据）：
-		// 认回同一个 profile 后，写进 spec 的仍是它的 id。
-		resolved, err := profiles.ResolveDispatchInput(profileID)
-		if err != nil {
-			return "", fmt.Errorf("boot: 档案里的 Agent Profile 不可派发（profile=%s）: %w", profileID, err)
-		}
-		member.RoleName = resolved.ID
-		member.SystemPrompt = resolved.SystemPrompt
-		member.Plugins = resolved.Plugins
-		if member.ToolsPolicy == "" {
-			member.ToolsPolicy = resolved.ToolsPolicy
-		}
-		member.ModelPolicy = resolved.ModelPolicy
+	member, err := l.resolveProfileMember(strings.TrimSpace(launch.Profile), strings.TrimSpace(launch.ToolsPolicy))
+	if err != nil {
+		return "", err
 	}
 	spec := hostspec.Spec{
 		TeamMember: member,
@@ -318,6 +335,74 @@ func (l *SessiondLauncher) writeChildSpec(request apphub.LaunchRequest, workspac
 		return "", err
 	}
 	return path, nil
+}
+
+// resolveProfileMember 把 Agent Profile id 解析成 spec 的 TeamMember 装配面；
+// 空 profile 时只保留显式 toolsPolicy（旧 child 档案无 profile 的兼容路径）。
+// 所有 profile 解析只走这一份（child 与 worker 共用，禁止第二份目录读取逻辑）。
+func (l *SessiondLauncher) resolveProfileMember(profileID, toolsPolicy string) (dto.TeamMember, error) {
+	member := dto.TeamMember{ToolsPolicy: strings.TrimSpace(toolsPolicy)}
+	profileID = strings.TrimSpace(profileID)
+	if profileID == "" {
+		return member, nil
+	}
+	profiles, err := agentprofile.NewRegistry(agentprofile.ResolveBuiltinDir(), filepath.Join(filepath.Dir(l.opts.StorePath), "agents"), "")
+	if err != nil {
+		return dto.TeamMember{}, fmt.Errorf("boot: 打开 Agent Profile 注册表失败（profile=%s）: %w", profileID, err)
+	}
+	// ResolveDispatchInput 也认「老档案里存的显示名」（历史兼容，不改数据）：
+	// 认回同一个 profile 后，写进 spec 的仍是它的 id。
+	resolved, err := profiles.ResolveDispatchInput(profileID)
+	if err != nil {
+		return dto.TeamMember{}, fmt.Errorf("boot: 档案里的 Agent Profile 不可派发（profile=%s）: %w", profileID, err)
+	}
+	member.RoleName = resolved.ID
+	member.SystemPrompt = resolved.SystemPrompt
+	member.Plugins = resolved.Plugins
+	if member.ToolsPolicy == "" {
+		member.ToolsPolicy = resolved.ToolsPolicy
+	}
+	member.ModelPolicy = resolved.ModelPolicy
+	return member, nil
+}
+
+// writeWorkerSpec 生成 Dot 派工 Worker 的顶层启动 spec：TeamMember 来自账本 role_id
+// 对应的 Agent Profile；执行面是 hub 顶层会话（surface=hub、无 parent_upid、无 Dot
+// 身份、无 task/lease）。spec 读完即删（与 child/master spec 同一纪律）。
+func (l *SessiondLauncher) writeWorkerSpec(request apphub.LaunchRequest, workspaceID string) (string, error) {
+	profileID := strings.TrimSpace(request.WorkerRole)
+	if profileID == "" {
+		return "", errors.New("worker 启动缺少 Agent Profile id（WorkerRole 为空）")
+	}
+	member, err := l.resolveProfileMember(profileID, "")
+	if err != nil {
+		return "", err
+	}
+	spec := hostspec.Spec{
+		TeamMember: member,
+		Execution: hostspec.Execution{
+			Surface:           "hub",
+			SessionID:         strings.TrimSpace(request.SessionID),
+			ParentWorkspaceID: strings.TrimSpace(workspaceID),
+		},
+	}
+	data, err := json.MarshalIndent(spec, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	path := workerSpecPath(filepath.Dir(l.opts.StorePath), request.SessionID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", err
+	}
+	if err := storeroot.WriteAtomic(path, data, 0o600); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// workerSpecPath 是 Worker spec 的物理位置：`<数据根>/worker/specs/<sessionID>.json`。
+func workerSpecPath(dataRoot, sessionID string) string {
+	return filepath.Join(dataRoot, "worker", "specs", sessionID+".json")
 }
 
 // Launch 起一个会话宿主进程并**立刻返回**（不等注册：注册是宿主的事，
