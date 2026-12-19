@@ -446,7 +446,8 @@ function Invoke-Release {
         } else {
             $archive = Join-Path $ArchiveRoot "$dirName.tar.gz"
             if (Test-Path -LiteralPath $archive) { Remove-Item -Force -LiteralPath $archive }
-            & tar -czf $archive -C $ArchiveRoot $dirName
+            # Git 自带的 GNU tar 会把 "G:\..." 当成远程 host；--force-local 把它拉回本地文件。
+            & tar --force-local -czf $archive -C $ArchiveRoot $dirName
             if ($LASTEXITCODE -ne 0) { throw "tar 归档失败: $archive" }
         }
         Remove-Item -Recurse -Force -LiteralPath $stagingDir
