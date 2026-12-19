@@ -145,13 +145,17 @@ if (Test-Path -LiteralPath $PackRoot) {
 Rename-Item -LiteralPath $StageRoot -NewName $PackageName
 
 $compressed = $false
-# 先用系统 bsdtar（Windows 10+ 自带）打包：含 1600+ 插件/Agent 文件时
-# Compress-Archive 曾长时间无输出卡住；tar.exe -a 按扩展名生成 zip，秒级完成。
-if (Get-Command tar.exe -ErrorAction SilentlyContinue) {
+# 先用系统 bsdtar（C:\Windows\System32\tar.exe，Windows 10+ 自带）打包：含 1600+
+# 插件/Agent 文件时 Compress-Archive 极慢；Git 自带的 GNU tar 又会把 "G:\..." 当
+# 远程主机、必须锁到 System32 的 bsdtar。-a 按扩展名生成 zip。
+$systemTar = Join-Path $env:SystemRoot "System32\tar.exe"
+if (Test-Path -LiteralPath $systemTar) {
     if (Test-Path -LiteralPath $ArchivePath) { Remove-Item -Force -LiteralPath $ArchivePath }
-    & tar.exe -a -c -f $ArchivePath -C $ArchiveRoot $PackageName
+    & $systemTar -a -c -f $ArchivePath -C $ArchiveRoot $PackageName
     if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $ArchivePath) -and (Get-Item -LiteralPath $ArchivePath).Length -gt 0) {
         $compressed = $true
+    } else {
+        if (Test-Path -LiteralPath $ArchivePath) { Remove-Item -Force -LiteralPath $ArchivePath }
     }
 }
 if (-not $compressed) {
@@ -170,6 +174,7 @@ if (-not $compressed) {
 if (-not $compressed) {
     throw "failed to create GUI archive"
 }
+$global:LASTEXITCODE = 0
 
 # Expanded package dir is transient; only zip + sha256 stay in the partition.
 foreach ($transient in @($StageRoot, $PackRoot)) {

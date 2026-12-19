@@ -408,7 +408,12 @@ function Invoke-Release {
 
     Write-Host "[build] Windows GUI 发布包 (Publish, 仅 example 配置)" -ForegroundColor Green
     & (Join-Path $PSScriptRoot "build-gui.ps1") -Version $Version -BuildKind Publish
-    if ($LASTEXITCODE -ne 0) { throw "GUI 发布包构建失败" }
+    # 以产物存在性判定成败：子脚本内部 fallback 的原生命令可能留下非零 LASTEXITCODE。
+    $guiArchiveCheck = Join-Path $ArchiveRoot "seelex-v$archiveVersion-windows-amd64-gui.zip"
+    if (-not (Test-Path -LiteralPath $guiArchiveCheck -PathType Leaf) -or
+        -not (Test-Path -LiteralPath "$guiArchiveCheck.sha256" -PathType Leaf)) {
+        throw "GUI 发布包构建失败"
+    }
     # GUI publish package is written into the canonical archive partition by
     # build-gui.ps1; only zip + sha256 remain there (staging dir is removed).
     $guiArchive = Join-Path $ArchiveRoot "seelex-v$archiveVersion-windows-amd64-gui.zip"
@@ -430,9 +435,11 @@ function Invoke-Release {
         if ($t.Archive -eq "zip") {
             $archive = "$stagingDir.zip"
             if (Test-Path -LiteralPath $archive) { Remove-Item -Force -LiteralPath $archive }
-            if (Get-Command tar.exe -ErrorAction SilentlyContinue) {
-                & tar.exe -a -c -f $archive -C $ArchiveRoot $dirName
+            $systemTar = Join-Path $env:SystemRoot "System32\tar.exe"
+            if (Test-Path -LiteralPath $systemTar) {
+                & $systemTar -a -c -f $archive -C $ArchiveRoot $dirName
                 if ($LASTEXITCODE -ne 0) { throw "tar zip 归档失败: $archive" }
+                $global:LASTEXITCODE = 0
             } else {
                 Compress-Archive -Path $stagingDir -DestinationPath $archive -Force
             }
