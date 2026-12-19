@@ -624,17 +624,27 @@ func compactionOrigin(options prepareOptions, state *task_context.TaskExecutionS
 	return model.CompactionOriginExplicit
 }
 
-// compactionSoftLine 返回自动压缩的**有效性判据线**：limits.context_soft_percent ×
-// 预算。压缩落点（保留窗口 + 固定开销）必须低于它，这一轮才算换来了可用的余量。
+// compactionSoftLine 返回压缩的**软线**：limits.context_soft_percent × 生效预算
+// （budget.Budget，已扣固定装配）。它有且仅有两处语义消费者（同一判据只算一次）：
 //
-// 这不是触发线（自动触发只看硬线）；它复用 seelectx.ContextWindowPolicy 这一份
-// 软线实现，避免在装配层再写一遍比例运算。budget.SoftThreshold 与之不同：
-// 2026-09-30 起后者被定义为「报表用的硬线同值」，只服务展示。
+//  1. 回合收尾的异步被动压缩触发判据（MaybeScheduleAsyncCompaction）：对话流
+//     阀门 ≥ 软线即后台制备，不等硬线/到顶；
+//  2. 同步自动压缩的**有效性校验**：压缩落点（保留窗口 + 固定开销）必须低于它，
+//     这一轮才算换来了可用余量。
+//
+// 基数必须与硬线同源（ForFixed 后的 budget.Budget），不能再用
+// seelectx.ContextWindowPolicy 按未扣 fixed 的旧基数重算：固定装配（system +
+// 工具 schema）变厚时，旧基数会把软线抬到硬线上方，异步压缩就会被同步硬线抢先、
+// 退化成「到顶才压」。budget.SoftThreshold 2026-09-30 起是「报表用的硬线同值」，
+// 只服务展示，不能拿来做这两处判据。
 func compactionSoftLine(budget task_context.ContextBudget) int {
 	if budget.Window <= 0 {
 		return budget.HardThreshold
 	}
-	return seelexctx.NewContextWindowPolicy(budget.Window, budget.OutputReserve, limit.Get()).SoftThreshold()
+	if budget.Budget <= 0 {
+		return 0
+	}
+	return budget.Budget * limit.Get().ContextSoftPercent / 100
 }
 
 func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentInput string, options prepareOptions) (out string, err error) {
@@ -834,9 +844,11 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 		streamInput = 0
 	}
 	// 压缩判据（四条，命中任一条即压缩）：
-	//	① 自动路径的唯一阈值：rawTokens ≥ budget.HardThreshold（2026-09-30 起取消
-	//	   软线提前量：压缩会改写请求前缀，provider 的前缀缓存整段作废，折回来的
-	//	   余量不值得付这份代价——只有真的逼近上限才折一次）；
+	//	① 同步自动路径的唯一阈值：rawTokens ≥ budget.HardThreshold（2026-09-30 起
+	//	   同步路径取消软线提前量：压缩会改写请求前缀，provider 的前缀缓存整段作废，
+	//	   折回来的余量不值得付这份代价——同步兜底只在真的逼近上限时折一次）。
+	//	   注意：被动异步路径在回合收尾按软线触发（见 MaybeScheduleAsyncCompaction /
+	//	   compactionSoftLine），不在这里；同步硬线只是它未及兑换时的兜底。
 	//	② 冷 L1 且 truth 真被截断：L1 快路径不可复用时，若这条 truth 的已定稿
 	//	   轮次确实装不下（不是"头部有非单元事件"），直接把越线历史折成有界帧，
 	//	   而不是悄悄丢掉最旧的轮次等硬阈值。判据是 truthTruncated，不是

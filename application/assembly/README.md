@@ -758,7 +758,7 @@ history, the visible conversation, or the durable transcript.
 > tools catalog 在会话内冻结；可用性变化只追加 `⟦toolset⟧` 哨兵，catalog 本身变化
 > 才 bump `tools_epoch`。draft actor 在回合持久化前等待 ack。
 
-> 已实现（任务 A/B/C）：装配顺序为「system → project → memory → compact → 累积 context（越线前 append-only 全量已定稿轮次）→ plan → task → 当前输入」，checkpoint 正常路径不再进入 LLM 上下文（异常恢复路径 provider 504 / history-safety 保留）；**越线才压缩**，且压缩只在装配层发生（请求估算 ≥ `limits.context_hard_percent`、`window.force_compact_tokens` 或显式 `/compact`、`compact_context`；2026-09-30 起软线不再参与判据）——折出保留窗口外的 transcript 前缀，plan/task 不参与压缩。设计见 [docs/arch/context-prefix-chain.md](../../docs/arch/context-prefix-chain.md)。
+> 已实现（任务 A/B/C）：装配顺序为「system → project → memory → compact → 累积 context（越线前 append-only 全量已定稿轮次）→ plan → task → 当前输入」，checkpoint 正常路径不再进入 LLM 上下文（异常恢复路径 provider 504 / history-safety 保留）；**越线才压缩**，且压缩只在装配层发生（同步路径请求估算 ≥ `limits.context_hard_percent`、`window.force_compact_tokens` 或显式 `/compact`、`compact_context`；**被动异步路径**在回合收尾按 `context_soft_percent` 软线触发、下一回合边界兑换，过线即压不等硬线）——折出保留窗口外的 transcript 前缀，plan/task 不参与压缩。设计见 [docs/arch/context-prefix-chain.md](../../docs/arch/context-prefix-chain.md)。
 
 Provider 前缀与模型输出不变量（2026-10-21）：每条请求的字节都以本会话更早
 发出的请求为前缀；工具轮还要求下一请求完整复现实际生成的 assistant output。

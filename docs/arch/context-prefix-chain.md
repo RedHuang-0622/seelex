@@ -22,8 +22,11 @@
 > `config/seelex.yaml` 已漂移；且「软阈值触发压缩」「回合内 `ContextController` 折帧」
 > 自 2026-09-30 起不再成立（`context_soft_percent` 只作报表字段保留，控制器只剩超大
 > 工具结果归档）。本次按现状改写《压缩相关名词与取值》《压缩（折出保留窗口外的
-> transcript 前缀）》《边界判定》与若干实现落点：自动路径的唯一阈值是
+> transcript 前缀）》《边界判定》与若干实现落点：同步装配路径的唯一阈值是
 > `context_hard_percent`，压缩发生在**装配层**（`application/core/context_runtime`）。
+> **2026-11-17 起补充**：被动压缩异步化 v2 在回合收尾按**软线**触发后台制备
+> （`valve ≥ 有效预算 × context_soft_percent`，默认 95%，过线即压不等硬线），
+> 下一回合边界兑换；同步硬线（默认 98%）只是异步未及兑换时的兜底。
 > 凡「当前值」一栏同时给出**默认值**与**本仓库 `config/seelex.yaml` 生效值**，
 > 实数以配置为准。
 
@@ -260,7 +263,7 @@ tool / command 是同一个生态位**——激活后的正文是 transcript 里
 | 安全预留 `SafetyReserve` | 兜底额度，抵估算偏差 | `Window / limits.context_safety_reserve_divisor`（默认除数 8） | 除数 10 → 40000 |
 | **预算 `Budget`** | 本项目所有 token 判据的基数 | `Window − OutputReserve − SafetyReserve` | 351808 |
 | **自动压缩阈值 `HardThreshold`** | **唯一**的自动压缩判据：请求估算到这条线就折 transcript | `Budget × context_hard_percent`（代码默认 98；本仓 2026-10-15 起 90） | 316627（90%） |
-| 软线 `SoftThreshold` | **已不参与判据**（2026-09-30 取消软线提前量）。两个同名出口别混：`seelexctx.ContextWindowPolicy.SoftThreshold()` 仍按 `context_soft_percent` 算（公式面）；装配层 `task_context.ContextBudget.SoftThreshold` 按**硬线比例**产出，所以报表/进度里的 `soft=` 与硬线同值。**soft 必须 < hard**，否则 `LoadLimits` 启动期报错 | 公式面 `Budget × context_soft_percent`（代码默认 95；本仓 85） | 公式面 299036（85%）；报表面 316627（= 硬线） |
+| 软线 `SoftThreshold` | **同步装配判据不使用**（2026-09-30 取消同步软线提前量）；**被动异步压缩 v2 的回合收尾触发线使用它**：`compactionSoftLine = 有效预算 Budget × context_soft_percent`（与硬线同用 `ForFixed` 基数），`valve ≥ 软线` 即后台制备。`seelexctx.ContextWindowPolicy.SoftThreshold()` 仍按旧公式面算；装配层 `task_context.ContextBudget.SoftThreshold` 按**硬线比例**产出，所以报表/进度里的 `soft=` 与硬线同值。**soft 必须 < hard**，否则 `LoadLimits` 启动期报错 | 公式面 `有效预算 × context_soft_percent`（代码默认 95；本仓 85） | 公式面 299036（85%）；报表面 316627（= 硬线） |
 | 压缩目标 `TargetAfterCompaction` | 压完希望落回的规模；同时是保留区**硬上限**，`hard − target` = 每次压缩留给下一轮的余量 | `Budget × context_target_percent`（默认 80） | 228675（65%） |
 | **单条外置线 `SingleItemInputLimit`** | 单条 message / 当轮输入超过它就外置为 `result_ref` | `Budget × context_single_item_percent`（默认 50） | 175904（50%） |
 | **全量上下文 `all_context`** | system prompt + 全部历史事件 + plan 尾块的计数（**不含** tools、不含当轮输入） | `CountRequestTokens("", fullContext, "", nil)` | 随会话增长 |
@@ -322,10 +325,12 @@ tool / command 是同一个生态位**——激活后的正文是 transcript 里
 
 实现落点（2026-09-30 起，压缩只发生在**装配层**：回合开始前那次请求装配）：
 
-- **触发（三条，命中任一即压）**：① 请求估算（system + 全量累积历史 + 当轮输入 +
+- **触发（同步三条，命中任一即压）**：① 请求估算（system + 全量累积历史 + 当轮输入 +
   tools，与引擎缓存形状取大）≥ `HardThreshold`；② `all_context ≥
   window.force_compact_tokens`（硬压缩，必须压）；③ 显式路径——`/compact`、
-  `compact_context`，不设阈值前提。软线不再是判据。
+  `compact_context`，不设阈值前提。**被动异步路径**另在回合收尾按软线
+  （`valve ≥ compactionSoftLine`，有效预算 × `context_soft_percent`）触发后台制备，
+  下一回合边界兑换；同步硬线是它的兜底。
 - **两道闸**：`ineffective_compact`（压缩落点仍在判据线之上，折了换不来余量）与
   `no_model_summary`（压缩之前实测读数拿不到模型读后感）。任一命中都**不折上下文、
   不推压缩栈顶、不推进上下文版本**，只留一条失败痕。

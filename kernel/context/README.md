@@ -42,6 +42,11 @@
   起点往后看——被折出的前缀不再回填，否则长会话每次装配都重新累积全量、
   稳定越线，表现为"一发消息压一次"。折出后起点前移到新的保留窗口边界；
   未压缩的回合不动，跨回合由 `continuationTaskExecutionState` 继承。
+- 做：**被动压缩异步化 v2**（`compaction_state.go`）。回合收尾 `MaybeScheduleAsyncCompaction`
+  按**软线**（`ContextBudget.Budget × context_soft_percent`，与硬线共用 `ForFixed`
+  后的有效预算基数）评估对话流阀门：`valve ≥ softLine` **过线即后台制备**，不等
+  硬线/到顶；制备完成后在下一回合边界 `BeginAsyncSwapIfReady` 原子兑换。同步装配的
+  `HardThreshold` 只是异步未及兑换时的兜底；默认软线 95%、硬线 98%。
 - **同一把 token 尺子**：尾窗选择走 `TranscriptTailWindowBy` 注入请求装配
   所用的估算器（`Coordinator.transcriptUnitTokens`）。事件自带的 `TokenCount`
   是落盘那一刻的估算值，校准因子变化后与当前估算漂移；按记录值裁窗、按当前
@@ -108,7 +113,7 @@ worktable 或环境表。
 | `usage_view_test.go` | 分段顺序契约、board 段缺席/粗估（含 M2 行级信封）、未装配返回 nil、预算各线与装配同一份 ContextBudget。 |
 | `coordinator.go` | 上下文装配/压缩协调器与纯 helper（警告文本、checkpoint 判定）。 |
 | `history.go` | provider 历史归一化（`HistoryCoordinator`）。 |
-| `compaction_state.go` | **被动压缩异步化 v2 的显式状态机**（D6 唯一去重判据）：`compactionPhase`（idle/scheduled/preparing/ready/swapping）+ `asyncCompactionMaterial`（区间锚/版本快照/摘要三元组）+ 全迁移方法（`tryTakeAsyncSlot`/`beginPrepareAsync`/`completePrepareAsync`/`failPrepareAsync`/`beginSwapAsync`/`finishSwapAsync`/`cancelSwapAsync`，独立 `asyncMu` 短锁）；调度入口 `MaybeScheduleAsyncCompaction`（过线触发 + gate TryAcquire + 状态机去重）、兑换入口 `BeginAsyncSwapIfReady`（D14 校验 + 维护身份/当前纪元 + 锚定重演）、触发估算 `estimateAsyncCompactionTrigger`（L1 快路径）+ 阀门单一实现 `valveTokens`；`swapping` 是兑换重演防递归的内部态。状态不进快照、不加事件。 |
+| `compaction_state.go` | **被动压缩异步化 v2 的显式状态机**（D6 唯一去重判据）：`compactionPhase`（idle/scheduled/preparing/ready/swapping）+ `asyncCompactionMaterial`（区间锚/版本快照/摘要三元组）+ 全迁移方法（`tryTakeAsyncSlot`/`beginPrepareAsync`/`completePrepareAsync`/`failPrepareAsync`/`beginSwapAsync`/`finishSwapAsync`/`cancelSwapAsync`，独立 `asyncMu` 短锁）；调度入口 `MaybeScheduleAsyncCompaction`（**过软线即触发** + gate TryAcquire + 状态机去重）、兑换入口 `BeginAsyncSwapIfReady`（D14 校验 + 维护身份/当前纪元 + 锚定重演）、触发估算 `estimateAsyncCompactionTrigger`（L1 快路径）+ 阀门单一实现 `valveTokens`；`swapping` 是兑换重演防递归的内部态。状态不进快照、不加事件。 |
 | `compaction_state_test.go` | 状态机全迁移链、失败回 idle、Stale 丢物料、非 idle 触发 skip（D6）、计时锚点。 |
 | `compaction_latency.go` | **自动路径兑换时延的有界样本环**（D9/D10）：`latencyRecorder`（128 条滚动，prepare/swap_wait/total 三段）+ `percentileSorted` 最近邻分位纯函数；显式 /compact 不进环（打点侧保证）。与 `CompactionGateTiming` 不并：门禁是单轮瞬态进度口径，本环是跨轮聚合指标口径。 |
 | `compaction_latency_test.go` | 分位边界（空/单样本/1..100）、环容量滚动、total 口径聚合。 |
@@ -403,7 +408,7 @@ go test ./application/assembly/context_runtime -count=1
 - `func (c *Coordinator) PrepareExecutionContext(requestID, currentInput string) (string, error)` — PrepareExecutionContext 从 durable task 状态与完整 transcript 单元重建
 - `func (c *Coordinator) PrepareExecutionContextFor(sessionID, requestID, currentInput string) (string, error)` — PrepareExecutionContextFor 从 durable task 状态与完整 transcript 单元重建
 - `func compactionOrigin(options prepareOptions, state *task_context.TaskExecutionState) string` — compactionOrigin 判定一轮压缩的来源：自动路径（软/硬阈值、自主压缩）记 auto，
-- `func compactionSoftLine(budget task_context.ContextBudget) int` — compactionSoftLine 返回自动压缩的**有效性判据线**：limits.context_soft_percent ×
+- `func compactionSoftLine(budget task_context.ContextBudget) int` — compactionSoftLine 返回压缩的软线：`limits.context_soft_percent × budget.Budget`（ForFixed 后的有效预算），同时用于回合收尾异步被动压缩的触发判据（valve ≥ 软线即触发，不等硬线）与同步自动压缩落点的有效性校验。
 - `func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentInput string, options prepareOptions) (out string, err error)`
 - `func composeRequestTail(currentInput, workTable, environment string) string` — composeRequestTail 是动态请求尾块的唯一组装点：
 - `func (c *Coordinator) fitExecutionHistory( systemPrompt string, systems []contract.EngineMessage, planMessage string, events []model.TranscriptEvent, currentInput string, tools []model.Tool, target int, windowed bool, maxUnits int, ) ([]contract.EngineMessage, int, int)` — fitExecutionHistory 按目标预算装配 provider 历史：稳定前缀（system）→
