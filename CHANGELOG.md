@@ -11,6 +11,32 @@ stabilization batch that was planned under the <code>v0.0.2</code> label shipped
 as <code>v0.1.1</code>; the breaking architectural rewrite is not yet scheduled
 and will take its own version when it lands.
 
+## [v0.1.3] — 2026-12-20
+
+### Fixed
+
+- **异步被动压缩触发线**：`compactionSoftLine` 改用 `ForFixed` 后的有效预算 × `context_soft_percent`，
+  修正旧公式按未扣固定装配的窗口重算导致软线高于硬线、异步压不到的问题。
+- **Dot Worker 执行面**：hub Wake 从派工账本反查 `WorkerRole`，Worker 以 `--role=worker` +
+  Agent Profile spec 顶层启动；Application 发起的续跑/对话回合在 `chatStream` 唯一入口补回
+  角色装配上下文（零审批卡），修复 Worker 续跑开出审批卡并占住 LRU 名额的问题。
+- **Dot 看板实时刷新**：Worker 完工/派发/刹停改为正确的 `board.event` 帧 + 载荷 `kind`，
+  前端收到后同步当前 Dot 右侧四页看板；Dots 页 Worker chip / Worker 指针展示工作区名，
+  不再主要展示裸 `ws-*`。
+- **UI 排版**：设置导航紧凑对齐、表单字段控制高/焦点环/分组排版统一；Role 编辑器两列网格
+  末行铺满；Dot 资料卡窄容器收成单列、头部徽标与路由表不再裁切；子代理详情改键值规格表；
+  修复 `.app-shell button` 权重压过单类图标按钮宽度（刷新/加号/清空等）。
+
+### Changed
+
+- **发行包**：`seelex-flow` Release 的 Stage/Release 组合根切到 `./infra/gui` / `./infra/tui`；
+  Windows GUI 与 CLI 跨平台发行包随附仓库 `plugins/` 与 `agents/`，发布审计拒绝非 example 配置
+  与 `*.local.yaml` / `*.secret.yaml`；zip/tar.gz 归档改用系统 bsdtar / `tar --force-local`，
+  修复含 1600+ 插件文件时 Compress-Archive 卡死与盘符被当作远程主机的问题。
+- **调研与验收**：新增 `docs/research/2026-12-20-skill-discovery-and-auto-recall.md`（skill 发现
+  缺口、市面对比、80 条 prompt 离线 A/B）；新增单 Dot 30 题 SWE pass@1 报告与侧边栏 Web
+  展示面验收结果（静态 30/30 + 实时 5/5）；实拍截图归档 `docs/pictures/`。
+
 ## [Unreleased]
 
 ### Added（权限 / 会话级「允许联网」开关，2026-12-18）
