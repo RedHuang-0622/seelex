@@ -96,6 +96,14 @@ if (Test-Path -LiteralPath $pluginsSrc) {
 } else {
     Write-Host "[plugins] 仓库没有 plugins/（缺件：外包内容随发布包分发）：本阶段树零插件" -ForegroundColor Yellow
 }
+# 内置子代理角色配置（Agent Profile）：发行包必须随附，否则 model 端 ResolveBuiltinDir
+# 找不到 agents/，Worker / subagent 角色降级为空配置。
+$agentsSrc = Join-Path $Root "agents"
+if (Test-Path -LiteralPath $agentsSrc) {
+    Copy-Item -Recurse $agentsSrc (Join-Path $StageRoot "agents")
+} else {
+    Write-Host "[agents] 仓库没有 agents/（缺件：内置子代理角色配置缺失）" -ForegroundColor Yellow
+}
 # 插件自带的桥接程序按本平台编译进包内：plugins/mbd-studio/bin/。
 # 构建参数只有一个事实源（scripts/build-mbd-bridge.sh）。
 & bash (Join-Path $Root "scripts/build-mbd-bridge.sh") "windows" "amd64" $StageRoot
@@ -118,7 +126,7 @@ if ($BuildKind -eq "Dev" -and (Test-Path -LiteralPath (Join-Path $Root "README-d
 if ($BuildKind -eq "Publish") {
     $unsafe = Get-ChildItem -LiteralPath $StageRoot -Recurse -Force | Where-Object {
         $_.FullName -match '[\\/]\.seelex([\\/]|$)' -or
-        $_.FullName -match '[\\/]config[\\/]accounts\.yaml$' -or
+        $_.FullName -match '[\\/]config[\\/](accounts|mcp|search_engine)\.yaml$' -or
         $_.Name -match '\.(local|secret)\.yaml$'
     }
     if ($unsafe) {

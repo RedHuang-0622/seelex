@@ -163,7 +163,7 @@ function Save-StashCopy([string]$SourceExe) {
 function Assert-PublishClean([string]$Dir) {
     $unsafe = Get-ChildItem -LiteralPath $Dir -Recurse -Force | Where-Object {
         $_.FullName -match '[\\/]\.seelex([\\/]|$)' -or
-        $_.FullName -match '[\\/]config[\\/]accounts\.yaml$' -or
+        $_.FullName -match '[\\/]config[\\/](accounts|mcp|search_engine)\.yaml$' -or
         $_.Name -match '\.(local|secret)\.yaml$'
     }
     if ($unsafe) {
@@ -188,6 +188,11 @@ function Copy-ReleaseRuntime([string]$OutDir) {
             Remove-Item -Force
     } else {
         Write-Host "[plugins] 仓库没有 plugins/（缺件：外包内容随发布包分发）：本阶段树零插件" -ForegroundColor Yellow
+    }
+    if (Test-Path -LiteralPath (Join-Path $Root "agents")) {
+        Copy-Item -Recurse (Join-Path $Root "agents") $OutDir -Force
+    } else {
+        Write-Host "[agents] 仓库没有 agents/（缺件：内置子代理角色配置缺失）" -ForegroundColor Yellow
     }
     & bash (Join-Path $Root "scripts/build-mbd-bridge.sh") "windows" "amd64" $OutDir
     if ($LASTEXITCODE -ne 0) { throw "omedit bridge build failed ($LASTEXITCODE)" }

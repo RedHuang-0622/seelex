@@ -79,6 +79,12 @@ for platform in "${!TARGETS[@]}"; do
     else
         echo -e "${YELLOW}[plugins] 仓库没有 plugins/（缺件：外包内容随发布包分发）：本平台树零插件${NC}"
     fi
+    # 内置子代理角色配置（Agent Profile）随发行包分发，保证 ResolveBuiltinDir 可定位。
+    if [ -d "$ROOT/agents" ]; then
+        cp -r "$ROOT/agents" "$outdir/"
+    else
+        echo -e "${YELLOW}[agents] 仓库没有 agents/（缺件：内置子代理角色配置缺失）${NC}"
+    fi
     bash "$ROOT/scripts/build-mbd-bridge.sh" "$os" "$arch" "$outdir"
     cp "$ROOT/LICENSE" "$ROOT/CHANGELOG.md" "$ROOT/README.md" "$outdir/"
     [ ! -f "$ROOT/README_EN.md" ] || cp "$ROOT/README_EN.md" "$outdir/"
