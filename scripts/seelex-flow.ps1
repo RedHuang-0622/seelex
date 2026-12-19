@@ -173,7 +173,7 @@ function Assert-PublishClean([string]$Dir) {
     Write-Host "[审计] 无私有配置泄漏: $Dir" -ForegroundColor Green
 }
 
-function Copy-ReleaseRuntime([string]$OutDir) {
+function Copy-ReleaseRuntime([string]$OutDir, [string]$OS, [string]$Arch) {
     $configOut = Join-Path $OutDir "config"
     New-Item -ItemType Directory -Force -Path $configOut | Out-Null
     Copy-Item (Join-Path $Root "config\accounts.example.yaml") $configOut -Force
@@ -194,7 +194,7 @@ function Copy-ReleaseRuntime([string]$OutDir) {
     } else {
         Write-Host "[agents] 仓库没有 agents/（缺件：内置子代理角色配置缺失）" -ForegroundColor Yellow
     }
-    & bash (Join-Path $Root "scripts/build-mbd-bridge.sh") "windows" "amd64" $OutDir
+    & bash (Join-Path $Root "scripts/build-mbd-bridge.sh") $OS $Arch $OutDir
     if ($LASTEXITCODE -ne 0) { throw "omedit bridge build failed ($LASTEXITCODE)" }
     Copy-Item (Join-Path $Root "LICENSE") $OutDir -Force
     Copy-Item (Join-Path $Root "CHANGELOG.md") $OutDir -Force
@@ -218,9 +218,10 @@ function Invoke-Stage {
     Write-Host "[stage] 版本: $ver" -ForegroundColor Cyan
     Write-Host "[stage] 输出: $StagedExe (暂存区, 不触碰基线工作区)" -ForegroundColor Cyan
     New-Item -ItemType Directory -Force -Path $StagingRoot | Out-Null
+    $guiPkg = if ($env:SEELEX_GUI_BUILD_PACKAGE) { $env:SEELEX_GUI_BUILD_PACKAGE } else { "./infra/gui" }
     & go build -C $Root -tags "gui,desktop,production" -trimpath -buildvcs=false `
         -ldflags "-s -w -buildid= -H windowsgui -X $VersionPkg.Version=$ver -X $VersionPkg.DefaultFrontend=gui" `
-        -o $StagedExe "."
+        -o $StagedExe $guiPkg
     if ($LASTEXITCODE -ne 0) { throw "暂存区构建失败" }
     $size = (Get-Item -LiteralPath $StagedExe).Length
     $hash = (Get-FileHash -LiteralPath $StagedExe -Algorithm SHA256).Hash
@@ -385,6 +386,7 @@ function Invoke-Release {
         GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED
     }
 
+    $tuiPkg = if ($env:SEELEX_TUI_BUILD_PACKAGE) { $env:SEELEX_TUI_BUILD_PACKAGE } else { "./infra/tui" }
     try {
         foreach ($t in $Targets) {
             $os = $t.OS; $arch = $t.Arch; $ext = $t.Ext
@@ -393,9 +395,9 @@ function Invoke-Release {
             New-Item -ItemType Directory -Force -Path $outDir | Out-Null
             Write-Host "[build] GOOS=$os GOARCH=$arch -> $binPath" -ForegroundColor Green
             $env:GOOS = $os; $env:GOARCH = $arch; $env:CGO_ENABLED = "0"
-            & go build -trimpath -ldflags $buildFlags -o $binPath "."
+            & go build -trimpath -ldflags $buildFlags -o $binPath $tuiPkg
             if ($LASTEXITCODE -ne 0) { throw "构建 $os/$arch 失败" }
-            Copy-ReleaseRuntime $outDir
+            Copy-ReleaseRuntime $outDir $os $arch
             Assert-PublishClean $outDir
         }
     }
