@@ -206,8 +206,8 @@ function Copy-ReleaseRuntime([string]$OutDir, [string]$OS, [string]$Arch) {
 
 function Write-Checksum([string]$Archive) {
     $hash = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$hash  $([System.IO.Path]::GetFileName($Archive))" |
-        Set-Content -LiteralPath "$Archive.sha256" -Encoding ascii
+    $line = "$hash  $([System.IO.Path]::GetFileName($Archive))`n"
+    [System.IO.File]::WriteAllText("$Archive.sha256", $line, [System.Text.Encoding]::ASCII)
     Write-Host "[sha256] $Archive.sha256" -ForegroundColor DarkGray
 }
 

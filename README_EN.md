@@ -2,7 +2,7 @@
 
 **A software-engineering agent that runs on your own machine.** Point it at your own model account (any OpenAI-compatible endpoint, DeepSeek included) and let it take a request from "here's the issue" to "here's the diff and the evidence" — in the terminal or on the desktop. Frontend, control board and session host run as separate processes, so a killed process can be taken over instead of losing the run.
 
-Developer Alpha, current release **v0.1.2** (see [CHANGELOG.md](CHANGELOG.md)) · [中文](README.md)
+Developer Alpha, current release **v0.1.3** (see [CHANGELOG.md](CHANGELOG.md)) · [中文](README.md)
 
 ## Highlights
 
@@ -111,7 +111,7 @@ Module READMEs describe the current implementation; `docs/YYYY-MM-DD-*/` holds d
 
 ## Project status and license
 
-- **Developer Alpha** (v0.1.2): command-line flags, config fields and the persistence schema may still change.
+- **Developer Alpha** (v0.1.3): command-line flags, config fields and the persistence schema may still change.
 - **Platforms**: build targets `windows/amd64`, `linux/amd64`, `darwin/amd64`, `darwin/arm64` (see [Makefile](Makefile)); CI runs Linux + Windows (Go 1.26, with `-race` and coverage), see [ci.yml](.github/workflows/ci.yml).
 - **Known limits**: the desktop GUI depends on the platform WebView and is Alpha; the default sandbox tier is `cwd_gate`, the `strict` baseline differs across the three platforms, and the remote microVM provider is not implemented; cross-node scheduling and cross-machine handover are not implemented; local deployment requires the host to be online; the IM frontend currently ships a single platform adapter (Telegram, `im/telegram.go`) whose credentials require copying `config/im.example.yaml` to `config/im.yaml` and filling it in (that file is not tracked in git), pointed at via `-frontend im` + `-im-config` or `$SEELEX_IM_CONFIG`, while further platform adapters, public reachability and an authenticated/encrypted public inbound endpoint are still missing; `plugins/` is not tracked in git and must come from a release archive.
 - **License**: [MIT](LICENSE). Report vulnerabilities through [SECURITY.md](SECURITY.md); see [CONTRIBUTING.md](CONTRIBUTING.md) before contributing.

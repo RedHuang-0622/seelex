@@ -5,11 +5,11 @@ All notable changes to Seelex are documented in this file.
 The repository is in Developer Alpha. Source builds report <code>dev</code>;
 release builds receive their version from the Git tag through ldflags.
 
-The current release is <code>v0.1.2</code> — the defect-audit / GUI-rework
-batch on top of the workunit / teamwork / subagent convergence batch. The
-stabilization batch that was planned under the <code>v0.0.2</code> label shipped
-as <code>v0.1.1</code>; the breaking architectural rewrite is not yet scheduled
-and will take its own version when it lands.
+The current release is <code>v0.1.3</code> — the compaction trigger-line fix,
+Dot Worker role/execution-plane fix, realtime board event delivery, GUI layout
+polish and release-packaging batch on top of the <code>v0.1.2</code> defect
+audit. The breaking architectural rewrite is not yet scheduled and will take
+its own version when it lands.
 
 ## [v0.1.3] — 2026-12-20
 
