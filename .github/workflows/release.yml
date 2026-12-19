@@ -62,6 +62,9 @@ jobs:
           cp config/mcp.example.yaml config/search_engine.example.yaml "stage/${name}/config/"
           cp -r plugins "stage/${name}/"
           find "stage/${name}/plugins" -name '*.local.yaml' -delete
+          if [ -d agents ]; then
+            cp -r agents "stage/${name}/"
+          fi
           bash scripts/build-mbd-bridge.sh "$GOOS" "$GOARCH" "stage/${name}"
           cp LICENSE CHANGELOG.md README.md "stage/${name}/"
           if [ -f README_EN.md ]; then
@@ -126,6 +129,8 @@ jobs:
             $unsafe = Get-ChildItem $target -Recurse -Force | Where-Object {
               $_.FullName -match '[\\/]\.seelex([\\/]|$)' -or
               $_.FullName -match '[\\/]config[\\/]accounts\.yaml$' -or
+              $_.FullName -match '[\\/]config[\\/]mcp\.yaml$' -or
+              $_.FullName -match '[\\/]config[\\/]search_engine\.yaml$' -or
               $_.Name -match '\.(local|secret)\.yaml$'
             }
             if ($unsafe) {

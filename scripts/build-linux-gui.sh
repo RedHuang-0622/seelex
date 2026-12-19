@@ -91,6 +91,12 @@ pack() {
   else
     echo "[plugins] 仓库没有 plugins/（缺件：外包内容随发布包分发）：本阶段树零插件"
   fi
+  rm -rf -- "$OUTDIR/agents"
+  if [ -d agents ]; then
+    cp -r agents "$OUTDIR/"
+  else
+    echo "[agents] 仓库没有 agents/（缺件：内置子代理角色配置缺失）"
+  fi
   rm -rf -- "$OUTDIR/frontend/vendor"
   mkdir -p "$OUTDIR/frontend"
   cp -r gui/frontend/dist/vendor "$OUTDIR/frontend/"
