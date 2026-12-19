@@ -340,6 +340,7 @@ func newFullChainHarnessWithLimits(t *testing.T, AccountsPath, projectRoot strin
 		st.RolePermissions,
 		st.RoleSessions,
 		sessiondapp.NewSessionTaskStateStore(st.TaskStates, workspaces),
+		nil,
 		launchFlags.StorePath,
 	)
 	if err != nil {

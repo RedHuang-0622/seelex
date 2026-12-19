@@ -110,6 +110,7 @@ func newToolInlineHarness(t *testing.T, AccountsPath, projectRoot string, toolTi
 		st.RolePermissions,
 		st.RoleSessions,
 		sessiondapp.NewSessionTaskStateStore(st.TaskStates, workspaces),
+		nil,
 		launchFlags.StorePath,
 	)
 	if err != nil {
