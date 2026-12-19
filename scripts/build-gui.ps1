@@ -145,15 +145,26 @@ if (Test-Path -LiteralPath $PackRoot) {
 Rename-Item -LiteralPath $StageRoot -NewName $PackageName
 
 $compressed = $false
-for ($attempt = 1; $attempt -le 5; $attempt++) {
-    try {
-        Compress-Archive -Path $PackRoot -DestinationPath $ArchivePath -Force
+# 先用系统 bsdtar（Windows 10+ 自带）打包：含 1600+ 插件/Agent 文件时
+# Compress-Archive 曾长时间无输出卡住；tar.exe -a 按扩展名生成 zip，秒级完成。
+if (Get-Command tar.exe -ErrorAction SilentlyContinue) {
+    if (Test-Path -LiteralPath $ArchivePath) { Remove-Item -Force -LiteralPath $ArchivePath }
+    & tar.exe -a -c -f $ArchivePath -C $ArchiveRoot $PackageName
+    if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $ArchivePath) -and (Get-Item -LiteralPath $ArchivePath).Length -gt 0) {
         $compressed = $true
-        break
     }
-    catch {
-        if ($attempt -eq 5) { throw }
-        Start-Sleep -Seconds 1
+}
+if (-not $compressed) {
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        try {
+            Compress-Archive -Path $PackRoot -DestinationPath $ArchivePath -Force
+            $compressed = $true
+            break
+        }
+        catch {
+            if ($attempt -eq 5) { throw }
+            Start-Sleep -Seconds 1
+        }
     }
 }
 if (-not $compressed) {

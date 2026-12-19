@@ -430,7 +430,12 @@ function Invoke-Release {
         if ($t.Archive -eq "zip") {
             $archive = "$stagingDir.zip"
             if (Test-Path -LiteralPath $archive) { Remove-Item -Force -LiteralPath $archive }
-            Compress-Archive -Path $stagingDir -DestinationPath $archive -Force
+            if (Get-Command tar.exe -ErrorAction SilentlyContinue) {
+                & tar.exe -a -c -f $archive -C $ArchiveRoot $dirName
+                if ($LASTEXITCODE -ne 0) { throw "tar zip 归档失败: $archive" }
+            } else {
+                Compress-Archive -Path $stagingDir -DestinationPath $archive -Force
+            }
         } else {
             $archive = Join-Path $ArchiveRoot "$dirName.tar.gz"
             if (Test-Path -LiteralPath $archive) { Remove-Item -Force -LiteralPath $archive }
