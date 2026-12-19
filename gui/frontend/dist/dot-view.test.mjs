@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotChatCreateForm, renderDotContactContextMenu, renderDotCreateStage, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDots } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotChatCreateForm, renderDotContactContextMenu, renderDotCreateStage, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDotWorkerPointers, renderDots } from "./dot-view.js";
 
 // dot-view.test.mjs —— Dot（masteragent）渲染件的纯函数用例（与 scheduled-tasks-view.test.mjs 同款）。
 
@@ -395,4 +395,18 @@ test("回归：Dot 运维资料卡双栏支持拖拽改变宽度（splitter + CS
   assert.match(removeMatch[1], /width:\s*100%/, "移除按钮宽度必须填满列");
   assert.match(removeMatch[1], /height:\s*100%/, "移除按钮高度必须与行持平");
   assert.match(removeMatch[1], /place-items:\s*center/, "移除按钮图标必须垂直水平居中");
+});
+
+test("Worker chip 与 Worker 指针展示工作区名而不是裸 ws-id", () => {
+  const records = [{
+    dispatch_id: "dsp-1", instruction_summary: "修复登录接口", aggregate_state: "done",
+    workers: [{ worker_session_id: "s-w1", role_id: "backend-coding", target_workspace_id: "ws-raw-id", status: "done" }]
+  }];
+  const names = { "ws-raw-id": "payments-api" };
+  const dispatchHtml = renderDotDispatchList(records, { workspaceNames: names });
+  assert.ok(dispatchHtml.includes("payments-api"), "派发单 Worker chip 必须展示工作区名");
+  assert.ok(!dispatchHtml.includes("ws-raw-id"), "派发单 Worker chip 不得主要展示裸 ws-id");
+  const pointersHtml = renderDotWorkerPointers(records, [], { workspaceNames: names });
+  assert.ok(pointersHtml.includes("payments-api"), "Worker 指针行必须展示工作区名");
+  assert.ok(!pointersHtml.includes("ws-raw-id"), "Worker 指针行不得主要展示裸 ws-id");
 });

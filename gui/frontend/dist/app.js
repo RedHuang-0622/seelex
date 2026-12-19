@@ -9537,7 +9537,15 @@ async function syncDotPanels(dot, options = {}) {
   } catch {
     pointers = [];
   }
-  renderDotDockPanels({ records, chats: selectedSessions, pointers, error: recordsError });
+  const workspaceNames = {};
+  for (const route of Array.isArray(dot?.project_map) ? dot.project_map : []) {
+    const id = String(route?.workspace_id || "").trim();
+    if (id) workspaceNames[id] = String(route?.project_name || "").trim();
+  }
+  for (const ws of availableDotWorkspaces()) {
+    if (ws?.id && !workspaceNames[ws.id]) workspaceNames[ws.id] = String(ws.name || "").trim();
+  }
+  renderDotDockPanels({ records, chats: selectedSessions, pointers, error: recordsError, workspaceNames });
   if (memoryHost) {
     try {
       const summary = await invoke("DotMemorySummary", dot.id);
@@ -9550,7 +9558,7 @@ async function syncDotPanels(dot, options = {}) {
 
 // renderDotDockPanels 把三页看板一次画全（页签切换只切显隐，数据在同一次同步里
 // 刷新——三块共用同一份账本与会话表，多拉一次没有意义）。
-function renderDotDockPanels({ records = [], chats = [], pointers = [], error = "" } = {}) {
+function renderDotDockPanels({ records = [], chats = [], pointers = [], error = "", workspaceNames = {} } = {}) {
   const { group, other } = groupDispatchesByChat(records, chats);
   const groupHost = document.getElementById("dot-group-todo");
   const groupCount = document.getElementById("dot-group-todo-count");
@@ -9560,15 +9568,15 @@ function renderDotDockPanels({ records = [], chats = [], pointers = [], error = 
   const workersCount = document.getElementById("dot-workers-count");
   const failed = error ? `<div class="muted">看板读取失败：${escapeHtmlText(error)}</div>` : "";
   if (groupHost) {
-    groupHost.innerHTML = failed || renderDotDispatchList(group, { emptyText: "这个 Dot 的群聊里还没有派发单" });
+    groupHost.innerHTML = failed || renderDotDispatchList(group, { emptyText: "这个 Dot 的群聊里还没有派发单", workspaceNames });
   }
   if (groupCount) groupCount.textContent = String(group.length);
   if (todoHost) {
-    todoHost.innerHTML = failed || renderDotDispatchList(records, { emptyText: "还没有派发单：让 Dot 派活后按 K→Workers 列在这里" });
+    todoHost.innerHTML = failed || renderDotDispatchList(records, { emptyText: "还没有派发单：让 Dot 派活后按 K→Workers 列在这里", workspaceNames });
   }
   if (todoCount) todoCount.textContent = String(records.length);
   if (workersHost) {
-    workersHost.innerHTML = failed || renderDotWorkerPointers(records, pointers);
+    workersHost.innerHTML = failed || renderDotWorkerPointers(records, pointers, { workspaceNames });
   }
   if (workersCount) workersCount.textContent = String(
     records.reduce((sum, record) => sum + (record?.workers?.length || 0), 0) + pointers.length

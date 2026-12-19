@@ -16,6 +16,22 @@ function workerRoleLabel(roleID, fallback = "worker") {
   return raw ? (agentProfileLabel(raw) || raw) : fallback;
 }
 
+// workspaceLabelFor 把 Worker 的 target_workspace_id 翻成工作区展示名：看板上不展示
+// 裸 ws-* 技术 id（打点项：不裸泄漏原始 id 到主要展示位）；映射缺失时给中性占位。
+function workspaceLabelFor(worker, workspaceNames = {}) {
+  const id = String(worker?.target_workspace_id || "").trim();
+  if (!id) return "";
+  const name = String(workspaceNames?.[id] || "").trim();
+  return name || "工作区";
+}
+
+function workerTitle(worker, workspaceNames = {}) {
+  const role = workerRoleLabel(worker?.role_id, "Worker");
+  const label = WORKER_STATE_LABELS[worker?.status] || String(worker?.status || "");
+  const workspace = workspaceLabelFor(worker, workspaceNames);
+  return [role, workspace, label].filter(Boolean).join(" · ");
+}
+
 const DOT_STATUS_LABELS = {
   bound: "已绑定",
   unbound: "未绑定"
@@ -438,7 +454,7 @@ const CHAT_KIND_LABELS = {
 
 // renderDotTaskBoard 渲染右栏「本 Dot 任务 KV 看板」：每条派发单一行，
 // 行内 Worker 可点（data-jump-worker → 切到 agent 工程页并带返回面包屑）。
-export function renderDotTaskBoard(records = [], dotID = "") {
+export function renderDotTaskBoard(records = [], dotID = "", workspaceNames = {}) {
   const rows = Array.isArray(records) ? records : [];
   if (!rows.length) {
     return `<div class="dot-task-board muted" data-board-dot="${escapeHtml(String(dotID))}">还没有派发单：让管家派活后，这里按 K（指令）→ V（Workers）列出进度。</div>`;
@@ -451,12 +467,14 @@ export function renderDotTaskBoard(records = [], dotID = "") {
     const workers = (record.workers || []).map(worker => {
       const label = WORKER_STATE_LABELS[worker.status] || worker.status || "";
       const unreadDot = worker.delivery_read_state === "unread" ? `<span class="dot-worker-unread" title="有新交付"></span>` : "";
+      const workspace = workspaceLabelFor(worker, workspaceNames);
       return `<button type="button" class="dot-worker-chip is-${escapeHtml(worker.status || "")}"
         data-jump-worker="${escapeHtml(String(worker.worker_session_id || ""))}"
         data-jump-key-session="${keySession}"
         data-jump-summary="${escapeHtml(summary)}"
-        title="${escapeHtml(workerRoleLabel(worker.role_id, "Worker"))} · ${escapeHtml(label)}${worker.target_workspace_id ? " · " + escapeHtml(String(worker.target_workspace_id)) : ""}">
+        title="${escapeHtml(workerTitle(worker, workspaceNames))}">
         <span class="dot-worker-role">${escapeHtml(workerRoleLabel(worker.role_id))}</span>
+        ${workspace ? `<span class="dot-worker-project">${escapeHtml(workspace)}</span>` : ""}
         <span class="dot-worker-state">${escapeHtml(label)}</span>${unreadDot}
       </button>`;
     }).join("");
@@ -1033,7 +1051,7 @@ export function groupDispatchesByChat(records = [], chats = []) {
 // renderDotDispatchList 是两个 Todo 看板共用的渲染件（群聊 Todo / Dot Todo 只差
 // 传进来的记录集）。每条派发单显示指令摘要 / 聚合态 / 未读；Worker chip 的点击
 // 只做重定向（干预的两种主体见 sessiond_dot_dispatch.go 与聊天页）。
-export function renderDotDispatchList(records = [], { emptyText = "（暂无派发单）" } = {}) {
+export function renderDotDispatchList(records = [], { emptyText = "（暂无派发单）", workspaceNames = {} } = {}) {
   const rows = Array.isArray(records) ? records : [];
   if (!rows.length) return `<div class="muted">${escapeHtml(emptyText)}</div>`;
   const items = rows.map(record => {
@@ -1051,12 +1069,14 @@ export function renderDotDispatchList(records = [], { emptyText = "（暂无派�
             data-jump-key-session="${keySession}"
             title="前往派发会话回复同意以提权续跑">去会话确认 / 提权续跑</button>`
         : "";
+      const workspace = workspaceLabelFor(worker, workspaceNames);
       return `<span class="dot-worker-chip-wrap"><button type="button" class="dot-worker-chip is-${escapeHtml(String(worker?.status || ""))}"
         data-jump-worker="${workerSession}"
         data-jump-key-session="${keySession}"
         data-jump-summary="${escapeHtml(summary)}"
-        title="${escapeHtml(workerRoleLabel(worker?.role_id, "Worker"))} · ${escapeHtml(label)}${worker?.target_workspace_id ? " · " + escapeHtml(String(worker.target_workspace_id)) : ""}">
+        title="${escapeHtml(workerTitle(worker, workspaceNames))}">
         <span class="dot-worker-role">${escapeHtml(workerRoleLabel(worker?.role_id))}</span>
+        ${workspace ? `<span class="dot-worker-project">${escapeHtml(workspace)}</span>` : ""}
         <span class="dot-worker-state">${escapeHtml(label)}</span>${unreadDot}
       </button>${resumeGuide}</span>`;
     }).join("");
@@ -1083,20 +1103,21 @@ export function renderDotDispatchList(records = [], { emptyText = "（暂无派�
 // renderDotWorkerPointers 渲染「Worker 指针」：dispatch 账本里的 workers（真实在跑
 // 的 agent 会话）+ dot.session.list 的受管辖指针（非空时）。状态徽标**直接取自
 // 账本**，不在这里推断；点击只做重定向（data-jump-worker / data-jump-session）。
-export function renderDotWorkerPointers(records = [], pointers = []) {
+export function renderDotWorkerPointers(records = [], pointers = [], { workspaceNames = {} } = {}) {
   const rows = [];
   for (const record of Array.isArray(records) ? records : []) {
     const summary = String(record?.instruction_summary || "").trim();
     for (const worker of record?.workers || []) {
       const status = String(worker?.status || "");
       const label = WORKER_STATE_LABELS[status] || status;
+      const workspace = workspaceLabelFor(worker, workspaceNames) || "工作区";
       rows.push(`<button class="dot-worker-row" type="button"
         data-jump-worker="${escapeHtml(String(worker?.worker_session_id || ""))}"
         data-jump-key-session="${escapeHtml(String(record?.key_session_id || ""))}"
         data-jump-summary="${escapeHtml(summary)}"
-        title="${escapeHtml(String(worker?.worker_session_id || ""))}">
+        title="${escapeHtml(workerTitle(worker, workspaceNames))}">
         <span class="dot-worker-role">${escapeHtml(workerRoleLabel(worker?.role_id))}</span>
-        <span class="dot-worker-project">${escapeHtml(String(worker?.target_workspace_id || ""))}</span>
+        <span class="dot-worker-project">${escapeHtml(workspace)}</span>
         <span class="dot-worker-state is-${escapeHtml(status)}">${escapeHtml(label)}</span>
         ${worker?.delivery_read_state === "unread" ? `<span class="dot-worker-unread" title="有新交付"></span>` : ""}
       </button>`);
@@ -1106,7 +1127,7 @@ export function renderDotWorkerPointers(records = [], pointers = []) {
     .filter(pointer => pointer?.session_id)
     .map(pointer => `<button class="dot-worker-row" type="button"
         data-jump-session="${escapeHtml(String(pointer.session_id))}"
-        title="${escapeHtml(String(pointer.session_id))}">
+        title="${escapeHtml([pointer.role, pointer.state].filter(Boolean).join(" · ") || "受管指针")}">
         <span class="dot-worker-role">指针</span>
         <span class="dot-worker-project">${escapeHtml(String(pointer.role || ""))}</span>
         <span class="dot-worker-state">${escapeHtml(String(pointer.state || ""))}</span>

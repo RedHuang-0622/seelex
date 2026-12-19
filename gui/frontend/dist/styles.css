@@ -9424,7 +9424,8 @@ html[data-right-mode="capsule"] .dot-ops-hero { padding-right: 136px; }
 .dot-dispatch-summary { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dot-dispatch-unread { font-size: 11px; color: var(--accent); }
 .dot-dispatch-workers { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-.dot-worker-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: transparent; color: inherit; font-size: 11.5px; cursor: pointer; }
+.dot-worker-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: transparent; color: inherit; font-size: 11.5px; cursor: pointer; }
+.dot-worker-chip .dot-worker-project { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.72; }
 .dot-worker-chip:hover { background: var(--surface-2); }
 .dot-worker-chip.is-blocked_permission { border-color: var(--accent); }
 .dot-worker-chip.is-done .dot-worker-state, .dot-worker-chip.is-failed .dot-worker-state { opacity: 0.85; }
