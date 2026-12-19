@@ -45,7 +45,16 @@ const PAGE_CSS = `
 .right-page-settings-surface > .settings-card { display: flex; flex-direction: column; flex: 1 1 auto; width: 100%; max-width: none; height: 100%; max-height: none; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; overflow: hidden; }
 .right-page-settings-surface .settings-card > .modal-header { display: none !important; }
 .right-page-settings-surface .settings-layout { margin: 0; flex: 1 1 auto; min-height: 0; grid-template-columns: 200px minmax(0, 1fr); }
-.right-page-settings-surface .settings-pages { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.right-page-settings-surface .settings-pages { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; container-type: inline-size; }
+/* 右栏内容区只有 ~500px：说明与控件并排会把说明压成 4-5 行残句。容器变窄时
+   控件落到说明下方并铺满，保持左沿一条轴（Narabe-uta そろえる / あける）。 */
+@container (max-width: 620px) {
+  .right-page-settings-surface .settings-row:has(.settings-row-control select, .settings-row-control input:not([type="checkbox"]):not([type="radio"]):not(.ui-switch)) { flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+  .right-page-settings-surface .settings-row:has(.settings-row-control select, .settings-row-control input:not([type="checkbox"]):not([type="radio"]):not(.ui-switch)) .settings-row-desc { max-width: none; }
+  .right-page-settings-surface .settings-row:has(.settings-row-control select, .settings-row-control input:not([type="checkbox"]):not([type="radio"]):not(.ui-switch)) .settings-row-control { width: 100%; justify-content: flex-start; }
+  .right-page-settings-surface .settings-row:has(.settings-row-control select, .settings-row-control input:not([type="checkbox"]):not([type="radio"]):not(.ui-switch)) .settings-row-control select,
+  .right-page-settings-surface .settings-row:has(.settings-row-control select, .settings-row-control input:not([type="checkbox"]):not([type="radio"]):not(.ui-switch)) .settings-row-control input { width: 100%; max-width: none; min-width: 0; }
+}
 `;
 
 const mountAdopted = createAdoptedNodePage({

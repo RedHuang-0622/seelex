@@ -3873,7 +3873,9 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .plugin-management-head h2 { margin: 3px 0 5px; color: var(--text-bright); font-size: 20px; font-weight: 650; letter-spacing: -.02em; }
 .plugin-management-head p { max-width: 62ch; margin: 0; color: var(--text-dim); font-size: 12px; line-height: 1.55; }
 .plugin-management-head .chip.is-on { color: var(--status-done); border-color: var(--border-done); }
-.plugin-management-meta { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0 14px; border-bottom: 1px solid var(--border-hairline); }
+.plugin-management-meta { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; padding: 10px 0 14px; border-bottom: 1px solid var(--border-hairline); }
+/* 来源 URL / 载入根可能很长：单枚 chip 限宽并尾部省略，完整值由 title 承载。 */
+.plugin-management-meta .chip { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 .plugin-detail-tabs {
   display: flex;
   align-items: center;
@@ -4757,6 +4759,10 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .settings-nav {
   display: flex;
   flex-direction: column;
+  /* <nav> 继承 Pico 的 space-between 会把 5 个分类拉到整屏高；设置导航必须自上而下
+     紧凑排列，与右侧表单在同一基线轴对齐（Narabe-uta そろえる）。 */
+  justify-content: flex-start;
+  align-content: flex-start;
   gap: var(--sp-1);
   min-height: 0;
   padding: var(--sp-3);
@@ -5278,9 +5284,41 @@ input[type="checkbox"].ui-switch:disabled {
   }
   .role-account-window em { grid-column: 1 / -1; }
 }
-.settings-field { display: grid; gap: 6px; margin: 12px 0; color: var(--muted); font-size: var(--text-sm); }
-.settings-field input, .settings-field select, .settings-field textarea { width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--code-bg); color: var(--text); font: 12.5px var(--font-mono); }
-.settings-field input:focus, .settings-field select:focus, .settings-field textarea:focus { border-color: var(--border-strong); }
+/* 表单字段（Narabe-uta：标签与输入左沿对齐、统一控制高、焦点环用主色）。
+   句子型字段（名称/简介/提示词）用界面字体而非等宽字体，避免阅读性拖累；
+   代码/路径仍会由调用方显式指定等宽。 */
+.settings-field {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1.4;
+}
+.settings-field input,
+.settings-field select,
+.settings-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: var(--control-h-lg);
+  padding: 8px 11px;
+  border: 1px solid var(--border-field, var(--border));
+  border-radius: var(--r-md);
+  background: var(--code-bg);
+  color: var(--text);
+  font: 12.5px/1.45 var(--font-ui);
+}
+.settings-field textarea { line-height: 1.55; resize: vertical; }
+.settings-field input:focus,
+.settings-field select:focus,
+.settings-field textarea:focus {
+  border-color: var(--accent);
+  box-shadow: var(--focus-glow);
+  outline: none;
+}
+.settings-field > small,
+.settings-field .settings-note { font-weight: 400; line-height: 1.5; }
 /* 角色设置的另外两行（上下文窗口 / 权限向量）不是"标题 + 一个输入框"，而是标题 + 自绘
    内容：沿用 .settings-field 的网格与字号，只把间距收一点。 */
 .settings-field.role-settings-row { gap: 8px; }
@@ -9033,20 +9071,42 @@ html[data-has-wallpaper="true"] .right-overview-capsule {
 .subagent-cell-id,
 .subagent-cell-pid,
 .subagent-cell-seq { font-family: var(--font-mono); }
+/* 子代理详情规格表：键列定宽、值列左沿成一条轴；长会话 ID 在值列内换行而不是
+   溢出成居中孤字（Narabe-uta そろえる / わける）。 */
 .subagent-detail {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  padding: 8px 12px;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  font: 11.5px var(--font-mono);
-  color: var(--text-mid);
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: start;
+  gap: 6px 10px;
+  padding: 7px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font: 12px/1.45 var(--font-mono);
+  color: var(--text);
   font-variant-numeric: tabular-nums;
 }
+.subagent-detail + .subagent-detail { border-top: 1px solid var(--border-hairline); }
+.subagent-detail > :first-child { font: 500 12px/1.45 var(--font-ui); color: var(--muted); }
+.subagent-detail > :last-child { min-width: 0; overflow-wrap: anywhere; }
 .subagent-detail-id { font-weight: 650; color: var(--text-bright); }
+.subagent-panel > button.chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  margin-top: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text);
+  font: 500 12px var(--font-ui);
+  cursor: pointer;
+}
+.subagent-panel > button.chip:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text-bright); }
+.subagent-panel > button.chip:disabled { opacity: .45; cursor: default; }
 
 /* ── 全站二级弹窗（Diff / Compaction / Runtime / New Session）统一 Narabe-uta 顶栏与留白 ── */
 .diff-modal-card,
@@ -9323,7 +9383,7 @@ html[data-right-mode="capsule"] .dot-ops-hero { padding-right: 136px; }
 .dot-chat-header-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .dot-chat-header-avatar { display: inline-flex; flex-shrink: 0; }
 .dot-chat-header-title-wrap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.dot-chat-header-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dot-chat-header-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: nowrap; overflow: hidden; }
 .dot-chat-header-name { font-weight: 600; font-size: 14.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dot-chat-header-count { font-size: 13px; color: var(--muted); font-weight: 500; }
 .dot-chat-header-state {
@@ -9344,10 +9404,14 @@ html[data-right-mode="capsule"] .dot-ops-hero { padding-right: 136px; }
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   font-size: 11.5px;
   color: var(--muted);
   white-space: nowrap;
 }
+.dot-chat-header-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dot-chat-header-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .dot-chat-header-actions .dot-btn.is-sm { padding: 4px 10px; font-size: 12px; white-space: nowrap; }
 .dot-chat-header-actions .dot-btn.is-danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
@@ -9439,6 +9503,12 @@ html[data-right-mode="capsule"] .dot-ops-hero { padding-right: 136px; }
   flex-shrink: 0;
   transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
+/* `.app-shell button { width:auto }` 比单类选择器权重大，会把图标方键压成图标宽；
+   这几枚固定尺寸按钮必须显式抬回权重（2026-12-20 实拍：刷新键只剩 15px）。 */
+.app-shell button.dot-icon-btn { width: 28px; min-width: 28px; height: 28px; }
+.app-shell button.dot-route-add-btn { width: 34px; min-width: 34px; height: 28px; }
+.app-shell button.settings-search-clear { width: 20px; min-width: 20px; height: 20px; }
+.app-shell button.plugin-refresh { width: 22px; min-width: 22px; height: 22px; }
 .dot-icon-btn:hover {
   color: var(--text);
   border-color: var(--border-strong);
@@ -10016,19 +10086,27 @@ html[data-right-mode="island"] .message-queue-host {
 .dot-avatar-status.is-online { background: var(--status-done); }
 .dot-avatar-status.is-error { background: var(--status-failed); }
 .dot-row-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .dot-row-title {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
+  gap: 2px 4px;
 }
 .dot-row-title .badge {
   flex: none;
-  font-size: 10.5px;
+  min-width: 0;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 16px;
   white-space: nowrap;
 }
 .dot-row-sub {
@@ -10245,6 +10323,7 @@ html[data-right-mode="island"] .message-queue-host {
   min-height: 0;
   overflow: hidden;
   background: var(--surface);
+  container-type: inline-size;
 }
 .dot-ops-stage.hidden {
   display: none;
@@ -10336,6 +10415,14 @@ html[data-right-mode="island"] .message-queue-host {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+}
+.dot-ops-hero-badges .chip {
+  flex: none;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 .dot-ops-hero-badges .chip.is-on {
   color: var(--status-done);
@@ -10347,6 +10434,7 @@ html[data-right-mode="island"] .message-queue-host {
   gap: 8px;
   flex: none;
 }
+.dot-ops-hero-actions .dot-btn { padding: 0 10px; }
 
 .dot-ops-grid {
   display: grid;
@@ -10415,6 +10503,15 @@ html[data-right-mode="island"] .message-queue-host {
 .dot-ops-splitter:focus-visible {
   outline: 1px solid var(--focus-ring);
   box-shadow: var(--focus-glow);
+}
+/* 主栏被右栏挤压时（实拍 537px）双栏只剩 233px，路由表与头部徽标会被裁切；
+   容器变窄即收成单列，资料卡恢复完整宽度（Narabe-uta あける / わける）。 */
+@container (max-width: 760px) {
+  .dot-ops-grid { grid-template-columns: minmax(0, 1fr); }
+  .dot-ops-splitter { display: none; }
+  .dot-ops-col + .dot-ops-col { border-top: 1px solid var(--border-hairline); }
+  .dot-ops-hero { flex-wrap: wrap; align-items: flex-start; gap: 10px 12px; }
+  .dot-ops-hero-actions { flex-wrap: wrap; }
 }
 .dot-ops-col-head {
   display: flex;
@@ -10489,6 +10586,13 @@ html[data-right-mode="island"] .message-queue-host {
   line-height: 1.55;
   resize: vertical;
 }
+.dot-ops-stage .dot-settings-field textarea:focus,
+.dot-ops-stage .dot-inline-field input:focus,
+.dot-ops-stage .dot-ops-channel input:focus {
+  border-color: var(--accent);
+  box-shadow: var(--focus-glow);
+  outline: none;
+}
 .dot-ops-divider {
   height: 1px;
   background: var(--border-hairline);
@@ -10542,7 +10646,7 @@ html[data-right-mode="island"] .message-queue-host {
 .dot-route-table-head,
 .dot-route-row {
   display: grid;
-  grid-template-columns: minmax(140px, 1.05fr) minmax(140px, 1.15fr) 34px;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr) 30px;
   gap: 0;
   align-items: stretch;
 }
@@ -12140,7 +12244,13 @@ html[data-workspace-mode="dots"] .agent-conversation-host { display: none !impor
 .role-editor-grid > .settings-field,
 .role-editor-form > .settings-field {
   min-width: 0;
+  margin: 0;
 }
+
+.role-editor-form { gap: 16px; }
+.role-form-section { gap: 12px; }
+/* 两列网格里落在最后一行的独苗字段横向铺满，与上一行输入框右沿对齐。 */
+.role-editor-grid > .settings-field:last-child:nth-child(odd) { grid-column: 1 / -1; }
 
 .role-editor-form input,
 .role-editor-form select,
@@ -12154,6 +12264,14 @@ html[data-workspace-mode="dots"] .agent-conversation-host { display: none !impor
 .role-preset-toolbar {
   min-width: 0;
   flex-wrap: wrap;
+}
+.role-preset-toolbar .secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control-h-lg);
+  white-space: nowrap;
 }
 
 .role-preset-picker {
