@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	model "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/internal/frontmatter"
 )
 
@@ -19,6 +20,7 @@ var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 type metadata struct {
 	Description string `yaml:"description"`
+	WhenToUse   string `yaml:"when_to_use"`
 }
 
 // Loader discovers skills from ordered root directories.
@@ -336,6 +338,8 @@ func readSkill(name, path, root string, legacy bool) (Skill, error) {
 }
 
 func readSkillMode(name, path, root string, legacy, includePrompt bool) (Skill, error) {
+	path = canonicalPath(path)
+	root = canonicalPath(root)
 	info, err := os.Stat(path)
 	if err != nil {
 		return Skill{}, err
@@ -357,12 +361,11 @@ func readSkillMode(name, path, root string, legacy, includePrompt bool) (Skill, 
 		globalSkillParseCache.delete(path)
 		return Skill{}, fmt.Errorf("skill %q: %w", name, err)
 	}
-	description := strings.TrimSpace(meta.Description)
+	description := model.NormalizeSkillField(meta.Description, model.SkillDescriptionMaxRunes)
 	if description == "" {
-		description = extractDescriptionBytes(bodyBytes, name)
-	} else {
-		description = strings.Clone(description)
+		description = model.NormalizeSkillField(extractDescriptionBytes(bodyBytes, name), model.SkillDescriptionMaxRunes)
 	}
+	whenToUse := model.NormalizeSkillField(meta.WhenToUse, model.SkillWhenToUseMaxRunes)
 	var prompt string
 	if includePrompt {
 		trimmed := bytes.TrimSpace(bodyBytes)
@@ -373,6 +376,7 @@ func readSkillMode(name, path, root string, legacy, includePrompt bool) (Skill, 
 	s := Skill{
 		Name:               name,
 		Description:        description,
+		WhenToUse:          whenToUse,
 		Prompt:             prompt,
 		FilePath:           path,
 		RootDir:            root,
@@ -401,6 +405,15 @@ func readSkillPrompt(path string) (string, error) {
 		return "", nil
 	}
 	return string(trimmed), nil
+}
+
+// canonicalPath 把 loader 产出的文件/根地址规范化为 clean 绝对路径
+// （SkillInfo.address 的可信事实源；不信任相对路径或含 .. 的输入）。
+func canonicalPath(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return filepath.Clean(abs)
+	}
+	return filepath.Clean(path)
 }
 
 func validateName(name string) error {

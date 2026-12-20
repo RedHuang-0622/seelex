@@ -284,6 +284,11 @@ func TestSuggestionsAndSkillRouting(t *testing.T) {
 	if !strings.Contains(prompt, "## Available Skills") || !strings.Contains(prompt, "- review: review code") {
 		t.Fatalf("prompt missing passive skill catalog: %q", prompt)
 	}
+	// 目录尾句的强化纪律（当前插件范围 / 地址只读 / 匹配先激活）随目录进入 system。
+	if !strings.Contains(prompt, "Only the listed skills belong to the active plugin") ||
+		!strings.Contains(prompt, "activate it with the skill_activate tool before acting") {
+		t.Fatalf("prompt missing strengthened skill catalog hint: %q", prompt)
+	}
 	// 激活纪律句里的用户入口前缀必须取自 sigil 表（SigilSkill）：`#` 自
 	// 2026-09-17 起是"切换插件"，提示里若再写 `#<name>` 就是把模型教错、
 	// 再由模型把用户教错（历史事故：该句写死前缀，前缀改了它没改）。

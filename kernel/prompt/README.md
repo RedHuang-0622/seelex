@@ -29,7 +29,7 @@ skill 层 + Plan 执行策略；前缀缓存友好（内容不变不重复 `SetS
 |---|---|
 | `coordinator.go` | `BuildSystemPrompt` / `ApplyActiveTaskSystemPrompt` / `SystemPromptForActiveTaskLocked`（稳定 system 层组装 + 锁外同步引擎）+ `PinSessionSystemPrompt`（会话钉住提示词，默认合成不覆盖） |
 | `validation.go` | `ValidateAssets`：Application 启动期校验的窄入口，内部唯一转发 assets 校验。 |
-| `skill_catalog.go` | 激活插件的可用技能目录段 |
+| `skill_catalog.go` | 激活插件的可用技能目录段：唯一渲染器 `RenderSkillCatalog` 输出 `- name: description` + 可选 `when:`/`address:`/`root:`（空字段省略、字段折叠单行并截断、按 name 排序字节稳定），永不包含 `Prompt` 正文；尾句要求匹配即先调 `skill_activate`、声明当前插件范围与地址只读 |
 | `role_prompt_optimize.go` | **员工提示词的一次有界改写**（P21-15 从 `backend/engine/assemble/runtime_role_prompt.go` 归位）：`RolePromptOptimizer` + `RolePromptOptimizerDeps{Complete, Model}` + 固定的改写器元指令 + `parseRolePromptOptimization`（宽松解码、`optimized` 必填、`notes` 去空截断到 5 条、每条 ≤60 rune）+ `ErrOptimizerUnavailable`。**只返回候选文本**：不落盘、不写会话消息 |
 | `role_prompt_optimize_test.go` | 解析用例（随实现搬入，断言逐字）+ 回合编排/缺省兜底/无执行面/回合失败包一层/理由有界 |
 
@@ -65,7 +65,8 @@ flowchart LR
 新增 prompt 层改 `BuildSystemPrompt`。Review 重点：skill 内容不得成为持久
 system 层、前缀缓存失效面、锁外 `SetSystemPrompt`、角色/Dot 人设是否经
 `PinSessionSystemPrompt` 进入（不允许绕过协调器直写引擎槽，否则回合起步会被
-默认合成覆盖）。
+默认合成覆盖）；技能目录只渲染元数据（name/description/when/address/root），
+字段多行折叠/截断防止注入第二个目录段，`Prompt` 正文与资源内容绝不进入目录。
 
 ## 测试
 

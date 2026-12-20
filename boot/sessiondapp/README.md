@@ -101,6 +101,10 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   释放桥侧会话本体。两格都是必需依赖，`NewEnginePort` 已不再有构造后补注入口；
   装配回归见 `sessiond_assembly_history_handoff_test.go`（经生产装配入口 +
   脚本化假模型录原始请求体，判"模型真的收到了 system"）。
+- **模型侧 skill_activate 返回地址与描述（2026-12-20）**：`RegisterSkillActivateTool` 只
+  接受当前激活插件目录内的技能名（`name` 唯一选择器，不接受地址入参）；成功回执含
+  `description`、`address.skill_file/root_dir` 与 `instructions`，未知技能仍返回当前插件
+  `available` 列表。可见性由 `visibility` 主代理能力面豁免，委派面仍隐藏。
 - **模型侧 switch_plugin 走应用用例（2026-12-19）**：`RegisterPluginSwitchTools` 在
   Application 装配之后注册（与 `RegisterSkillActivateTool` 同批），handler 把切换委托
   给 `SwitchApplication.SwitchPluginInTurn`：激活/停用插件后重建 promptStack 的 base 段

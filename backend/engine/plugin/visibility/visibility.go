@@ -196,8 +196,9 @@ func (m *Manager) DefsFor(names []string) (defs []Def, missing []string) {
 }
 
 // Filter 按激活插件的 include/exclude 过滤可见工具集；未激活/未知插件
-// 原样返回（插件过滤不生效）。include 收窄干活工具面，不卡导航工具
-// （switch_plugin / switch_mode，见 navigationTool）；exclude 是硬否决。
+// 原样返回（插件过滤不生效）。include 收窄干活工具面，不卡主代理能力面工具
+// （switch_plugin / switch_mode / skill_activate，见 capabilitySurfaceTool）；
+// exclude 是硬否决。
 func (m *Manager) Filter(tools []types.Tool) []types.Tool {
 	m.mu.RLock()
 	active := m.active
@@ -209,7 +210,7 @@ func (m *Manager) Filter(tools []types.Tool) []types.Tool {
 	filtered := make([]types.Tool, 0, len(tools))
 	for _, tool := range tools {
 		name := tool.Function.Name
-		if len(def.Include) > 0 && !ownedByPlugin(def, name) && !navigationTool(name) && !matchesAnyPattern(name, def.Include) {
+		if len(def.Include) > 0 && !ownedByPlugin(def, name) && !capabilitySurfaceTool(name) && !matchesAnyPattern(name, def.Include) {
 			continue
 		}
 		if matchesAnyPattern(name, def.Exclude) {
@@ -220,17 +221,21 @@ func (m *Manager) Filter(tools []types.Tool) []types.Tool {
 	return filtered
 }
 
-// navigationTool 报告这个名字是不是「切回去」的导航工具（switch_plugin / switch_mode）。
+// capabilitySurfaceTool 报告这个名字是不是主代理能力面工具：切回去的导航工具
+// （switch_plugin / switch_mode）与技能激活入口（skill_activate）。
 //
-// 为什么它不被 include 吞：include 收窄的是**干活**的工具面；切进一个领域插件（它的
+// 为什么它们不被 include 吞：include 收窄的是**干活**的工具面；切进一个领域插件（它的
 // include 没列切换工具）之后，如果导航工具也被收走，模型就再也切不回 default——单向门
 // （2026-12-19 实测：academic-writing include 只留 7 个工具，重启插件工具报 unavailable）。
-// `plugins/` 是 git-ignored 数据，用户装什么插件我们管不到，所以规则落在代码层：
-// include 不卡导航工具；真要锁死工具面（含不让人切走）的插件用 exclude 显式否决——
-// exclude 仍是硬否决（见 Filter / VisibleName）。
-func navigationTool(name string) bool {
+// skill_activate 同理是模型使用当前插件 Skill 目录的唯一激活入口：8/11 内置插件没在
+// include 列它，收走后模型只能退回 read_file 直接读 SKILL.md，绕过 Trusted Active Skill
+// 边界。`plugins/` 是声明式数据，用户装什么插件我们管不到，所以规则落在代码层：
+// include 不卡主代理能力面工具；真要锁死工具面（含不让人切走/激活）的插件用 exclude
+// 显式否决——exclude 仍是硬否决（见 Filter / VisibleName）。被委派面（子代理/teammate/
+// worker）对这三个工具的隐藏另由 backend/tool/registry/policy.go 负责，不在本包放宽。
+func capabilitySurfaceTool(name string) bool {
 	switch name {
-	case "switch_plugin", "switch_mode":
+	case "switch_plugin", "switch_mode", "skill_activate":
 		return true
 	default:
 		return false
@@ -255,9 +260,9 @@ func ownedByPlugin(def Def, name string) bool {
 //   - **exclude 是硬否决**：任一装配插件的 exclude 命中它 → 不可见（exclude 取
 //     并集后硬拆）；
 //   - **include 是准入并集**：至少一个装配插件接纳它（没写 include 的插件不设
-//     准入 = 接纳）→ 可见；导航工具（switch_plugin / switch_mode）恒被接纳——
-//     include 收窄的是干活的工具面，不吞「切回去」的导航工具，否则就是单向门
-//     （见 navigationTool）；
+//     准入 = 接纳）→ 可见；主代理能力面工具（switch_plugin / switch_mode /
+//     skill_activate）恒被接纳——include 收窄的是干活的工具面，不吞「切回去」
+//     的导航工具/技能激活入口（见 capabilitySurfaceTool）；
 //   - **插件自有的 MCP 工具始终被其拥有者接纳**：名字前缀 `<插件名>__` 命中
 //     装配集合里的某个插件时，include 不参与裁决（见 ownedByPlugin）。
 //
@@ -274,7 +279,7 @@ func VisibleName(defs []Def, name string) bool {
 		if matchesAnyPattern(name, def.Exclude) {
 			return false
 		}
-		if len(def.Include) == 0 || ownedByPlugin(def, name) || navigationTool(name) || matchesAnyPattern(name, def.Include) {
+		if len(def.Include) == 0 || ownedByPlugin(def, name) || capabilitySurfaceTool(name) || matchesAnyPattern(name, def.Include) {
 			admitted = true
 		}
 	}

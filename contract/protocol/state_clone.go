@@ -67,8 +67,8 @@ func CloneSessionForkRef(ref *SessionForkRef) *SessionForkRef {
 func CloneRuntimeState(runtime RuntimeState) RuntimeState {
 	copyRuntime := runtime
 	copyRuntime.VisibleTools = append([]Tool(nil), runtime.VisibleTools...)
-	copyRuntime.Skills = append([]SkillInfo(nil), runtime.Skills...)
-	copyRuntime.Plugins = append([]PluginInfo(nil), runtime.Plugins...)
+	copyRuntime.Skills = cloneSkillInfos(runtime.Skills)
+	copyRuntime.Plugins = clonePluginInfos(runtime.Plugins)
 	copyRuntime.Accounts = append([]AccountInfo(nil), runtime.Accounts...)
 	copyRuntime.PermissionProfiles = append([]dto.PermissionProfileInfo(nil), runtime.PermissionProfiles...)
 	copyRuntime.TodoItems = append([]dto.TodoItem(nil), runtime.TodoItems...)
@@ -96,6 +96,34 @@ func CloneRuntimeState(runtime RuntimeState) RuntimeState {
 	copyRuntime.Boards = CloneBoardSnapshots(runtime.Boards)
 	copyRuntime.WorkTableBatches = CloneWorkTableBatches(runtime.WorkTableBatches)
 	return copyRuntime
+}
+
+// cloneSkillInfos 深拷贝技能投影：Address 指针按值复制，避免并发读者与写入者
+// 共享同一可变地址对象。
+func cloneSkillInfos(skills []SkillInfo) []SkillInfo {
+	if len(skills) == 0 {
+		return nil
+	}
+	cloned := append([]SkillInfo(nil), skills...)
+	for index := range cloned {
+		if skills[index].Address != nil {
+			address := *skills[index].Address
+			cloned[index].Address = &address
+		}
+	}
+	return cloned
+}
+
+// clonePluginInfos 深拷贝插件投影，并把每个插件随包携带的 Skill 目录独立出来。
+func clonePluginInfos(plugins []PluginInfo) []PluginInfo {
+	if len(plugins) == 0 {
+		return nil
+	}
+	cloned := append([]PluginInfo(nil), plugins...)
+	for index := range cloned {
+		cloned[index].Skills = cloneSkillInfos(plugins[index].Skills)
+	}
+	return cloned
 }
 
 // CloneWorkTableBatches 深拷贝批次头（Counts map 必须独立，避免并发读者

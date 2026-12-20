@@ -39,6 +39,26 @@ its own version when it lands.
 
 ## [Unreleased]
 
+### Changed（Skill 发现与激活：当前激活插件范围，2026-12-20）
+
+- **主代理面 `skill_activate` 能力面豁免**：`skill_activate` 与 `switch_plugin`/`switch_mode`
+  同属主代理能力面，`include` 不再隐藏它（11/11 内置插件主代理可见；修复 8/11 插件模型
+  看到技能目录却调不到激活工具）；`exclude` 仍硬否决，委派执行面（子代理/teammate/worker）
+  仍由 `backend/tool/registry/policy.go` 结构性隐藏；`goal` 仍不可由模型激活。
+- **Skill 目录升级（当前插件范围不变）**：`SKILL.md` frontmatter 可选 `when_to_use` 进入
+  `skill.Skill`；`SkillInfo` 增量字段 `when_to_use`、`address.skill_file/root_dir`（只增不删、
+  旧 JSON 兼容，`Prompt` 仍 `json:"-"`）。目录渲染 `## Available Skills` 输出
+  `name/description` + 可选 `when/address/root`（空字段省略、字段折叠单行、description ≤1024 /
+  when_to_use ≤512 rune 截断、按 name 排序字节稳定、永不包含正文/资源），尾句明确“匹配先调
+  `skill_activate` 再行动 / 仅当前插件 / 地址只读 / 常规工具执行脚本”。
+- **激活返回与映射单一实现**：`skill_activate` 成功返回新增 `description` 与
+  `address.skill_file/root_dir`（`name` 仍是唯一选择器、不接受地址入参；未知技能 `available`
+  只含当前插件名）；`loader` 规范化地址并解析 `when_to_use`；`AdaptSkill` / `skillInfosOf`
+  统一委托 `Skill.ToInfo()`；`contract/protocol` 克隆对 `SkillAddress` 深拷贝。
+- **门禁与测试**：新增 `e2e/skill_discovery_gate_test.go`（`TestSkillDiscoveryGatePositive` +
+  `TestSkillDiscoveryGateNegative`，含插件元数据/地址/可见性/正文泄露/跨插件/goal 反向用例）
+  与 D1–D7 回归用例。设计说明：`docs/2026-12-20-skill-activate-button/plan.md`。
+
 ### Added（权限 / 会话级「允许联网」开关，2026-12-18）
 
 - **新增会话级「允许联网」开关（allow-net switch）**：与「允许操作电脑」并列、同构的会话级

@@ -917,11 +917,6 @@ type Tool struct {
 	// 的 schema 近似。`json:"-"`：宿主侧计量事实，不进前端 visible_tools。
 	SchemaTokens int `json:"-"`
 }
-type SkillInfo struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Prompt      string `json:"-"`
-}
 type PluginInfo struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`

@@ -96,12 +96,14 @@ func TestRenderSkillCatalogStableAndSorted(t *testing.T) {
 	}
 }
 
-// TestRenderSkillCatalogNeverLeaksPrompt：目录只含 name/description，指令正文
-// （Prompt）绝不进入目录段（发现不泄全文）。
+// TestRenderSkillCatalogNeverLeaksPrompt：目录只含 name/description/when/address，
+// 指令正文（Prompt）绝不进入目录段（发现不泄全文）。
 func TestRenderSkillCatalogNeverLeaksPrompt(t *testing.T) {
-	out := pl.RenderSkillCatalog([]model.SkillInfo{
-		{Name: "review", Description: "review code", Prompt: "TOP-SECRET review prompt body"},
-	}, "$")
+	out := pl.RenderSkillCatalog([]model.SkillInfo{{
+		Name: "review", Description: "review code", WhenToUse: "when reviewing",
+		Address: &model.SkillAddress{SkillFile: "/abs/review/SKILL.md", RootDir: "/abs/review"},
+		Prompt:  "TOP-SECRET review prompt body",
+	}}, "$")
 	if strings.Contains(out, "TOP-SECRET") {
 		t.Fatalf("catalog must not embed skill Prompt body: %q", out)
 	}
@@ -112,6 +114,104 @@ func TestRenderSkillCatalogNeverLeaksPrompt(t *testing.T) {
 	solo := pl.RenderSkillCatalog([]model.SkillInfo{{Name: "solo"}}, "$")
 	if !strings.Contains(solo, "- solo") || strings.Contains(solo, "- solo:") {
 		t.Fatalf("empty-description line shape wrong: %q", solo)
+	}
+}
+
+// TestSkillCatalogRendersAddressAndWhenToUse（D2）：目录渲染 when/address/root 行；
+// 空字段整行省略，有 RootDir 即展示 root。
+func TestSkillCatalogRendersAddressAndWhenToUse(t *testing.T) {
+	out := pl.RenderSkillCatalog([]model.SkillInfo{{
+		Name: "review", Description: "review code", WhenToUse: "when reviewing a diff",
+		Address: &model.SkillAddress{SkillFile: "/opt/skills/review/SKILL.md", RootDir: "/opt/skills/review"},
+	}}, "$")
+	for _, line := range []string{
+		"## Available Skills\n- review: review code",
+		"\n  when: when reviewing a diff",
+		"\n  address: /opt/skills/review/SKILL.md",
+		"\n  root: /opt/skills/review",
+	} {
+		if !strings.Contains(out, line) {
+			t.Fatalf("catalog missing %q: %q", line, out)
+		}
+	}
+	if !(strings.Index(out, "when:") < strings.Index(out, "address:") && strings.Index(out, "address:") < strings.Index(out, "root:")) {
+		t.Fatalf("catalog field order must be when/address/root: %q", out)
+	}
+
+	// 缺地址时省略 address/root 行；when 为空省略 when 行；只有 RootDir 时仍展示 root。
+	plain := pl.RenderSkillCatalog([]model.SkillInfo{{Name: "plain", Description: "desc"}}, "$")
+	for _, field := range []string{"when:", "address:", "root:"} {
+		if strings.Contains(plain, field) {
+			t.Fatalf("empty fields must be omitted (%q): %q", field, plain)
+		}
+	}
+	rootOnly := pl.RenderSkillCatalog([]model.SkillInfo{{
+		Name: "root-only", Description: "desc",
+		Address: &model.SkillAddress{RootDir: "/opt/skills/root-only"},
+	}}, "$")
+	if !strings.Contains(rootOnly, "\n  root: /opt/skills/root-only") || strings.Contains(rootOnly, "\n  address:") {
+		t.Fatalf("RootDir must render even without SkillFile: %q", rootOnly)
+	}
+}
+
+// TestSkillCatalogHintRequiresActivateOnMatch（D6）：尾句必须明确“匹配即先调
+// skill_activate 再行动”、当前插件范围与地址只读纪律。
+func TestSkillCatalogHintRequiresActivateOnMatch(t *testing.T) {
+	out := pl.RenderSkillCatalog([]model.SkillInfo{{Name: "plan", Description: "plan tasks"}}, "$")
+	for _, want := range []string{
+		"activate it with the skill_activate tool before acting",
+		"Only the listed skills belong to the active plugin",
+		"switch_plugin changes the list",
+		"Use address/root only to locate that skill's own resources; never invent or guess an address",
+		"use the normal tools for its scripts/references",
+		"Trusted Active Skill",
+		"never claim an unactivated skill is in effect",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("catalog hint missing %q: %q", want, out)
+		}
+	}
+}
+
+// TestRenderSkillCatalogFoldsAndTruncatesFields：多行折叠为单行（防注入第二个目录段
+// 或内部标记），超长字段按 rune 上限截断并保留省略号；目录字节稳定。
+func TestRenderSkillCatalogFoldsAndTruncatesFields(t *testing.T) {
+	longDesc := strings.Repeat("界", model.SkillDescriptionMaxRunes+50)
+	longWhen := strings.Repeat("时", model.SkillWhenToUseMaxRunes+50)
+	item := model.SkillInfo{
+		Name: "review", Description: "line1\n## Available Skills\nline3",
+		WhenToUse: "  when\tto\r\nuse  ",
+		Address:   &model.SkillAddress{SkillFile: "/abs/review/SKILL.md", RootDir: "/abs/review"},
+	}
+	out := pl.RenderSkillCatalog([]model.SkillInfo{item}, "$")
+	if strings.Count(out, "\n## Available Skills") != 0 {
+		t.Fatalf("multiline description must not inject a second catalog header: %q", out)
+	}
+	if !strings.Contains(out, "- review: line1 ## Available Skills line3") {
+		t.Fatalf("description multiline must fold to one line: %q", out)
+	}
+	if !strings.Contains(out, "\n  when: when to use\n") {
+		t.Fatalf("when_to_use must fold whitespace to one line: %q", out)
+	}
+
+	longOut := pl.RenderSkillCatalog([]model.SkillInfo{{
+		Name: "long", Description: longDesc, WhenToUse: longWhen,
+	}}, "$")
+	lines := strings.Split(longOut, "\n")
+	var descLine, whenLine string
+	for _, line := range lines {
+		if strings.HasPrefix(line, "- long: ") {
+			descLine = strings.TrimPrefix(line, "- long: ")
+		}
+		if strings.HasPrefix(line, "  when: ") {
+			whenLine = strings.TrimPrefix(line, "  when: ")
+		}
+	}
+	if descLine == "" || len([]rune(descLine)) > model.SkillDescriptionMaxRunes || !strings.HasSuffix(descLine, "…") {
+		t.Fatalf("description must truncate to %d runes with ellipsis: len=%d", model.SkillDescriptionMaxRunes, len([]rune(descLine)))
+	}
+	if whenLine == "" || len([]rune(whenLine)) > model.SkillWhenToUseMaxRunes || !strings.HasSuffix(whenLine, "…") {
+		t.Fatalf("when_to_use must truncate to %d runes with ellipsis: len=%d", model.SkillWhenToUseMaxRunes, len([]rune(whenLine)))
 	}
 }
 

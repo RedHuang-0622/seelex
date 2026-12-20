@@ -18,6 +18,7 @@
 | 文件 | 职责 |
 |---|---|
 | `state.go` | Snapshot、会话、消息、Runtime、Plan、WorkItem 与 clone helper。`ToolCall` 刻意不带工具分类字段（`Kind` 已退役，2026-11-11）：分类判据唯一在权限路由组表（`backend/limit/policy.RoutePermissionGroup`），前端按工具名查 `RuntimeState.tool_permission_groups` 目录取权限组）。 |
+| `skill.go` | `SkillInfo`（`name`/`description`/`when_to_use`/`address` 只增字段，`Prompt` 保持 `json:"-"`）与 `SkillAddress`（`skill_file`/`root_dir`）只增值对象；含目录/元数据字段折叠与截断的唯一 helper（`FoldSkillField` / `NormalizeSkillField`）及 rune 上限常量。 |
 | `context.go` | Task checkpoint、transcript 与 active skill 投影。 |
 | `fork.go` | 会话 fork 请求与血缘 DTO。 |
 | `event_units.go` | 完整协议轮次切分、Event 段落边界与 fork cut 的唯一实现。 |
@@ -189,6 +190,11 @@ go test ./contract -run 'TestBM00' -count=1
 - `func messageRangeLabel(from, to string) string` — messageRangeLabel 渲染消息号区间：单号不写 `..`，只有一端就只写一端。
 - `func CloneWorkItems(items []WorkItem) []WorkItem` — CloneWorkItems 返回工作表格行的深拷贝（并发读者安全；供快照克隆与事件发布）。
 
+### skill.go
+
+- `func FoldSkillField(value string) string` — FoldSkillField 把任意空白（含换行）折叠为单个空格并 trim：目录字段单行化的唯一判据。
+- `func NormalizeSkillField(value string, maxRunes int) string` — NormalizeSkillField 折叠空白并按 rune 上限截断；超限保留前缀并以 `…` 结尾。
+
 ### state_clone.go
 
 - `func CloneSnapshot(snapshot Snapshot) Snapshot` — CloneSnapshot returns an independent copy suitable for concurrent readers.
@@ -196,6 +202,8 @@ go test ./contract -run 'TestBM00' -count=1
 - `func CloneRuntimeState(runtime RuntimeState) RuntimeState` — CloneRuntimeState returns an independent copy of mutable runtime slices.
 - `func CloneTeamworkBoardView(view *dto.TeamworkBoardView) *dto.TeamworkBoardView` — CloneTeamworkBoardView 深拷贝团队看板投影：切片**与元素内嵌的切片**都要独立。
 - `func CloneWorkTableBatches(batches []WorkTableBatch) []WorkTableBatch` — CloneWorkTableBatches 深拷贝批次头（Counts map 必须独立，避免并发读者
+- `func cloneSkillInfos(skills []SkillInfo) []SkillInfo` — cloneSkillInfos 深拷贝技能投影（Address 指针按值复制）。
+- `func clonePluginInfos(plugins []PluginInfo) []PluginInfo` — clonePluginInfos 深拷贝插件投影（含各插件随包 Skill 目录）。
 - `func cloneSubAgentTree(nodes []dto.SubAgentTreeNode) []dto.SubAgentTreeNode` — cloneSubAgentTree 深拷贝子代理树投影（快照克隆不改旧快照的契约）。
 - `func clonePlanNodes(nodes []PlanNode) []PlanNode`
 

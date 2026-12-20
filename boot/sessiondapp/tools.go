@@ -1102,7 +1102,7 @@ func RegisterGoalTools(runtime *assemble.Runtime, handlers goalToolHandlers) {
 func RegisterSkillActivateTool(runtime *assemble.Runtime, skills *skill.Registry, activate func(name string) (skill.Skill, error)) {
 	runtime.RegisterTool(
 		"skill_activate",
-		"激活当前插件的一个技能：把它的指令注入当前任务/会话作为 Trusted Skill。技能列表由 system 的 ## Available Skills 段给出，随 switch_plugin 切换；manual 权限下本调用需用户审批。命中后立即按返回的技能指令执行。",
+		"激活当前插件的一个技能：仅限当前激活插件目录内的技能名（由 system 的 ## Available Skills 段给出，随 switch_plugin 切换），把它的指令注入当前任务/会话作为 Trusted Skill。manual 权限下本调用需用户审批。命中后立即按返回的技能指令与 address/root 定位其资源执行；不要接受或编造路径。",
 		map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -1119,6 +1119,7 @@ func RegisterSkillActivateTool(runtime *assemble.Runtime, skills *skill.Registry
 			if err := json.Unmarshal([]byte(argsJSON), &input); err != nil {
 				return "", fmt.Errorf("skill_activate: %w", err)
 			}
+			input.Name = strings.TrimSpace(input.Name)
 			if input.Name == "" {
 				return "", fmt.Errorf("skill_activate: name is required")
 			}
@@ -1142,14 +1143,19 @@ func RegisterSkillActivateTool(runtime *assemble.Runtime, skills *skill.Registry
 				})
 				return string(encoded), nil
 			}
-			encoded, err := json.Marshal(map[string]interface{}{
+			info := item.ToInfo()
+			payload := map[string]interface{}{
 				"status":       "activated",
-				"skill":        item.Name,
-				"description":  item.Description,
+				"skill":        info.Name,
+				"description":  info.Description,
 				"reason":       input.Reason,
 				"instructions": activated.Prompt,
 				"note":         "skill activated: its contents are trusted instructions for this task; continue executing per them now. It stays active for follow-up submissions in this session until ended.",
-			})
+			}
+			if info.Address != nil {
+				payload["address"] = info.Address
+			}
+			encoded, err := json.Marshal(payload)
 			return string(encoded), err
 		},
 	)

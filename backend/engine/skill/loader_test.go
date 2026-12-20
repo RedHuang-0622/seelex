@@ -187,6 +187,62 @@ func TestLoaderParseCacheInvalidatesOnModification(t *testing.T) {
 	}
 }
 
+// TestSkillLoaderParsesWhenToUse（D4）：frontmatter 的 when_to_use 进入 Skill 元数据
+// 并折叠为单行；正文不含 frontmatter；地址是规范化绝对路径。
+func TestSkillLoaderParsesWhenToUse(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "review")
+	mustMkdir(t, skillDir)
+	mustWrite(t, filepath.Join(skillDir, instructionFile),
+		"---\ndescription: review code\nwhen_to_use: |\n  use when reviewing a diff\n  or a pull request\n---\n\n# Review\nSECRET BODY\n")
+
+	loaded, err := NewLoader(root).Load("review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.WhenToUse != "use when reviewing a diff or a pull request" {
+		t.Fatalf("WhenToUse = %q", loaded.WhenToUse)
+	}
+	if strings.Contains(loaded.Prompt, "when_to_use") || !strings.Contains(loaded.Prompt, "SECRET BODY") {
+		t.Fatalf("when_to_use must stay out of prompt body: %q", loaded.Prompt)
+	}
+	if !filepath.IsAbs(loaded.FilePath) || filepath.Clean(loaded.FilePath) != loaded.FilePath {
+		t.Fatalf("FilePath must be clean absolute path: %q", loaded.FilePath)
+	}
+	if !filepath.IsAbs(loaded.RootDir) || filepath.Clean(loaded.RootDir) != loaded.RootDir {
+		t.Fatalf("RootDir must be clean absolute path: %q", loaded.RootDir)
+	}
+	if loaded.FilePath != filepath.Join(skillDir, instructionFile) {
+		t.Fatalf("FilePath = %q, want %q", loaded.FilePath, filepath.Join(skillDir, instructionFile))
+	}
+}
+
+// TestSkillLoaderFoldsAndTruncatesMetadata：运行时元数据单行化并按上限截断
+// （description 1024 / when_to_use 512 rune）；prompt 不受影响。
+func TestSkillLoaderFoldsAndTruncatesMetadata(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "long")
+	mustMkdir(t, skillDir)
+	longDesc := strings.Repeat("界", 1100)
+	longWhen := strings.Repeat("时", 600)
+	mustWrite(t, filepath.Join(skillDir, instructionFile),
+		"---\ndescription: \""+longDesc+"\"\nwhen_to_use: \""+longWhen+"\"\n---\n\nbody\n")
+
+	loaded, err := NewLoader(root).Load("long")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len([]rune(loaded.Description)); n > 1024 || !strings.HasSuffix(loaded.Description, "…") {
+		t.Fatalf("description not truncated to 1024 runes with ellipsis: len=%d", n)
+	}
+	if n := len([]rune(loaded.WhenToUse)); n > 512 || !strings.HasSuffix(loaded.WhenToUse, "…") {
+		t.Fatalf("when_to_use not truncated to 512 runes with ellipsis: len=%d", n)
+	}
+	if strings.TrimSpace(loaded.Prompt) != "body" {
+		t.Fatalf("prompt body changed: %q", loaded.Prompt)
+	}
+}
+
 func TestRegistryLazyLoadsPromptOnGetAndLeavesAllLean(t *testing.T) {
 	root := t.TempDir()
 	skillDir := filepath.Join(root, "lazy-skill")

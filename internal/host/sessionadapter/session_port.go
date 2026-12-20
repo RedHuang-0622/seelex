@@ -1220,7 +1220,7 @@ func AdaptPlugin(item plugin.Plugin) model.PluginInfo {
 	return info
 }
 func AdaptSkill(item skill.Skill) model.SkillInfo {
-	return model.SkillInfo{Name: item.Name, Description: item.Description, Prompt: item.Prompt}
+	return item.ToInfo()
 }
 
 type turnStoreCommitAdapter struct {

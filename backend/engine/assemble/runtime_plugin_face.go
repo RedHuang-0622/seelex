@@ -111,7 +111,7 @@ func TeammateSystemPrompt(base string, registry *skill.Registry, plugins []strin
 func skillInfosOf(skills []skill.Skill) []model.SkillInfo {
 	infos := make([]model.SkillInfo, 0, len(skills))
 	for _, item := range skills {
-		infos = append(infos, model.SkillInfo{Name: item.Name, Description: item.Description})
+		infos = append(infos, item.ToInfo())
 	}
 	return infos
 }

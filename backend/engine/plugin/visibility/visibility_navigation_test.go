@@ -97,15 +97,40 @@ func TestFaceAndFilterAgreeOnNavigationTools(t *testing.T) {
 	}
 }
 
-// TestSkillActivateStaysBehindInclude 钉住导航工具的边界：只有切回去的两个算导航；
-// skill_activate 是干活能力，仍受 include 约束（include 列了它才可见）。
-func TestSkillActivateStaysBehindInclude(t *testing.T) {
-	if VisibleName([]Def{academicWritingDef()}, "skill_activate") {
-		t.Fatal("skill_activate 不是导航工具：include 没列它就必须不可见")
+// TestSkillActivateIsCapabilitySurfaceButExcludeVetoes 钉住语义变更（D7）：
+// skill_activate 与导航工具同属主代理能力面，include 不再收走它（11/11 插件主代理
+// 可见）；exclude 仍是硬否决。委派执行面对它的隐藏由 backend/tool/registry/policy.go
+// 单独负责（policy_delegated_plane_test.go 回归），这里不放宽。
+func TestSkillActivateIsCapabilitySurfaceButExcludeVetoes(t *testing.T) {
+	if !VisibleName([]Def{academicWritingDef()}, "skill_activate") {
+		t.Fatal("skill_activate 属主代理能力面：include 没列它也必须可见")
 	}
-	office := Def{Name: "office", Include: []string{"read_file", "skill_activate"}}
-	if !VisibleName([]Def{office}, "skill_activate") {
-		t.Fatal("include 列了 skill_activate 就必须可见（既有语义不变）")
+	manager := NewManager()
+	def := academicWritingDef()
+	if err := manager.Define(def.Name, def.Description, def.Include, def.Exclude); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Activate(def.Name); err != nil {
+		t.Fatal(err)
+	}
+	visible := faceTestNames(manager.Filter(faceTestTools("skill_activate", "read_file", "plugins_list")))
+	if !faceTestHasName(visible, "skill_activate") {
+		t.Fatalf("主代理面 include 不应隐藏 skill_activate：%v", visible)
+	}
+
+	vetoed := Def{Name: "locked", Include: []string{"read_file"}, Exclude: []string{"skill_*"}}
+	if VisibleName([]Def{vetoed}, "skill_activate") {
+		t.Fatal("exclude 必须硬否决能力面工具 skill_activate")
+	}
+	manager = NewManager()
+	if err := manager.Define(vetoed.Name, vetoed.Description, vetoed.Include, vetoed.Exclude); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Activate(vetoed.Name); err != nil {
+		t.Fatal(err)
+	}
+	if got := faceTestNames(manager.Filter(faceTestTools("read_file", "skill_activate"))); !faceTestSameNames(got, []string{"read_file"}) {
+		t.Fatalf("exclude 必须硬否决 skill_activate：visible = %v", got)
 	}
 }
 

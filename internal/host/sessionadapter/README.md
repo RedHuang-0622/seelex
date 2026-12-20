@@ -151,7 +151,7 @@ go build ./...
 - `func migrateSessionArchive(sessionID string, archive model.SessionArchive) model.SessionRecord`
 - `func adaptGranularInfos(sessions []store.SessionInfo) []model.SessionInfo`
 - `func AdaptPlugin(item plugin.Plugin) model.PluginInfo`
-- `func AdaptSkill(item skill.Skill) model.SkillInfo`
+- `func AdaptSkill(item skill.Skill) model.SkillInfo` — 委托 `Skill.ToInfo()` 的唯一字段映射（含 when_to_use 与 address）
 - `func (adapter turnStoreCommitAdapter) WriteArtifacts(_ context.Context, projectID, sessionID string, results []protocol.StoredToolResult) error`
 - `func (adapter turnStoreCommitAdapter) WriteMessages(_ context.Context, projectID, sessionID string, events []protocol.TranscriptEvent) error`
 - `func (adapter turnStoreCommitAdapter) WriteCompactions(_ context.Context, projectID, sessionID string, records []json.RawMessage) error`

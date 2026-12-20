@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	model "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 var emptySkillSlice = []Skill{}
@@ -16,6 +18,7 @@ var emptySkillSlice = []Skill{}
 type Skill struct {
 	Name           string `json:"name"`
 	Description    string `json:"description"`
+	WhenToUse      string `json:"when_to_use,omitempty"`
 	Prompt         string `json:"prompt"`
 	FilePath       string `json:"file_path"`
 	RootDir        string `json:"root_dir"`
@@ -37,6 +40,21 @@ func (s Skill) LoadPrompt() (string, error) {
 		return s.Prompt, nil
 	}
 	return readSkillPrompt(s.FilePath)
+}
+
+// ToInfo projects the skill into the protocol DTO (single field-mapping point
+// shared by sessionadapter.AdaptSkill and assemble.skillInfosOf).
+func (s Skill) ToInfo() model.SkillInfo {
+	info := model.SkillInfo{
+		Name:        s.Name,
+		Description: s.Description,
+		WhenToUse:   s.WhenToUse,
+		Prompt:      s.Prompt,
+	}
+	if s.FilePath != "" || s.RootDir != "" {
+		info.Address = &model.SkillAddress{SkillFile: s.FilePath, RootDir: s.RootDir}
+	}
+	return info
 }
 
 // ResourcePath resolves a skill-relative resource without allowing root escape.

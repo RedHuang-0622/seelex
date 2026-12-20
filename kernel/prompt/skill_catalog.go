@@ -9,14 +9,15 @@ import (
 
 // skillCatalogHeader 是"可用技能"被动目录段的标题。
 //
-// 职责边界：目录只宣告当前激活插件里【可激活】的技能（name + description），
-// 永不携带指令正文（Prompt）——"发现不泄全文"；正文仍只在用户用 Skill 前缀
-// 召回、或模型 skill_activate 之后经 Trusted Active Skill 段注入。
+// 职责边界：目录只宣告当前激活插件里【可激活】的技能元数据
+// （name / description / when_to_use / address / root），永不携带指令正文
+// （Prompt）或资源内容——"发现不泄全文"；正文仍只在用户用 Skill 前缀召回、
+// 或模型 skill_activate 之后经 Trusted Active Skill 段注入。
 const skillCatalogHeader = "## Available Skills"
 
-// skillCatalogActivationHint 是目录尾的激活纪律：目录只宣告可激活技能，
-// 激活入口是模型 skill_activate 工具（或用户按本应用的 Skill 前缀召回）；
-// 未激活不得声称生效。
+// skillCatalogActivationHint 是目录尾的激活纪律：匹配即先激活再行动；目录只属于
+// 当前激活插件；address/root 只用于定位该技能自己的资源，不得编造；执行脚本/资源
+// 仍走常规工具（不新增 Skill 专用执行工具族）；只有激活后才注入 Trusted Active Skill。
 //
 // 前缀**由调用方注入**（core 的 SigilSkill），本函数不写字面量：前缀契约在
 // 2026-09-17 调整过一次（`#` 让位给 Plugin、`$` 接管 Skill），当时这句话里的
@@ -24,16 +25,25 @@ const skillCatalogHeader = "## Available Skills"
 // 前缀表换了这里必然跟着换。
 func skillCatalogActivationHint(skillSigil string) string {
 	var b strings.Builder
-	b.WriteString("When this task matches a skill below, activate it with the skill_activate tool")
+	b.WriteString("When this task matches a skill above, activate it with the skill_activate tool before acting")
 	if sigil := strings.TrimSpace(skillSigil); sigil != "" {
 		b.WriteString(" (or ask the user to send " + sigil + "<name>)")
 	} else {
 		b.WriteString(" (or ask the user to recall it by name)")
 	}
-	b.WriteString("; only then are its contents injected as a Trusted Active Skill for the task." +
-		" The listed set belongs to the active plugin and changes when you switch plugins." +
-		" Never claim an unactivated skill is in effect.")
+	b.WriteString(". Only the listed skills belong to the active plugin; switch_plugin changes the list." +
+		" Use address/root only to locate that skill's own resources; never invent or guess an address." +
+		" After activation, follow its instructions and use the normal tools for its scripts/references." +
+		" Only then are its instructions injected as a Trusted Active Skill; never claim an unactivated skill is in effect.")
 	return b.String()
+}
+
+// singleLine 只清除换行（保留路径中的空格/中文），防止地址行注入第二行/第二个目录段。
+func singleLine(value string) string {
+	value = strings.ReplaceAll(value, "\r\n", " ")
+	value = strings.ReplaceAll(value, "\n", " ")
+	value = strings.ReplaceAll(value, "\r", " ")
+	return strings.TrimSpace(value)
 }
 
 // RenderSkillCatalog 把当前插件的技能清单渲染为字节稳定的目录段（被动技能
@@ -41,18 +51,29 @@ func skillCatalogActivationHint(skillSigil string) string {
 //
 //   - 无技能/全空名 → 返回 ""（不占 system 字节）；
 //   - 按 name 排序，同输入恒同输出（插件不变则目录段字节不变 → 前缀缓存友好）；
-//   - 每项一行 "- <name>: <description>"（description 为空则仅 "- <name>"）；
-//   - 只消费 Name/Description，Prompt 永不进入本段；
+//   - 每项首行 "- <name>: <description>"（description 为空则仅 "- <name>"）；
+//   - 可选行按序为 "  when: <when_to_use>"、"  address: <skill_file>"、
+//     "  root: <root_dir>"，空字段整行省略（有 RootDir 就始终展示）；
+//   - description/when_to_use 折叠为单行并按上限截断；Prompt 永不进入本段；
 //   - skillSigil 是应用侧 Skill 前缀（core.SigilSkill），只用于尾部的激活纪律，
 //     由调用方注入以避免前缀契约与本文案漂移。
 func RenderSkillCatalog(skills []model.SkillInfo, skillSigil string) string {
 	kept := make([]model.SkillInfo, 0, len(skills))
 	for _, item := range skills {
-		if name := strings.TrimSpace(item.Name); name != "" {
-			item.Name = name
-			item.Description = strings.TrimSpace(item.Description)
-			kept = append(kept, item)
+		name := singleLine(item.Name)
+		if name == "" {
+			continue
 		}
+		item.Name = name
+		item.Description = model.NormalizeSkillField(item.Description, model.SkillDescriptionMaxRunes)
+		item.WhenToUse = model.NormalizeSkillField(item.WhenToUse, model.SkillWhenToUseMaxRunes)
+		if item.Address != nil {
+			item.Address = &model.SkillAddress{
+				SkillFile: singleLine(item.Address.SkillFile),
+				RootDir:   singleLine(item.Address.RootDir),
+			}
+		}
+		kept = append(kept, item)
 	}
 	if len(kept) == 0 {
 		return ""
@@ -68,8 +89,22 @@ func RenderSkillCatalog(skills []model.SkillInfo, skillSigil string) string {
 			b.WriteString(": ")
 			b.WriteString(item.Description)
 		}
+		if item.WhenToUse != "" {
+			b.WriteString("\n  when: ")
+			b.WriteString(item.WhenToUse)
+		}
+		if item.Address != nil {
+			if item.Address.SkillFile != "" {
+				b.WriteString("\n  address: ")
+				b.WriteString(item.Address.SkillFile)
+			}
+			if item.Address.RootDir != "" {
+				b.WriteString("\n  root: ")
+				b.WriteString(item.Address.RootDir)
+			}
+		}
 	}
-	b.WriteString("\n")
+	b.WriteString("\n\n")
 	b.WriteString(skillCatalogActivationHint(skillSigil))
 	return b.String()
 }

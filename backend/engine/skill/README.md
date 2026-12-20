@@ -39,8 +39,11 @@ flowchart TB
 
 ## 文件结构
 
-- `loader.go`：多 root 查找、目录/legacy flat-file 兼容、create/delete 和 plugin-dir load。
-- `skill.go`：`Skill` 模型、`ResourcePath` 安全解析和线程安全 Registry。
+- `loader.go`：多 root 查找、目录/legacy flat-file 兼容、create/delete 和 plugin-dir load；
+  解析 `SKILL.md` frontmatter 的 `description`/`when_to_use`（折叠单行、按上限截断），
+  并将 `FilePath`/`RootDir` 规范化为 clean 绝对路径（目录地址与激活回执的唯一事实源）。
+- `skill.go`：`Skill` 模型（含 `WhenToUse`）、`ResourcePath` 安全解析、唯一的 `Skill.ToInfo()`
+  协议投影（`sessionadapter.AdaptSkill` 与 `assemble.skillInfosOf` 共用）和线程安全 Registry。
 - `activate.go`：`Activator`——"模型侧激活技能"（`skill_activate` 工具后端）的**判据落点**：
   名字校验 / 可激活性（`goal` 不可激活）/ 命中查询；命中后交给宿主注入的落地动作（压 skill 层 + 会话通知）。
   2026-10-16 随 M5-R-skill **接收者转移**从 `application/assembly/skill_activate.go` 归位（plan §2.5）。
@@ -49,6 +52,11 @@ flowchart TB
 ## 加载与优先级
 
 标准格式为 `<root>/<name>/SKILL.md`，资源与脚本留在同一目录。Loader root 按配置顺序优先；目录格式优先于 legacy `<name>.md`。
+
+元数据：`description` 与可选 `when_to_use` 进入 `Skill`（不进入正文）；字段经空白折叠为单行并按
+`SkillDescriptionMaxRunes=1024` / `SkillWhenToUseMaxRunes=512`（rune）截断（超限保留前缀 + `…`）。
+`Skill.ToInfo()` 是 `contract/protocol.SkillInfo` 的唯一字段映射，带出 `description`、`when_to_use` 与
+`address.skill_file/root_dir`（`Prompt` 保持 `json:"-"`）。
 
 Registry 合并 manual 与 loader skills；激活 Plugin 后，只暴露该 Plugin 发布的 skills。Plugin skill 同名覆盖由 plugin scope 决定，不污染 global registry。
 
@@ -169,6 +177,7 @@ go test ./application/assembly/ -run ActivateSkill -count=1   # 门面级集成�
 ### skill.go
 
 - `func (s Skill) ResourcePath(relative string) (string, error)` — ResourcePath resolves a skill-relative resource without allowing root escape.
+- `func (s Skill) ToInfo() model.SkillInfo` — ToInfo projects the skill into the protocol DTO (single field-mapping point
 - `func NewRegistry() *Registry`
 - `func (r *Registry) Register(s Skill)`
 - `func (r *Registry) Remove(name string)`

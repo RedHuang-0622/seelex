@@ -41,11 +41,14 @@ flowchart LR
 - `Manager`：自带 RWMutex 的状态 actor（defs + active）。
 - `Filter`：激活插件时按 `path.Match` 通配过滤（与旧 holder 语义一致）。
 - `VisibleName` / `Face`：单插件装配面（给角色会话按插件名过滤工具面）。
-- 导航工具（`navigationTool`：`switch_plugin` / `switch_mode`）不被 `include` 吞掉：
-  include 收窄的是**干活**的工具面；切进领域插件（其 include 没列切换工具）后模型必须
-  还能切回去，否则就是单向门。`exclude` 仍是硬否决——要锁死工具面（含不让人切走）的
-  插件用 `exclude` 显式否决。`Filter` 与 `VisibleName`/`Face` 读同一份 `navigationTool`
-  判据（2026-12-19 用户裁决：main agent 可自切、可切回）。
+- 主代理能力面工具（`capabilitySurfaceTool`：`switch_plugin` / `switch_mode` /
+  `skill_activate`）不被 `include` 吞掉：include 收窄的是**干活**的工具面；切进领域插件
+  （其 include 没列切换工具）后模型必须还能切回去，且 `skill_activate` 是使用当前插件
+  Skill 目录的唯一激活入口（8/11 内置插件未在 include 列它，收走后模型只能退回
+  `read_file` 绕过 Trusted Active Skill 边界）。`exclude` 仍是硬否决——要锁死工具面
+  （含不让人切走/激活）的插件用 `exclude` 显式否决。`Filter` 与 `VisibleName`/`Face`
+  读同一份 `capabilitySurfaceTool` 判据；被委派面（子代理/teammate/worker）对这三个
+  工具的隐藏另由 `backend/tool/registry/policy.go` 负责，不在本包放宽。
 
 ## 数据流
 
@@ -70,14 +73,16 @@ root `backend/engine/plugin.Manager`（定义事实源）→ `ToolBackend` 单�
 ## Review 指南
 
 - include/exclude 优先级（exclude 优先）是否保持；空 include 是否放行。
-- 导航工具（`navigationTool`）是否仍被 include 放行、被 exclude 否决；`Filter` 与
-  `VisibleName`/`Face` 是否同解（同一份 Def 两边结果必须相等）。
+- 主代理能力面工具（`capabilitySurfaceTool`）是否仍被 include 放行、被 exclude 否决；
+  `Filter` 与 `VisibleName`/`Face` 是否同解（同一份 Def 两边结果必须相等）。
 
 ## 测试与验证
 
 `go test ./backend/engine/plugin/...`；根包可见性测试覆盖联动。
-导航工具规则在 `visibility_navigation_test.go`（`TestFilterKeepsNavigationToolsOutsideInclude`、
-`TestExcludeStillVetoesNavigationTools`、`TestFaceAndFilterAgreeOnNavigationTools`）。
+主代理能力面规则在 `visibility_navigation_test.go`（`TestFilterKeepsNavigationToolsOutsideInclude`、
+`TestExcludeStillVetoesNavigationTools`、`TestFaceAndFilterAgreeOnNavigationTools`、
+`TestSkillActivateIsCapabilitySurfaceButExcludeVetoes`）与 `visibility_skill_activate_test.go`
+（11 插件主代理矩阵 `TestSkillActivateVisibleForEveryActivePluginMainAgent`）。
 
 ## 文件与函数索引
 
@@ -101,7 +106,7 @@ root `backend/engine/plugin.Manager`（定义事实源）→ `ToolBackend` 单�
 - `func (m *Manager) Filter(tools []types.Tool) []types.Tool` — Filter 按激活插件的 include/exclude 过滤可见工具集；未激活/未知插件
 - `func VisibleName(defs []Def, name string) bool` — VisibleName 报告一个工具名在**装配集合**（多个插件定义）下是否可见。
 - `func Face(defs []Def, tools []types.Tool) []types.Tool` — Face 按**装配集合**过滤工具面（include 取并集、exclude 取并集硬拆，见
-- `func navigationTool(name string) bool` — navigationTool 报告这个名字是不是「切回去」的导航工具（switch_plugin / switch_mode）。
+- `func capabilitySurfaceTool(name string) bool` — capabilitySurfaceTool 报告这个名字是不是主代理能力面工具：切回去的导航工具
 - `func matchesAnyPattern(name string, patterns []string) bool`
 - `func matchToolPattern(pattern, name string) bool` — matchToolPattern 支持 "*" 通配的简单模式匹配（与旧 holder 插件过滤语义一致）。
 
@@ -110,7 +115,7 @@ root `backend/engine/plugin.Manager`（定义事实源）→ `ToolBackend` 单�
 - `func TestFilterKeepsNavigationToolsOutsideInclude(t *testing.T)` — 钉住 include 只收窄干活工具面，不吞导航工具（否则是单向门）。
 - `func TestExcludeStillVetoesNavigationTools(t *testing.T)` — 钉住 exclude 对导航工具仍是硬否决（Filter 与 VisibleName 同解）。
 - `func TestFaceAndFilterAgreeOnNavigationTools(t *testing.T)` — 钉住 Face 与 Filter 对同一份 Def 给出同一判决。
-- `func TestSkillActivateStaysBehindInclude(t *testing.T)` — 钉住导航工具边界：skill_activate 仍受 include 约束。
+- `func TestSkillActivateIsCapabilitySurfaceButExcludeVetoes(t *testing.T)` — 钉住能力面语义：include 不隐藏 skill_activate、exclude 硬否决。
 
 ### visibility_face_test.go
 
