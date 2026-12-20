@@ -101,7 +101,7 @@ Dot --dot_dispatch_workers(workers[].plugin)--> hub
       system prompt catalog = skills of activePlugin (only workerPlugin)
       skill_activate = registry.Get(name) in activePlugin (only workerPlugin)
       tool face = tools_policy ∩ plugin include/exclude of workerPlugin
-      delegated plane hidden: switch_plugin / skill_activate(委派面仍隐藏)
+      delegated plane: switch_plugin/switch_mode hidden; skill_activate 按角色装配插件集合可见且可调用（2026-12-20 后续裁决，覆盖本稿“skill_activate 隐藏”的历史描述）
 ```
 
 关键不变式：

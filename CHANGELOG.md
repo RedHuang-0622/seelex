@@ -39,6 +39,56 @@ its own version when it lands.
 
 ## [Unreleased]
 
+### Changed（Worker/子代理 skill_activate 与角色提示词引导，2026-12-20）
+
+- **委派面开放 `skill_activate`（按角色装配插件范围）**：`backend/tool/registry/policy.go`
+  的委派面隐藏集收窄为 `switch_plugin`/`switch_mode`（保留 2026-12-19「子代理不能切插件」），
+  `skill_activate` 对 worker/teammate/subagent 可见且可调用。范围判据唯一落在
+  `skill.Registry.VisibleSkillsFor/GetForAssembly`：ctx 带角色装配插件列表（
+  `toolreg.RolePluginsFromContext`，与 `TeammateSkillCatalog/PluginSkillsFor` 同源）时只解析
+  这些插件的技能并集（忽略全局 `activePlugin`，装配外技能返回 `unknown_skill` 与角色范围
+  `available`/提示）；列表为空时回退 activePlugin 既有行为（主代理兼容）。激活仍经
+  `SwitchApplication.ActivateSkillScoped` → `SkillActivationPort.ActivateScoped` → 既有
+  `skill.Activator`/`applySkill` 路径（压 skill 层、Trusted Active Skill、通知），`goal` 仍不可
+  激活；`e2e/skill_discovery_gate_test.go` 的 `delegated_surface` 负向断言更新为
+  「隐藏 switch_*、保留 skill_activate」并新增 `TestSkillDiscoveryGateRoleScopedActivation`。
+- **角色目录与提示词引导**：`assemble.TeammateSkillCatalog` 改用
+  `prompt_layer.RenderRoleSkillCatalog`（与主代理目录同源但声明技能属于本角色装配插件集合、
+  `switch_plugin` 不可用），`roleSkillAssemblyNote` 改为「不能切插件，但任务匹配时应调用
+  `skill_activate` 激活并按正文执行，address/root 只用于定位资源」；所有 23 个
+  `agents/*/agent.md` 正文补充同一条 skill 使用纪律与角色域推荐技能，默认系统提示词
+  `kernel/prompt/assets/assets/system/instructions.md`（保持 `<=100` 行 gate）与
+  `plugins/default/plugin.md` 增加「先看 `## Available Skills`、匹配即 `skill_activate`、
+  不要用 bash 读 `SKILL.md` 绕过激活、`goal` 不可由模型激活」引导。相关模块 README 同步。
+
+### Added（个人微信 IM 适配器：进程外 OneBot v11 WebSocket 网关，2026-12-20）
+
+- **个人微信平台适配器（`im/wechat.go`）**：按 `docs/arch/dots-v2-session-centric-im.md`
+  §2.1 仅走**进程外标准协议网关**（OneBot v11 正向 WebSocket；不做客户端破解/DLL Hook/
+  逆向协议，不读写真实微信或账号凭据）。`platforms.wechat` 配置 `ws_url`（必填）、
+  `access_token`（可选，`Authorization: Bearer` 请求头，仅内存、不进日志/错误文案/示例）、
+  `allowed_users`（发送者 QQ 白名单，空 = 全部拒绝 fail-closed）、`allowed_groups`
+  （可选，空 = 不额外限制群；非空只放行列出的群，发送者白名单始终必查）。
+- **平台约定与帧映射**：`Platform()=="wechat"`；`ChatID` 用 `private:<user_id>` /
+  `group:<group_id>`（Dot 渠道绑定同字面量）；`MessageID` 取平台 `message_id` 作 corr
+  幂等键；入站只处理 `post_type=="message"` 的 private/group 非自身消息，解析段数组与
+  CQ/字符串消息的 `text`/`at`/`reply`（at all → `MentionTargetAll`、数字 qq →
+  `MentionTargetHuman`；QQ 无法反查 DotID 不臆造 dot mention；`reply` 只有平台 id，
+  无法可靠映射内部 `QuoteRef` 故不构造非法引用锚）；群聊优先 `sender.card`、私聊优先
+  `sender.nickname`，缺省标题用平台名+短后缀不暴露裸 id。出站调用
+  `send_private_msg` / `send_group_msg`（段数组含 reply/at/text；dot mention 与非数字
+  human target 跳过），按 `echo` 匹配 action 响应，`retcode != 0` / 超时 / ctx 取消 /
+  断线 / Close 均返回明确错误（不含 token）；断线指数退避重连，`Close` 幂等，入站事件
+  经无界队列泵进通道避免与 Send 互等死锁。
+- **配置与装配**：`im.Config.Platforms.WeChat`；`BuildAdapter` 支持 telegram / wechat，
+  同时配置时显式报错；`config/im.example.yaml` 增加 wechat 占位示例（保留 telegram）。
+- **测试**：新增 `im/wechat_test.go`（httptest + gorilla Upgrader 假 OneBot v11 网关）
+  覆盖配置校验、握手鉴权与 token 不泄漏、私聊/群聊/CQ/at/reply 解析、非消息与自身消息
+  忽略、白名单 fail-closed、send_private_msg/send_group_msg 参数与 echo 响应、retcode 非 0
+  /超时/ctx 取消/Close 唤醒、Close 幂等与断线重连，以及真实 adapter + Driver 的
+  普通消息 → turn.on、审批编号回复 → interaction.answer、`/activity` 端到端闭环；
+  同时把既有审批测试里对 fakeAnswers 的无锁读取改为带锁访问器以通过 `-race`。
+
 ### Added（Dot 派发 Worker 插件选择，2026-12-20）
 
 - **`dot_dispatch_workers` 支持逐 Worker 插件选择**：`workers[]` 每项新增可选 `plugin`
@@ -62,8 +112,10 @@ its own version when it lands.
 
 - **主代理面 `skill_activate` 能力面豁免**：`skill_activate` 与 `switch_plugin`/`switch_mode`
   同属主代理能力面，`include` 不再隐藏它（11/11 内置插件主代理可见；修复 8/11 插件模型
-  看到技能目录却调不到激活工具）；`exclude` 仍硬否决，委派执行面（子代理/teammate/worker）
-  仍由 `backend/tool/registry/policy.go` 结构性隐藏；`goal` 仍不可由模型激活。
+  看到技能目录却调不到激活工具）；`exclude` 仍硬否决；委派执行面（子代理/teammate/worker）
+  按 2026-12-20 后续裁决可见并可按角色装配插件范围调用 `skill_activate`
+  （`switch_plugin`/`switch_mode` 仍由 `backend/tool/registry/policy.go` 结构性隐藏）；
+  `goal` 仍不可由模型激活。
 - **Skill 目录升级（当前插件范围不变）**：`SKILL.md` frontmatter 可选 `when_to_use` 进入
   `skill.Skill`；`SkillInfo` 增量字段 `when_to_use`、`address.skill_file/root_dir`（只增不删、
   旧 JSON 兼容，`Prompt` 仍 `json:"-"`）。目录渲染 `## Available Skills` 输出

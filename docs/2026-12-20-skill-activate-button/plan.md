@@ -1,7 +1,8 @@
 # Skill 激活按钮（当前插件范围）开发文档
 
-状态：**设计稿，待实施**　日期：2026-12-20
+状态：**已实施（2026-12-20，提交 dfe5d4c2）**　日期：2026-12-20
 范围决策：**只暴露当前激活插件下的 Skill**（2026-12-20 用户拍板；不做跨插件目录、跨插件推荐或自动切插件）。
+后续裁决（2026-12-20）：**Worker/子代理也开放 `skill_activate`**，作用域按角色装配插件集合（`wiring.Plugins` / Worker 选定插件）锁定；`switch_plugin`/`switch_mode` 对委派面仍隐藏。本文中“委派面仍隐藏 skill_activate”的历史表述已被该裁决覆盖，以 `backend/tool/registry/policy.go`、`backend/engine/skill.Registry.GetForAssembly` 与 `e2e/skill_discovery_gate_test.go` 的当前实现为准。
 关联调研：[`docs/research/2026-12-20-skill-discovery-and-auto-recall.md`](../../research/2026-12-20-skill-discovery-and-auto-recall.md)。
 
 ---
