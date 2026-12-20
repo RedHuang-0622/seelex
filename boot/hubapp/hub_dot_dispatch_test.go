@@ -2,6 +2,8 @@ package hubapp
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -38,26 +40,59 @@ func dispatchInput(owner string, workers ...string) apphub.DispatchCreateInput {
 	}
 }
 
-// TestHubDispatchPortWorkerRoleOf 钉住 Wake 反查所用的账本端口：命中返回账本
-// 生效 role_id、未命中返回 ok=false、空会话号不报错也不误命中。
-func TestHubDispatchPortWorkerRoleOf(t *testing.T) {
+// TestHubDispatchPortWorkerBindingOf 钉住 Wake 反查所用的账本端口：单次反查返回
+// 账本生效 role_id 与 plugin（空落账为 default，视图同样投影），未命中 ok=false、
+// 空会话号不报错也不误命中；旧账本缺 plugin 读成 default。
+func TestHubDispatchPortWorkerBindingOf(t *testing.T) {
 	dataRoot := t.TempDir()
 	ctx := context.Background()
 	port := newTestDispatchPort(t, dataRoot)
-	input := dispatchInput("dot-atlas", "w-role")
+	input := dispatchInput("dot-atlas", "w-explicit", "w-default")
 	input.Workers[0].RoleID = "backend-coding"
+	input.Workers[0].Plugin = "software-engineering"
+	input.Workers[1].RoleID = "backend-coding"
 	if _, err := port.Create(ctx, input); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	role, ok, err := port.WorkerRoleOf(ctx, "w-role")
-	if err != nil || !ok || role != "backend-coding" {
-		t.Fatalf("WorkerRoleOf(w-role) = (%q,%v,%v)，want (backend-coding,true,nil)", role, ok, err)
+	records, err := port.List(ctx, "dot-atlas", "", false)
+	if err != nil || len(records) != 1 || len(records[0].Workers) != 2 {
+		t.Fatalf("List: err=%v records=%+v", err, records)
 	}
-	if _, ok, err := port.WorkerRoleOf(ctx, "w-not-a-worker"); err != nil || ok {
+	if records[0].Workers[0].Plugin != "software-engineering" || records[0].Workers[1].Plugin != "default" {
+		t.Fatalf("看板投影必须带生效 plugin：%+v", records[0].Workers)
+	}
+	role, plugin, ok, err := port.WorkerBindingOf(ctx, "w-explicit")
+	if err != nil || !ok || role != "backend-coding" || plugin != "software-engineering" {
+		t.Fatalf("WorkerBindingOf(w-explicit) = (%q,%q,%v,%v)，want (backend-coding,software-engineering,true,nil)",
+			role, plugin, ok, err)
+	}
+	role, plugin, ok, err = port.WorkerBindingOf(ctx, "w-default")
+	if err != nil || !ok || role != "backend-coding" || plugin != "default" {
+		t.Fatalf("WorkerBindingOf(w-default) = (%q,%q,%v,%v)，want (backend-coding,default,true,nil)",
+			role, plugin, ok, err)
+	}
+	if _, _, ok, err := port.WorkerBindingOf(ctx, "w-not-a-worker"); err != nil || ok {
 		t.Fatalf("未命中应返回 ok=false 且无错误：ok=%v err=%v", ok, err)
 	}
-	if _, ok, err := port.WorkerRoleOf(ctx, "   "); err != nil || ok {
+	if _, _, ok, err := port.WorkerBindingOf(ctx, "   "); err != nil || ok {
 		t.Fatalf("空会话号应返回 ok=false 且无错误：ok=%v err=%v", ok, err)
+	}
+
+	legacyRoot := t.TempDir()
+	ledgerPath := storedot.DispatchLedgerPath(legacyRoot, "dot-legacy")
+	if err := os.MkdirAll(filepath.Dir(ledgerPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyLine := `{"dispatch_id":"dsp-legacy","owner_dot_id":"dot-legacy","key":{"session_id":"cs-1","message_id":"m-1"},` +
+		`"workers":[{"worker_session_id":"w-old","role_id":"backend-coding","target_workspace_id":"proj-a",` +
+		`"status":"running","delivery_read_state":"none"}],"board_read_state":"none"}` + "\n"
+	if err := os.WriteFile(ledgerPath, []byte(legacyLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyPort := newTestDispatchPort(t, legacyRoot)
+	role, plugin, ok, err = legacyPort.WorkerBindingOf(ctx, "w-old")
+	if err != nil || !ok || role != "backend-coding" || plugin != "default" {
+		t.Fatalf("旧账本缺 plugin 必须读成 default：(%q,%q,%v,%v)", role, plugin, ok, err)
 	}
 }
 

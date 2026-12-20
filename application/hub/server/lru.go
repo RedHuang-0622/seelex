@@ -420,13 +420,14 @@ func (s *Server) wakeOne(ctx context.Context, sessionID, reason string) (contrac
 		WorkspaceID: workspaceID,
 	}
 	if s.opts.DispatchBoard != nil {
-		roleID, ok, roleErr := s.opts.DispatchBoard.WorkerRoleOf(ctx, sessionID)
+		roleID, pluginID, ok, roleErr := s.opts.DispatchBoard.WorkerBindingOf(ctx, sessionID)
 		if roleErr != nil {
 			s.markDormant(ctx, sessionID)
-			return contracthub.UPID{}, fmt.Errorf("%w（session=%s 的 Worker 角色反查失败）: %w", ErrLaunchFailed, sessionID, roleErr)
+			return contracthub.UPID{}, fmt.Errorf("%w（session=%s 的 Worker 角色/插件反查失败）: %w", ErrLaunchFailed, sessionID, roleErr)
 		}
 		if ok {
 			request.WorkerRole = strings.TrimSpace(roleID)
+			request.WorkerPlugin = strings.TrimSpace(pluginID)
 		}
 	}
 	if entry.IsSubsession && s.opts.Graph != nil {

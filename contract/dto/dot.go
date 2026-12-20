@@ -268,11 +268,26 @@ type DotOwnershipDigestView struct {
 	LastTouchedAt         string `json:"last_touched_at,omitempty"`
 }
 
+// WorkerPluginDefault 是 Worker 未显式选择插件时的生效插件名。
+const WorkerPluginDefault = "default"
+
+// EffectiveWorkerPlugin 是 Worker 生效插件名的唯一解析公式（AGENTS.md §8）：
+// 去空白后为空一律落到 default；显式值只做 trim，不做别名/大小写/模糊回退。
+// 账本归一化、派发期校验、Wake/launcher 与 worker sessiond 启动共用这一份。
+func EffectiveWorkerPlugin(raw string) string {
+	if plugin := strings.TrimSpace(raw); plugin != "" {
+		return plugin
+	}
+	return WorkerPluginDefault
+}
+
 // WorkerAssignmentView 是任务 KV 里一个 Worker 的投影（v30，M3 消费）。
 type WorkerAssignmentView struct {
 	WorkerSessionID string `json:"worker_session_id"`
 	// RoleID 是工种（backend/frontend/test 等）——工种归 Worker，Dot 是管家。
 	RoleID string `json:"role_id,omitempty"`
+	// Plugin 是 Worker 生效插件名（空输入落账为 default）。
+	Plugin string `json:"plugin,omitempty"`
 	// TargetWorkspaceID 是 Worker 挂载看/改代码的项目工作区。
 	TargetWorkspaceID string `json:"target_workspace_id,omitempty"`
 	WorktreePath      string `json:"worktree_path,omitempty"`

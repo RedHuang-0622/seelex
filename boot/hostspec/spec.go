@@ -153,11 +153,15 @@ func (d DotIdentity) IsZero() bool {
 // 带 dot 的 spec 会显式拒绝（文件保留以便修正），两侧必须同版本发布（v26 同批）。
 type Spec struct {
 	dto.TeamMember
-	Site      Site        `json:"site,omitempty"`
-	Execution Execution   `json:"execution,omitempty"`
-	Lease     Lease       `json:"lease,omitempty"`
-	Task      Task        `json:"task,omitempty"`
-	Dot       DotIdentity `json:"dot,omitempty"`
+	// WorkerPlugin 是 Dot 派工 Worker 的生效插件名（空 = 旧 spec，由 sessiond 按
+	// default 解析；非空时与 TeamMember.Plugins 的单元素同值）。只有 --role=worker
+	// 的 spec 携带这一格。
+	WorkerPlugin string      `json:"worker_plugin,omitempty"`
+	Site         Site        `json:"site,omitempty"`
+	Execution    Execution   `json:"execution,omitempty"`
+	Lease        Lease       `json:"lease,omitempty"`
+	Task         Task        `json:"task,omitempty"`
+	Dot          DotIdentity `json:"dot,omitempty"`
 }
 
 // LoadSpec 读入一份 spec：校验 0600 → 读字节 → 算 hash → 解析 → **删文件**。

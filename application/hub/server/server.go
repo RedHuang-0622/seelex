@@ -198,6 +198,10 @@ type Options struct {
 	// 未知/非法角色返回「生效角色」与「不成立的理由」：fault 非空 = 角色不成立，调用点据此在派发前拒绝（不回退、不落账））。nil = 未装配角色目录，role_id
 	// 原样落账（旧行为）。
 	ResolveSubagentRole func(roleID string) (effective string, fault string)
+	// WorkerPlugins 是派发期 Worker 插件存在性校验面（已安装插件目录的唯一判据，
+	// 由组合根注入；Dot 工具层不维护第二份名单）。nil = 未装配：跳过存在性校验，
+	// 生效插件名按 dto.EffectiveWorkerPlugin 落账（与 ResolveSubagentRole nil 同口径）。
+	WorkerPlugins apphub.WorkerPluginCatalog
 }
 
 // Server 是一个监听端 + 若干连接的集合。

@@ -227,6 +227,7 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 
 ### dot.go
 
+- `func EffectiveWorkerPlugin(raw string) string` — EffectiveWorkerPlugin 是 Worker 生效插件名的唯一解析公式（空/全空白 → default，显式值只 trim、不模糊回退）。
 - `func DotStatuses() []string` — DotStatuses 返回状态词表（读面用）。
 - `func IsKnownDotStatus(status string) bool` — IsKnownDotStatus 判断状态是否在词表内。
 - `func (c DotChannel) Validate() error` — Validate 校验渠道绑定：平台与 chat id 必填。

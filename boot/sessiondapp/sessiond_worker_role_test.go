@@ -35,7 +35,8 @@ func TestWorkerRoleResolvesProfileWiring(t *testing.T) {
 	const workerRole = "worker"
 	path := writeSpec(t, `{
 	  "role_name": "backend-coding",
-	  "plugins": ["software-engineering"],
+	  "plugins": ["default"],
+	  "worker_plugin": "software-engineering",
 	  "system_prompt": "后端工程子代理角色提示词",
 	  "tools_policy": "readwrite",
 	  "execution": {"surface": "hub", "session_id": "worker-1"}
@@ -47,9 +48,10 @@ func TestWorkerRoleResolvesProfileWiring(t *testing.T) {
 		t.Fatalf("resolveTeammateWiring(worker): %v", err)
 	}
 	if wiring.RoleName != "backend-coding" || wiring.ToolsPolicy != "readwrite" ||
+		wiring.WorkerPlugin != "software-engineering" ||
 		len(wiring.Plugins) != 1 || wiring.Plugins[0] != "software-engineering" ||
 		wiring.SystemPrompt != "后端工程子代理角色提示词" || !wiring.FromSpec {
-		t.Fatalf("worker wiring 未按 spec 落地：%+v", wiring)
+		t.Fatalf("worker wiring 未按 spec 落地（worker_plugin 应覆盖 profile plugins）：%+v", wiring)
 	}
 	normalized, err := normalizeSessiond(mergeTeammateWiring(SessiondOptions{
 		Version: "test", Role: workerRole, SpecPath: "x.json", SessionID: "worker-1",
@@ -59,6 +61,68 @@ func TestWorkerRoleResolvesProfileWiring(t *testing.T) {
 	}
 	if normalized.RoleName != "" {
 		t.Fatalf("worker 的 role_name 不应合并进装配 flag（会被 session 旗标校验误拒）：%q", normalized.RoleName)
+	}
+}
+
+// TestWorkerLegacySpecDefaultsPluginToDefault 钉住旧 Worker spec 缺 worker_plugin 时：
+// 生效插件是 default，插件面也收成单元素 [default]（不回退到 profile.plugins）。
+func TestWorkerLegacySpecDefaultsPluginToDefault(t *testing.T) {
+	const workerRole = "worker"
+	path := writeSpec(t, `{
+	  "role_name": "backend-coding",
+	  "plugins": ["software-engineering"],
+	  "system_prompt": "旧 Worker 提示词",
+	  "tools_policy": "readwrite",
+	  "execution": {"surface": "hub", "session_id": "worker-legacy"}
+	}`)
+	wiring, err := resolveTeammateWiring(SessiondOptions{
+		Version: "test", Role: workerRole, SpecPath: path,
+	})
+	if err != nil {
+		t.Fatalf("resolveTeammateWiring(legacy worker): %v", err)
+	}
+	if wiring.WorkerPlugin != "default" {
+		t.Fatalf("旧 spec 缺 worker_plugin 应生效 default，实得 %q", wiring.WorkerPlugin)
+	}
+	if len(wiring.Plugins) != 1 || wiring.Plugins[0] != "default" {
+		t.Fatalf("旧 spec 的 Worker 插件面必须是 [default]，实得 %v", wiring.Plugins)
+	}
+}
+
+// TestWorkerCannotSwitchPlugin 钉住 Worker 委派面的能力面隐藏不被放宽：
+// switch_plugin / switch_mode / skill_activate 对 Worker 回合 ctx 结构性不可见，
+// 干活工具仍可见（权限/插件收窄另行生效）。
+func TestWorkerCannotSwitchPlugin(t *testing.T) {
+	table, ok := shared.RoleAssemblyFor("worker")
+	if !ok {
+		t.Fatal("worker 角色未登记")
+	}
+	wiring := TeammateWiring{
+		RoleName: "backend-coding", ToolsPolicy: "readwrite",
+		Plugins: []string{"software-engineering"}, WorkerPlugin: "software-engineering",
+	}
+	base := toolspermission.WithSessionID(context.Background(), "s-worker")
+	ctx := roleTurnContext(base, "s-worker", wiring, fakeAssembler{}, table)
+	tools := make([]types.Tool, 0, 6)
+	for _, name := range []string{"switch_plugin", "switch_mode", "skill_activate", "read_file", "bash", "get_time"} {
+		tools = append(tools, types.Tool{Type: "function", Function: types.ToolFunction{Name: name}})
+	}
+	policy := toolreg.NewPolicy(toolreg.PolicyDeps{
+		ToolFace: productionGate(t).ToolFaceForContext,
+		PluginFace: func(_ context.Context, input []types.Tool) []types.Tool {
+			return input
+		},
+	})
+	visible := nameSet(policy.Filter(ctx, tools))
+	for _, hidden := range []string{"switch_plugin", "switch_mode", "skill_activate"} {
+		if visible[hidden] {
+			t.Fatalf("Worker 委派面仍看得到 %q：%v", hidden, visibleNames(policy.Filter(ctx, tools)))
+		}
+	}
+	for _, kept := range []string{"read_file", "bash"} {
+		if !visible[kept] {
+			t.Fatalf("Worker 干活工具 %q 不应被误藏：%v", kept, visibleNames(policy.Filter(ctx, tools)))
+		}
 	}
 }
 

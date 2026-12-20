@@ -18,6 +18,9 @@ import (
 type DotDispatchWorkerSpec struct {
 	// RoleID 是工种（backend/frontend/test 等）——工种归 Worker，Dot 是管家。
 	RoleID string `json:"role_id,omitempty"`
+	// Plugin 是该 Worker 的当前激活插件名；空/全空白由 hub 派发期归一为 default；
+	// 显式值必须是已安装插件名（严格匹配，不做别名/模糊回退）。
+	Plugin string `json:"plugin,omitempty"`
 	// TargetWorkspaceID 是 Worker 挂载看/改代码的项目工作区。
 	TargetWorkspaceID string `json:"target_workspace_id"`
 	// TaskPrompt 是投给 Worker 任务会话的第一回合（该 Worker 的活，自含）。

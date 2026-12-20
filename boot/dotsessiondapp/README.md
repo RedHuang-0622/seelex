@@ -67,6 +67,11 @@ Dream 主观摘要刷新接到共享宿主内核 `boot/sessiondapp.RunSessiond` 
   Worker 关系仍只记在派工账本：Worker 是顶层 `session`，创建走既有
   `dot.dispatch.create`（不带 parents、不写会话图）。`job_send` 与
   `dot_resume_worker` 共用 `sendDispatchWorkerCommand`；撞权限墙仍需人类同意锚点。
+- **Worker 插件选择入参（2026-12-20）**：`dot_dispatch_workers` 的 `workers[]` 每项
+  可选 `plugin`（空/全空白经共享 helper 归一为 `default`，显式值原样上行）；工具层只
+  转发 hub 的错误（含可用插件列表与重派提示），不维护第二份插件名单。需要按任务选
+  插件时，管家先调用既有 `plugins_list`（已加入纯管家白名单并复用共享注册实现）查看
+  已安装插件及描述。
 
 ## 数据流与生命周期
 
@@ -118,7 +123,7 @@ Dream：周期尾 -> refreshDotOwnershipDigestsHook -> store/dream 读 -> store/
 
 ```text
 go test ./boot/dotsessiondapp -count=1
-go test ./boot/dotsessiondapp -run 'TestDotStewardGetsChildSessionTools|TestDotJobOutputReadsWorkerReply|TestDotJobSendUsesTurnOn' -count=1 -v
+go test ./boot/dotsessiondapp -run 'TestDotStewardGetsChildSessionTools|TestDotJobOutputReadsWorkerReply|TestDotJobSendUsesTurnOn|TestDotDispatchWorkersToolAcceptsPluginParam|TestDotStewardCanListInstalledPlugins' -count=1 -v
 go test ./infra/dot-sessiond ./boot/sessiondapp -count=1
 go test ./e2e -run 'TestSessiondBinaryClosureRatchet|TestDotSessiondClosureIsStrictlySmallerThanSessiond|TestDotClosureExcludesEngineeringToolPackages' -count=1 -v
 ```

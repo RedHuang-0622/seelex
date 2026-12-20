@@ -309,7 +309,17 @@ func (a *SessiondApp) Serve() error {
 			}
 		}
 	}
-	assembly, err := runSessionAssemblyWithScope(
+	// Worker 选定插件：以 wiring.WorkerPlugin 为权威（旧 spec 空 → default），并让
+	// wiring.Plugins 同源单元素；装配期在默认插件基线之后由 plugin.Manager.Activate
+	// 同时切 visibility.Active 与 skill.Registry.activePlugin（找不到插件显式失败）。
+	workerPlugin := ""
+	if isWorkerRoleAssembly(a.roleTable()) {
+		effective := dto.EffectiveWorkerPlugin(a.wiring.WorkerPlugin)
+		a.wiring.WorkerPlugin = effective
+		a.wiring.Plugins = []string{effective}
+		workerPlugin = effective
+	}
+	assembly, err := runSessionAssemblyWithPlugin(
 		a.opts.StorePath,
 		a.opts.SessionID,
 		a.wiring.Execution.ParentWorkspaceID,
@@ -318,6 +328,7 @@ func (a *SessiondApp) Serve() error {
 		a.applicationTurnContext,
 		a.opts.DotDigestRefresher,
 		ports,
+		workerPlugin,
 		a.opts.ExtraToolRegistrars...,
 	)
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/backend/engine/agentprofile"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 )
@@ -42,4 +43,29 @@ func (r *hubRoleResolver) ResolveSubagentRole(roleID string) (string, string) {
 		_, resolveErr := profiles.ResolveForDispatch(id)
 		return resolveErr
 	})
+}
+
+// hubWorkerPluginCatalog 是 apphub.WorkerPluginCatalog 的生产实现：已安装插件目录
+// 的唯一解析入口复用 lookupInstalledPlugin（与 master spec / Dot 身份包存在性校验
+// 同一份加载实现）。名字按 loader 的确定性排序返回；不缓存（派发期按需读取）。
+type hubWorkerPluginCatalog struct {
+	pluginsDir string
+}
+
+var _ apphub.WorkerPluginCatalog = (*hubWorkerPluginCatalog)(nil)
+
+func newHubWorkerPluginCatalog(pluginsDir string) *hubWorkerPluginCatalog {
+	return &hubWorkerPluginCatalog{pluginsDir: strings.TrimSpace(pluginsDir)}
+}
+
+// InstalledWorkerPlugins 返回当前已安装插件名（空名不参与校验）。
+func (c *hubWorkerPluginCatalog) InstalledWorkerPlugins() ([]string, error) {
+	if c == nil {
+		return nil, nil
+	}
+	_, names, _, err := lookupInstalledPlugin(c.pluginsDir, "")
+	if err != nil {
+		return nil, err
+	}
+	return names, nil
 }

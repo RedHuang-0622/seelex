@@ -523,6 +523,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		ToolCapabilities:       browserBridge,
 		BrowserActions:         browserBridge,
 		ResolveSubagentRole:    roleResolver.ResolveSubagentRole,
+		WorkerPlugins:          newHubWorkerPluginCatalog(opts.PluginsDir),
 		BuildID:                "seelex-hub@" + opts.Version + "+proto" + strconv.Itoa(contracthub.ProtoVersion),
 		Listener:               listener,
 		Now:                    opts.Now,

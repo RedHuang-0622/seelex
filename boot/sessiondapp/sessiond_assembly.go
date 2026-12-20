@@ -267,6 +267,26 @@ func runSessionAssemblyWithScope(
 	ports childSessionPorts,
 	extraToolRegistrars ...func(runtime *assemble.Runtime, storePath string, table shared.RoleAssembly),
 ) (*SessionAssembly, error) {
+	return runSessionAssemblyWithPlugin(
+		storePath, sessionID, parentWorkspaceID, scope, table, turnContext, dotDigestRefresher,
+		ports, "", extraToolRegistrars...,
+	)
+}
+
+// runSessionAssemblyWithPlugin 是生产装配主体：workerPlugin 非空表示顶层 Worker
+// 执行面并指定启动激活插件（空 = 非 Worker / 未选插件，按既有无额外激活行为）。
+func runSessionAssemblyWithPlugin(
+	storePath, sessionID, parentWorkspaceID string,
+	scope *storesession.WriteScope,
+	table shared.RoleAssembly,
+	// turnContext 把本进程的角色装配面注入 Application 发起的回合（绕过
+	// host.deliver 的续跑/对话链路）；nil = 纯主会话/测试装配。
+	turnContext func(ctx context.Context, sessionID string, runtime pluginAssembler) context.Context,
+	dotDigestRefresher DotDigestRefresher,
+	ports childSessionPorts,
+	workerPlugin string,
+	extraToolRegistrars ...func(runtime *assemble.Runtime, storePath string, table shared.RoleAssembly),
+) (*SessionAssembly, error) {
 	// 冷启动分段探针（观测先行）：每个既有装配阶段一行 `[probe] stage=<name> ms=<n>`。
 	// 阶段顺序、错误语义与探针引入前逐字节一致——这里只插表，不动任何分支。
 	assemblyStart := time.Now()
@@ -354,10 +374,13 @@ func runSessionAssemblyWithScope(
 	if table.RegisterProductTools {
 		RegisterProductTools(runtime, pluginManager, approval, skillRegistry)
 	} else if table.StewardToolWhitelist {
-		// M5：Dot 纯管家按白名单交集注册基础产品工具（get_time + ask_approve），不注册任何工程产品工具。
+		// M5：Dot 纯管家按白名单交集注册基础产品工具（get_time + ask_approve + plugins_list），
+		// 不注册任何工程产品工具。plugins_list 复用与产品工具面同一份注册实现，
+		// 供管家按已装插件名自适应选择 Worker 插件（不维护第二份目录）。
 		runtime.SetPluginCapabilitiesProvider(func(names []string) []dto.PluginCapabilityView {
 			return safePluginCapabilities(pluginManager, names)
 		})
+		RegisterPluginsListTool(runtime, pluginManager)
 		RegisterTimeTool(runtime)
 		RegisterAskApprove(runtime, approval)
 	}
@@ -366,6 +389,13 @@ func runSessionAssemblyWithScope(
 	// 避免共享内核包级链接进 dot-sessiond。
 	if table.ActivateDefaultPlugin {
 		if err := ActivateDefaultPlugin(pluginManager, nil); err != nil {
+			return fail(err)
+		}
+	}
+	if workerPlugin != "" {
+		// Worker 选定插件：Manager.Activate 同时切 visibility.Active 与
+		// skill.Registry.activePlugin（目录/候选/工具面同源）；不存在显式失败。
+		if err := activateWorkerPlugin(pluginManager, workerPlugin); err != nil {
 			return fail(err)
 		}
 	}
@@ -513,4 +543,22 @@ func runSessionAssemblyWithScope(
 	// 引用交出去，不重建、不换实现。
 	out.Approval = approval
 	return out, nil
+}
+
+// activateWorkerPlugin 在默认插件基线之后激活 Worker 选定插件（唯一入口）：
+//   - 插件必须在本进程已加载（未定义 → 启动显式失败并点名已装列表，不静默回退）；
+//   - plugin.Manager.Activate 同时切 visibility.Active 与 skill.Registry.activePlugin，
+//     保证 system prompt 技能目录、skill_activate 候选与工具面 include/exclude 同源。
+func activateWorkerPlugin(manager *plugin.Manager, name string) error {
+	name = dto.EffectiveWorkerPlugin(name)
+	if manager == nil {
+		return fmt.Errorf("boot: worker 选定插件 %q 无法激活（插件管理器未装配）", name)
+	}
+	if _, err := PluginByName(manager.All(), name); err != nil {
+		return fmt.Errorf("boot: worker 选定插件 %q 未定义（已装 %v）", name, pluginNames(manager.All()))
+	}
+	if err := manager.Activate(context.Background(), name); err != nil {
+		return fmt.Errorf("boot: 激活 worker 插件 %q 失败: %w", name, err)
+	}
+	return nil
 }

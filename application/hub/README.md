@@ -21,6 +21,7 @@ epoch 持久化——那些分别属于 `wi-p3-lru`、`wi-p1-push`、`wi-p0-leas
 | `SessionStatusLedger` | `NoteChat/MarkViewed/Forget/Flush/Facts/Running/ResetRunning` | 展示状态事实的**唯一账本**（实现 `store/sessionstatus`，由 `boot/hubapp` 装配）；hub 是唯一写者，sessiond 只上报观察（F4） |
 | `SessionTopology` | `ListTopo/ReadProvenance/WriteTopo/RemoveParent` | 会话拓扑与溯源的只读/级联端口（实现 `store/sessiontopology`），供 `SessionGraph` 冷启动重建与关闭级联 |
 | `SessionGraph` | `Rebuild/PutProvenance/PutEdge/WouldCycle/Start/Close/DetachParent` | 会话指针双向无环图的内存派生索引（`session_graph.go`）：无环校验、深度优先启动与关闭级联、引用计数解边 |
+| `WorkerPluginCatalog` | `InstalledWorkerPlugins` | 派发期 Worker 插件存在性校验的板侧窄端口（已装插件名唯一判据；nil = 不校验旧行为）；与 `DispatchBoardManager.WorkerBindingOf`（单次账本反查 role+plugin）配合，`LaunchRequest.WorkerPlugin` 把生效插件传给 launcher |
 
 端口错误与协议错误码是两套东西：端口回答"为什么失败"，`contract/hub` 的 13 个 code 回答
 "回给对端的 `error.code` 是什么"；P1 的 RPC 层负责映射（`ErrLeaseHeld → LEASE_HELD` 等）。

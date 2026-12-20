@@ -143,9 +143,18 @@ const (
 // DispatchWorkerSpec 是派发单里一个 Worker 的规格（v30 M3，S13；application 层
 // 形状与 contract/hub.DotDispatchWorkerSpec 同词表——翻译归 server）。
 type DispatchWorkerSpec struct {
-	RoleID            string
+	RoleID string
+	// Plugin 是 hub 派发期解析出的生效插件名（空输入已归一为 default）。
+	Plugin            string `json:"plugin,omitempty"`
 	TargetWorkspaceID string
 	TaskPrompt        string
+}
+
+// WorkerPluginCatalog 是派发期 Worker 插件存在性校验的板侧窄端口（消费者定义）：
+// 返回当前已安装插件名（区分大小写、不模糊匹配）。判据只在 hub 派发期使用一次；
+// nil = 未装配：不校验插件存在性（旧行为，与 ResolveSubagentRole nil 同口径）。
+type WorkerPluginCatalog interface {
+	InstalledWorkerPlugins() ([]string, error)
 }
 
 // DispatchCreateInput 是 dot.dispatch.create 的入参。WorkerSessionIDs 由 server
@@ -183,10 +192,9 @@ type DispatchBoardManager interface {
 	// MarkSpawnFailed 把 spawn 失败（从未跑起来）的 Worker 诚实落账 interrupted：
 	// running → interrupted + unread（看板可见、可刹停收尾），不影响同单其余 Worker。
 	MarkSpawnFailed(ctx context.Context, ownerDotID, dispatchID, workerSessionID, detail string) error
-	// WorkerRoleOf 按 Worker 会话反查派工账本里的生效角色（Agent Profile id）。
-	// hub 在 Wake 时用它把角色带进 LaunchRequest，使 Worker 按角色装配面启动；
-	// 非 Worker 会话返回 ok=false（零影响普通会话）。
-	WorkerRoleOf(ctx context.Context, workerSessionID string) (roleID string, ok bool, err error)
+	// WorkerBindingOf 按 Worker 会话反查派工账本里的生效角色与生效插件（单次账本反查）；
+	// hub 在 Wake 时把两格带进 LaunchRequest；非 Worker 会话返回 ok=false。
+	WorkerBindingOf(ctx context.Context, workerSessionID string) (roleID, plugin string, ok bool, err error)
 }
 
 // DispatchSettlementSink 是 Worker 回合终态的看板回写口（v30 M3，S13/S21）：

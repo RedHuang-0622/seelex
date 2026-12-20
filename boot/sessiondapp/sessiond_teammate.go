@@ -102,11 +102,14 @@ type TeammateWiring struct {
 	ToolsPolicy      string
 	PermissionGroups map[string]uint8
 	Plugins          []string
-	SystemPrompt     string
-	ModelPolicy      string
-	Site             TeammateSite
-	Execution        TeammateExecution
-	Lease            TeammateLease
+	// WorkerPlugin 是 Dot 派工 Worker 的生效插件名（spec.worker_plugin；空→default）。
+	// 只有 --role=worker 的 spec 会带这一格；与 Plugins 单元素同源。
+	WorkerPlugin string
+	SystemPrompt string
+	ModelPolicy  string
+	Site         TeammateSite
+	Execution    TeammateExecution
+	Lease        TeammateLease
 	// Task 是 spec 带下来的**这一轮正文**（阶段 4：派工方把活交到子进程手上）。
 	// 零值 = 没有活可跑（子进程按既有口径等 host.deliver）。
 	Task TeammateTask
@@ -130,7 +133,14 @@ type TeammateWiring struct {
 // IsZero 报告这份装配是否为空（非 teammate/master 的宿主没有装配面）。
 func (w TeammateWiring) IsZero() bool {
 	return w.RoleName == "" && w.ToolsPolicy == "" && len(w.Plugins) == 0 &&
-		w.SpecHash == "" && w.SystemPrompt == ""
+		w.WorkerPlugin == "" && w.SpecHash == "" && w.SystemPrompt == ""
+}
+
+// isWorkerRoleAssembly 报告角色装配表是否为顶层 Worker 执行面（TeammateSpec +
+// TeammateTurnFace，但顶层无父 RejectsParent）。角色差异只在装配表字段上读，
+// 内核不比较角色名（AGENTS.md §8.5）。
+func isWorkerRoleAssembly(table shared.RoleAssembly) bool {
+	return table.TeammateSpec && table.TeammateTurnFace && table.RejectsParent
 }
 
 // IsMaster 报告这份装配是否为 Dot master 身份（role=session + spec.dot）。
@@ -518,6 +528,13 @@ func resolveTeammateWiring(opts SessiondOptions) (TeammateWiring, error) {
 		wiring.SpecHash = hash
 		wiring.FromSpec = true
 		wiring.IgnoredFlags = explicit
+		if isWorkerRoleAssembly(table) {
+			// Worker 的插件选择以 worker_plugin 为权威（空/旧 spec → default）；
+			// Agent Profile 的 plugins 不覆盖 Worker 选择，插件面收成单元素 [plugin]。
+			effective := dto.EffectiveWorkerPlugin(wiring.WorkerPlugin)
+			wiring.WorkerPlugin = effective
+			wiring.Plugins = []string{effective}
+		}
 		if err := validateTeammateWiring(&wiring); err != nil {
 			return wiring, err
 		}
@@ -560,6 +577,7 @@ func wiringFromSpec(spec TeammateSpec) TeammateWiring {
 		ToolsPolicy:      strings.TrimSpace(spec.ToolsPolicy),
 		PermissionGroups: spec.PermissionGroups,
 		Plugins:          spec.Plugins,
+		WorkerPlugin:     strings.TrimSpace(spec.WorkerPlugin),
 		SystemPrompt:     spec.SystemPrompt,
 		ModelPolicy:      spec.ModelPolicy,
 		Site:             spec.Site,

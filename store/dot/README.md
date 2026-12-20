@@ -36,7 +36,7 @@ IM 渠道绑定的三元关系（plan.md §1）。物理位置 `<数据根>/dots
 | `migrate.go` | T5/M2 旧 `dot/dots.json`（只读）幂等导入 `dots/<id>/dot.json`（`DotRecord`/`LegacyImportMark`/`ReadDotRecord`/`WriteDotRecord`/`DeleteDotRecord`/`ReadLegacyRegistry`/`MigrateLegacyRegistry`） |
 | `ownership.go` | v30 M1 主观所有权账本（裁决 1/2）：`Ownership`（`OwnershipHash`=sha256(dot+session+role) 确权唯一键）、主观 `SubjectiveDreamDigest`（唯一写入口 `UpdateOwnershipDigest`；仅供跨会话查询工具读，禁入聊天前缀）、`EnsureOwnership` 幂等登记；`dots/<id>/session_ownership.{jsonl,json}` 追加+折叠 |
 | `ownership_lru.go` | 热脏候选池（S11）：`SelectHotDirtySessions`——脏=内容指纹未巩固、热=LastTouchedAt 在 TTL 内、LRU Top-K；`DefaultDirtyTTL=24h`/`DefaultMaxDirtyLRU=8` |
-| `dispatch_kv.go` | v30 M3 任务派发 KV 账本（裁决 8/11/12，D7/S13/S21/S22/S23）：`TaskDispatch`（K=聊天指令锚点 → V=`[]WorkerAssignment`）物理落 `dots/<owner>/task_dispatch_kv.{jsonl,json}`——同 Dot 跨窗口共享直读（读面无窗口参数）、跨 Dot 物理隔离；磁盘反向索引 `FindDispatchByWorker`（订阅只在磁盘，hub 重启不丢）；S13 交付状态机（none→unread→read，唯一写入口 `SetWorkerTerminal`/`MarkDispatchRead`）；S22 刹停 `MarkDispatchCancelledAndRead`（cancelled 拒绝后续完工写）；S23 提权续跑 `MarkWorkerResumed`（仅 blocked_permission→running）；T-RESUME 自愈 `RecoverInflightDispatches`（宿主已死的 running→interrupted+unread，幂等）；聚合态唯一判据 `DeriveAggregateState` |
+| `dispatch_kv.go` | v30 M3 任务派发 KV 账本（裁决 8/11/12，D7/S13/S21/S22/S23）：`TaskDispatch`（K=聊天指令锚点 → V=`[]WorkerAssignment`）物理落 `dots/<owner>/task_dispatch_kv.{jsonl,json}`——同 Dot 跨窗口共享直读（读面无窗口参数）、跨 Dot 物理隔离；`WorkerAssignment.Plugin` 存生效插件名（规范化空→default，旧行缺字段读面同样落 default）；磁盘反向索引 `FindDispatchByWorker`（订阅只在磁盘，hub 重启不丢）；S13 交付状态机（none→unread→read，唯一写入口 `SetWorkerTerminal`/`MarkDispatchRead`）；S22 刹停 `MarkDispatchCancelledAndRead`（cancelled 拒绝后续完工写）；S23 提权续跑 `MarkWorkerResumed`（仅 blocked_permission→running）；T-RESUME 自愈 `RecoverInflightDispatches`（宿主已死的 running→interrupted+unread，幂等）；聚合态唯一判据 `DeriveAggregateState` |
 | `migrate_v2.go` | v30 M1 旧对话无损迁移：`MigrateConversationToChatSessions` 把 `dots/<id>/dots_message/` 幂等复制到 `chat_sessions/s-<id>/`（原文件只读冻结）；`MigratedChatSessionPath` 是迁移目标路径的唯一判据 |
 
 ## 核心实现
@@ -70,9 +70,10 @@ hub 是唯一写者（单实例锁 + 数据根级实体）；launcher 只读。
 
 允许：标准库 + `store/root`（WriteAtomic/RandomID/TruncateCrashTail）+ 指针核
 `store/pointer`（`Pointer`、词表、`Normalize*`、`FoldPointers`、
-`AuthorizePointerOp`）。禁止：根 `store`、其它领域包、
-`application`、`backend`、contract（词表字面量在本包内声明，避免领域包反向
-依赖契约层——e2e 门禁 `TestStoreBoundaryEnumeratesEveryStorePackage` 自动覆盖）。
+`AuthorizePointerOp`）+ `contract/dto`（仅共享纯契约词汇：Worker 插件生效值
+`EffectiveWorkerPlugin`；I6 门禁把 contract 视为向下底座）。禁止：根 `store`、
+其它领域包、`application`、`backend`（e2e 门禁
+`TestStoreBoundaryEnumeratesEveryStorePackage` 自动覆盖）。
 
 指针部分只有「按 Dot 归属的存储」属于本包：账本路径、所有权 KV、按 dataRoot 分片
 的锁、先截残尾追加并 Sync 再原子替换 KV 的写序，以及「同一 session 至多一条 active

@@ -39,6 +39,25 @@ its own version when it lands.
 
 ## [Unreleased]
 
+### Added（Dot 派发 Worker 插件选择，2026-12-20）
+
+- **`dot_dispatch_workers` 支持逐 Worker 插件选择**：`workers[]` 每项新增可选 `plugin`
+  （空/全空白经 `contract/dto.EffectiveWorkerPlugin` 归一为 `default`，显式值严格按已安装
+  插件名匹配、不回退别名）；未知插件在该 Worker **派发前**拒绝（不建会话、不落账、不拉起），
+  同批合法 Worker 照常派发，错误点名 Worker 序号/工作区/plugin/可用插件列表与重派提示；
+  整批全非法时不落账不建会话。账本 `WorkerAssignment.Plugin` 存生效值，看板投影
+  `WorkerAssignmentView.Plugin` 同步；旧账本缺字段读成 `default`。
+- **Worker 运行时插件权威**：hub Wake 单次账本反查 role+plugin → `LaunchRequest.WorkerPlugin`
+  → launcher 写 `worker_plugin` 且 `TeamMember.Plugins` 固定单元素 `[plugin]`（Agent Profile
+  的 `plugins` 不再覆盖 Worker 选择）。worker sessiond 在默认插件基线之后调用
+  `plugin.Manager.Activate(plugin)`（visibility、skill.Registry.activePlugin、技能目录、
+  `skill_activate` 候选与工具面 include/exclude 同源；插件不存在启动显式失败）；委派面
+  继续隐藏 `switch_plugin`/`skill_activate`，Worker 运行期不能自行切插件。旧 spec 缺
+  `worker_plugin` 同样按 `default` 生效（升级后旧 Worker resume 会按 `default` 激活）。
+- **Dot 自适应插件目录**：`RegisterPluginsListTool` 抽为唯一共享注册实现，Dot 纯管家
+  装配也注册 `plugins_list` 并加入 `dotStewardToolWhitelist`；`dot_dispatch_workers` 工具
+  描述说明 `plugin` 可选/空=default/可先 `plugins_list` 查询/未知会派发前报错可重派。
+
 ### Changed（Skill 发现与激活：当前激活插件范围，2026-12-20）
 
 - **主代理面 `skill_activate` 能力面豁免**：`skill_activate` 与 `switch_plugin`/`switch_mode`

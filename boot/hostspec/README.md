@@ -2,7 +2,7 @@
 
 ## 生态位
 
-`boot/hostspec` 是 `boot` 层的零依赖契约叶子包，定义 `sessiond --spec` 启动规格文件（`Spec` / `Site` / `Execution` / `Lease` / `Task` / `DotIdentity`）及其读取校验入口。
+`boot/hostspec` 是 `boot` 层的零依赖契约叶子包，定义 `sessiond --spec` 启动规格文件（`Spec`（含可选 `worker_plugin`）/ `Site` / `Execution` / `Lease` / `Task` / `DotIdentity`）及其读取校验入口。
 
 主要调用方：`boot/hubapp`（launcher 生成 spec 文件）与 `boot/sessiondapp`（子进程与 Dot master 读取并消费 spec）。
 
@@ -20,6 +20,7 @@
 1. 调用方通过 `LoadSpec(path)` 读取 `--spec` 文件，计算原始字节的 `sha256:<hex>` 摘要，并将 JSON 解码为 `Spec`。
 2. `sessiond` 在完成装配读取后删除 spec 文件（读完即删），仅将 `spec_hash` 写入首事件用于审计。
 3. 非 Windows 平台通过 `OwnerOnlyProblem` 检查文件权限（禁止 group/other 可读可写）。
+4. `Spec.WorkerPlugin`（`worker_plugin`）是 Dot 派工 Worker 的生效插件名；旧 spec 缺该字段读为空，由 `sessiond` 按 `default` 解析。
 
 ## 依赖方向
 
@@ -33,6 +34,7 @@
 ## 验证
 
 `go build ./boot/hostspec/...`
+`go test ./boot/hostspec -count=1`
 
 ## 文件与函数索引
 
@@ -43,7 +45,7 @@
 - `type Lease struct` — spec 的租约段（`UPID`、`Epoch`、`ExpiresAt`）。
 - `type Task struct` — spec 的任务与身份装配段。
 - `type DotIdentity struct` — Dot master 宿主的身份与绑定段。
-- `type Spec struct` — `--spec` 文件的顶层聚合结构。
+- `type Spec struct` — `--spec` 文件的顶层聚合结构（含可选 `WorkerPlugin`）。
 - `func LoadSpec(path string) (Spec, string, error)` — 读取并解析 spec 文件，同时返回 `sha256:` 摘要。
 - `func ReadSystemPromptFile(path string) (string, error)` — 读取外部系统提示词文件并校验权限。
 - `func OwnerOnlyProblem(perm os.FileMode) string` — 检查文件权限是否对 group/other 开放。

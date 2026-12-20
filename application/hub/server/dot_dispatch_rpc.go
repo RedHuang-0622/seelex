@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -66,35 +68,75 @@ type dispatchWorkerPlan struct {
 	Spec apphub.DispatchWorkerSpec
 }
 
-// dispatchWorkerRejection 是一个在**派发前**被拒绝的 Worker：显式点名的 role 不成立。
+// dispatchWorkerRejectionKind 区分派发前拒绝的两类判据（role / plugin），只用于文案。
+type dispatchWorkerRejectionKind string
+
+const (
+	dispatchRejectRole   dispatchWorkerRejectionKind = "role"
+	dispatchRejectPlugin dispatchWorkerRejectionKind = "plugin"
+)
+
+// dispatchWorkerRejection 是一个在**派发前**被拒绝的 Worker：显式点名的 role 或
+// plugin 不成立。
 type dispatchWorkerRejection struct {
 	// Index 是它在请求 workers 数组里的序号（0 起；对外文案用 1 起）。
 	Index int
-	// RoleID 是管家点名的角色（空 = 没点名角色，不会走到拒绝这一支）。
+	// Kind 是拒绝判据类别（role / plugin）。
+	Kind dispatchWorkerRejectionKind
+	// RoleID 是管家点名的角色（空 = 没点名角色，不会走到角色拒绝这一支）。
 	RoleID string
+	// Plugin 是该 Worker 的生效插件名（plugin 拒绝时点名用）。
+	Plugin string
 	// TargetWorkspaceID 是该 Worker 本来要挂载的项目工作区（报错点名用）。
 	TargetWorkspaceID string
-	// Reason 是判据给出的原样理由（语法非法 / 目录查不到 / 存在但不可派发）。
+	// Reason 是判据给出的原样理由（角色：语法非法/目录查不到/不可派发；插件：未安装 + 已装列表）。
 	Reason string
 }
 
 // planDispatchWorkers 把一批 Worker 请求拆成「照常派发」与「派发前拒绝」两拨。
 //
-// 判据只有一份：注入的 ResolveSubagentRole 端口（组合根把它接到数据根旁的 Agent
-// Profile 目录 + backend/tool/registry 的 checkSubagentRole——工具路径 session_spawn
-// 用的是同一条判据）。本文件不自建角色名单、正则或词表，只做**策略**：
+// 判据只有一份：
+//   - 角色：注入的 ResolveSubagentRole 端口（组合根接到 Agent Profile 目录 +
+//     backend/tool/registry 的 checkSubagentRole，工具路径 session_spawn 同一条）；
+//   - 插件：注入的 WorkerPluginCatalog 端口（组合根接到已安装插件目录的唯一解析
+//     实现）。批量只读一次目录，逐 worker 做精确名字查询（区分大小写，不模糊回退）。
 //
+// 本文件不自建角色名单、插件名单、正则或词表，只做**策略**：
 //   - 端口给出 fault（角色不成立）→ 该 Worker **派发前拒绝**：不派会话号、不建会话、
 //     不落账；理由原样交回调用方（不存在 / 存在但不可派发 / 语法非法由判据自己区分，
 //     这里不二次归类、不二次翻译）。
+//   - 插件生效名（空→default，唯一 helper dto.EffectiveWorkerPlugin）不在已装目录 →
+//     同样**派发前拒绝**（不派会话号、不建会话、不落账），理由点名可用插件列表。
 //   - 端口给出 effective（角色成立；没点名角色时是通用子代理 general-purpose）→ 照常派发。
-//   - 端口未装配（nil）→ 没有角色目录可比对，如实按请求原样落账：不编造角色，也不误拒。
+//   - 端口未装配（nil）→ 无可比对目录，如实按请求原样落账：不编造，也不误拒。
 //
-// 为什么不回退（2026-12-18 用户裁决）：显式点名了查不到的角色是"之前的决策失误"——
-// 回退到 general-purpose 会开出一个调用方没点名的工种，还把错误藏进回执。工具路径
-// session_spawn 已经是这个口径（resolveStrictSubagentRole），这里对齐它。
+// 为什么不回退（2026-12-18 用户裁决，插件同口径）：显式点名了查不到的角色/插件是
+// "之前的决策失误"——回退会把错误藏进回执；未知插件也不得静默落到 default。
 func planDispatchWorkers(workers []contracthub.DotDispatchWorkerSpec,
-	resolve func(string) (string, string)) (plans []dispatchWorkerPlan, rejections []dispatchWorkerRejection, err error) {
+	resolve func(string) (string, string),
+	plugins apphub.WorkerPluginCatalog) (plans []dispatchWorkerPlan, rejections []dispatchWorkerRejection, err error) {
+	var installed map[string]struct{}
+	var available []string
+	if plugins != nil {
+		names, listErr := plugins.InstalledWorkerPlugins()
+		if listErr != nil {
+			return nil, nil, fmt.Errorf("读取已安装插件目录失败: %w", listErr)
+		}
+		available = make([]string, 0, len(names))
+		installed = make(map[string]struct{}, len(names))
+		for _, raw := range names {
+			name := strings.TrimSpace(raw)
+			if name == "" {
+				continue
+			}
+			if _, seen := installed[name]; seen {
+				continue
+			}
+			installed[name] = struct{}{}
+			available = append(available, name)
+		}
+		sort.Strings(available)
+	}
 	for i, worker := range workers {
 		roleID := strings.TrimSpace(worker.RoleID)
 		effective, fault := roleID, ""
@@ -104,6 +146,7 @@ func planDispatchWorkers(workers []contracthub.DotDispatchWorkerSpec,
 		if fault != "" {
 			rejections = append(rejections, dispatchWorkerRejection{
 				Index:             i,
+				Kind:              dispatchRejectRole,
 				RoleID:            roleID,
 				TargetWorkspaceID: worker.TargetWorkspaceID,
 				Reason:            fault,
@@ -112,6 +155,20 @@ func planDispatchWorkers(workers []contracthub.DotDispatchWorkerSpec,
 		}
 		if strings.TrimSpace(effective) == "" {
 			effective = roleID
+		}
+		plugin := dto.EffectiveWorkerPlugin(worker.Plugin)
+		if installed != nil {
+			if _, ok := installed[plugin]; !ok {
+				rejections = append(rejections, dispatchWorkerRejection{
+					Index:             i,
+					Kind:              dispatchRejectPlugin,
+					Plugin:            plugin,
+					TargetWorkspaceID: worker.TargetWorkspaceID,
+					Reason: fmt.Sprintf("plugin %q 未安装；可用插件: %s；请用已安装插件重派（或省略 plugin 使用 default）",
+						plugin, strings.Join(available, ", ")),
+				})
+				continue
+			}
 		}
 		sessionID, genErr := newSessionID()
 		if genErr != nil {
@@ -122,6 +179,7 @@ func planDispatchWorkers(workers []contracthub.DotDispatchWorkerSpec,
 			SessionID: sessionID,
 			Spec: apphub.DispatchWorkerSpec{
 				RoleID:            effective,
+				Plugin:            plugin,
 				TargetWorkspaceID: worker.TargetWorkspaceID,
 				TaskPrompt:        worker.TaskPrompt,
 			},
@@ -131,14 +189,21 @@ func planDispatchWorkers(workers []contracthub.DotDispatchWorkerSpec,
 }
 
 // dispatchRoleRejectionError 把被拒的 Worker 汇总成一条明确报错：点名是哪个 Worker
-// （序号 + 目标工作区 + 点名的 role）、哪个 role、为什么不成立（判据给的理由原样
+// （序号 + 目标工作区 + 点名的 role 或生效 plugin）、为什么不成立（判据给的理由原样
 // 带上，不二次翻译），并说明同批其它 Worker 的下场（已照常派发的给出派发单号）。
 //
 // 错误不藏进回执：回执结构逐字不变（批次回执 = 派发单投影），所以"这一批里有人
 // 没派出去"这件事必须走错误通道说清楚，而不是让管家对着少了一行的看板猜。
-func dispatchRoleRejectionError(rejections []dispatchWorkerRejection, dispatched int, dispatchID string) *contracthub.ProtocolError {
+func dispatchWorkerRejectionError(rejections []dispatchWorkerRejection, dispatched int, dispatchID string) *contracthub.ProtocolError {
 	parts := make([]string, 0, len(rejections))
+	pluginRejected := false
 	for _, rejection := range rejections {
+		if rejection.Kind == dispatchRejectPlugin {
+			pluginRejected = true
+			parts = append(parts, fmt.Sprintf("第 %d 个 Worker（目标工作区 %s，plugin=%q）插件不成立：%s",
+				rejection.Index+1, strings.TrimSpace(rejection.TargetWorkspaceID), rejection.Plugin, rejection.Reason))
+			continue
+		}
 		parts = append(parts, fmt.Sprintf("第 %d 个 Worker（目标工作区 %s，role_id=%q）角色不成立：%s",
 			rejection.Index+1, strings.TrimSpace(rejection.TargetWorkspaceID), rejection.RoleID, rejection.Reason))
 	}
@@ -149,9 +214,14 @@ func dispatchRoleRejectionError(rejections []dispatchWorkerRejection, dispatched
 	} else {
 		message += "；同批没有可派发的 Worker，本次未创建任何会话、未落账"
 	}
-	return protocolError(LocalCodeBadFrame, message,
-		"改用已存在的角色 id（Agent Profile 目录里的真实工种），或省略 role_id 使用通用子代理 general-purpose；"+
-			"已照常派发的 Worker 不用重发（用 dot_task_board 看派发单）")
+	remedy := "改用已存在的角色 id（Agent Profile 目录里的真实工种），或省略 role_id 使用通用子代理 general-purpose；" +
+		"已照常派发的 Worker 不用重发（用 dot_task_board 看派发单）"
+	if pluginRejected {
+		remedy = "按错误里的可用插件列表重派被拒的 Worker（可先调用 plugins_list 查已安装插件；" +
+			"或省略 plugin 使用 default）；role_id 必须是已存在的工种；" +
+			"已照常派发的 Worker 不用重发（用 dot_task_board 看派发单）"
+	}
+	return protocolError(LocalCodeBadFrame, message, remedy)
 }
 
 // handleDotDispatchCreate 是 dot.dispatch.create：管家把一条聊天指令（K）派发为
@@ -162,9 +232,9 @@ func dispatchRoleRejectionError(rejections []dispatchWorkerRejection, dispatched
 // 两条"一个失败不阻断整单"的语义，各有各的落点：
 //   - 个别 Worker spawn 失败不回滚整单：失败者标 interrupted（诚实落账），整单照常
 //     返回——管家看板可见、可 dot_cancel_dispatch 收尾；
-//   - 个别 Worker 的 role 不成立更早一步：**派发前**就把它剔出这一单（不建会话、
+//   - 个别 Worker 的 role 或 plugin 不成立更早一步：**派发前**就把它剔出这一单（不建会话、
 //     不落账），同批其它 Worker 照常派发，剔掉谁、为什么剔，事后用一条明确报错
-//     说清楚（见 dispatchRoleRejectionError）。
+//     说清楚（见 dispatchWorkerRejectionError）。
 func handleDotDispatchCreate(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	board, refused := s.dispatchPort()
 	if refused != nil {
@@ -178,18 +248,18 @@ func handleDotDispatchCreate(ctx context.Context, s *Server, _ *connState, frame
 	if err := params.Validate(); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "dot.dispatch.create 参数非法: "+err.Error(), err.Error())
 	}
-	// 派发期角色校验：显式点名的 role 必须真的存在且可派发，否则这个 Worker
-	// **派发前**被剔出这一单（不派会话号、不建会话、不落账）；同批其它 Worker
-	// 照常派发。判据只有一份（注入端口 → Agent Profile 目录 + 工具路径同一条
-	// checkSubagentRole），本层不建角色名单。
-	plans, rejections, planErr := planDispatchWorkers(params.Workers, s.opts.ResolveSubagentRole)
+	// 派发期角色/插件校验：显式点名的 role 必须真的存在且可派发、生效 plugin 必须在
+	// 已安装插件目录里，否则这个 Worker **派发前**被剔出这一单（不派会话号、不建会话、
+	// 不落账）；同批其它 Worker 照常派发。判据只有一份（注入端口 → Agent Profile 目录 /
+	// 已安装插件目录，本层不建角色或插件名单）。
+	plans, rejections, planErr := planDispatchWorkers(params.Workers, s.opts.ResolveSubagentRole, s.opts.WorkerPlugins)
 	if planErr != nil {
 		return nil, protocolError(LocalCodeBadFrame, "dot.dispatch.create "+planErr.Error(),
-			"这台机器的 crypto/rand 不可用；这不是可重试的错误")
+			"检查已安装插件目录或会话号生成是否可用；这不是可重试的错误")
 	}
 	if len(plans) == 0 {
 		// 一个都派不出去：整单不落账、不建会话，直接报错（不给"派发成功"的假象）。
-		return nil, dispatchRoleRejectionError(rejections, 0, "")
+		return nil, dispatchWorkerRejectionError(rejections, 0, "")
 	}
 	workerIDs := make([]string, len(plans))
 	specs := make([]apphub.DispatchWorkerSpec, len(plans))
@@ -247,9 +317,9 @@ func handleDotDispatchCreate(ctx context.Context, s *Server, _ *connState, frame
 	s.logf("dot.dispatch.create: dispatch=%s owner=%s workers=%d rejected=%d",
 		record.DispatchID, params.OwnerDotID, len(record.Workers), len(rejections))
 	if len(rejections) > 0 {
-		// 这一批里有人没派出去：明确报错（点名 Worker / role / 原因），并说明同批
+		// 这一批里有人没派出去：明确报错（点名 Worker / role 或 plugin / 原因），并说明同批
 		// 其它 Worker 已经照常派发——一个失败不阻断整批，但错误绝不藏进回执。
-		return nil, dispatchRoleRejectionError(rejections, len(plans), record.DispatchID)
+		return nil, dispatchWorkerRejectionError(rejections, len(plans), record.DispatchID)
 	}
 	// 新派发单立即广播给打开着该 Dot 的前端，右栏看板无需刷新即可出现 running Worker。
 	s.publishBoardEvent(contracthub.MethodBoardEvent, "", map[string]any{

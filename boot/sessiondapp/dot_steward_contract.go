@@ -141,6 +141,7 @@ var dotStewardToolWhitelist = map[string]struct{}{
 	"job_kill":             {},
 	"job_close":            {},
 	"get_time":             {},
+	"plugins_list":         {},
 	"read_tool_result":     {},
 	"read_plan":            {},
 	"read_compressed_turn": {},

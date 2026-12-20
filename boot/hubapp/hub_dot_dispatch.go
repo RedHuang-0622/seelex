@@ -45,6 +45,7 @@ func dispatchViewOf(rec storedot.TaskDispatch) dto.TaskDispatchKVView {
 		workers = append(workers, dto.WorkerAssignmentView{
 			WorkerSessionID:   worker.WorkerSessionID,
 			RoleID:            worker.RoleID,
+			Plugin:            worker.Plugin,
 			TargetWorkspaceID: worker.TargetWorkspaceID,
 			WorktreePath:      worker.WorktreePath,
 			Status:            worker.Status,
@@ -99,6 +100,7 @@ func (p *hubDispatchPort) Create(ctx context.Context, input apphub.DispatchCreat
 		workers = append(workers, storedot.WorkerAssignment{
 			WorkerSessionID:   input.WorkerSessionIDs[i],
 			RoleID:            spec.RoleID,
+			Plugin:            spec.Plugin,
 			TargetWorkspaceID: spec.TargetWorkspaceID,
 			Status:            storedot.WorkerRunning,
 			DeliveryReadState: storedot.ReadStateNone,
@@ -124,21 +126,22 @@ func (p *hubDispatchPort) Create(ctx context.Context, input apphub.DispatchCreat
 	return dispatchViewOf(rec), nil
 }
 
-// WorkerRoleOf 按 Worker 会话反查派工账本里的生效角色（Agent Profile id）。
-// 账本反向索引是磁盘事实，hub 重启后仍能按原角色拉起 Worker。
-func (p *hubDispatchPort) WorkerRoleOf(_ context.Context, workerSessionID string) (string, bool, error) {
+// WorkerBindingOf 按 Worker 会话单次反查派工账本里的生效角色（Agent Profile id）与
+// 生效插件名（旧账本缺 plugin 读成 default）。账本反向索引是磁盘事实，hub 重启后
+// 仍能按原角色/插件拉起 Worker。
+func (p *hubDispatchPort) WorkerBindingOf(_ context.Context, workerSessionID string) (string, string, bool, error) {
 	workerSessionID = strings.TrimSpace(workerSessionID)
 	if workerSessionID == "" {
-		return "", false, nil
+		return "", "", false, nil
 	}
 	lookup, ok, err := p.store.FindDispatchByWorker(p.dataRoot, workerSessionID)
 	if err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
 	if !ok {
-		return "", false, nil
+		return "", "", false, nil
 	}
-	return strings.TrimSpace(lookup.Worker.RoleID), true, nil
+	return strings.TrimSpace(lookup.Worker.RoleID), dto.EffectiveWorkerPlugin(lookup.Worker.Plugin), true, nil
 }
 
 // List 是 S14 的看板读面：同 Dot 跨窗口共享直读；跨 Dot 直读结构性拒绝。
@@ -186,7 +189,10 @@ func (p *hubDispatchPort) BeginCancel(ctx context.Context, actorDotID, dispatchI
 	}
 	views := make([]dto.WorkerAssignmentView, 0, len(active))
 	for _, worker := range active {
-		views = append(views, dto.WorkerAssignmentView{WorkerSessionID: worker.WorkerSessionID, WorktreePath: worker.WorktreePath, Status: worker.Status})
+		views = append(views, dto.WorkerAssignmentView{
+			WorkerSessionID: worker.WorkerSessionID, Plugin: worker.Plugin,
+			WorktreePath: worker.WorktreePath, Status: worker.Status,
+		})
 	}
 	return views, false, nil
 }

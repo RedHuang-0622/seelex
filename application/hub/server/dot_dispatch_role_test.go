@@ -54,7 +54,7 @@ func TestPlanDispatchWorkersRejectsUnknownRoleButKeepsBatch(t *testing.T) {
 		{RoleID: "no-such-role", TargetWorkspaceID: "ws-b", TaskPrompt: "活 B"},
 		{RoleID: "", TargetWorkspaceID: "ws-c", TaskPrompt: "活 C"},
 	}
-	plans, rejections, err := planDispatchWorkers(workers, dispatchRoleResolverForTest)
+	plans, rejections, err := planDispatchWorkers(workers, dispatchRoleResolverForTest, nil)
 	if err != nil {
 		t.Fatalf("planDispatchWorkers: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestPlanDispatchWorkersDistinguishesMissingFromNotDispatchable(t *testing.T
 		{RoleID: "no-such-role", TargetWorkspaceID: "ws-a", TaskPrompt: "活 A"},
 		{RoleID: "main-agent", TargetWorkspaceID: "ws-b", TaskPrompt: "活 B"},
 	}
-	_, rejections, err := planDispatchWorkers(workers, dispatchRoleResolverForTest)
+	_, rejections, err := planDispatchWorkers(workers, dispatchRoleResolverForTest, nil)
 	if err != nil {
 		t.Fatalf("planDispatchWorkers: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestPlanDispatchWorkersWithoutResolverKeepsRequest(t *testing.T) {
 	workers := []contracthub.DotDispatchWorkerSpec{
 		{RoleID: "backend-coding", TargetWorkspaceID: "ws-a", TaskPrompt: "活 A"},
 	}
-	plans, rejections, err := planDispatchWorkers(workers, nil)
+	plans, rejections, err := planDispatchWorkers(workers, nil, nil)
 	if err != nil {
 		t.Fatalf("planDispatchWorkers: %v", err)
 	}
@@ -148,7 +148,7 @@ func (b *fakeDispatchBoard) Create(_ context.Context, input apphub.DispatchCreat
 	for i, spec := range input.Workers {
 		view.Workers = append(view.Workers, dto.WorkerAssignmentView{
 			WorkerSessionID: input.WorkerSessionIDs[i], RoleID: spec.RoleID,
-			TargetWorkspaceID: spec.TargetWorkspaceID, Status: "running",
+			Plugin: spec.Plugin, TargetWorkspaceID: spec.TargetWorkspaceID, Status: "running",
 		})
 	}
 	b.view = view
@@ -175,15 +175,15 @@ func (b *fakeDispatchBoard) MarkSpawnFailed(context.Context, string, string, str
 	return nil
 }
 
-func (b *fakeDispatchBoard) WorkerRoleOf(_ context.Context, workerSessionID string) (string, bool, error) {
+func (b *fakeDispatchBoard) WorkerBindingOf(_ context.Context, workerSessionID string) (string, string, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, worker := range b.view.Workers {
 		if worker.WorkerSessionID == workerSessionID {
-			return worker.RoleID, true, nil
+			return worker.RoleID, worker.Plugin, true, nil
 		}
 	}
-	return "", false, nil
+	return "", "", false, nil
 }
 
 // fakeDispatchBinder 记「会话 → 工作区」绑定：派发建档时会写这里，

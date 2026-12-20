@@ -3,6 +3,7 @@ package dotsessiondapp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -142,6 +143,70 @@ func TestDotDispatchWorkersCarryKeyAnchor(t *testing.T) {
 	}
 	if strings.Contains(capture.bodies[0], `"owner_session_id"`) {
 		t.Fatalf("v33 的 owner_session_id 仍在派工请求里：%s", capture.bodies[0])
+	}
+}
+
+// TestDotDispatchWorkersToolAcceptsPluginParam 钉住工具入参增量：workers[] 每项可带
+// 可选 plugin；显式值原样上行，空/全空白按共享 helper 归一为 default。
+func TestDotDispatchWorkersToolAcceptsPluginParam(t *testing.T) {
+	capture := newDispatchCaptureLink()
+	runtime := newStubRuntime()
+	registerDotDispatchWorkersTool(runtime, capture.link)
+	ctx := contracthub.WithTurnDotContext(context.Background(), &contracthub.DotTurnContext{
+		DotID: "dot-1", ChatSessionID: "cs-group",
+	})
+	ctx = toolmemory.WithDotConversation(ctx, "dot-1")
+	ctx = sessiondapp.WithTurnClientMsgIDs(ctx, "cm-plugin")
+	body := `{"instruction_summary":"按插件派活","workers":[` +
+		`{"role_id":"backend-coding","target_workspace_id":"proj-a","task_prompt":"A活","plugin":"software-engineering"},` +
+		`{"role_id":"backend-coding","target_workspace_id":"proj-b","task_prompt":"B活"},` +
+		`{"role_id":"backend-coding","target_workspace_id":"proj-c","task_prompt":"C活","plugin":"   "}]}`
+	if _, err := callToolCtx(t, runtime, ctx, "dot_dispatch_workers", body); err != nil {
+		t.Fatalf("dot_dispatch_workers: %v", err)
+	}
+	if len(capture.methods) != 1 || capture.methods[0] != contracthub.MethodDotDispatchCreate {
+		t.Fatalf("应调用 dot.dispatch.create：%v", capture.methods)
+	}
+	var params contracthub.DotDispatchCreateParams
+	if err := json.Unmarshal([]byte(capture.bodies[0]), &params); err != nil {
+		t.Fatalf("解码: %v", err)
+	}
+	if len(params.Workers) != 3 {
+		t.Fatalf("workers 数量 = %d：%+v", len(params.Workers), params.Workers)
+	}
+	want := []string{"software-engineering", "default", "default"}
+	for i, plugin := range want {
+		if params.Workers[i].Plugin != plugin {
+			t.Fatalf("第 %d 个 Worker plugin = %q，want %q", i+1, params.Workers[i].Plugin, plugin)
+		}
+	}
+}
+
+// TestDotDispatchWorkersErrorMentionsAvailablePlugins 钉住工具层不维护第二份插件
+// 名单：hub 返回的未知插件错误（含可用插件列表与重派提示）原样转发给 Dot。
+func TestDotDispatchWorkersErrorMentionsAvailablePlugins(t *testing.T) {
+	hubErr := errors.New(`dot.dispatch.create: 第 1 个 Worker（目标工作区 proj-a，plugin="ghost"）插件不成立：` +
+		`plugin "ghost" 未安装；可用插件: default, software-engineering；请用已安装插件重派`)
+	capture := &dispatchCaptureLink{}
+	capture.link = &stewardBoardLink{callOverride: func(_ string, _ any) (string, error) {
+		return "", hubErr
+	}}
+	runtime := newStubRuntime()
+	registerDotDispatchWorkersTool(runtime, capture.link)
+	ctx := contracthub.WithTurnDotContext(context.Background(), &contracthub.DotTurnContext{
+		DotID: "dot-1", ChatSessionID: "cs-group",
+	})
+	ctx = toolmemory.WithDotConversation(ctx, "dot-1")
+	ctx = sessiondapp.WithTurnClientMsgIDs(ctx, "cm-ghost")
+	body := `{"workers":[{"role_id":"backend-coding","target_workspace_id":"proj-a","task_prompt":"A活","plugin":"ghost"}]}`
+	_, err := callToolCtx(t, runtime, ctx, "dot_dispatch_workers", body)
+	if err == nil {
+		t.Fatal("hub 拒绝未知插件时必须把错误转发给 Dot")
+	}
+	for _, want := range []string{"第 1 个 Worker", "proj-a", "ghost", "default", "software-engineering", "重派"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("转发错误缺 %q：%v", want, err)
+		}
 	}
 }
 

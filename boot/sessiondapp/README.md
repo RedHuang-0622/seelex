@@ -73,6 +73,19 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   （`session_spawn` / `job_*` / `goal_milestone`，`dot-session` 由 `DotChildSessionPortFactory`
   注入派工账本实现），`subsession` 角色不装下级派发工具（`NestingGate`）。
   原 `ConfigureTeamwork` 与 `AssembleTeamwork` 已随 B10b 整体删除。
+- **Worker 插件选择（2026-12-20）**：`worker` 角色的 `TeammateWiring.WorkerPlugin`
+  来自 `hostspec.Spec.WorkerPlugin`（旧 spec 空 → `dto.EffectiveWorkerPlugin` 落到
+  `default`），且 `Plugins` 固定为单元素 `[plugin]`（Agent Profile 的 `plugins` 不
+  覆盖 Worker 选择）。`Serve` 把生效插件传入装配主体；`sessiond_assembly.go` 在
+  `InitPluginSystem` + `ActivateDefaultPlugin` 之后调用
+  `plugin.Manager.Activate(plugin)`（同时切 visibility 与 `skill.Registry.activePlugin`；
+  插件不存在启动显式失败、不静默回退），保证 Worker 的系统提示词技能目录、
+  `skill_activate` 候选与工具面 include/exclude 全部同源。委派面继续隐藏
+  `switch_plugin`/`switch_mode`/`skill_activate`，Worker 运行期不能自行切插件。
+- **Dot 纯管家插件目录（2026-12-20）**：`RegisterPluginsListTool` 从插件自迭代工具
+  抽成唯一共享注册函数；`StewardToolWhitelist` 装配分支注册它并加入
+  `dotStewardToolWhitelist`，让管家用既有 `plugins_list` 查看已装插件后自适应选择
+  Worker 插件（不新建第二份目录/白名单工具）。
 - **Dot master 装配（v26）**：`--role=session` + `--spec`（spec.dot 必填，缺 parent/task/lease）= master 宿主：身份包走与 teammate 同一份 `applyTeammateWiring`，回合执行器是 `MasterTurnRunner`（只带能力轴——root 主体不套员工权限轴），`host.register` 自报 `pinned`（C-3，板侧复用 user_pinned 记账），装配事实落会话首事件（role=session / member_kind=dot / dot 身份 / spec_hash）。
 - **数据根装配与同源比对**：`RunSessiond` 把 `-store` 按启动根绝对化一次，启动首行回显
   `session storage root=<abs>`，并用 `internal/startup.CheckSessionRootMarker` 与 hub 写在

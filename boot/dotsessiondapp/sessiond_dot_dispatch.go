@@ -8,6 +8,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/backend/tool/dotchat"
 	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -77,6 +78,7 @@ func registerDotTaskBoardTool(runtime dotToolRegister, link *stewardBoardLink) {
 
 type dispatchWorkerSpec struct {
 	RoleID            string `json:"role_id"`
+	Plugin            string `json:"plugin,omitempty"`
 	TargetWorkspaceID string `json:"target_workspace_id"`
 	TaskPrompt        string `json:"task_prompt"`
 }
@@ -92,7 +94,11 @@ func registerDotDispatchWorkersTool(runtime dotToolRegister, link *stewardBoardL
 		"把当前这条用户指令派发为一到多个 Worker 任务会话（每个 Worker 挂载一个目标项目，"+
 			"看代码/改代码的执行体；你只管路由与汇报）。派发即订阅：Worker 完工/失败/撞权限墙时，"+
 			"看板自动置 unread 并广播前端。task_prompt 必须自含该 Worker 的活（目标、边界、完成判据），"+
-			"不要依赖其它 Worker 的中间产物；范围不清时先 dot_roster 查名录、在群里和同事商定边界。",
+			"不要依赖其它 Worker 的中间产物；范围不清时先 dot_roster 查名录、在群里和同事商定边界。"+
+			"每个 worker 可给可选 plugin（该 Worker 的当前激活插件名；省略/空=default）；"+
+			"需要按任务选择插件时先调用 plugins_list 查看已安装插件及描述；"+
+			"插件名不存在会在派发前报错且该 Worker 不建会话/不落账（错误里给出可用插件），"+
+			"请按错误里的可用插件列表重派该 Worker。",
 		map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -103,6 +109,7 @@ func registerDotDispatchWorkersTool(runtime dotToolRegister, link *stewardBoardL
 						"type": "object",
 						"properties": map[string]interface{}{
 							"role_id":             map[string]interface{}{"type": "string", "description": "工种（backend/frontend/test 等）"},
+							"plugin":              map[string]interface{}{"type": "string", "description": "该 Worker 的当前激活插件名；省略/空=default；可先 plugins_list 查看已装插件；未知插件会在派发前报错并提示重派"},
 							"target_workspace_id": map[string]interface{}{"type": "string", "description": "该 Worker 挂载的项目工作区"},
 							"task_prompt":         map[string]interface{}{"type": "string", "description": "该 Worker 的任务首回合（自含目标/边界/完成判据）"},
 						},
@@ -135,6 +142,7 @@ func registerDotDispatchWorkersTool(runtime dotToolRegister, link *stewardBoardL
 			for _, worker := range input.Workers {
 				specs = append(specs, contracthub.DotDispatchWorkerSpec{
 					RoleID:            worker.RoleID,
+					Plugin:            dto.EffectiveWorkerPlugin(worker.Plugin),
 					TargetWorkspaceID: worker.TargetWorkspaceID,
 					TaskPrompt:        worker.TaskPrompt,
 				})

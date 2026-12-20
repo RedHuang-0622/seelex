@@ -117,6 +117,9 @@ type LaunchRequest struct {
 	// 由 hub 从派工账本反查后随启动请求交给 launcher；launcher 按该 profile 生成
 	// 顶层 Worker spec，使 Worker 以角色装配面（提示词/插件/工具策略）运行。
 	WorkerRole string `json:"worker_role,omitempty"`
+	// WorkerPlugin 是 Dot 派工 Worker 的生效插件名（由账本反查，空账本旧值已按
+	// default 生效）；launcher 以 [plugin] 覆盖 profile.plugins 并写入 worker spec。
+	WorkerPlugin string `json:"worker_plugin,omitempty"`
 }
 
 // HostLauncher 是"把 seelex-sessiond 拉起来"的端口。

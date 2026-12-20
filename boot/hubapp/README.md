@@ -28,7 +28,12 @@ owner、观察者、debug 面、hub-owned tray 和关闭顺序。托盘只管理
   S13 Worker 终态结算（磁盘反向索引定位订阅看板 + 权限墙回执分类）、裁决 14 人类锚点
   实证（ProviderRoleForEvent 唯一判据）、S22 刹停账本落点、T-RESUME 冷启动自愈
   （`dispatchRecoveryGrace` 宽限窗 + `Server.HasLiveHost` 探针）。spawn/中断/续跑回合
-  的 hub 机械在 server 层（板是唯一派发咽喉）。
+  的 hub 机械在 server 层（板是唯一派发咽喉）。`WorkerBindingOf` 单次账本反查同时
+  返回生效 `role_id` 与 `plugin`（空/旧账本按 `default`），Wake 两格一并带进
+  `LaunchRequest`；看板投影 `WorkerAssignmentView.Plugin` 同步可见。
+- `hub_roles.go`：派发期校验面的两个轻量实现——`ResolveSubagentRole`（Agent Profile）
+  与 `newHubWorkerPluginCatalog`（`apphub.WorkerPluginCatalog`，复用
+  `lookupInstalledPlugin` 这份唯一插件解析实现列出已装插件名，供未知插件派发前拒绝）。
 - `hub_legacy_project_migrate.go`：M1 空项目（`project-e3b0c44298fc1c14`）存量
   `framework-events.json`（按 seq 去重合并 + `.migrated` 标记）与 `session-meta.json`
   （`.bak` 备份 + 迁入绑定项目）的幂等启动归并器；另含 M3 `MigrateLegacyRuntimeDirs`
@@ -71,6 +76,9 @@ owner、观察者、debug 面、hub-owned tray 和关闭顺序。托盘只管理
   2026-12-20 起第四个分支是 Dot 派工 Worker：`LaunchRequest.WorkerRole` 非空时以
   `--role=worker` + `<数据根>/worker/specs/<sessionID>.json`（TeamMember 来自账本
   role_id 的 Agent Profile；顶层 surface=hub、无 parent）拉起，Worker 不写父子拓扑。
+  Worker spec 以 `LaunchRequest.WorkerPlugin` 为插件权威（空→default），把
+  `TeamMember.Plugins` 覆写成单元素 `[plugin]` 并写入 `worker_plugin`（Agent Profile
+  仍提供 role_name/system_prompt/tools_policy/model_policy，不覆盖 Worker 插件选择）。
   该文件的启动命令分流因此有四个分支：普通会话 / Dot 会话 / 下级会话 / Worker。
 - `hub.go` 的 `RunHub` 把权威数据根写入 `<stateDir>/session-root.json`（hub 是首写方），
   已有记录与本次解析不一致时显式拒绝并点名两个根；直接调用 `RunHub`（无 launcher）

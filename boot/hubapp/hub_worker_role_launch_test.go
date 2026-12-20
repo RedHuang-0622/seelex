@@ -18,9 +18,10 @@ import (
 func TestWorkerLaunchUsesProfileSpecAndRole(t *testing.T) {
 	launcher := newChildLauncher(t)
 	_, args, err := launcher.buildLaunchCommand(context.Background(), apphub.LaunchRequest{
-		SessionID:   "worker-1",
-		WorkspaceID: "ws-1",
-		WorkerRole:  "backend-coding",
+		SessionID:    "worker-1",
+		WorkspaceID:  "ws-1",
+		WorkerRole:   "backend-coding",
+		WorkerPlugin: "software-engineering",
 	})
 	if err != nil {
 		t.Fatalf("buildLaunchCommand(worker): %v", err)
@@ -56,8 +57,11 @@ func TestWorkerLaunchUsesProfileSpecAndRole(t *testing.T) {
 	if spec.TeamMember.RoleName != "backend-coding" {
 		t.Fatalf("worker spec role_name = %q，want backend-coding", spec.TeamMember.RoleName)
 	}
-	if len(spec.TeamMember.Plugins) == 0 || spec.TeamMember.Plugins[0] != "software-engineering" {
-		t.Fatalf("worker spec plugins 未按 profile 装配：%v", spec.TeamMember.Plugins)
+	if spec.WorkerPlugin != "software-engineering" {
+		t.Fatalf("worker spec worker_plugin = %q，want software-engineering", spec.WorkerPlugin)
+	}
+	if len(spec.TeamMember.Plugins) != 1 || spec.TeamMember.Plugins[0] != "software-engineering" {
+		t.Fatalf("worker spec plugins 应以所选插件为准：%v", spec.TeamMember.Plugins)
 	}
 	if spec.TeamMember.SystemPrompt == "" || spec.TeamMember.ToolsPolicy != "readwrite" {
 		t.Fatalf("worker spec 提示词/工具策略未按 profile 装配：prompt=%d tools=%q",
@@ -70,6 +74,62 @@ func TestWorkerLaunchUsesProfileSpecAndRole(t *testing.T) {
 	}
 	if shared.SessiondRoleWorker != "worker" {
 		t.Fatalf("worker 角色常量漂移：%q", shared.SessiondRoleWorker)
+	}
+}
+
+// TestWorkerSpecCarriesPluginAndSinglePluginFace 钉住 launcher 的 Worker 插件权威：
+//   - request.WorkerPlugin 为空 → 生效 default（旧请求/旧账本兼容）；
+//   - Agent Profile 的 plugins（backend-coding 带 software-engineering）不得覆盖
+//     Worker 选择；role_name/system_prompt/tools_policy 仍来自 Agent Profile；
+//   - TeamMember.Plugins 恒为单元素 [生效插件]。
+func TestWorkerSpecCarriesPluginAndSinglePluginFace(t *testing.T) {
+	launcher := newChildLauncher(t)
+	for _, tc := range []struct {
+		name   string
+		req    string
+		plugin string
+	}{
+		{name: "empty→default", req: "", plugin: "default"},
+		{name: "explicit default beats profile plugins", req: "default", plugin: "default"},
+		{name: "explicit software-engineering", req: "software-engineering", plugin: "software-engineering"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, args, err := launcher.buildLaunchCommand(context.Background(), apphub.LaunchRequest{
+				SessionID: "worker-plugin-1", WorkspaceID: "ws-1",
+				WorkerRole: "backend-coding", WorkerPlugin: tc.req,
+			})
+			if err != nil {
+				t.Fatalf("buildLaunchCommand: %v", err)
+			}
+			specPath := ""
+			for _, arg := range args {
+				if strings.HasPrefix(arg, "--spec=") {
+					specPath = strings.TrimPrefix(arg, "--spec=")
+				}
+			}
+			if specPath == "" {
+				t.Fatalf("worker 启动缺少 --spec：%v", args)
+			}
+			raw, err := os.ReadFile(specPath)
+			if err != nil {
+				t.Fatalf("读 spec: %v", err)
+			}
+			var spec hostspec.Spec
+			if err := json.Unmarshal(raw, &spec); err != nil {
+				t.Fatalf("解析 spec: %v", err)
+			}
+			if spec.WorkerPlugin != tc.plugin {
+				t.Fatalf("worker_plugin = %q，want %q", spec.WorkerPlugin, tc.plugin)
+			}
+			if len(spec.TeamMember.Plugins) != 1 || spec.TeamMember.Plugins[0] != tc.plugin {
+				t.Fatalf("TeamMember.Plugins 必须是单元素 [%q]，实得 %v", tc.plugin, spec.TeamMember.Plugins)
+			}
+			if spec.TeamMember.RoleName != "backend-coding" || spec.TeamMember.SystemPrompt == "" ||
+				spec.TeamMember.ToolsPolicy != "readwrite" {
+				t.Fatalf("Agent Profile 的 role_name/system_prompt/tools_policy 不得被插件选择覆盖：%+v",
+					spec.TeamMember)
+			}
+		})
 	}
 }
 

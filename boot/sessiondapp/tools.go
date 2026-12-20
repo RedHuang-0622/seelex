@@ -665,6 +665,45 @@ func RegisterPluginSwitchTools(
 	runtime.RegisterTool("switch_mode", "兼容工具：等价于 switch_plugin", legacySchema, handler)
 }
 
+// RegisterPluginsListTool 注册 plugins_list（已加载插件目录的唯一渲染/注册实现）：
+// 产品工具面（RegisterPluginSelfTools）与 Dot 纯管家（自适应选择 Worker 插件）共用
+// 这一份输出形状：name / description / active / include / exclude / skills / mcp_servers。
+func RegisterPluginsListTool(runtime *assemble.Runtime, plugins *plugin.Manager) {
+	runtime.RegisterTool(
+		"plugins_list",
+		"列出全部已加载插件及其描述、激活态、include/exclude、skills 与 MCP server 清单。",
+		map[string]interface{}{"type": "object", "properties": map[string]interface{}{}},
+		func(ctx context.Context, _ string) (string, error) {
+			type pluginView struct {
+				Name        string   `json:"name"`
+				Description string   `json:"description,omitempty"`
+				Active      bool     `json:"active"`
+				Include     []string `json:"include,omitempty"`
+				Exclude     []string `json:"exclude,omitempty"`
+				Skills      []string `json:"skills,omitempty"`
+				MCPServers  []string `json:"mcp_servers,omitempty"`
+			}
+			active, _ := plugins.Current()
+			views := make([]pluginView, 0)
+			for _, p := range plugins.All() {
+				view := pluginView{
+					Name: p.Name, Description: p.Description, Active: active.Name == p.Name,
+					Include: p.Include, Exclude: p.Exclude,
+				}
+				for _, s := range p.Skills {
+					view.Skills = append(view.Skills, s.Name)
+				}
+				for _, server := range p.MCPServers {
+					view.MCPServers = append(view.MCPServers, server.Name)
+				}
+				views = append(views, view)
+			}
+			encoded, err := json.Marshal(views)
+			return string(encoded), err
+		},
+	)
+}
+
 // RegisterPluginSelfTools 注册插件/技能/MCP 的自迭代工具族：
 // 创建（写盘）→ 加载（reload）→ 列表查看，闭环让 main agent 可以自己扩展
 // 运行时能力。plugin 与 skill 的写盘都**不改变运行时状态**，由 plugins_reload
@@ -740,39 +779,7 @@ func RegisterPluginSelfTools(runtime *assemble.Runtime, plugins *plugin.Manager)
 	)
 
 	// ── plugins_list ───────────────────────────────────────────────
-	runtime.RegisterTool(
-		"plugins_list",
-		"列出全部已加载插件及其描述、激活态、include/exclude、skills 与 MCP server 清单。",
-		map[string]interface{}{"type": "object", "properties": map[string]interface{}{}},
-		func(ctx context.Context, _ string) (string, error) {
-			type pluginView struct {
-				Name        string   `json:"name"`
-				Description string   `json:"description,omitempty"`
-				Active      bool     `json:"active"`
-				Include     []string `json:"include,omitempty"`
-				Exclude     []string `json:"exclude,omitempty"`
-				Skills      []string `json:"skills,omitempty"`
-				MCPServers  []string `json:"mcp_servers,omitempty"`
-			}
-			active, _ := plugins.Current()
-			views := make([]pluginView, 0)
-			for _, p := range plugins.All() {
-				view := pluginView{
-					Name: p.Name, Description: p.Description, Active: active.Name == p.Name,
-					Include: p.Include, Exclude: p.Exclude,
-				}
-				for _, s := range p.Skills {
-					view.Skills = append(view.Skills, s.Name)
-				}
-				for _, server := range p.MCPServers {
-					view.MCPServers = append(view.MCPServers, server.Name)
-				}
-				views = append(views, view)
-			}
-			encoded, err := json.Marshal(views)
-			return string(encoded), err
-		},
-	)
+	RegisterPluginsListTool(runtime, plugins)
 
 	// ── skill_create ───────────────────────────────────────────────
 	runtime.RegisterTool(

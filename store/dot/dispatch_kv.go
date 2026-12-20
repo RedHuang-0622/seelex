@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
@@ -84,8 +85,10 @@ type DispatchKey struct {
 
 // WorkerAssignment 是 V 里一个 Worker 的执行与交付状态行。
 type WorkerAssignment struct {
-	WorkerSessionID   string `json:"worker_session_id"`
-	RoleID            string `json:"role_id,omitempty"`
+	WorkerSessionID string `json:"worker_session_id"`
+	RoleID          string `json:"role_id,omitempty"`
+	// Plugin 是该 Worker 的生效插件名（空输入落账为 default；旧账本缺字段读出按 default）。
+	Plugin            string `json:"plugin,omitempty"`
 	TargetWorkspaceID string `json:"target_workspace_id,omitempty"`
 	WorktreePath      string `json:"worktree_path,omitempty"`
 	Status            string `json:"status"`
@@ -156,6 +159,7 @@ func normalizeDispatch(rec TaskDispatch) (TaskDispatch, error) {
 	for i := range rec.Workers {
 		worker := &rec.Workers[i]
 		worker.WorkerSessionID = strings.TrimSpace(worker.WorkerSessionID)
+		worker.Plugin = dto.EffectiveWorkerPlugin(worker.Plugin)
 		worker.Status = strings.TrimSpace(worker.Status)
 		worker.DeliveryReadState = strings.TrimSpace(worker.DeliveryReadState)
 		if worker.WorkerSessionID == "" {
@@ -626,6 +630,10 @@ func readDispatchFold(dataRoot, ownerDotID string) (map[string]TaskDispatch, err
 				break
 			}
 			return nil, fmt.Errorf("store/dot: decode dispatch row: %w", err)
+		}
+		// 旧账本行没有 plugin 字段：读面按共享 helper 落到 default（不失败、不回退别名）。
+		for i := range rec.Workers {
+			rec.Workers[i].Plugin = dto.EffectiveWorkerPlugin(rec.Workers[i].Plugin)
 		}
 		fold[rec.DispatchID] = rec
 	}

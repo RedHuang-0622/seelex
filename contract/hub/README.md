@@ -27,7 +27,7 @@
 | `board.go` | `SessionState` 六态、`BusyReason` / `PinReason` 五条不可淘汰理由（D14）、`ObservationFilter`、`Observation`、`SessionEntry`（含 2026-12-11 F4 的可选读时投影格 `status` / `approval_count` / `unread` / `failure_kind`；缺字段 = 没有事实，不是"空闲/未读=false"）。v33 的 `parent_session_id` 已在 v34 删除，旧键解码时忽略 |
 | `session.go` | `session.create/resume/evict/pin/unpin` 的参数与回执；`SessionCreateParams.Child`（`ChildLaunchParams`，v34）：出现即「作为调用方的下级建档」，上级由板子从连接身份取，不从参数取 |
 | `subsession.go` | 子会话与 `execution.subagent_list` 读面形状；`SubsessionSummary` 自 v34 起带 board 读数 `session_id` / `title` / `status` / `last_turn_status` / `milestone_id`（全部可省略，缺 = 没有上报） |
-| `dot_dispatch.go` | `dot.dispatch.{create,list,cancel,resume}` 的参数与回执；Worker 与 Dot master 的关系在派工账本，参数里没有父会话（v33 的 `owner_session_id` 已删） |
+| `dot_dispatch.go` | `dot.dispatch.{create,list,cancel,resume}` 的参数与回执；Worker 与 Dot master 的关系在派工账本，参数里没有父会话（v33 的 `owner_session_id` 已删）；`DotDispatchWorkerSpec` 可选携带 `plugin`（空=default，存在性与默认化由 hub 派发期与 `contract/dto.EffectiveWorkerPlugin` 唯一判定） |
 | `hostevents.go` | 宿主事件词表与 `HostEvent` 形状；F4 增三种**板消费型**观察：`session.status`（`SessionStatusObservation`）、`session.status.viewed`、`session.status.forget`——它们进状态账本，不进会话时间线 |
 | `errors.go` | 13 个协议错误码 + `ProtocolError{code,message,remedy,data}`；本地拒绝码 `UNKNOWN_METHOD` 不在 13 个之内 |
 | `methods.go` | §3 四张表的方法常量与方向查询（驱动↔板、宿主↔板，v35 起方法总数为 107），未知方法一律拒绝 |

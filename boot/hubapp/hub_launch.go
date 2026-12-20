@@ -368,7 +368,10 @@ func (l *SessiondLauncher) resolveProfileMember(profileID, toolsPolicy string) (
 
 // writeWorkerSpec 生成 Dot 派工 Worker 的顶层启动 spec：TeamMember 来自账本 role_id
 // 对应的 Agent Profile；执行面是 hub 顶层会话（surface=hub、无 parent_upid、无 Dot
-// 身份、无 task/lease）。spec 读完即删（与 child/master spec 同一纪律）。
+// 身份、无 task/lease）。Worker 的生效插件以 request.WorkerPlugin 为权威（空→default），
+// 覆盖 Agent Profile 的 plugins（profile 继续提供 role_name/system_prompt/tools_policy/
+// model_policy）；TeamMember.Plugins 恒为单元素 [plugin]，worker_plugin 一并搬运。
+// spec 读完即删（与 child/master spec 同一纪律）。
 func (l *SessiondLauncher) writeWorkerSpec(request apphub.LaunchRequest, workspaceID string) (string, error) {
 	profileID := strings.TrimSpace(request.WorkerRole)
 	if profileID == "" {
@@ -378,8 +381,11 @@ func (l *SessiondLauncher) writeWorkerSpec(request apphub.LaunchRequest, workspa
 	if err != nil {
 		return "", err
 	}
+	effectivePlugin := dto.EffectiveWorkerPlugin(request.WorkerPlugin)
+	member.Plugins = []string{effectivePlugin}
 	spec := hostspec.Spec{
-		TeamMember: member,
+		TeamMember:   member,
+		WorkerPlugin: effectivePlugin,
 		Execution: hostspec.Execution{
 			Surface:           "hub",
 			SessionID:         strings.TrimSpace(request.SessionID),
