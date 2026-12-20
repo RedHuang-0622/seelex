@@ -19,6 +19,7 @@ import (
 type Config struct {
 	Platforms struct {
 		Telegram *TelegramConfig `yaml:"telegram" json:"telegram"`
+		WeChat   *WeChatConfig   `yaml:"wechat" json:"wechat"`
 	} `yaml:"platforms" json:"platforms"`
 }
 
@@ -41,10 +42,19 @@ func LoadConfig(path string) (Config, error) {
 	return config, nil
 }
 
-// BuildAdapter 按配置装配首个可用平台适配器（N1：首发一个平台）。
+// BuildAdapter 按配置装配首个可用平台适配器（一次驱动只装配一个平台）。
+// 同时配置 telegram 与 wechat 时显式报错，不做静默优先级选择。
 func BuildAdapter(config Config) (Adapter, error) {
-	if telegram := config.Platforms.Telegram; telegram != nil {
+	telegram := config.Platforms.Telegram
+	wechat := config.Platforms.WeChat
+	switch {
+	case telegram != nil && wechat != nil:
+		return nil, fmt.Errorf("im: 同时配置了 platforms.telegram 与 platforms.wechat；一次驱动只装配一个平台，请只保留一个平台配置")
+	case telegram != nil:
 		return NewTelegramAdapter(*telegram)
+	case wechat != nil:
+		return NewWechatAdapter(*wechat)
+	default:
+		return nil, fmt.Errorf("im: 配置里没有可用平台（支持 platforms.telegram / platforms.wechat；渠道绑定在 dot 注册表，不在这里）")
 	}
-	return nil, fmt.Errorf("im: 配置里没有可用平台（首发支持 platforms.telegram；渠道绑定在 dot 注册表，不在这里）")
 }

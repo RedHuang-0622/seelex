@@ -33,6 +33,18 @@ func (f *fakeAnswers) AnswerInteraction(ctx context.Context, request port.Answer
 	return port.AnswerReceipt{Accepted: true, InteractionID: request.InteractionID, OptionID: request.OptionID}, nil
 }
 
+func (f *fakeAnswers) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.answered)
+}
+
+func (f *fakeAnswers) all() []port.AnswerRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]port.AnswerRequest(nil), f.answered...)
+}
+
 // fakeReads 回一份带 View 投影的快照。
 type fakeReads struct {
 	view string
@@ -106,13 +118,13 @@ func TestApprovalCardNumberedAnswer(t *testing.T) {
 	// 编号回复 → interaction.answer（OptionID 逐字取 options[].id）。
 	adapter.updates <- Incoming{ChatID: "42", MessageID: "4001", SenderID: "7", Text: "2"}
 	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && len(answers.answered) == 0 {
+	for time.Now().Before(deadline) && answers.count() == 0 {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(answers.answered) != 1 {
-		t.Fatalf("裁决提交数 = %d", len(answers.answered))
+	if answers.count() != 1 {
+		t.Fatalf("裁决提交数 = %d", answers.count())
 	}
-	answer := answers.answered[0]
+	answer := answers.all()[0]
 	if answer.SessionID != "s-master" || answer.InteractionID != "card-1" || answer.OptionID != "deny" {
 		t.Fatalf("裁决参数不符：%+v", answer)
 	}
@@ -142,11 +154,11 @@ func TestApprovalCardCancel(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	adapter.updates <- Incoming{ChatID: "42", MessageID: "4003", SenderID: "7", Text: "取消"}
 	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && len(answers.answered) == 0 {
+	for time.Now().Before(deadline) && answers.count() == 0 {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(answers.answered) != 1 || answers.answered[0].OptionID != "__CANCEL__" {
-		t.Fatalf("取消应提交 __CANCEL__：%+v", answers.answered)
+	if answers.count() != 1 || answers.all()[0].OptionID != "__CANCEL__" {
+		t.Fatalf("取消应提交 __CANCEL__：%+v", answers.all())
 	}
 	waitOutgoing(t, adapter, "已作废")
 }

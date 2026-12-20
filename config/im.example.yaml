@@ -7,7 +7,9 @@
 #   - 本文件**永远不含真实 token**；config/im.yaml 不入库、不打日志、不进错误文案；
 #   - 渠道绑定**不在这里**：Dot ↔ 渠道的绑定唯一事实源是 dot 注册表
 #     （`<数据根>/dot/dots.json`，经 GUI 管理面板或 dot.edit 维护）——
-#     本文件只放"平台怎么登录"，两处绑一份必然漂移。
+#     本文件只放"平台怎么登录"，两处绑一份必然漂移；
+#   - 下面同时展示 telegram 与 wechat 两个平台段；实际配置只保留**一个**平台段，
+#     同时配置会被 BuildAdapter 显式拒绝（一次驱动只装配一个平台）。
 
 platforms:
   telegram:
@@ -19,3 +21,20 @@ platforms:
       - "000000000"
     # API 基地址（可选；自托管 bot api server / 测试时覆盖，缺省官方地址）。
     # api_base: "https://api.telegram.org"
+
+  # 个人微信：经**进程外 OneBot v11 WebSocket 网关**桥接（Seelex 不做客户端破解/
+  # DLL Hook/逆向协议）。同时配置 telegram 与 wechat 会显式报错（一次驱动只装配
+  # 一个平台）。
+  wechat:
+    # OneBot v11 正向 WebSocket 网关地址（ws:// 或 wss://；必填）。占位，必须替换。
+    ws_url: "ws://127.0.0.1:3001"
+    # 网关 access_token（可选；仅内存使用，不进日志/错误文案/示例）。占位，必须替换。
+    # 鉴权方式：`Authorization: Bearer <access_token>` 请求头（不放 URL 查询串）。
+    access_token: "REPLACE_WITH_GATEWAY_TOKEN"
+    # 发送者 QQ/user_id 白名单（字符串）。**空 = 全部拒绝**（fail-closed）。
+    # ChatID 形如 private:<user_id> / group:<group_id>（dot 渠道绑定填同一字面量）。
+    allowed_users:
+      - "000000000"
+    # 群号白名单（可选）。**空 = 不额外限制群**（发送者白名单仍必查）；
+    # 非空时只有列出的群号消息会被放行（私聊不受限制）。
+    allowed_groups: []
