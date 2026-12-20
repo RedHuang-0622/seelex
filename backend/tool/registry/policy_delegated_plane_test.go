@@ -18,9 +18,14 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
-// capabilitySwitchToolNames 是「改变能力面本身」的三个工具名。用例不读
-// capabilitySwitchTool 来生成期望值——那样用例只会跟实现一起漂。
-var capabilitySwitchToolNames = []string{"switch_plugin", "switch_mode", "skill_activate"}
+// capabilitySwitchToolNames 是「改变能力面本身」的两个切换工具名（2026-12-20
+// 用户裁决：skill_activate 对委派面可见且可调用，只按角色装配插件范围查找，不再
+// 属于被委派面隐藏集）。用例不读 capabilitySwitchTool 来生成期望值——那样用例
+// 只会跟实现一起漂。
+var capabilitySwitchToolNames = []string{"switch_plugin", "switch_mode"}
+
+// delegatedSkillActivateTool 是委派面必须保留的技能激活入口。
+const delegatedSkillActivateTool = "skill_activate"
 
 // delegatedPlaneCase 是一种跨进程派工单形态（角色 × 派工口径 × 父上限）。
 type delegatedPlaneCase struct {
@@ -46,8 +51,9 @@ func capabilitySwitchProbeTools() []types.Tool {
 	}
 }
 
-// TestPolicyDelegatedPlaneHidesCapabilitySwitchTools 钉住 I3：被委派执行面看不到
-// switch_plugin / switch_mode / skill_activate，干活工具照常可见。PolicyDeps 全空
+// TestPolicyDelegatedPlaneHidesCapabilitySwitchTools 钉住 I3 + 2026-12-20 裁决：
+// 被委派执行面看不到 switch_plugin / switch_mode，但 skill_activate 可见且可调用
+// （激活范围由角色装配插件集合约束），干活工具照常可见。PolicyDeps 全空
 // （ToolFace / PluginFace / PluginFilter 都是 nil）= 权限层与插件层都不收窄——正是
 // "靠 include 兜不住"的那个形态：`default` 不写 include，切换工具仍必须在这里被藏掉。
 func TestPolicyDelegatedPlaneHidesCapabilitySwitchTools(t *testing.T) {
@@ -61,8 +67,13 @@ func TestPolicyDelegatedPlaneHidesCapabilitySwitchTools(t *testing.T) {
 					t.Fatalf("被委派面看得到 %q：visible = %v", hidden, got)
 				}
 			}
-			if len(got) != 2 || got[0] != "read_file" || got[1] != "bash" {
-				t.Fatalf("被委派面的干活工具必须原样保留：visible = %v, want [read_file bash]", got)
+			for _, kept := range []string{delegatedSkillActivateTool, "read_file", "bash"} {
+				if !faceHasName(got, kept) {
+					t.Fatalf("被委派面必须保留 %q：visible = %v", kept, got)
+				}
+			}
+			if len(got) != 3 || got[0] != delegatedSkillActivateTool || got[1] != "read_file" || got[2] != "bash" {
+				t.Fatalf("被委派面可见工具 = %v, want [skill_activate read_file bash]", got)
 			}
 		})
 	}
@@ -86,8 +97,9 @@ func TestPolicyRootPlaneKeepsCapabilitySwitchTools(t *testing.T) {
 }
 
 // TestDelegatedPlanesAgreeOnCapabilitySwitchTools 钉住跨实现一致性（同一份输入跑两遍）：
-// 进程内子代理（SceneScope）与跨进程委派面（派工单 ctx）对三个切换工具必须给出同一
-// 判决。D2 的成因正是这两条路各判各的——SceneScope 那条藏了，派工单那条漏了。
+// 进程内子代理（SceneScope）与跨进程委派面（派工单 ctx）对 switch 工具、skill_activate
+// 与干活工具必须给出同一判决。D2 的成因正是这两条路各判各的——SceneScope 那条藏了，
+// 派工单那条漏了；2026-12-20 后两条路都放行 skill_activate 但继续隐藏 switch_*。
 func TestDelegatedPlanesAgreeOnCapabilitySwitchTools(t *testing.T) {
 	policy := NewPolicy(PolicyDeps{})
 	inProcess := dto.WithSceneScope(context.Background(), dto.SceneScope{SceneID: "s1", Role: dto.RoleSubAgent})
@@ -106,10 +118,10 @@ func TestDelegatedPlanesAgreeOnCapabilitySwitchTools(t *testing.T) {
 					t.Fatalf("%q 对被委派面必须不可见：visible = %v", name, delegatedVisible)
 				}
 			}
-			// 对照：干活工具两边都可见（否则上面的"一致"可能是两个空集相等）。
-			for _, name := range []string{"read_file", "bash"} {
+			// skill_activate 与干活工具两边都必须可见（否则上面的"一致"可能是两个空集相等）。
+			for _, name := range []string{delegatedSkillActivateTool, "read_file", "bash"} {
 				if !faceHasName(inProcessVisible, name) || !faceHasName(delegatedVisible, name) {
-					t.Fatalf("干活工具 %q 必须对两个被委派面都可见：进程内=%v，跨进程=%v",
+					t.Fatalf("工具 %q 必须对两个被委派面都可见：进程内=%v，跨进程=%v",
 						name, inProcessVisible, delegatedVisible)
 				}
 			}

@@ -13,7 +13,10 @@ import (
 
 // SwitchDeps supplies policy, effort, plugin and projection callbacks.
 type SwitchDeps struct {
-	ActivateSkill        func(name string) (model.SkillInfo, error)
+	ActivateSkill func(name string) (model.SkillInfo, error)
+	// ActivateSkillScoped activates a skill from a role's assembled plugin set
+	// (empty plugins = same as ActivateSkill / active plugin).
+	ActivateSkillScoped  func(name string, plugins []string) (model.SkillInfo, error)
 	SetReasoningEffort   func(effort string) error
 	SetLoopLimit         func(limit int) error
 	SetReleaseWindow     func(window int) (int, error)
@@ -84,6 +87,21 @@ func (application *SwitchApplication) ActivateSkill(name string) (model.SkillInf
 		return model.SkillInfo{}, errors.New("service is not initialized")
 	}
 	return application.deps.ActivateSkill(name)
+}
+
+// ActivateSkillScoped activates one Skill from the role's assembled plugin set.
+// Empty plugins falls back to the active-plugin ActivateSkill path (main agent).
+func (application *SwitchApplication) ActivateSkillScoped(name string, plugins []string) (model.SkillInfo, error) {
+	if application == nil {
+		return model.SkillInfo{}, errors.New("service is not initialized")
+	}
+	if len(plugins) == 0 {
+		return application.ActivateSkill(name)
+	}
+	if application.deps.ActivateSkillScoped == nil {
+		return model.SkillInfo{}, errors.New("scoped skill activation is not assembled")
+	}
+	return application.deps.ActivateSkillScoped(name, plugins)
 }
 
 // SetReasoningEffort changes the reasoning effort.

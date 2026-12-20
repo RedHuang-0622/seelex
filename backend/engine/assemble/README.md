@@ -124,6 +124,14 @@ flowchart TB
 `SystemPrompt`：teammate 使用当前角色提示词 + 当前 Plugins 的技能目录；subagent
 重新挂载当前节点 charter / skill blocks。历史正文仍按原记录投影，不重写用户与
 assistant 消息字节。
+
+**角色技能目录与装配提示（2026-12-20）**：`runtime_plugin_face.go` 的
+`TeammateSkillCatalog/TeammateSystemPrompt` 用 `skill.Registry.PluginSkillsFor` 渲染角色装配
+插件集合的技能目录，目录尾句走 `prompt_layer.RenderRoleSkillCatalog`（与主代理目录同源条目
+格式，但声明技能属于本角色装配插件集合、`switch_plugin` 不可用），再追加
+`roleSkillAssemblyNote`：明确“不能切插件，但任务匹配时应调用 `skill_activate` 激活并按正文
+执行，address/root 只用于定位资源”。角色 note 与目录尾句不得互相矛盾（不得声称 active plugin
+或 `switch_plugin changes the list`）；`skill_activate` 在委派面可见且按同一装配集合解析。
   limit 与权限向量的只读聚合。
 > **B10b–e 变更（2026-12-13）**：原 teamwork 执行面（`runtime_teamwork*`、`teamwork_*`）、子进程派发（`runtime_subagent*`、`runtime_subsession_spawner.go`、`runtime_node.go`）与 `workunit` 宿主生命周期装配（`workunit_assembly.go` / `workunit_node.go` / `workunit_team.go` / `runtime_unit_recovery.go`）已整体下线删除，下级会话统一由 hub 与 `backend/tool/registry` 作业契约接管。
 

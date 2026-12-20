@@ -173,6 +173,41 @@ func TestSkillCatalogHintRequiresActivateOnMatch(t *testing.T) {
 	}
 }
 
+// TestRenderRoleSkillCatalogHintMatchesRoleAssembly：角色装配目录的尾句必须说明
+// 技能来自角色装配插件集合、switch_plugin 不可用但可调用 skill_activate，不得与
+// 角色 note 矛盾（不提“active plugin / switch_plugin changes the list”）。
+func TestRenderRoleSkillCatalogHintMatchesRoleAssembly(t *testing.T) {
+	out := pl.RenderRoleSkillCatalog([]model.SkillInfo{{
+		Name: "impl", Description: "按工单落地代码",
+		Address: &model.SkillAddress{SkillFile: "/abs/impl/SKILL.md", RootDir: "/abs/impl"},
+	}})
+	for _, want := range []string{
+		"## Available Skills",
+		"- impl: 按工单落地代码",
+		"\n  address: /abs/impl/SKILL.md",
+		"\n  root: /abs/impl",
+		"activate it with the skill_activate tool before acting",
+		"role's assembled plugin set",
+		"switch_plugin is unavailable here",
+		"address/root",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("role catalog missing %q: %q", want, out)
+		}
+	}
+	for _, contradicting := range []string{
+		"belong to the active plugin",
+		"switch_plugin changes the list",
+	} {
+		if strings.Contains(out, contradicting) {
+			t.Fatalf("role catalog contradicts role note: %q", contradicting)
+		}
+	}
+	if got := pl.RenderRoleSkillCatalog(nil); got != "" {
+		t.Fatalf("empty role catalog must render empty, got %q", got)
+	}
+}
+
 // TestRenderSkillCatalogFoldsAndTruncatesFields：多行折叠为单行（防注入第二个目录段
 // 或内部标记），超长字段按 rune 上限截断并保留省略号；目录字节稳定。
 func TestRenderSkillCatalogFoldsAndTruncatesFields(t *testing.T) {

@@ -48,6 +48,8 @@ flowchart TB
   名字校验 / 可激活性（`goal` 不可激活）/ 命中查询；命中后交给宿主注入的落地动作（压 skill 层 + 会话通知）。
   2026-10-16 随 M5-R-skill **接收者转移**从 `application/assembly/skill_activate.go` 归位（plan §2.5）。
 - `activate_test.go`：激活判据用例（空名 / 不可激活 / 未知技能 / 名字归一 / 未装配技能表）。
+- `role_scope_test.go`：角色装配范围用例（多插件并集/忽略 activePlugin/空集回退/同名先到先得/
+  懒加载正文/角色范围错误文案）。
 
 ## 加载与优先级
 
@@ -59,6 +61,14 @@ flowchart TB
 `address.skill_file/root_dir`（`Prompt` 保持 `json:"-"`）。
 
 Registry 合并 manual 与 loader skills；激活 Plugin 后，只暴露该 Plugin 发布的 skills。Plugin skill 同名覆盖由 plugin scope 决定，不污染 global registry。
+
+**角色装配范围（2026-12-20）**：`VisibleSkillsFor(plugins)` 与 `GetForAssembly(plugins, name)` 是
+「角色装配插件集合 → 技能表/按名查找」的唯一判据：`plugins` 非空时只读这些插件的技能并集
+（`PluginSkillsFor`，忽略全局 `activePlugin`，同名按入参顺序先到先得）；为空时回退到
+`All()`/`Get` 的 activePlugin 既有行为（主代理/未装配宿主兼容）。`GetForAssembly` 会像 `Get`
+一样补全懒加载正文；`Activator` 的 `ActivateDeps.Scope` 只把角色装配范围写进未知技能错误文案。
+`skill_activate` 对委派面（worker/teammate/子代理）可见且可调用，范围由该判据约束；`goal`
+仍不可由模型激活。
 
 ## 安全边界
 
@@ -85,6 +95,8 @@ Registry 合并 manual 与 loader skills；激活 Plugin 后，只暴露该 Plug
 
 - reload 是否保留 manual skills，并按 root priority 确定性覆盖。
 - plugin activate/deactivate 是否原子切换可见集合。
+- 角色范围激活是否始终走 `VisibleSkillsFor/GetForAssembly`（非空装配集合不得回退到
+  activePlugin，空集合必须保持主代理原有行为）；委派面 `switch_plugin` 仍被策略隐藏。
 - front matter body 是否完整保留，resource path 是否 canonical 后再比较。
 - 新格式必须保留已有 Skill 的向后兼容或提供迁移。
 
@@ -137,6 +149,12 @@ go test ./application/assembly/ -run ActivateSkill -count=1   # 门面级集成�
 - `func TestActivateRejectsBadNamesWithoutApplying(t *testing.T)` — TestActivateRejectsBadNamesWithoutApplying：空名 / 不可激活（goal）/ 未知技能都在落地之前拒绝，
 - `func TestActivateNormalizesNameAndApplies(t *testing.T)` — TestActivateNormalizesNameAndApplies：命中时名字先 trim，落地动作恰好一次，并回传技能信息。
 - `func TestActivateWithoutRegistry(t *testing.T)` — TestActivateWithoutRegistry：技能表未装配时给明确错误（不是静默无效）。
+
+### role_scope_test.go
+
+- `func TestRoleScopedSkillLookupUsesAssemblyNotActivePlugin(t *testing.T)`
+- `func TestRoleScopedSkillLookupFirstPluginWinsAndHydratesPrompt(t *testing.T)`
+- `func TestActivatorScopedErrorMessage(t *testing.T)`
 
 ### loader.go
 
@@ -194,4 +212,7 @@ go test ./application/assembly/ -run ActivateSkill -count=1   # 门面级集成�
 - `func (r *Registry) PublishPluginSkills(pluginName string, skills []Skill) error`
 - `func (r *Registry) Count() int`
 - `func (r *Registry) PluginSkillsFor(names []string) []Skill` — PluginSkillsFor 返回**指定插件集合**的技能（按 name 排序；未发布的插件名跳过，
+- `func (r *Registry) VisibleSkillsFor(plugins []string) []Skill` — VisibleSkillsFor 是「角色装配范围 → 技能表」的唯一判据（非空走 PluginSkillsFor，空续 activePlugin All）。
+- `func (r *Registry) GetForAssembly(plugins []string, name string) (Skill, bool)` — GetForAssembly 在角色装配范围内按名查技能并补全懒加载正文。
+- `func hydrateSkill(s Skill) Skill`
 - `func sortedSkills(skills map[string]Skill) []Skill`

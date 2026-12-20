@@ -5,7 +5,8 @@ package e2e
 // 正向 TestSkillDiscoveryGatePositive 证明真实内置插件 + 合规合成 fixture 的目录/地址/
 // when_to_use/可见性/激活/Trusted Active Skill/切插件链路可用；反向
 // TestSkillDiscoveryGateNegative 用表驱动子用例证明越界、缺元数据、坏地址、正文泄露、
-// 隐藏能力面、委派面泄露、exclude 失效与 goal/未知技能都会被门禁抓住。
+// 隐藏能力面、委派面 switch 限制（skill_activate 可见）、exclude 失效与 goal/未知技能
+// 都会被门禁抓住；另含角色装配范围激活与提示词引导门禁用例。
 
 import (
 	"context"
@@ -30,6 +31,7 @@ import (
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	model "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/internal/host"
 	"github.com/RedHuang-0622/seelex/internal/host/sessionadapter"
 	prompt_layer "github.com/RedHuang-0622/seelex/kernel/prompt"
 	"github.com/RedHuang-0622/seelex/kernel/state"
@@ -305,21 +307,12 @@ func gateSkillInfos(skills []skill.Skill) []model.SkillInfo {
 	return infos
 }
 
-type gateSkillLookup struct{ registry *skill.Registry }
-
-func (lookup gateSkillLookup) Get(name string) (model.SkillInfo, bool) {
-	item, ok := lookup.registry.Get(name)
-	if !ok {
-		return model.SkillInfo{}, false
-	}
-	return item.ToInfo(), true
-}
-
 func gateRegisterSkillActivate(t *testing.T, runtime *assemble.Runtime, reg *skill.Registry) {
 	t.Helper()
-	activator := skill.NewActivator(skill.ActivateDeps{Skills: gateSkillLookup{registry: reg}})
-	sessiondapp.RegisterSkillActivateTool(runtime, reg, func(name string) (skill.Skill, error) {
-		info, err := activator.Activate(name)
+	port := host.NewSkillActivationPort()
+	skillsPort := host.SkillPort{Registry: reg}
+	sessiondapp.RegisterSkillActivateTool(runtime, reg, func(ctx context.Context, name string) (skill.Skill, error) {
+		info, err := port.ActivateScoped(name, skillsPort, registry.RolePluginsFromContext(ctx), nil)
 		if err != nil {
 			return skill.Skill{}, err
 		}
@@ -353,12 +346,18 @@ type gateActivateResult struct {
 	Reason       string              `json:"reason"`
 	Instructions string              `json:"instructions"`
 	Available    []string            `json:"available"`
+	Hint         string              `json:"hint"`
 	Address      *model.SkillAddress `json:"address"`
 }
 
 func gateDispatchActivate(t *testing.T, runtime *assemble.Runtime, name string) gateActivateResult {
 	t.Helper()
-	raw, err := runtime.Agent().DirectDispatch(context.Background(), "skill_activate", `{"name":`+quoteJSON(name)+`,"reason":"gate"}`)
+	return gateDispatchActivateWithContext(t, runtime, context.Background(), name)
+}
+
+func gateDispatchActivateWithContext(t *testing.T, runtime *assemble.Runtime, ctx context.Context, name string) gateActivateResult {
+	t.Helper()
+	raw, err := runtime.Agent().DirectDispatch(ctx, "skill_activate", `{"name":`+quoteJSON(name)+`,"reason":"gate"}`)
 	if err != nil {
 		t.Fatalf("skill_activate(%q) dispatch error: %v", name, err)
 	}
@@ -802,8 +801,16 @@ func TestSkillDiscoveryGateNegative(t *testing.T) {
 			registry.WithDelegatedExecution(context.Background(), "hardware-cad", "readwrite", "full"),
 		}
 		for _, ctx := range contexts {
-			if gateHasName(gateToolNames(policy.Filter(ctx, tools)), "skill_activate") {
-				t.Fatal("delegated surface must not expose skill_activate")
+			visible := gateToolNames(policy.Filter(ctx, tools))
+			// 2026-12-20 用户裁决：委派面仍隐藏 switch_plugin/switch_mode，
+			// 但 skill_activate 可见且可调用（激活范围由角色装配插件集合约束）。
+			for _, hidden := range []string{"switch_plugin", "switch_mode"} {
+				if gateHasName(visible, hidden) {
+					t.Fatalf("delegated surface must not expose %s: %v", hidden, visible)
+				}
+			}
+			if !gateHasName(visible, "skill_activate") {
+				t.Fatalf("delegated surface must expose skill_activate: %v", visible)
 			}
 		}
 	})
@@ -846,4 +853,107 @@ func TestSkillDiscoveryGateNegative(t *testing.T) {
 			t.Fatalf("unknown available must only contain active plugin skills: %+v", unknown)
 		}
 	})
+}
+
+// TestSkillDiscoveryGateRoleScopedActivation 钉住 2026-12-20 裁决的角色装配范围：
+// 委派角色（subagent/teammate）按 ctx 的角色装配插件集合解析技能（忽略全局
+// activePlugin）；装配外技能不可激活，available 只列装配集合内技能，提示说明
+// 角色装配范围而非 active plugin。
+func TestSkillDiscoveryGateRoleScopedActivation(t *testing.T) {
+	root := t.TempDir()
+	alphaSkill, _ := gateWriteSyntheticPlugin(t, root, "alpha", "alpha-skill", "alpha skill", "", "ALPHA BODY")
+	betaSkill, _ := gateWriteSyntheticPlugin(t, root, "beta", "beta-skill", "beta skill", "", "BETA BODY")
+	gammaSkill, _ := gateWriteSyntheticPlugin(t, root, "gamma", "gamma-skill", "gamma skill", "", "GAMMA BODY")
+	reg := skill.NewRegistry()
+	reg.SetPluginSkills("alpha", []skill.Skill{alphaSkill})
+	reg.SetPluginSkills("beta", []skill.Skill{betaSkill})
+	reg.SetPluginSkills("gamma", []skill.Skill{gammaSkill})
+	reg.ActivatePlugin("gamma")
+
+	runtime := gateNewRuntime(t)
+	for _, pluginName := range []string{"alpha", "beta", "gamma"} {
+		if err := runtime.DefinePlugin(pluginName, pluginName+" plugin", nil, nil); err != nil {
+			t.Fatalf("DefinePlugin(%s): %v", pluginName, err)
+		}
+	}
+	gateRegisterSkillActivate(t, runtime, reg)
+	roleCtx := registry.WithRolePlugins(context.Background(), []string{"alpha", "beta"})
+
+	activated := gateDispatchActivateWithContext(t, runtime, roleCtx, "alpha-skill")
+	if activated.Status != "activated" || activated.Skill != "alpha-skill" {
+		t.Fatalf("role-scoped activation from assembled plugins failed: %+v", activated)
+	}
+	if !strings.Contains(activated.Instructions, "ALPHA BODY") {
+		t.Fatalf("role-scoped activation missing instructions: %q", activated.Instructions)
+	}
+
+	unknown := gateDispatchActivateWithContext(t, runtime, roleCtx, "gamma-skill")
+	if unknown.Status != "unknown_skill" || strings.Join(unknown.Available, ",") != "alpha-skill,beta-skill" {
+		t.Fatalf("out-of-assembly skill must be rejected with role-scoped available list: %+v", unknown)
+	}
+	if !strings.Contains(unknown.Hint, "assembled plugin") || !strings.Contains(unknown.Hint, "cannot switch_plugin") {
+		t.Fatalf("unknown hint must explain role assembly scope and switch_plugin restriction: %q", unknown.Hint)
+	}
+}
+
+// TestSkillDiscoveryGatePromptGuidance 钉住提示词面：所有 Agent Profile 正文、
+// 默认系统提示词与 default 插件提示词都包含 Use skill_activate 的引导；角色提示词
+// 不得残留“不能激活技能/看不到技能”类误导。
+func TestSkillDiscoveryGatePromptGuidance(t *testing.T) {
+	root := repoRoot()
+	agentEntries, err := os.ReadDir(filepath.Join(root, "agents"))
+	if err != nil {
+		t.Fatalf("read agents dir: %v", err)
+	}
+	checked := 0
+	for _, entry := range agentEntries {
+		if !entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(root, "agents", entry.Name(), "agent.md")
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		header, body := gateSplitFrontMatter(raw)
+		if len(header) == 0 || !strings.Contains(string(header), "id:") {
+			t.Errorf("%s: front matter missing/invalid", path)
+		}
+		bodyText := string(body)
+		for _, want := range []string{"Available Skills", "skill_activate"} {
+			if !strings.Contains(bodyText, want) {
+				t.Errorf("%s: missing skill guidance token %q", path, want)
+			}
+		}
+		for _, forbidden := range []string{"cannot activate skills", "cannot switch plugins or activate skills"} {
+			if strings.Contains(bodyText, forbidden) {
+				t.Errorf("%s: still carries stale skill restriction %q", path, forbidden)
+			}
+		}
+		checked++
+	}
+	if checked < 23 {
+		t.Fatalf("scanned %d agent profiles, want >= 23", checked)
+	}
+
+	instructions, err := os.ReadFile(filepath.Join(root, "kernel", "prompt", "assets", "assets", "system", "instructions.md"))
+	if err != nil {
+		t.Fatalf("read system instructions: %v", err)
+	}
+	for _, want := range []string{"Available Skills", "skill_activate", "unactivated skill"} {
+		if !strings.Contains(string(instructions), want) {
+			t.Errorf("system instructions missing skill discipline token %q", want)
+		}
+	}
+
+	pluginMD, err := os.ReadFile(filepath.Join(root, "plugins", "default", "plugin.md"))
+	if err != nil {
+		t.Fatalf("read plugins/default/plugin.md: %v", err)
+	}
+	pluginText := string(pluginMD)
+	for _, want := range []string{"skill_activate", "desktop-discipline", "visual-answer", "ssh", "writing"} {
+		if !strings.Contains(pluginText, want) {
+			t.Errorf("plugins/default/plugin.md missing %q", want)
+		}
+	}
 }

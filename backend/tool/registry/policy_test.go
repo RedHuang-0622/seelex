@@ -74,8 +74,8 @@ func TestPolicyFiltersSubagentExcludedAndGoalTools(t *testing.T) {
 		planTool("switch_plugin"), planTool("switch_mode"), planTool("skill_activate"),
 		planTool("bash"),
 	})
-	if len(got) != 1 || got[0].Function.Name != "bash" {
-		t.Fatalf("subagent visible tools = %v, want only bash", names(got))
+	if len(got) != 2 || got[0].Function.Name != "skill_activate" || got[1].Function.Name != "bash" {
+		t.Fatalf("subagent visible tools = %v, want skill_activate + bash", names(got))
 	}
 
 	mainCtx := context.Background()

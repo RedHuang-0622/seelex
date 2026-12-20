@@ -119,6 +119,17 @@ func (port SkillPort) All() []model.SkillInfo {
 	return result
 }
 
+// GetSkillForPlugins 实现角色范围技能激活的可选读面：按角色装配插件集合查一个
+// 技能（get-for-assembly 与目录同源、忽略全局 activePlugin），并由 GetForAssembly
+// 补全 metadata-only 加载的懒正文；不读/不改 activePlugin。
+func (port SkillPort) GetSkillForPlugins(plugins []string, name string) (model.SkillInfo, bool) {
+	item, ok := port.Registry.GetForAssembly(plugins, name)
+	if !ok {
+		return model.SkillInfo{}, false
+	}
+	return sessionadapter.AdaptSkill(item), true
+}
+
 type TurnRowWriter struct {
 	router   *store.Router
 	projects *store.SessionGranularStore

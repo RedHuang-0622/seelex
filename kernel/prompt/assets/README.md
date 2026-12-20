@@ -73,6 +73,14 @@ with their own Session/worktree, inherit project scope and
 parent evidence, and returns job handles for `job_output` retrieval. The Plan
 tool family is retired and assets must not teach `plan_load` / `plan_run`.
 
+System instructions also require agents to check `## Available Skills` before
+starting, call `skill_activate(name)` when a task matches a listed skill's
+description/`when_to_use`, follow the activated instructions, and use
+`address`/`root` only to locate that skill's resources with normal tools. Never
+claim an unactivated skill is in effect; delegated roles cannot switch plugins
+but can activate skills listed for their role's plugin assembly. The line
+count gate in `promptassets_test.go` stays `<= 100` lines.
+
 ## Terminal protocol
 
 System instructions require a tool-using request to converge through

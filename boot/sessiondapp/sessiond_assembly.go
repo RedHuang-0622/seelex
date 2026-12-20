@@ -18,6 +18,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	limitapproval "github.com/RedHuang-0622/seelex/backend/limit/approval"
+	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
@@ -504,8 +505,8 @@ func runSessionAssemblyWithPlugin(
 	// 结果是所有插件的 include 写了 skill_activate 也拿不到工具（实测 office 插件
 	// 可见工具只有 9 个、模型只能退回 read_file 读 SKILL.md）。
 	if table.RegisterSkillActivateTool {
-		RegisterSkillActivateTool(runtime, skillRegistry, func(name string) (skill.Skill, error) {
-			info, err := components.Policy.Switch.ActivateSkill(name)
+		RegisterSkillActivateTool(runtime, skillRegistry, func(ctx context.Context, name string) (skill.Skill, error) {
+			info, err := components.Policy.Switch.ActivateSkillScoped(name, toolreg.RolePluginsFromContext(ctx))
 			if err != nil {
 				return skill.Skill{}, err
 			}

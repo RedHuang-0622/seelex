@@ -88,15 +88,16 @@ func PluginFaceJudgementFor(manager *visibility.Manager, names []string) PluginF
 // 新子会话进程（boot/sessiondapp 的 TeammateTurnRunner）仍用同一段目录字节：
 // 装配集合的技能 name+description 追加到基座提示词末尾，空集合时逐字不变。
 
-const roleSkillAssemblyNote = "These skills come from this subsession's plugin assembly; " +
-	"a teammate cannot switch plugins or activate skills."
+const roleSkillAssemblyNote = "These skills come from this role's plugin assembly; " +
+	"this role cannot switch plugins, but when a task matches a listed skill, call skill_activate " +
+	"to activate it and follow its instructions. Use address/root only to locate that skill's own resources."
 
 // TeammateSkillCatalog 是"装配集合 → 技能目录段"的唯一实现。
 func TeammateSkillCatalog(registry *skill.Registry, plugins []string) string {
 	if registry == nil || len(plugins) == 0 {
 		return ""
 	}
-	catalog := prompt_layer.RenderSkillCatalog(skillInfosOf(registry.PluginSkillsFor(plugins)), "")
+	catalog := prompt_layer.RenderRoleSkillCatalog(skillInfosOf(registry.PluginSkillsFor(plugins)))
 	if catalog == "" {
 		return ""
 	}

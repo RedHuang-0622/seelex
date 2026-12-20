@@ -15,7 +15,7 @@ func TestSystemAssetsContainEvidenceAndAuthorityRules(t *testing.T) {
 			t.Fatalf("system instructions must not mention retired tool %q", forbidden)
 		}
 	}
-	for _, required := range []string{"Evidence Before Conclusions", "Hypothesis", "visual-answer", "Task Terminal Protocol", "task_complete", "task_needs_user_decision", "task_failed", "Long-Running Commands", "bash_bg"} {
+	for _, required := range []string{"Evidence Before Conclusions", "Hypothesis", "visual-answer", "Task Terminal Protocol", "task_complete", "task_needs_user_decision", "task_failed", "Long-Running Commands", "bash_bg", "Available Skills", "skill_activate", "unactivated skill"} {
 		if !strings.Contains(instructions, required) {
 			t.Fatalf("system instructions missing %q", required)
 		}

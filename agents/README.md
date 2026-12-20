@@ -44,6 +44,17 @@ skill:x ⇒ x 在该角色装配插件的技能集合里
 - 当前内置角色共 23 个；`hardware-cad` 与 `firmware-embedded` 均基于 `mbd-studio`
   的真实能力（FreeCAD 机械 CAD + Modelica 建模/仿真），不再承诺 PCB/固件。
 
+## Skill 使用纪律
+
+所有内置角色正文都包含同一条引导：工作前查看 system prompt 的 `## Available Skills`；
+任务命中技能描述或角色 `requires` 时先用 `skill_activate` 激活再按正文执行，脚本/模板用
+技能 `address`/`root` 定位并用常规工具运行；未激活技能不得声称生效；委派角色不能
+`switch_plugin`（只能激活本角色装配插件内的技能）且不得再派生子代理。主代理保留
+`switch_plugin` 与派发子代理职责，并在派发任务中要求子代理遵循同一纪律。角色域可点出
+本插件推荐先考虑的技能（如 `code-reviewer`/`test-master`/`understand-*`、`theme-factory`、
+`humanizer-zh`、`modelica` 等），不得捏造不存在的技能名。门禁：
+`e2e/skill_discovery_gate_test.go` 的 `TestSkillDiscoveryGatePromptGuidance`。
+
 ## 测试与验证
 
 ```text

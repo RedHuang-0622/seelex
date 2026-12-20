@@ -24,12 +24,16 @@ type SkillLookup interface {
 
 // ActivateDeps 是激活落点需要的宿主面。
 type ActivateDeps struct {
-	// Skills 是当前激活插件的技能表（按 activePlugin 隔离，技能列表随 switch_plugin 切换）。
+	// Skills 是当前激活插件的技能表（按 activePlugin 隔离，技能列表随 switch_plugin 切换）；
+	// 角色范围激活时由宿主传入按角色装配插件集合构造的 SkillLookup。
 	Skills SkillLookup
 	// Apply 是命中后的落地动作：把该技能作为 kind=skill 层压入进程级 promptStack（同名覆盖、
 	// 幂等）并通知会话（后续提交会把它带进 TrustedSkillLayers，正文作为 internal user 事件
 	// append-only 落进 transcript）。
 	Apply func(model.SkillInfo)
+	// Scope 描述非 activePlugin 的技能表范围（如角色装配插件集合），只用于未知技能
+	// 诊断文案；空 = 保持既有 "active plugin" 文案（主代理兼容）。
+	Scope string
 }
 
 // Activator 是激活落点本体（无状态）。
@@ -59,6 +63,9 @@ func (a *Activator) Activate(name string) (model.SkillInfo, error) {
 	}
 	found, ok := a.deps.Skills.Get(name)
 	if !ok {
+		if scope := strings.TrimSpace(a.deps.Scope); scope != "" {
+			return model.SkillInfo{}, fmt.Errorf("unknown skill %q in %s", name, scope)
+		}
 		return model.SkillInfo{}, fmt.Errorf("unknown skill %q in the active plugin", name)
 	}
 	if a.deps.Apply != nil {

@@ -38,6 +38,18 @@ func skillCatalogActivationHint(skillSigil string) string {
 	return b.String()
 }
 
+// roleSkillCatalogActivationHint 是角色装配（委派角色）目录尾的激活纪律：角色不能
+// switch_plugin，但目录来自其装配插件集合，任务匹配时同样应调用 skill_activate。
+// 与 roleSkillAssemblyNote 分工：这里给通用激活纪律，assemble 再补角色装配范围说明，
+// 两者不得出现 "active plugin / switch_plugin changes the list" 这类矛盾句。
+func roleSkillCatalogActivationHint() string {
+	return "When this task matches a skill above, activate it with the skill_activate tool before acting." +
+		" Only the listed skills belong to this role's assembled plugin set; switch_plugin is unavailable here." +
+		" Use address/root only to locate that skill's own resources; never invent or guess an address." +
+		" After activation, follow its instructions and use the normal tools for its scripts/references." +
+		" Only then are its instructions injected as a Trusted Active Skill; never claim an unactivated skill is in effect."
+}
+
 // singleLine 只清除换行（保留路径中的空格/中文），防止地址行注入第二行/第二个目录段。
 func singleLine(value string) string {
 	value = strings.ReplaceAll(value, "\r\n", " ")
@@ -58,6 +70,17 @@ func singleLine(value string) string {
 //   - skillSigil 是应用侧 Skill 前缀（core.SigilSkill），只用于尾部的激活纪律，
 //     由调用方注入以避免前缀契约与本文案漂移。
 func RenderSkillCatalog(skills []model.SkillInfo, skillSigil string) string {
+	return renderSkillCatalog(skills, skillCatalogActivationHint(skillSigil))
+}
+
+// RenderRoleSkillCatalog 渲染角色装配（委派角色）的技能目录：条目格式与
+// RenderSkillCatalog 完全同源，只把尾句换成角色装配语义（不声称 active plugin /
+// switch_plugin changes the list），避免与 assemble 的 roleSkillAssemblyNote 矛盾。
+func RenderRoleSkillCatalog(skills []model.SkillInfo) string {
+	return renderSkillCatalog(skills, roleSkillCatalogActivationHint())
+}
+
+func renderSkillCatalog(skills []model.SkillInfo, hint string) string {
 	kept := make([]model.SkillInfo, 0, len(skills))
 	for _, item := range skills {
 		name := singleLine(item.Name)
@@ -105,6 +128,6 @@ func RenderSkillCatalog(skills []model.SkillInfo, skillSigil string) string {
 		}
 	}
 	b.WriteString("\n\n")
-	b.WriteString(skillCatalogActivationHint(skillSigil))
+	b.WriteString(hint)
 	return b.String()
 }

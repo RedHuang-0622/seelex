@@ -81,7 +81,8 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   `plugin.Manager.Activate(plugin)`（同时切 visibility 与 `skill.Registry.activePlugin`；
   插件不存在启动显式失败、不静默回退），保证 Worker 的系统提示词技能目录、
   `skill_activate` 候选与工具面 include/exclude 全部同源。委派面继续隐藏
-  `switch_plugin`/`switch_mode`/`skill_activate`，Worker 运行期不能自行切插件。
+  `switch_plugin`/`switch_mode`，Worker 运行期不能自行切插件；`skill_activate` 对委派面
+  可见且可调用（2026-12-20 裁决），范围限定为 Worker 选定插件（角色装配集合）。
 - **Dot 纯管家插件目录（2026-12-20）**：`RegisterPluginsListTool` 从插件自迭代工具
   抽成唯一共享注册函数；`StewardToolWhitelist` 装配分支注册它并加入
   `dotStewardToolWhitelist`，让管家用既有 `plugins_list` 查看已装插件后自适应选择
@@ -115,9 +116,15 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   装配回归见 `sessiond_assembly_history_handoff_test.go`（经生产装配入口 +
   脚本化假模型录原始请求体，判"模型真的收到了 system"）。
 - **模型侧 skill_activate 返回地址与描述（2026-12-20）**：`RegisterSkillActivateTool` 只
-  接受当前激活插件目录内的技能名（`name` 唯一选择器，不接受地址入参）；成功回执含
-  `description`、`address.skill_file/root_dir` 与 `instructions`，未知技能仍返回当前插件
-  `available` 列表。可见性由 `visibility` 主代理能力面豁免，委派面仍隐藏。
+  接受候选范围内的技能名（`name` 唯一选择器，不接受地址入参）；成功回执含
+  `description`、`address.skill_file/root_dir` 与 `instructions`，未知技能返回当前范围的
+  `available` 列表与范围提示。候选/激活范围由 handler 按 ctx 的
+  `toolreg.RolePluginsFromContext` 解析：非空时走 `skill.Registry.GetForAssembly/VisibleSkillsFor`
+  的角色装配插件集合（worker/teammate/subagent 同源 `TeammateSkillCatalog`，不读全局
+  activePlugin），为空时回退 activePlugin（主代理）。激活经 `SwitchApplication.ActivateSkillScoped`
+  → `SkillActivationPort.ActivateScoped` → 既有 `skill.Activator`/`applySkill` 路径（压 skill 层、
+  Trusted Active Skill、通知），不复制第二套激活逻辑；未知技能错误文案说明角色装配范围。
+  委派面可见 `skill_activate`（仍隐藏 `switch_plugin`/`switch_mode`），`goal` 仍不可激活。
 - **模型侧 switch_plugin 走应用用例（2026-12-19）**：`RegisterPluginSwitchTools` 在
   Application 装配之后注册（与 `RegisterSkillActivateTool` 同批），handler 把切换委托
   给 `SwitchApplication.SwitchPluginInTurn`：激活/停用插件后重建 promptStack 的 base 段

@@ -45,7 +45,7 @@ mcp_servers: []
 	t.Cleanup(runtime.Shutdown)
 	skills := boot.InitSkillSystem()
 	var activated []string
-	boot.RegisterSkillActivateTool(runtime, skills, func(name string) (skill.Skill, error) {
+	boot.RegisterSkillActivateTool(runtime, skills, func(_ context.Context, name string) (skill.Skill, error) {
 		activated = append(activated, name)
 		if name != "s1" && name != "s2" && name != "s3" {
 			return skill.Skill{}, os.ErrNotExist

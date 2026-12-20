@@ -152,13 +152,54 @@ func (r *Registry) Get(name string) (Skill, bool) {
 	if !ok {
 		return Skill{}, false
 	}
+	return hydrateSkill(s), true
+}
+
+// hydrateSkill loads a lazily-loaded prompt body once for callers that need the
+// full skill (activation / Get). Catalog-only callers use PluginSkillsFor without
+// hydration so prompt files are not read until needed.
+func hydrateSkill(s Skill) Skill {
 	if s.promptLazy && s.Prompt == "" && s.FilePath != "" {
 		if prompt, err := readSkillPrompt(s.FilePath); err == nil {
 			s.Prompt = prompt
 		}
 		s.promptLazy = false
 	}
-	return s, true
+	return s
+}
+
+// VisibleSkillsFor 是「角色装配范围 → 技能表」的唯一判据：
+//   - plugins 非空：只返回这些已装配插件的技能并集（PluginSkillsFor，不读全局
+//     activePlugin），同名技能按 plugins 顺序先到先得；
+//   - plugins 为空：回退到 activePlugin 视图（All），保持主代理/未装配宿主既有行为。
+//
+// 系统提示词目录（TeammateSkillCatalog）、skill_activate 候选/未知提示与角色范围
+// 激活共用本方法，不各自判断 activePlugin 与装配集合的优先级。
+func (r *Registry) VisibleSkillsFor(plugins []string) []Skill {
+	if r == nil {
+		return nil
+	}
+	if len(plugins) == 0 {
+		return r.All()
+	}
+	return r.PluginSkillsFor(plugins)
+}
+
+// GetForAssembly 在 VisibleSkillsFor 的范围内按名查技能，并像 Get 一样补全懒加载
+// 正文。角色装配集合非空时绝不回退到 activePlugin（防越界激活装配外技能）。
+func (r *Registry) GetForAssembly(plugins []string, name string) (Skill, bool) {
+	if r == nil {
+		return Skill{}, false
+	}
+	if len(plugins) == 0 {
+		return r.Get(name)
+	}
+	for _, item := range r.VisibleSkillsFor(plugins) {
+		if item.Name == name {
+			return hydrateSkill(item), true
+		}
+	}
+	return Skill{}, false
 }
 
 // All returns a pre-sorted, read-only snapshot of all currently visible skills.

@@ -49,9 +49,10 @@ type PolicyDeps struct {
 // 与 defaultpolicy.Judge 共用 SandboxMode.Allows）。主代理/子代理不受影响。
 //
 // 第三类例外是**能力面切换工具**（2026-12-19 用户裁决：子代理不能切 plugin，自己或
-// main 都不行；main agent 可自切、可切回）：switch_plugin / switch_mode /
-// skill_activate 只对主代理面可见，判据是 delegatedExecutionPlane(ctx) ×
-// capabilitySwitchTool(name)（见 Filter）。
+// main 都不行；main agent 可自切、可切回）：switch_plugin / switch_mode 只对主代理面
+// 可见，判据是 delegatedExecutionPlane(ctx) × capabilitySwitchTool(name)（见 Filter）。
+// skill_activate 不在隐藏集内（2026-12-20 用户裁决）：委派面也能调用它激活本角色装配
+// 插件集合内的技能，范围由 skill_activate handler 的角色插件装配列表约束，不靠隐藏。
 type Policy struct {
 	deps PolicyDeps
 }
@@ -162,16 +163,19 @@ func isGoalTool(name string) bool {
 	}
 }
 
-// capabilitySwitchTool 判断「改变能力面本身」的工具：switch_plugin / switch_mode /
-// skill_activate。它是这个判据的**唯一实现**——被委派面的隐藏（Filter 的第一条规则）
-// 与进程内子代理的排除集（sceneScopeExcludedTool）读的都是这一份，不各写一遍名单。
+// capabilitySwitchTool 判断「改变能力面本身」的工具：switch_plugin / switch_mode。
+// 它是这个判据的**唯一实现**——被委派面的隐藏（Filter 的第一条规则）与进程内子代理
+// 的排除集（sceneScopeExcludedTool）读的都是这一份，不各写一遍名单。
 //
 // 2026-12-19 用户裁决：子代理（被委派执行面）不能切 plugin，自己或 main 都不行；
 // main agent（主代理面）可自切、可切回。动因是成本与模型注意力——切插件会改写
 // system prompt 与工具面，稳定前缀一变，上下文缓存整段失效。
+//
+// 2026-12-20 用户裁决：skill_activate 不属于能力面切换工具——委派面可见且可调用，
+// 但只能激活角色装配插件集合内的技能（范围判据在 skill.Registry/角色装配，不在本文件）。
 func capabilitySwitchTool(name string) bool {
 	switch name {
-	case "switch_plugin", "switch_mode", "skill_activate":
+	case "switch_plugin", "switch_mode":
 		return true
 	default:
 		return false
@@ -191,11 +195,11 @@ func capabilitySwitchTool(name string) bool {
 // 这里仍然**包含**前一段：本函数回答的是"进程内子代理的排除集"这个事实，不是
 // Filter 的执行顺序——规则怎么排、由谁先判，都不该改变这份集合。
 //
-// 2026-09-08 增补（历史成因，仍然成立）：switch_plugin/switch_mode/skill_activate 在
-// 子代理 ChatStream 持会话锁期间执行时，handler 会同步调 SetSystemPrompt 重入
-// 同一会话锁 → 自锁死锁（headless 真实 API 复现：一个子代理 done、另一个
-// running 卡死，行 Assignee 停留在 main）。子代理运行面不需要这些控制：
-// skill 已由节点装配自动注入，插件/技能切换属于会话/UI 级控制。
+// 2026-09-08 增补（历史成因，仍然成立）：switch_plugin/switch_mode 在子代理
+// ChatStream 持会话锁期间执行时，handler 会同步调 SetSystemPrompt 重入同一会话锁 →
+// 自锁死锁（headless 真实 API 复现：一个子代理 done、另一个 running 卡死，行
+// Assignee 停留在 main）。skill_activate 不在此列：它只压会话 skill 层并通知，不调
+// SetSystemPrompt，2026-12-20 起对委派面开放（按角色插件装配范围解析）。
 func sceneScopeExcludedTool(name string) bool {
 	if capabilitySwitchTool(name) {
 		return true

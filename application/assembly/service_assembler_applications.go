@@ -548,19 +548,22 @@ func (service *Service) assembleGoalApplication() {
 }
 
 func (service *Service) assemblePolicySwitchApplication(skillActivation applicationpolicy.SkillActivationPort) {
+	activateSkill := func(name string, plugins []string) (model.SkillInfo, error) {
+		if service == nil {
+			return model.SkillInfo{}, errors.New("service is not initialized")
+		}
+		if len(plugins) == 0 {
+			return skillActivation.Activate(name, service.Deps.Skills, service.applySkill)
+		}
+		return skillActivation.ActivateScoped(name, service.Deps.Skills, plugins, service.applySkill)
+	}
 	service.components.policyApplication = applicationpolicy.NewSwitch(applicationpolicy.SwitchDeps{
 		ActivateSkill: func(name string) (model.SkillInfo, error) {
-			if service == nil {
-				return model.SkillInfo{}, errors.New("service is not initialized")
-			}
-			return skillActivation.Activate(
-				name,
-				service.Deps.Skills,
-				service.applySkill,
-			)
+			return activateSkill(name, nil)
 		},
-		SetReasoningEffort: service.knobs.SetReasoningEffort,
-		SetLoopLimit:       service.knobs.SetLoopLimit,
+		ActivateSkillScoped: activateSkill,
+		SetReasoningEffort:  service.knobs.SetReasoningEffort,
+		SetLoopLimit:        service.knobs.SetLoopLimit,
 		SetReleaseWindow: func(window int) (int, error) {
 			return switching.SetReleaseWindow(service.releaseWindowDeps(), window)
 		},

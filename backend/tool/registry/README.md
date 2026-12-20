@@ -145,12 +145,16 @@ flowchart TB
   可编译。输入注入类工具对子代理不可见（见 `policy.go` 的
   `isComputerInputTool`）。
 - 能力面切换工具的可见性（`policy.go` 的 `Policy.Filter`）：`switch_plugin` /
-  `switch_mode` / `skill_activate` 只对**主代理面**可见；被委派执行面
-  （`delegatedExecutionPlane(ctx)`，覆盖跨进程派工单 ctx 与进程内子代理 SceneScope）
-  一律隐藏。判据名 `capabilitySwitchTool` 是唯一实现，`sceneScopeExcludedTool` 与
-  `Filter` 都读它。动因：切插件会改写 system prompt 与工具面，稳定前缀一变上下文缓存
-  整段失效（2026-12-19 用户裁决：子代理不能切 plugin，自己或 main 都不行）。隐藏发生在
-  可见性策略这一处，派发侧复核同一策略，模型看不到也调不通。
+  `switch_mode` 只对**主代理面**可见；被委派执行面（`delegatedExecutionPlane(ctx)`，
+  覆盖跨进程派工单 ctx 与进程内子代理 SceneScope）一律隐藏。判据名
+  `capabilitySwitchTool` 是唯一实现，`sceneScopeExcludedTool` 与 `Filter` 都读它。
+  动因：切插件会改写 system prompt 与工具面，稳定前缀一变上下文缓存整段失效
+  （2026-12-19 用户裁决：子代理不能切 plugin，自己或 main 都不行）。隐藏发生在可见性
+  策略这一处，派发侧复核同一策略，模型看不到也调不通。
+- `skill_activate` 对委派面**可见且可调用**（2026-12-20 用户裁决），不纳入
+  `capabilitySwitchTool`；范围边界改由 `skill_activate` handler 按 ctx 的角色装配插件
+  列表查 `skill.Registry.GetForAssembly/VisibleSkillsFor`（装配外技能不可激活，不能切插件，
+  但可激活本角色装配插件内的技能）。主代理仍按 activePlugin 既有行为解析。
 
 ### 作业执行域（子进程调用系契约，`async_*.go` / `job_*.go`）
 
@@ -476,7 +480,8 @@ async_exec_test：回执不含输出、增量拼接恰好一次、跨会话拒�
 `TestDelegationPointsAskThroughAlwaysAsk`、`TestJudgeIgnoresLegacyRuleTableAndEnforcer`
 （只有一条判定）。能力面切换工具的可见性验收在 `policy_delegated_plane_test.go`
 （`TestPolicyDelegatedPlaneHidesCapabilitySwitchTools` / `TestPolicyRootPlaneKeepsCapabilitySwitchTools` /
-`TestDelegatedPlanesAgreeOnCapabilitySwitchTools`）。被保留的旧层用例只剩会话隔离/状态/档位目录三组。
+`TestDelegatedPlanesAgreeOnCapabilitySwitchTools`）：委派面隐藏 `switch_plugin`/`switch_mode`
+但保留 `skill_activate`。被保留的旧层用例只剩会话隔离/状态/档位目录三组。
 
 声明启动门禁的行为用例在 `backend/engine/assemble`（`TestUndeclaredToolFailsAtStartup` /
 `TestRegisteredToolsAllDeclared`），源码侧判据在 `test/`（`TestEveryRegisteredToolHasDecl`）。
@@ -912,15 +917,15 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func (p *Policy) goalSkillActive() bool`
 - `func (p *Policy) goalActive() bool`
 - `func isGoalTool(name string) bool` — isGoalTool 判断 goal 工具族（goal_begin 等只对主代理、goal 治理可见）。
-- `func capabilitySwitchTool(name string) bool` — capabilitySwitchTool 判断「改变能力面本身」的工具：switch_plugin / switch_mode / skill_activate。
+- `func capabilitySwitchTool(name string) bool` — capabilitySwitchTool 判断「改变能力面本身」的工具：switch_plugin / switch_mode（skill_activate 对委派面可见）。
 - `func sceneScopeExcludedTool(name string) bool` — sceneScopeExcludedTool 判断进程内子代理不可见的全局状态工具：这些工具操作
 - `func isComputerInputTool(name string) bool` — isComputerInputTool 判断 computer use 的输入注入工具：并行子代理共享同一块
 
 ### policy_delegated_plane_test.go
 
-- `func TestPolicyDelegatedPlaneHidesCapabilitySwitchTools(t *testing.T)` — 钉住 I3：被委派执行面看不到切换工具，干活工具照常可见。
-- `func TestPolicyRootPlaneKeepsCapabilitySwitchTools(t *testing.T)` — 阴性对照：主代理面三个切换工具全部可见。
-- `func TestDelegatedPlanesAgreeOnCapabilitySwitchTools(t *testing.T)` — 跨实现一致性：进程内子代理与跨进程委派面对切换工具判决相同。
+- `func TestPolicyDelegatedPlaneHidesCapabilitySwitchTools(t *testing.T)` — 钉住 I3 + 2026-12-20 裁决：被委派面隐藏 switch_plugin/switch_mode，保留 skill_activate 与干活工具。
+- `func TestPolicyRootPlaneKeepsCapabilitySwitchTools(t *testing.T)` — 阴性对照：主代理面三个能力面工具全部可见。
+- `func TestDelegatedPlanesAgreeOnCapabilitySwitchTools(t *testing.T)` — 跨实现一致性：进程内子代理与跨进程委派面对切换工具、skill_activate 与干活工具判决相同。
 
 ### policy_test.go
 

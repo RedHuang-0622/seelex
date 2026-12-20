@@ -27,6 +27,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	toolmemory "github.com/RedHuang-0622/seelex/backend/tool/memory"
+	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/backend/tool/review"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/bootseed"
@@ -1099,17 +1100,19 @@ func RegisterGoalTools(runtime *assemble.Runtime, handlers goalToolHandlers) {
 // RegisterSkillActivateTool 注册模型侧的技能激活工具（Codex 式 "调用 skill"
 // 在 Seelex 的翻译）：
 //
-//   - 候选集 = skill.Registry 当前激活插件（Get/All 按 activePlugin 隔离），
-//     switch_plugin 切换后本工具的候选列表自动随之切换；
+//   - 候选集按本轮执行面的角色装配范围解析：ctx 带角色装配插件列表时查
+//     skill.Registry.VisibleSkillsFor/GetForAssembly（与角色技能目录同源，不读
+//     全局 activePlugin）；列表为空时回退到当前激活插件（主代理既有行为）；
+//   - 委派面（subagent/teammate/worker）可见且可调用本工具，但不能 switch_plugin；
 //   - manual 权限模式下该工具不在白名单 → 每次调用经 permission gate 弹
 //     用户审批（full_access 静默放行），批准后才执行 activate；
-//   - activate 由调用方注入（生产 = application.Service.ActivateSkill，把
+//   - activate 由调用方注入（生产 = application.Service.ActivateSkillScoped，把
 //     技能压进会话 skill 层，供下一轮提交经 S2 注入 Trusted Active Skill），
 //     测试注入桩即可验证工具逻辑。
-func RegisterSkillActivateTool(runtime *assemble.Runtime, skills *skill.Registry, activate func(name string) (skill.Skill, error)) {
+func RegisterSkillActivateTool(runtime *assemble.Runtime, skills *skill.Registry, activate func(ctx context.Context, name string) (skill.Skill, error)) {
 	runtime.RegisterTool(
 		"skill_activate",
-		"激活当前插件的一个技能：仅限当前激活插件目录内的技能名（由 system 的 ## Available Skills 段给出，随 switch_plugin 切换），把它的指令注入当前任务/会话作为 Trusted Skill。manual 权限下本调用需用户审批。命中后立即按返回的技能指令与 address/root 定位其资源执行；不要接受或编造路径。",
+		"激活技能：候选为当前角色装配的插件集合（主代理为当前激活插件）目录内的技能名（由 system 的 ## Available Skills 段给出），把它的指令注入当前任务/会话作为 Trusted Skill。任务匹配目录条目时应先调用本工具再行动；委派角色不能 switch_plugin，但可调用本工具激活其装配插件内的技能。manual 权限下本调用需用户审批。命中后立即按返回的技能指令与 address/root 定位其资源执行；不要接受或编造路径。",
 		map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -1130,20 +1133,25 @@ func RegisterSkillActivateTool(runtime *assemble.Runtime, skills *skill.Registry
 			if input.Name == "" {
 				return "", fmt.Errorf("skill_activate: name is required")
 			}
-			item, ok := skills.Get(input.Name)
+			rolePlugins := toolreg.RolePluginsFromContext(ctx)
+			item, ok := skills.GetForAssembly(rolePlugins, input.Name)
 			if !ok {
 				available := make([]string, 0, 4)
-				for _, s := range skills.All() {
+				for _, s := range skills.VisibleSkillsFor(rolePlugins) {
 					available = append(available, s.Name)
+				}
+				hint := "available skills belong to the active plugin; switch_plugin changes them"
+				if len(rolePlugins) > 0 {
+					hint = "available skills belong to this role's assembled plugin set (not the host active plugin); this role cannot switch_plugin, but can call skill_activate with one of the available names"
 				}
 				encoded, _ := json.Marshal(map[string]interface{}{
 					"status": "unknown_skill", "skill": input.Name,
 					"available": available,
-					"hint":      "available skills belong to the active plugin; switch_plugin changes them",
+					"hint":      hint,
 				})
 				return string(encoded), nil
 			}
-			activated, err := activate(input.Name)
+			activated, err := activate(ctx, input.Name)
 			if err != nil {
 				encoded, _ := json.Marshal(map[string]interface{}{
 					"status": "error", "skill": input.Name, "reason": err.Error(),

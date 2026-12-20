@@ -89,9 +89,9 @@ func TestWorkerLegacySpecDefaultsPluginToDefault(t *testing.T) {
 	}
 }
 
-// TestWorkerCannotSwitchPlugin 钉住 Worker 委派面的能力面隐藏不被放宽：
-// switch_plugin / switch_mode / skill_activate 对 Worker 回合 ctx 结构性不可见，
-// 干活工具仍可见（权限/插件收窄另行生效）。
+// TestWorkerCannotSwitchPlugin 钉住 Worker 委派面的能力面边界（2026-12-20 用户裁决）：
+// switch_plugin / switch_mode 对 Worker 回合 ctx 结构性不可见；skill_activate 可见且
+// 可调用（激活范围限定为角色装配插件集合），干活工具仍可见（权限/插件收窄另行生效）。
 func TestWorkerCannotSwitchPlugin(t *testing.T) {
 	table, ok := shared.RoleAssemblyFor("worker")
 	if !ok {
@@ -114,14 +114,14 @@ func TestWorkerCannotSwitchPlugin(t *testing.T) {
 		},
 	})
 	visible := nameSet(policy.Filter(ctx, tools))
-	for _, hidden := range []string{"switch_plugin", "switch_mode", "skill_activate"} {
+	for _, hidden := range []string{"switch_plugin", "switch_mode"} {
 		if visible[hidden] {
 			t.Fatalf("Worker 委派面仍看得到 %q：%v", hidden, visibleNames(policy.Filter(ctx, tools)))
 		}
 	}
-	for _, kept := range []string{"read_file", "bash"} {
+	for _, kept := range []string{"skill_activate", "read_file", "bash"} {
 		if !visible[kept] {
-			t.Fatalf("Worker 干活工具 %q 不应被误藏：%v", kept, visibleNames(policy.Filter(ctx, tools)))
+			t.Fatalf("Worker 委派面必须保留 %q：%v", kept, visibleNames(policy.Filter(ctx, tools)))
 		}
 	}
 }
