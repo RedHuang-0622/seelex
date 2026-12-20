@@ -7,7 +7,8 @@ import {
   renderAgentBreadcrumbHTML,
   renderAgentTreeHTML
 } from "./agent-tree.js";
-import { buildSubagentGraphDSL } from "./subagent-graph.js";
+import { buildSubagentGraphDSL, GRAPH_ZOOM_MIN } from "./subagent-graph.js";
+import { buildDotTopologyGraph, dotTopologyChannelDetailText, dotTopologyNodeAction, layoutDotTopologyGraph, mountDotTopologyGraphCanvas } from "./dot-topology-graph.js";
 import { agentTreeSourceOf, findAgentTreeSourceNode } from "./agent-tree-source.js";
 import { SUBAGENT_OPEN_SESSION_EVENT } from "./page-subagent.js";
 import {
@@ -312,7 +313,8 @@ const elements = Object.fromEntries([
   "dot-chat-search", "dot-chat-plus-btn", "dot-chat-plus-menu", "dot-chat-context-menu",
   "dot-windows-section", "dot-windows", "dot-windows-count",
   "dot-dock", "dot-dock-tabs", "dot-group-todo", "dot-group-todo-count",
-  "dot-dot-todo", "dot-todo-count", "dot-workers", "dot-workers-count"
+  "dot-dot-todo", "dot-todo-count", "dot-workers", "dot-workers-count",
+  "dot-dock-topology", "dot-topology-host", "dot-topology-count", "dot-topology-detail"
 ].map(id => [id, document.getElementById(id)]));
 
 // ── 左侧主导航 ───────────────────────────────────────────────
@@ -9299,6 +9301,12 @@ const DOT_STRIP_PULL_INTERVAL_MS = 3000;
 // dotID → 最近一次成功拉的 board（归属判断用：跳进任务会话后，进程条要跟着留住
 // ——它归属哪个 masteragent 由"会话 id ∈ 该 master 看板的 work_items/members"判）。
 const dotStripBoards = new Map();
+// Dot 放射拓扑：句柄/签名/宿主宽度/最近一次数据（页签切回可见时按新宽度重排）。
+let dotTopologyHandle = null;
+let dotTopologyKey = "";
+let dotTopologyWidth = 0;
+let dotTopologyLastData = null;
+let dotTopologyLastDSL = null;
 
 function renderFilteredContactsList(list, pinnedLimit) {
   const view = elements["dot-view"];
@@ -9389,7 +9397,7 @@ async function refreshDotPanel({ ensureActiveSession = false } = {}) {
 // syncDotPanels 是 Agent 工作台（dots 形态）的数据同步**唯一入口**：
 //   左栏 → 微信式统一 IM 会话列表（1:1 私聊保证 + m:n 群聊）+ 通讯录常驻群聊；
 //   中栏 → Dot 运维资料卡（非新建表单态时）+ IM 群头栏；
-//   右栏 → #dot-dock 四页（群聊 Todo / Dot Todo / Worker 指针 / 专属记忆与 Dream）。
+//   右栏 → #dot-dock 五页（群聊 Todo / Dot Todo / Worker 指针 / 拓扑 / 专属记忆与 Dream）。
 function installedDotPluginNames() {
   const names = new Set(Array.isArray(dotInstalledPlugins) ? dotInstalledPlugins : []);
   try {
@@ -9484,6 +9492,7 @@ async function syncDotPanels(dot, options = {}) {
     if (headerHost) headerHost.innerHTML = "";
     if (memoryHost) memoryHost.innerHTML = renderDotMemoryPanel(null, null);
     renderDotDockPanels({ records: [], chats: [], pointers: [] });
+    renderDotTopologyPanel({ dots: [], dispatches: [], sessions: [] });
     return;
   }
   if (opsHost && !dotPanelCreateOpen) {
@@ -9526,29 +9535,55 @@ async function syncDotPanels(dot, options = {}) {
     headerHost.innerHTML = headerHtml;
     headerHost.classList.toggle("hidden", !headerHtml);
   }
-  if (!dot) return;
-  let records = [];
-  let recordsError = "";
-  try {
-    const listed = await invoke("DotTaskBoard", dot.id, false);
-    records = Array.isArray(listed) ? listed : [];
-  } catch (error) {
-    recordsError = error?.message || String(error);
+  // 所有 Dot 的派工账本一次拉齐：右栏 Todo/Worker 指针消费选中 Dot；拓扑消费全量簇。
+  const boardByDot = new Map();
+  const allDispatches = [];
+  await Promise.all(allDots.map(async entry => {
+    const dotID = String(entry?.id || "");
+    if (!dotID) return;
+    try {
+      const listed = await invoke("DotTaskBoard", dotID, false);
+      const rows = Array.isArray(listed) ? listed : [];
+      boardByDot.set(dotID, { records: rows, error: "" });
+      for (const record of rows) {
+        allDispatches.push({
+          ...record,
+          owner_dot_id: record?.owner_dot_id || dotID
+        });
+      }
+    } catch (error) {
+      boardByDot.set(dotID, { records: [], error: error?.message || String(error) });
+    }
+  }));
+  const workspaceNames = {};
+  for (const entry of allDots) {
+    for (const route of Array.isArray(entry?.project_map) ? entry.project_map : []) {
+      const id = String(route?.workspace_id || "").trim();
+      if (id && !workspaceNames[id]) workspaceNames[id] = String(route?.project_name || "").trim();
+    }
   }
+  for (const ws of availableDotWorkspaces()) {
+    if (ws?.id && !workspaceNames[ws.id]) workspaceNames[ws.id] = String(ws.name || "").trim();
+  }
+  const snapshotSessions = (() => {
+    try {
+      const snap = client?.current?.();
+      return Array.isArray(snap?.sessions) ? snap.sessions : [];
+    } catch {
+      return [];
+    }
+  })();
+  renderDotTopologyPanel({ dots: allDots, dispatches: allDispatches, sessions: snapshotSessions, workspaceNames });
+  if (!dot) return;
+  const selectedBoard = boardByDot.get(String(dot.id)) || { records: [], error: "" };
+  const records = selectedBoard.records;
+  const recordsError = selectedBoard.error;
   let pointers = [];
   try {
     const listed = await invoke("DotPointers", dot.id);
     pointers = Array.isArray(listed) ? listed : [];
   } catch {
     pointers = [];
-  }
-  const workspaceNames = {};
-  for (const route of Array.isArray(dot?.project_map) ? dot.project_map : []) {
-    const id = String(route?.workspace_id || "").trim();
-    if (id) workspaceNames[id] = String(route?.project_name || "").trim();
-  }
-  for (const ws of availableDotWorkspaces()) {
-    if (ws?.id && !workspaceNames[ws.id]) workspaceNames[ws.id] = String(ws.name || "").trim();
   }
   renderDotDockPanels({ records, chats: selectedSessions, pointers, error: recordsError, workspaceNames });
   if (memoryHost) {
@@ -9558,6 +9593,87 @@ async function syncDotPanels(dot, options = {}) {
     } catch {
       memoryHost.innerHTML = renderDotMemoryPanel(dot, null);
     }
+  }
+}
+
+// handleDotTopologyNodeSelect 是拓扑点击/键盘选择的唯一落地：路由判据在
+// dot-topology-graph.js 的 dotTopologyNodeAction，这里只接既有入口。
+function handleDotTopologyNodeSelect(node) {
+  const action = dotTopologyNodeAction(node);
+  if (!action) return;
+  if (action.type === "open-worker") {
+    jumpToWorkerSession(action.sessionID, action.origin || null);
+    return;
+  }
+  if (action.type === "open-dot") {
+    const dot = (dotPanelDots || []).find(entry => String(entry?.id || "") === String(action.dotID || ""));
+    if (dot) void selectDotPanelDot(dot, { autoStart: true });
+    return;
+  }
+  if (action.type === "show-channel") {
+    const detailHost = document.getElementById("dot-topology-detail");
+    if (detailHost) detailHost.textContent = dotTopologyChannelDetailText(dotTopologyLastDSL, node);
+  }
+}
+
+// renderDotTopologyPanel 用同一份 DSL/layout 投影刷新右栏「拓扑」页：
+// 数据不变不重挂载；几何不变保留用户视口；空表显式空态（不保留旧 Canvas）。
+function renderDotTopologyPanel({ dots = [], dispatches = [], sessions = [], workspaceNames = {} } = {}) {
+  const host = document.getElementById("dot-topology-host");
+  const countBadge = document.getElementById("dot-topology-count");
+  const detailHost = document.getElementById("dot-topology-detail");
+  if (!host) return;
+  dotTopologyLastData = { dots, dispatches, sessions, workspaceNames };
+  const dsl = buildDotTopologyGraph({
+    dots,
+    dispatches,
+    sessions,
+    scope: dots.length > 1 ? "board" : "dot",
+    workspaceNames
+  });
+  dotTopologyLastDSL = dsl;
+  if (countBadge) {
+    countBadge.textContent = String(dsl.counts.workers);
+    countBadge.setAttribute?.("title", `${dsl.counts.dots} 个 Dot · ${dsl.counts.workers} 个 Worker · ${dsl.counts.channels} 个渠道`);
+  }
+  if (detailHost) detailHost.textContent = "";
+  if (dsl.roots.length === 0) {
+    dotTopologyHandle?.destroy?.();
+    dotTopologyHandle = null;
+    dotTopologyKey = "";
+    dotTopologyWidth = 0;
+    host.innerHTML = `<div class="dot-topology-empty muted">还没有 Dot：新建 Dot 后这里显示以 Dot 为中心的放射拓扑。</div>`;
+    return;
+  }
+  const hostWidth = Math.max(0, Math.floor(Number(host.clientWidth) || 0));
+  const layout = layoutDotTopologyGraph(dsl, { width: hostWidth });
+  const previous = dotTopologyHandle;
+  const previousViewport = previous?.viewport?.() || null;
+  const previousLayout = previous?.layout || null;
+  const keepViewport = Boolean(previousViewport && previousLayout)
+    && Math.round(hostWidth) === dotTopologyWidth
+    && previousLayout.width === layout.width
+    && previousLayout.height === layout.height;
+  const zoom = hostWidth > 0 && layout.width > hostWidth
+    ? Math.max(GRAPH_ZOOM_MIN, Math.min(1, hostWidth / layout.width))
+    : 1;
+  const signature = `${JSON.stringify(dsl)}|${hostWidth}|${zoom.toFixed(3)}`;
+  if (signature === dotTopologyKey && dotTopologyHandle) return;
+  dotTopologyKey = signature;
+  dotTopologyWidth = Math.round(hostWidth);
+  previous?.destroy?.();
+  dotTopologyHandle = null;
+  try {
+    dotTopologyHandle = mountDotTopologyGraphCanvas(host, dsl, {
+      layout,
+      zoom,
+      viewport: keepViewport ? previousViewport : null,
+      reducedMotion: prefersReducedMotion(),
+      onSelectNode: node => handleDotTopologyNodeSelect(node)
+    });
+  } catch (error) {
+    dotTopologyHandle = null;
+    host.innerHTML = `<div class="dot-topology-error muted">拓扑不可用：${escapeHtmlText(error?.message || error)}</div>`;
   }
 }
 
@@ -9603,15 +9719,19 @@ function applyDotDock(mode) {
 
 // setDotDockPage 只切页签显隐（数据由 syncDotPanels 统一刷新）。
 function setDotDockPage(page) {
-  const target = ["group-todo", "dot-todo", "workers", "memory"].includes(page) ? page : "group-todo";
+  const target = ["group-todo", "dot-todo", "workers", "topology", "memory"].includes(page) ? page : "group-todo";
   document.documentElement.dataset.dotDockPage = target;
   for (const tab of document.querySelectorAll("[data-dot-dock-page]")) {
     const active = tab.dataset.dotDockPage === target;
     tab.classList.toggle("is-active", active);
     tab.setAttribute("aria-selected", String(active));
   }
-  for (const panelID of ["dot-dock-group-todo", "dot-dock-dot-todo", "dot-dock-workers", "dot-dock-memory"]) {
+  for (const panelID of ["dot-dock-group-todo", "dot-dock-dot-todo", "dot-dock-workers", "dot-dock-topology", "dot-dock-memory"]) {
     document.getElementById(panelID)?.classList.toggle("hidden", panelID !== `dot-dock-${target}`);
+  }
+  if (target === "topology") {
+    if (dotTopologyLastData) renderDotTopologyPanel(dotTopologyLastData);
+    else void syncDotPanels((dotPanelDots || []).find(item => item.id === dotPanelSelectedID) || null);
   }
 }
 
@@ -10987,7 +11107,7 @@ document.getElementById("dot-run-dream")?.addEventListener("click", async () => 
   }
 });
 
-// 右栏 dot 四页签：只切显隐（数据由 syncDotPanels 一次刷新）。
+// 右栏 dot 五页签：只切显隐（数据由 syncDotPanels 一次刷新）。
 elements["dot-dock-tabs"]?.addEventListener("click", event => {
   const tab = event.target?.closest?.("[data-dot-dock-page]");
   if (tab) setDotDockPage(tab.dataset.dotDockPage);

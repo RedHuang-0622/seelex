@@ -11,24 +11,30 @@ import { renderAvatar } from "./identicon.js";
 // workerRoleLabel 把派工账本里的 role_id（**Agent Profile id**）翻成展示名：这是
 // 渲染层的事（后端只写 id）。认不出的 id 原样显示（老账本 / 用户自建 profile），
 // 只有空串才回落占位词——不显示空白。
-function workerRoleLabel(roleID, fallback = "worker") {
+export function dotWorkerRoleLabel(roleID, fallback = "worker") {
   const raw = String(roleID ?? "").trim();
   return raw ? (agentProfileLabel(raw) || raw) : fallback;
 }
 
-// workspaceLabelFor 把 Worker 的 target_workspace_id 翻成工作区展示名：看板上不展示
+// dotWorkspaceLabel 把 Worker 的 target_workspace_id 翻成工作区展示名：看板上不展示
 // 裸 ws-* 技术 id（打点项：不裸泄漏原始 id 到主要展示位）；映射缺失时给中性占位。
-function workspaceLabelFor(worker, workspaceNames = {}) {
+export function dotWorkspaceLabel(worker, workspaceNames = {}) {
   const id = String(worker?.target_workspace_id || "").trim();
   if (!id) return "";
   const name = String(workspaceNames?.[id] || "").trim();
   return name || "工作区";
 }
 
+// dotWorkerStatusLabel 是 Worker 状态词表（账本权威词）的唯一展示翻译。
+export function dotWorkerStatusLabel(status, fallback = "") {
+  const raw = String(status ?? "").trim();
+  return WORKER_STATE_LABELS[raw] || raw || fallback;
+}
+
 function workerTitle(worker, workspaceNames = {}) {
-  const role = workerRoleLabel(worker?.role_id, "Worker");
+  const role = dotWorkerRoleLabel(worker?.role_id, "Worker");
   const label = WORKER_STATE_LABELS[worker?.status] || String(worker?.status || "");
-  const workspace = workspaceLabelFor(worker, workspaceNames);
+  const workspace = dotWorkspaceLabel(worker, workspaceNames);
   return [role, workspace, label].filter(Boolean).join(" · ");
 }
 
@@ -467,13 +473,13 @@ export function renderDotTaskBoard(records = [], dotID = "", workspaceNames = {}
     const workers = (record.workers || []).map(worker => {
       const label = WORKER_STATE_LABELS[worker.status] || worker.status || "";
       const unreadDot = worker.delivery_read_state === "unread" ? `<span class="dot-worker-unread" title="有新交付"></span>` : "";
-      const workspace = workspaceLabelFor(worker, workspaceNames);
+      const workspace = dotWorkspaceLabel(worker, workspaceNames);
       return `<button type="button" class="dot-worker-chip is-${escapeHtml(worker.status || "")}"
         data-jump-worker="${escapeHtml(String(worker.worker_session_id || ""))}"
         data-jump-key-session="${keySession}"
         data-jump-summary="${escapeHtml(summary)}"
         title="${escapeHtml(workerTitle(worker, workspaceNames))}">
-        <span class="dot-worker-role">${escapeHtml(workerRoleLabel(worker.role_id))}</span>
+        <span class="dot-worker-role">${escapeHtml(dotWorkerRoleLabel(worker.role_id))}</span>
         ${workspace ? `<span class="dot-worker-project">${escapeHtml(workspace)}</span>` : ""}
         <span class="dot-worker-state">${escapeHtml(label)}</span>${unreadDot}
       </button>`;
@@ -1069,13 +1075,13 @@ export function renderDotDispatchList(records = [], { emptyText = "（暂无派�
             data-jump-key-session="${keySession}"
             title="前往派发会话回复同意以提权续跑">去会话确认 / 提权续跑</button>`
         : "";
-      const workspace = workspaceLabelFor(worker, workspaceNames);
+      const workspace = dotWorkspaceLabel(worker, workspaceNames);
       return `<span class="dot-worker-chip-wrap"><button type="button" class="dot-worker-chip is-${escapeHtml(String(worker?.status || ""))}"
         data-jump-worker="${workerSession}"
         data-jump-key-session="${keySession}"
         data-jump-summary="${escapeHtml(summary)}"
         title="${escapeHtml(workerTitle(worker, workspaceNames))}">
-        <span class="dot-worker-role">${escapeHtml(workerRoleLabel(worker?.role_id))}</span>
+        <span class="dot-worker-role">${escapeHtml(dotWorkerRoleLabel(worker?.role_id))}</span>
         ${workspace ? `<span class="dot-worker-project">${escapeHtml(workspace)}</span>` : ""}
         <span class="dot-worker-state">${escapeHtml(label)}</span>${unreadDot}
       </button>${resumeGuide}</span>`;
@@ -1110,13 +1116,13 @@ export function renderDotWorkerPointers(records = [], pointers = [], { workspace
     for (const worker of record?.workers || []) {
       const status = String(worker?.status || "");
       const label = WORKER_STATE_LABELS[status] || status;
-      const workspace = workspaceLabelFor(worker, workspaceNames) || "工作区";
+      const workspace = dotWorkspaceLabel(worker, workspaceNames) || "工作区";
       rows.push(`<button class="dot-worker-row" type="button"
         data-jump-worker="${escapeHtml(String(worker?.worker_session_id || ""))}"
         data-jump-key-session="${escapeHtml(String(record?.key_session_id || ""))}"
         data-jump-summary="${escapeHtml(summary)}"
         title="${escapeHtml(workerTitle(worker, workspaceNames))}">
-        <span class="dot-worker-role">${escapeHtml(workerRoleLabel(worker?.role_id))}</span>
+        <span class="dot-worker-role">${escapeHtml(dotWorkerRoleLabel(worker?.role_id))}</span>
         <span class="dot-worker-project">${escapeHtml(workspace)}</span>
         <span class="dot-worker-state is-${escapeHtml(status)}">${escapeHtml(label)}</span>
         ${worker?.delivery_read_state === "unread" ? `<span class="dot-worker-unread" title="有新交付"></span>` : ""}

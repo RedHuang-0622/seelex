@@ -570,6 +570,7 @@
           <button class="right-tab is-active" type="button" role="tab" aria-selected="true" data-dot-dock-page="group-todo">群聊 Todo</button>
           <button class="right-tab" type="button" role="tab" aria-selected="false" data-dot-dock-page="dot-todo">Dot Todo</button>
           <button class="right-tab" type="button" role="tab" aria-selected="false" data-dot-dock-page="workers">Worker 指针</button>
+          <button class="right-tab" type="button" role="tab" aria-selected="false" data-dot-dock-page="topology">拓扑</button>
           <button class="right-tab" type="button" role="tab" aria-selected="false" data-dot-dock-page="memory">专属记忆与 Dream</button>
         </nav>
         <div id="dot-dock-group-todo" class="dot-dock-panel" role="tabpanel">
@@ -583,6 +584,11 @@
         <div id="dot-dock-workers" class="dot-dock-panel hidden" role="tabpanel">
           <div class="section-title"><span>Worker 指针</span><span id="dot-workers-count" class="badge">0</span></div>
           <div id="dot-workers" class="dot-workers muted">（点一行跳到对应的 agent 会话）</div>
+        </div>
+        <div id="dot-dock-topology" class="dot-dock-panel hidden" role="tabpanel">
+          <div class="section-title"><span>放射拓扑</span><span id="dot-topology-count" class="badge" title="Worker 总数">0</span></div>
+          <div id="dot-topology-host" class="dot-topology-host"></div>
+          <div id="dot-topology-detail" class="dot-topology-detail muted" role="status" aria-live="polite"></div>
         </div>
         <div id="dot-dock-memory" class="dot-dock-panel hidden" role="tabpanel">
           <div class="section-title">

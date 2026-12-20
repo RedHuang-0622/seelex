@@ -649,7 +649,7 @@ export function layoutSubagentGraph(dsl) {
 
 // ── Canvas 2D 渲染器（高分屏 DPR + 主题 Token + 头像 + 悬停/点击交互） ────
 
-function readThemePalette() {
+export function readThemePalette() {
   const doc = globalThis.document;
   const style = doc && typeof globalThis.getComputedStyle === "function"
     ? globalThis.getComputedStyle(doc.documentElement)
@@ -690,7 +690,7 @@ function readThemePalette() {
   };
 }
 
-function roundRectPath(ctx, x, y, w, h, r) {
+export function roundRectPath(ctx, x, y, w, h, r) {
   const radius = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
   ctx.moveTo(x + radius, y);
@@ -701,7 +701,7 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function truncateCanvasText(ctx, text, maxWidth) {
+export function truncateCanvasText(ctx, text, maxWidth) {
   const str = String(text ?? "");
   if (!str || maxWidth <= 8) return "";
   if (ctx.measureText(str).width <= maxWidth) return str;
@@ -716,7 +716,7 @@ function truncateCanvasText(ctx, text, maxWidth) {
 }
 
 // drawRoleAvatarOnCanvas 直接复用 identicon.js 的 5×5 模型在 Canvas 2D 上绘制角色头像。
-function drawRoleAvatarOnCanvas(ctx, roleKey, x, y, size, palette, isRoot = false) {
+export function drawRoleAvatarOnCanvas(ctx, roleKey, x, y, size, palette, isRoot = false) {
   const key = cleanText(roleKey, isRoot ? MAIN_AGENT_ROOT_LABEL : "subagent");
   ctx.save();
   roundRectPath(ctx, x, y, size, size, 6);
@@ -793,7 +793,7 @@ export const SUBAGENT_GRAPH_MOTION = Object.freeze({
   reviewBeaconCycleMs: 2600,  // 等待审查微光呼吸周期
 });
 
-function easeOutCubic(t) {
+export function easeOutCubic(t) {
   const x = Math.max(0, Math.min(1, t));
   return 1 - Math.pow(1 - x, 3);
 }
@@ -966,6 +966,21 @@ export function diffSubagentGraphTransitions(prevSnapshot, nextLayout, now = 0) 
   return { transitions, nextSnapshot };
 }
 
+// drawArrowHead 是连线箭头的唯一画法（Subagent 曲线与 Dot 放射连线共用）：
+// 给定端点/方向/颜色/尺寸，画一枚实心三角箭头；alpha 为 null 时沿用当前 globalAlpha。
+export function drawArrowHead(ctx, x, y, angle, color, size = 6, alpha = null) {
+  ctx.save();
+  if (alpha !== null) ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x - size * Math.cos(angle - Math.PI / 6), y - size * Math.sin(angle - Math.PI / 6));
+  ctx.lineTo(x - size * Math.cos(angle + Math.PI / 6), y - size * Math.sin(angle + Math.PI / 6));
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawCurvedArrow(ctx, x1, y1, x2, y2, color, dashed = false, options = {}) {
   const { reveal = 1, lineWidth = 1.5, alpha = 1, flowProgress = null, packetProgress = null, packetColor = color, detourX = null, horizontal = false } = options;
   const curve = bezierFor(x1, y1, x2, y2, detourX, horizontal);
@@ -1000,15 +1015,7 @@ function drawCurvedArrow(ctx, x1, y1, x2, y2, color, dashed = false, options = {
   if (clampedReveal >= 0.7) {
     const tipAlpha = Math.min(1, (clampedReveal - 0.7) / 0.3) * alpha;
     const angle = Math.atan2(curve.end.y - curve.p2.y, curve.end.x - curve.p2.x);
-    const head = 6;
-    ctx.globalAlpha = tipAlpha;
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(curve.end.x, curve.end.y);
-    ctx.lineTo(curve.end.x - head * Math.cos(angle - Math.PI / 6), curve.end.y - head * Math.sin(angle - Math.PI / 6));
-    ctx.lineTo(curve.end.x - head * Math.cos(angle + Math.PI / 6), curve.end.y - head * Math.sin(angle + Math.PI / 6));
-    ctx.closePath();
-    ctx.fill();
+    drawArrowHead(ctx, curve.end.x, curve.end.y, angle, color, 6, tipAlpha);
   }
 
   // 运行中持续流动的细微能量脉冲点
@@ -1078,7 +1085,7 @@ function iconPreferencesKey() {
   }
 }
 
-function drawRegistryIconOnCanvas(ctx, name, x, y, size, color, onReady = null) {
+export function drawRegistryIconOnCanvas(ctx, name, x, y, size, color, onReady = null) {
   if (typeof globalThis.Image !== "function") return false;
   const cacheKey = `${iconPreferencesKey()}|${name}|${size}|${color}`;
   let entry = canvasIconCache.get(cacheKey);
@@ -1108,7 +1115,7 @@ function drawRegistryIconOnCanvas(ctx, name, x, y, size, color, onReady = null) 
   return false;
 }
 
-function detectReducedMotion(override) {
+export function detectReducedMotion(override) {
   if (typeof override === "boolean") return override;
   try {
     return Boolean(globalThis.window?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
@@ -1247,6 +1254,13 @@ export function graphViewportPoint(view, clientPoint, rect) {
 }
 
 // mountSubagentGraphCanvas 在容器内挂载并绘制 Canvas 2D 拓扑图，支持状态迁移动效、悬停与点击回调。
+//
+// variant 是共享引擎的可插拔渲染变体（AGENTS §8 单一实现）：
+//   · layout / renderFrame / diffTransitions / hasContinuousAnimation / hitTestContent /
+//     ariaLabel / canvasClassName / canvasStateKey / canvasCleanupKey / effectDurations；
+//   · 不传 = 既有 Subagent 时间线/里程碑拓扑，行为与原版逐像素一致；
+//   · Dot 放射拓扑（dot-topology-graph.js）只提供自己的纯布局 + 渲染回调，视口、DPR、
+//     缩放按钮条、拖拽平移、命中逆变换、rAF 循环与事件清理都复用这里同一份实现。
 export function mountSubagentGraphCanvas(host, dsl, {
   zoom = 1,
   viewport = null,
@@ -1255,10 +1269,13 @@ export function mountSubagentGraphCanvas(host, dsl, {
   onHover = null,
   reducedMotion = undefined,
   playbackRate = 1,
+  variant = null,
 } = {}) {
   if (!host || !dsl || dsl.mode === "empty") return null;
-  const layout = layoutSubagentGraph(dsl);
+  const layout = variant?.layout || layoutSubagentGraph(dsl);
   const palette = readThemePalette();
+  const stateKey = variant?.canvasStateKey || "_subagentGraphAnimState";
+  const cleanupKey = variant?.canvasCleanupKey || "_subagentGraphCleanup";
   // 单一变换状态：绘制与命中测试都只读它（`zoom` 只是初始 scale，默认视口是恒等）。
   // `viewport` 是宿主想跨重渲染保留的用户视角（几何没变时传回来），否则用 zoom。
   let view = createGraphViewport(viewport || { scale: zoom });
@@ -1279,7 +1296,7 @@ export function mountSubagentGraphCanvas(host, dsl, {
   } else {
     host.innerHTML = "";
     canvas = doc.createElement("canvas");
-    canvas.className = "subagent-graph-canvas";
+    canvas.className = variant?.canvasClassName || "subagent-graph-canvas";
     canvas.setAttribute("role", "img");
   }
   if (!stage) {
@@ -1290,19 +1307,23 @@ export function mountSubagentGraphCanvas(host, dsl, {
   if (stage.parentNode !== host) host.appendChild(stage);
   canvas.setAttribute(
     "aria-label",
-    `Subagent 与里程碑拓扑图：根节点 ${MAIN_AGENT_ROOT_LABEL}，${dsl.counts.milestones} 个里程碑，${dsl.counts.subagents} 个 subagent`
+    variant?.ariaLabel ||
+      `Subagent 与里程碑拓扑图：根节点 ${MAIN_AGENT_ROOT_LABEL}，${dsl.counts.milestones} 个里程碑，${dsl.counts.subagents} 个 subagent`
   );
 
   // 跨重渲染保留动效状态机（同一 canvas 宿主）
-  const animState = canvas._subagentGraphAnimState || {
+  const animState = canvas[stateKey] || {
     prevSnapshot: new Map(),
     effects: [],
     rafID: null,
   };
-  canvas._subagentGraphAnimState = animState;
+  canvas[stateKey] = animState;
 
   const nowMS = () => (typeof globalThis.performance?.now === "function" ? globalThis.performance.now() : Date.now());
-  const { transitions, nextSnapshot } = diffSubagentGraphTransitions(animState.prevSnapshot, layout, nowMS());
+  const diffFn = typeof variant?.diffTransitions === "function"
+    ? variant.diffTransitions
+    : diffSubagentGraphTransitions;
+  const { transitions, nextSnapshot } = diffFn(animState.prevSnapshot, layout, nowMS());
   animState.prevSnapshot = nextSnapshot;
   if (!isReduced && transitions.length > 0) {
     animState.effects.push(...transitions);
@@ -1328,8 +1349,13 @@ export function mountSubagentGraphCanvas(host, dsl, {
     return null;
   };
 
-  const hasContinuousNodes = () =>
-    !isReduced && layout.nodes.some(item => item.node.kind !== "root" && (item.node.status === "running" || item.node.status === "review"));
+  const hasContinuousNodes = () => {
+    if (isReduced) return false;
+    if (typeof variant?.hasContinuousAnimation === "function") {
+      return Boolean(variant.hasContinuousAnimation(layout));
+    }
+    return layout.nodes.some(item => item.node.kind !== "root" && (item.node.status === "running" || item.node.status === "review"));
+  };
 
   const hasActiveAnimation = () => !isReduced && (animState.effects.length > 0 || hasContinuousNodes());
 
@@ -1377,6 +1403,25 @@ export function mountSubagentGraphCanvas(host, dsl, {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.tx, dpr * view.ty);
+
+    if (typeof variant?.renderFrame === "function") {
+      variant.renderFrame({
+        ctx,
+        layout,
+        palette,
+        view,
+        t,
+        hovered,
+        isReduced,
+        speed,
+        effects: animState.effects,
+        getEffect,
+        paint,
+      });
+      ctx.restore();
+      syncZoomControls();
+      return;
+    }
 
     // 1. 绘制里程碑容器框（外框 + 标题头 + 进度）
     for (const g of layout.groups) {
@@ -1770,6 +1815,7 @@ export function mountSubagentGraphCanvas(host, dsl, {
       "await-review": SUBAGENT_GRAPH_MOTION.awaitReviewMs,
       "finish-done": SUBAGENT_GRAPH_MOTION.finishDoneMs,
       "finish-failed": SUBAGENT_GRAPH_MOTION.finishFailedMs,
+      ...(variant?.effectDurations || {}),
     };
     animState.effects.push({
       kind,
@@ -1786,6 +1832,9 @@ export function mountSubagentGraphCanvas(host, dsl, {
     const rect = canvas.getBoundingClientRect?.() || { left: 0, top: 0 };
     // 逆变换：与 paint() 的 ctx.setTransform 同一份视口状态（不是各算一遍）
     const { x: gx, y: gy } = graphViewportPoint(view, { clientX, clientY }, rect);
+    if (typeof variant?.hitTestContent === "function") {
+      return variant.hitTestContent(gx, gy, layout);
+    }
     for (let i = layout.nodes.length - 1; i >= 0; i -= 1) {
       const item = layout.nodes[i];
       if (gx >= item.x && gx <= item.x + item.w && gy >= item.y && gy <= item.y + item.h) {
@@ -1966,8 +2015,8 @@ export function mountSubagentGraphCanvas(host, dsl, {
   };
 
   // 解绑旧监听与旧 rAF 避免重渲染泄漏
-  if (typeof canvas._subagentGraphCleanup === "function") {
-    canvas._subagentGraphCleanup();
+  if (typeof canvas[cleanupKey] === "function") {
+    canvas[cleanupKey]();
   }
   const handlePointerUp = event => endDrag(event);
   const handlePointerCancel = event => endDrag(event, { canceled: true });
@@ -1980,7 +2029,7 @@ export function mountSubagentGraphCanvas(host, dsl, {
   canvas.addEventListener("pointerup", handlePointerUp);
   canvas.addEventListener("pointercancel", handlePointerCancel);
   canvas.addEventListener("wheel", handleWheel, wheelOptions);
-  canvas._subagentGraphCleanup = () => {
+  canvas[cleanupKey] = () => {
     endDrag(null, { canceled: true });
     stopLoop();
     unsubIcons?.();
@@ -2002,7 +2051,7 @@ export function mountSubagentGraphCanvas(host, dsl, {
     layout,
     paint,
     triggerEffect,
-    destroy: canvas._subagentGraphCleanup,
+    destroy: canvas[cleanupKey],
     hasActiveAnimation,
     viewport: () => ({ ...view }),
   };
