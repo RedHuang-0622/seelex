@@ -111,3 +111,24 @@
 - 评测脚本（仓库外评测工作区）：`<eval-root>/user-20261220-dot-worker/{finish_one_dot.py,continue_one_dot.py,batch_one_dot.py}`；侧边栏与 UI 证据脚本 `<eval-root>/guiweb-operator/{sidebar_web_test.py,realtime_test.py,ui_lab.py,ui_shots.py}`。
 - 正式运行证据：`<eval-root>/runs/dot-worker-one-dot-30swe-20261220/attempt-1/`，含 `suite_summary.json`、`finish_summary.json`、`one-dot-evidence/`、逐题 `grade.json` / `model.patch` / `guiweb_evidence/`。
 - UI 截图：仓库 `docs/pictures/`（Dot 页、联系人/资料卡、设置、子代理详情、插件页、Role 页、聊天页）。
+
+## 7. 修复后 pass@3（software-engineering 插件）
+
+> 日期：2026-12-20。前置修复：Skill 发现/激活 `dfe5d4c2`、Worker 插件选择与运行时激活 `3f1bb8eb`。
+> 套件：`dot-worker-pass3-30swe-20261220`；单 hub + 单 Dot + 30 工作区；Worker `role_id=backend-coding`、`plugin=software-engineering`；并发 8（每组 ≤4 顺序派发）。
+
+- **3 次独立 attempt × 30 题 = 90/90 有效评分**；每次 30/30 均为 completed（无 timeout / worker_failed / 无欠费）。
+- **Attempt 结果**：
+  - attempt-1：9/30 resolved，pass@1 = 0.3000，加权 = 0.2899
+  - attempt-2：11/30 resolved，pass@1 = 0.3667，加权 = 0.3696
+  - attempt-3：10/30 resolved，pass@1 = 0.3333，加权 = 0.3527
+    （首次 attempt-3 在 18:19 遇到模型欠费 `quota_exhausted`，结果无效并归档到 `attempt-3-quota-invalid/`；充值后在 `attempt-3/` 重新跑完整套件）
+- **汇总（`pass3_summary.json`）**：
+  - **Pass@1 = 0.3333**，Weighted Pass@1 = **0.3374**
+  - **Pass@3 = 0.4000（12/30 题至少 1 次解决）**，Weighted Pass@3 = **0.4058**
+  - 分层 pass@3：L1 0.5000、L2 0.3333、L3 0.2500、L4 0.5714
+- **逐题稳定性**：
+  - 3/3 全过（6 题）：`cli-10043`、`cli-10354`、`cli-9938`、`go-zero-1783`、`go-zero-1907`、`go-zero-1969`
+  - 2/3 通过（6 题）：`cli-10078`、`cli-10388`、`cli-9701`、`go-zero-1456`、`go-zero-2116`、`go-zero-2787`
+  - 0/3（18 题）：其余任务
+- 证据：`<eval-root>/runs/dot-worker-pass3-30swe-20261220/{attempt-1,attempt-2,attempt-3,pass3_summary.json}`；日志 `<eval-root>/user-20261220-dot-worker/pass3-attempt{1,2,3}.log`；无效 attempt 日志 `pass3-attempt3-quota-invalid.log`。
