@@ -20,6 +20,7 @@ import (
 	"github.com/RedHuang-0622/seelex/application/hub/units/subagentunit"
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/internal/hubwire"
 	"github.com/RedHuang-0622/seelex/internal/startup"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
@@ -502,6 +503,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		TopologyRouter:     topologyRouter,
 		TopologyLogs:       topologyLogs,
 		ViewLeases:         viewLeases,
+		DraftPluginCatalog: func() []protocol.PluginInfo { return loadStaticPluginCatalog(opts.PluginsDir) },
 		// v30 D4：聊天会话面（仲裁只读索引 + 群聊静默记账缓冲）。同一份数据根
 		// 装配；数据根拿不到时不装配（turn.on 退回 v29 普通投递语义）。
 		ChatSessions:        chatSessions,

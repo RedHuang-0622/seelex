@@ -10,6 +10,7 @@ import (
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 type fakeRangeBackend struct {
@@ -154,5 +155,46 @@ func TestTopologyAutoPublishOnTurnTerminalAndViewLeaseRPC(t *testing.T) {
 	})
 	if leases.IsActive("ui-1", "s-auto-pub") {
 		t.Fatal("view.detach must deactivate lease immediately")
+	}
+}
+
+// TestEmptyDraftSnapshotIncludesStaticPluginCatalog 钉住 split 模式冷启动空草稿期
+// session.snapshot 必须携带静态插件目录投影，避免前端 Plugin 页显示 0 / 暂无插件。
+func TestEmptyDraftSnapshotIncludesStaticPluginCatalog(t *testing.T) {
+	idx := apphub.NewMemoryIndex()
+	mustPut(t, idx, contracthub.SessionEntry{
+		SessionID: "s-empty-draft",
+		State:     contracthub.SessionStateDormant,
+		LastSeq:   0,
+	})
+	h := newHarnessWithOptions(t, Options{
+		Index:  idx,
+		Leases: apphub.NewMemoryLeases(),
+		DraftPluginCatalog: func() []protocol.PluginInfo {
+			return []protocol.PluginInfo{
+				{
+					Name:        "software-engineering",
+					Description: "软件工程插件",
+					SourceKind:  "builtin",
+					Skills:      []protocol.SkillInfo{{Name: "code-review", Description: "代码审查"}},
+				},
+			}
+		},
+		Now: func() time.Time { return fixedNow },
+	})
+
+	driver := h.dialAndHello()
+	snap := decodeResult[contracthub.SessionSnapshotResult](t, driver.mustRequest(contracthub.MethodSessionSnapshot, contracthub.SessionSnapshotParams{
+		SessionID: "s-empty-draft",
+	}))
+	if len(snap.View) == 0 {
+		t.Fatal("empty draft snapshot View must include static plugin catalog")
+	}
+	var view protocol.Snapshot
+	if err := json.Unmarshal(snap.View, &view); err != nil {
+		t.Fatalf("decode draft View: %v", err)
+	}
+	if len(view.Runtime.Plugins) != 1 || view.Runtime.Plugins[0].Name != "software-engineering" || len(view.Runtime.Plugins[0].Skills) != 1 {
+		t.Fatalf("unexpected draft plugins: %+v", view.Runtime.Plugins)
 	}
 }

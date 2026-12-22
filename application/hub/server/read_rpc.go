@@ -44,12 +44,22 @@ func handleSessionSnapshot(ctx context.Context, s *Server, _ *connState, frame c
 		return nil, protocolError(LocalCodeBadFrame, err.Error(),
 			"参数形如 {session_id, limit?}；limit<=0 表示用板子的窗口大小")
 	}
-	entry, protocol := s.sessionEntry(ctx, params.SessionID, "session.snapshot")
-	if protocol != nil {
-		return nil, protocol
+	entry, protocolErr := s.sessionEntry(ctx, params.SessionID, "session.snapshot")
+	if protocolErr != nil {
+		return nil, protocolErr
 	}
 	limit := contracthub.NormalizeReadLimit(params.Limit, s.opts.HistoryWindow)
 	if s.isUnmaterializedEmptyDraft(entry) {
+		var draftView json.RawMessage
+		if s.opts.DraftPluginCatalog != nil {
+			if plugins := s.opts.DraftPluginCatalog(); len(plugins) > 0 {
+				if raw, err := json.Marshal(protocol.Snapshot{
+					Runtime: protocol.RuntimeState{Plugins: plugins},
+				}); err == nil {
+					draftView = raw
+				}
+			}
+		}
 		return &contracthub.SessionSnapshotResult{
 			SessionID:   params.SessionID,
 			State:       entry.State,
@@ -58,6 +68,7 @@ func handleSessionSnapshot(ctx context.Context, s *Server, _ *connState, frame c
 			Window:      readWindow(apphub.SessionContent{}, limit, s.opts.HistoryWindow),
 			Interaction: s.residency.PendingPrompt(params.SessionID),
 			GeneratedAt: s.opts.Now().UTC(),
+			View:        draftView,
 		}, nil
 	}
 	reads := s.sessionReads()

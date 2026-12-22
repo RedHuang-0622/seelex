@@ -17,6 +17,7 @@
 // icon-registry.js 的**已注册**图标名单——不造第二份图标名单、不自造 DOM。
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
 import { sectionHeadHtml } from "./section-head.js";
 import { ICON_NAMES, renderIcon } from "./icon-registry.js";
@@ -142,4 +143,23 @@ test("既有表单契约不破：控件 id 与提示词优化钩子全部保留"
   assert.ok(html.includes('data-optimize-prompt="subagent_role"'), "提示词优化钩子必须保留");
   // 面板不得内联固定宽度（横向溢出的来源之一）。
   assert.ok(!/style="[^"]*width:\s*\d+px/.test(html), "面板不得内联固定像素宽度");
+});
+
+test("非对话管理页（Role/Plugin/定时/运维）在默认浮岛模式下自动隐藏概览浮岛，避免遮挡右侧内容", async () => {
+  const css = await readFile(new URL("./styles.css", import.meta.url), "utf8");
+  assert.match(
+    css,
+    /html\[data-right-mode="island"\]\s+\.workspace\.is-plugin-manager\s*>\s*\.right-overview-popover[\s\S]*?display:\s*none\s*!important/,
+    "Role/Plugin 管理页在 island 模式下必须隐藏 .right-overview-popover，避免压住右侧徽标与表单"
+  );
+  assert.match(
+    css,
+    /html\[data-right-mode="island"\]\s+\.workspace\.is-task-schedule\s*>\s*\.right-overview-popover/,
+    "定时任务编辑页在 island 模式下必须隐藏 .right-overview-popover"
+  );
+  assert.match(
+    css,
+    /html\[data-right-mode="island"\]\s+\.workspace\.is-dot-ops\s*>\s*\.right-overview-popover/,
+    "Dot 运维资料卡在 island 模式下必须隐藏 .right-overview-popover"
+  );
 });

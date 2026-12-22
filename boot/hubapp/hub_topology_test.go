@@ -60,3 +60,24 @@ func TestAssembleHubTopologyPersistsAndRestoresRoutes(t *testing.T) {
 		t.Fatalf("viewLeases Attach/IsActive failed: %+v", lease)
 	}
 }
+
+func TestLoadStaticPluginCatalogScansPluginsDir(t *testing.T) {
+	pluginsDir := filepath.Join("..", "..", "plugins")
+	items := loadStaticPluginCatalog(pluginsDir)
+	if len(items) == 0 {
+		t.Fatalf("loadStaticPluginCatalog(%q) returned 0 plugins", pluginsDir)
+	}
+	foundSE := false
+	for _, item := range items {
+		if item.Name == "software-engineering" {
+			foundSE = true
+			if len(item.Skills) == 0 {
+				t.Fatalf("software-engineering plugin should project bundled skills: %+v", item)
+			}
+			break
+		}
+	}
+	if !foundSE {
+		t.Fatalf("expected software-engineering in static plugin catalog, got %+v", items)
+	}
+}

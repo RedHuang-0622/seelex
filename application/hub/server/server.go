@@ -23,6 +23,7 @@ import (
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	contractport "github.com/RedHuang-0622/seelex/contract/port"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // 本地拒绝码：不在 §3 的 13 个协议错误码内，与 contract/hub.LocalCodeUnknownMethod
@@ -183,6 +184,9 @@ type Options struct {
 	TopologyRouter contractport.TopologyRouter
 	TopologyLogs   contractport.TopologyLogReader
 	ViewLeases     contractport.ViewLeaseManager
+	// DraftPluginCatalog 为 split 模式冷启动空草稿（尚未唤醒 sessiond）提供静态插件目录投影，
+	// 避免前端插件页在空草稿期显示 0 / 暂无插件（不触发任何 sessiond 唤醒）。
+	DraftPluginCatalog func() []protocol.PluginInfo
 	// ExitWhenDrained 让板在**一次 board.shutdown 收尾完成**之后自己退（P2）。
 	//
 	// 注意它等的信号是 board.shutdown 的"在册清零"，不是"现在没有宿主"——

@@ -7,7 +7,10 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/internal/startup"
 	"github.com/RedHuang-0622/seelex/store"
 	"github.com/RedHuang-0622/seelex/store/topologyroute"
 )
@@ -111,4 +114,45 @@ func assembleHubTopology(
 	}
 	logReader := apphub.NewTopologyLogReader(router.CanRead, rangeBackend)
 	return router, logReader, viewLeases
+}
+
+// loadStaticPluginCatalog 复用 startup.PluginRoots + plugin.NewLoader（唯一插件扫描实现），
+// 为 split 模式冷启动空草稿快照提供静态插件与随包 Skill 目录投影，无需唤醒空闲 sessiond。
+func loadStaticPluginCatalog(pluginsDir string) []protocol.PluginInfo {
+	roots := startup.PluginRoots(pluginsDir)
+	loader := plugin.NewLoader(roots...)
+	loaded, err := loader.LoadAll()
+	if err != nil || len(loaded) == 0 {
+		return nil
+	}
+	names := pluginNamesFrom(loaded)
+	var curated plugin.CuratedCatalog
+	for _, root := range roots {
+		if cat, _, loadErr := plugin.LoadCuratedForRuntime(root, names); loadErr == nil {
+			curated = cat
+			break
+		}
+	}
+	out := make([]protocol.PluginInfo, 0, len(loaded))
+	for _, item := range loaded {
+		skills := make([]protocol.SkillInfo, 0, len(item.Skills))
+		for _, sk := range item.Skills {
+			skills = append(skills, protocol.SkillInfo{
+				Name:        sk.Name,
+				Description: sk.Description,
+			})
+		}
+		info := protocol.PluginInfo{
+			Name:        item.Name,
+			Description: item.Description,
+			Skills:      skills,
+			SourceRoot:  item.RootDir,
+		}
+		if reading, ok := curated.ReadSource(item.Name); ok {
+			info.SourceKind = reading.Kind
+			info.SourceURL = reading.URL
+		}
+		out = append(out, info)
+	}
+	return out
 }

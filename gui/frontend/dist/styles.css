@@ -9669,6 +9669,13 @@ html[data-right-mode="island"] #right-divider { display: none !important; }
 html[data-right-mode="capsule"] .right-overview-popover,
 html[data-right-mode="capsule"] .right-panel,
 html[data-right-mode="capsule"] #right-divider { display: none !important; }
+/* 非对话管理页（Role/Plugin 管理、定时任务编辑、Dot 运维资料卡）在默认浮岛模式下自动隐藏概览浮岛，
+   避免浮岛压住右侧徽标、载入模板按钮与表单输入框；回到对话页时按原 data-right-mode 自然恢复。 */
+html[data-right-mode="island"] .workspace.is-plugin-manager > .right-overview-popover,
+html[data-right-mode="island"] .workspace.is-task-schedule > .right-overview-popover,
+html[data-right-mode="island"] .workspace.is-dot-ops > .right-overview-popover {
+  display: none !important;
+}
 html[data-right-mode="capsule"] .app-shell,
 html[data-right-mode="island"] .app-shell {
   grid-template-columns: var(--nav-w, 112px) var(--left-w, 268px) minmax(0, 1fr) 0px;
