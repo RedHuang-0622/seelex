@@ -786,7 +786,14 @@ func (bridge *Bridge) settleCatalog() {
 
 // Snapshot 是 Wails 暴露给前端的渲染基线读法（D21：可能 reject）。
 func (bridge *Bridge) Snapshot() (protocol.Snapshot, error) {
-	return bridge.deps.ViewSnapshot.Snapshot(bridge.requestContext())
+	snapshot, err := bridge.deps.ViewSnapshot.Snapshot(bridge.requestContext())
+	if err != nil {
+		return protocol.Snapshot{}, err
+	}
+	if len(snapshot.Runtime.AgentProfiles) == 0 {
+		snapshot.Runtime.AgentProfiles = bridge.loadAgentProfiles()
+	}
+	return snapshot, nil
 }
 
 // viewSnapshot 是 Bridge **内部**的快照读法：事件负载、会话 ID 解析、面板数据

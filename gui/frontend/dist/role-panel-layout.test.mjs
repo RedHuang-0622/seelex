@@ -22,7 +22,30 @@ import { mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./ro
 import { sectionHeadHtml } from "./section-head.js";
 import { ICON_NAMES, renderIcon } from "./icon-registry.js";
 
-const roles = mergeRoleCatalog();
+const roles = mergeRoleCatalog([
+  {
+    id: "backend-coding",
+    name: "Backend Coding",
+    domain: "engineering",
+    description: "负责 API 设计、存储建模与并发安全。",
+    tools_policy: "readwrite",
+    plugins: ["software-engineering"],
+    skills: [],
+    system_prompt: "你是后端开发子代理。",
+    origin: "builtin"
+  },
+  {
+    id: "code-reviewer",
+    name: "Code Reviewer",
+    domain: "engineering",
+    description: "只读沙箱审查。",
+    tools_policy: "readonly",
+    plugins: ["software-engineering"],
+    skills: [],
+    system_prompt: "你是只读审查子代理。",
+    origin: "builtin"
+  }
+]);
 const sample = roles.find((role) => role.id === "backend-coding");
 
 // 面板里用到的图标语义名（分组头 + 元信息 + 按钮）。每个都必须在 icon-registry.js
@@ -42,8 +65,6 @@ const BASE_ICONS = [
 
 // 只读沙箱那一屏多出 lock。
 const READONLY_ICONS = [["lock", 13]];
-// 被定制过的预置角色多出 refresh（恢复预置默认）。
-const CUSTOMIZED_ICONS = [["refresh", 14]];
 // 自定义角色多出 trash（删除 Role）。
 const CUSTOM_ICONS = [["trash", 14]];
 
@@ -62,10 +83,9 @@ test("Role 详情按标识 / 能力与策略 / 提示词三块分组，且分组
 });
 
 test("面板里的图标全部来自 icon-registry 已注册渲染", () => {
-  const html = renderRoleManagementPane(sample, { plugins: [{ name: "software-engineering" }] });
-  const readonly = renderRoleManagementPane({ ...sample, tools_policy: "readonly" }, {});
-  const customized = renderRoleManagementPane({ ...sample, customized: true }, {});
-  const custom = renderRoleManagementPane({ ...sample, id: "custom-ops", source: "custom" }, {});
+  const html = renderRoleManagementPane(sample, { plugins: [{ name: "software-engineering" }], presets: roles });
+  const readonly = renderRoleManagementPane({ ...sample, tools_policy: "readonly" }, { presets: roles });
+  const custom = renderRoleManagementPane({ ...sample, id: "custom-ops", origin: "user", source: "user" }, { presets: roles });
 
   const check = (icons, htmlFor) => {
     for (const [name, size] of icons) {
@@ -79,7 +99,6 @@ test("面板里的图标全部来自 icon-registry 已注册渲染", () => {
 
   check(BASE_ICONS, html);
   check(READONLY_ICONS, readonly);
-  check(CUSTOMIZED_ICONS, customized);
   check(CUSTOM_ICONS, custom);
 });
 
@@ -97,9 +116,9 @@ test("元信息采用「图标 + 简明文字标签」表达：拒绝孤立 icon
 });
 
 test("左栏 Role 行的状态徽标采用「图标 + 简明标签」，且每行仍带 data-role-id / aria-pressed", () => {
-  const html = renderRoleList(roles, "code-review", "all");
+  const html = renderRoleList(roles, "code-reviewer", "all");
 
-  assert.ok(html.includes('data-role-id="code-review"'), "行的角色 id 钩子必须保留");
+  assert.ok(html.includes('data-role-id="code-reviewer"'), "行的角色 id 钩子必须保留");
   assert.ok(html.includes('aria-pressed="true"'), "选中态钩子必须保留");
   assert.ok(html.includes('aria-label="沙箱策略：只读"'), "行上的沙箱徽标必须留可访问名称");
   assert.ok(html.includes('<span class="role-meta-label">只读</span>'), "行上必须直接展示可读策略标签（只读）");
@@ -107,7 +126,7 @@ test("左栏 Role 行的状态徽标采用「图标 + 简明标签」，且每�
 });
 
 test("按钮收进模板行与底部动作行，并按主 / 次 / 危险分层", () => {
-  const html = renderRoleManagementPane(sample, { plugins: [{ name: "software-engineering" }] });
+  const html = renderRoleManagementPane(sample, { plugins: [{ name: "software-engineering" }], presets: roles });
 
   // 模板行：选择器 + 载入模板同属一组。
   const toolbar = html.slice(html.indexOf("role-preset-toolbar"), html.indexOf("role-editor-form"));
@@ -119,12 +138,8 @@ test("按钮收进模板行与底部动作行，并按主 / 次 / 危险分层",
   assert.ok(actions.includes('id="role-save-btn"'), "保存按钮必须在底部动作行里");
   assert.ok(/id="role-save-btn"[^>]*class="[^"]*primary/.test(html), "保存必须是主按钮");
 
-  // 次按钮：预置角色被定制过 → "恢复预置默认"。
-  const customized = renderRoleManagementPane({ ...sample, customized: true }, {});
-  assert.ok(/id="role-reset-btn"[^>]*class="[^"]*secondary/.test(customized), "恢复预置默认必须是次按钮");
-
   // 危险按钮：自定义角色 → "删除 Role"，且不与次按钮样式混用。
-  const custom = renderRoleManagementPane({ ...sample, id: "custom-ops", source: "custom" }, {});
+  const custom = renderRoleManagementPane({ ...sample, id: "custom-ops", origin: "user", source: "user" }, { presets: roles });
   assert.ok(/id="role-delete-btn"[^>]*class="[^"]*danger-button/.test(custom), "删除必须是危险按钮");
   assert.ok(!/id="role-delete-btn"[^>]*class="[^"]*secondary/.test(custom), "危险按钮不该同时挂 secondary");
 });

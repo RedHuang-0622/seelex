@@ -34,7 +34,7 @@ func TestUnboundSessionMilestonesAndSpawn(t *testing.T) {
 	milestones := newChildMilestonesHub(hub)
 	ctx := context.Background()
 
-	// 1. goal_milestone (Upsert) on unbound session (projectID == "")
+	// 1. domain_swarm milestone projection (Upsert) on unbound session (projectID == "")
 	saved, err := milestones.Upsert(ctx, toolreg.Milestone{
 		ID:     "m-1",
 		Title:  "调研阶段",

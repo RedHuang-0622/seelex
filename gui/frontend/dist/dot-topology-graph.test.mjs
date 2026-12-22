@@ -20,6 +20,9 @@ import {
   layoutDotTopologyGraph,
   mountDotTopologyGraphCanvas
 } from "./dot-topology-graph.js";
+import { setAgentProfiles } from "./agent-profile-labels.js";
+
+setAgentProfiles([{ id: "backend-coding", name: "Backend Coding" }]);
 
 const DOTS = [
   {

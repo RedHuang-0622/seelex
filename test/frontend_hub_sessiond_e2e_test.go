@@ -274,16 +274,17 @@ func TestFrontendHubSessiondE2E(t *testing.T) {
 			case strings.Contains(req.LastUserText, "[S3_PARENT]"):
 				switch len(req.ToolsAfterLastUser) {
 				case 0:
-					return scriptedToolCall("call_s3_ms", "goal_milestone", map[string]any{
+					return scriptedToolCall("call_s3_ms", "domain_swarm", map[string]any{
 						"id":     "ms-s3",
-						"title":  "恢复验证里程碑",
-						"status": "pending",
+						"kind":   "milestone",
+						"name":   "恢复验证里程碑",
+						"status": "active",
 					})
 				case 1:
 					return scriptedToolCall("call_s3_spawn", "session_spawn", map[string]any{
-						"title":     "长跑子任务",
-						"input":     "[S3_CHILD_BLOCK] 请等待放行",
-						"milestone": "ms-s3",
+						"title":        "长跑子任务",
+						"input":        "[S3_CHILD_BLOCK] 请等待放行",
+						"domain_swarm": "ms-s3",
 					})
 				default:
 					handle := extractToolJSONField(req.ToolsAfterLastUser[1].Content, "handle")
@@ -434,23 +435,25 @@ func TestFrontendHubSessiondE2E(t *testing.T) {
 			case strings.Contains(req.LastUserText, "[S4_PARENT]"):
 				switch len(req.ToolsAfterLastUser) {
 				case 0:
-					return scriptedToolCall("call_s4_m1", "goal_milestone", map[string]any{
+					return scriptedToolCall("call_s4_m1", "domain_swarm", map[string]any{
 						"id":     "m1",
-						"title":  "里程碑M1",
-						"status": "pending",
+						"kind":   "milestone",
+						"name":   "里程碑M1",
+						"status": "active",
 					})
 				case 1:
-					return scriptedToolCall("call_s4_m2", "goal_milestone", map[string]any{
+					return scriptedToolCall("call_s4_m2", "domain_swarm", map[string]any{
 						"id":         "m2",
-						"title":      "里程碑M2",
-						"depends_on": []string{"m1"},
-						"status":     "pending",
+						"kind":       "milestone",
+						"name":       "里程碑M2",
+						"depends_on": []map[string]any{{"target_id": "m1", "edge_kind": "blocks"}},
+						"status":     "active",
 					})
 				case 2:
 					return scriptedToolCall("call_s4_spawn_m2_blocked", "session_spawn", map[string]any{
-						"title":     "应被拦截的M2任务",
-						"input":     "[S4_CHILD_M2] never run",
-						"milestone": "m2",
+						"title":        "应被拦截的M2任务",
+						"input":        "[S4_CHILD_M2] never run",
+						"domain_swarm": "m2",
 					})
 				case 3:
 					mu.Lock()

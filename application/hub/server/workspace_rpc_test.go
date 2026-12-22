@@ -236,3 +236,74 @@ func TestWorkspaceWriteDoesNotTimeoutWhenSiblingHostStallsSettingsApply(t *testi
 		t.Fatalf("workspace.write blocked %s on stalled sibling host settings.apply (want <= 2.5s)", elapsed)
 	}
 }
+
+// TestScheduleEditOnDotSessionFallsBackToCapableSession 复现线上报错：
+// 当用户停留在 Dot 纯管家会话（dot-session 不承载 schedule.edit）时，点击全局
+// 「定时任务 → 创建任务」不得报 INVOKE_FAILED（本宿主角色不提供 schedule.edit），
+// 应自动路由到具备调度能力的普通会话宿主执行，且不破坏 Dot 纯管家边界。
+func TestScheduleEditOnDotSessionFallsBackToCapableSession(t *testing.T) {
+	h := newHarness(t)
+	const dotSession = "s-dot-steward"
+	const mainSession = "s-main-scheduler"
+	mustPut(t, h.index, contracthub.SessionEntry{SessionID: dotSession, State: contracthub.SessionStateActive})
+	mustPut(t, h.index, contracthub.SessionEntry{SessionID: mainSession, State: contracthub.SessionStateActive})
+
+	driver := h.dialAndHello()
+	dotHost := h.dialAndHello()
+	mainHost := h.dialAndHello()
+	mustRegister(t, dotHost, hostRun(dotSession, 0, fixedNow.Add(-time.Minute)))
+	mustRegister(t, mainHost, hostRun(mainSession, 0, fixedNow.Add(-time.Minute)))
+
+	// Dot 纯管家宿主如实拒绝 schedule.edit（角色装配表未登记）。
+	go func() {
+		frame, err := dotHost.next(5 * time.Second)
+		if err != nil {
+			return
+		}
+		errFrame := contracthub.NewErrorFrame(frame.ID, &contracthub.ProtocolError{
+			Code:    "INVOKE_FAILED",
+			Message: `方法 "schedule.edit" 执行失败: 本宿主角色不提供该能力: 本宿主角色不提供 schedule.edit（角色装配表未登记）`,
+		})
+		_ = dotHost.writer.WriteFrame(errFrame)
+	}()
+
+	// 普通会话宿主承接全局定时任务创建。
+	mainServed := make(chan string, 1)
+	go func() {
+		frame, err := mainHost.next(5 * time.Second)
+		if err != nil {
+			return
+		}
+		var invoke contracthub.HostInvokeParams
+		_ = frame.DecodeParams(&invoke)
+		mainServed <- invoke.Method
+		resFrame, _ := contracthub.NewResultFrame(frame.ID, contracthub.ScheduleResult{
+			Task: &dto.ScheduledTaskStatus{ID: "sched_dot_fallback", Name: "daily-check"},
+		})
+		_ = mainHost.writer.WriteFrame(resFrame)
+	}()
+
+	reply := driver.request(contracthub.MethodScheduleEdit, contracthub.ScheduleParams{
+		SessionID: dotSession,
+		Op:        contracthub.ScheduleOpCreate,
+		Spec:      &dto.ScheduledTaskSpec{Name: "daily-check", Kind: "prompt", Prompt: "hi"},
+	})
+	if reply.Failed() {
+		t.Fatalf("schedule.edit on dot session must fallback to capable host, got: %s", reply.Error.Error())
+	}
+	var res contracthub.ScheduleResult
+	if err := reply.DecodeResult(&res); err != nil {
+		t.Fatalf("decode ScheduleResult: %v", err)
+	}
+	if res.Task == nil || res.Task.ID != "sched_dot_fallback" {
+		t.Fatalf("unexpected task result: %+v", res.Task)
+	}
+	select {
+	case m := <-mainServed:
+		if m != apphub.UnitMethodScheduleEdit {
+			t.Fatalf("main host received %q, want %q", m, apphub.UnitMethodScheduleEdit)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("main host was never invoked for schedule.edit fallback")
+	}
+}

@@ -1,20 +1,64 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleManagementPane, roleAvatar } from "./roles-view.js";
+import { readFile } from "node:fs/promises";
+import { deriveRoleCategories, mergeRoleCatalog, renderRoleList, renderRoleManagementPane, roleAvatar } from "./roles-view.js";
 import { memberAvatar } from "./team-board-view.js";
 
-test("PRESET_SUBAGENT_ROLES 包含核心预置子代理目录", () => {
-  const ids = PRESET_SUBAGENT_ROLES.map(r => r.id);
-  for (const required of [
-    "general-purpose",
-    "backend-coding",
-    "frontend-taste-review-coding",
-    "test-case-building",
-    "code-review",
-    "teacher"
-  ]) {
-    assert.ok(ids.includes(required), `缺少预置角色 ${required}`);
+const SAMPLE_BACKEND_PROFILES = [
+  {
+    id: "backend-coding",
+    name: "Backend Coding",
+    domain: "engineering",
+    description: "Go/Python 后端实现与并发安全",
+    kind: "subagent",
+    tools_policy: "readwrite",
+    plugins: ["software-engineering"],
+    skills: [],
+    system_prompt: "你是后端开发子代理。",
+    origin: "builtin"
+  },
+  {
+    id: "code-reviewer",
+    name: "Code Reviewer",
+    domain: "engineering",
+    description: "只读沙箱审查",
+    kind: "subagent",
+    tools_policy: "readonly",
+    plugins: ["software-engineering"],
+    skills: [],
+    system_prompt: "你是只读审查子代理。",
+    origin: "builtin"
+  },
+  {
+    id: "product-manager",
+    name: "Product Manager",
+    domain: "product",
+    description: "需求澄清与验收口径",
+    kind: "subagent",
+    tools_policy: "readonly",
+    plugins: [],
+    skills: [],
+    system_prompt: "你是产品经理子代理。",
+    origin: "builtin"
+  },
+  {
+    id: "custom-ops",
+    name: "运维专家",
+    domain: "ops",
+    description: "自建运维角色",
+    kind: "subagent",
+    tools_policy: "readwrite",
+    plugins: [],
+    skills: [],
+    system_prompt: "你是自建运维角色。",
+    origin: "user"
   }
+];
+
+test("roles-view.js 不得硬编码 PRESET_SUBAGENT_ROLES 或固定 ROLE_CATEGORIES", async () => {
+  const src = await readFile(new URL("./roles-view.js", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /PRESET_SUBAGENT_ROLES/, "不得保留硬编码的 PRESET_SUBAGENT_ROLES");
+  assert.doesNotMatch(src, /ROLE_CATEGORIES/, "不得保留硬编码的 ROLE_CATEGORIES");
 });
 
 test("roleAvatar 复用与 team-board-view.js 相同的 identicon.js 算法", () => {
@@ -22,39 +66,37 @@ test("roleAvatar 复用与 team-board-view.js 相同的 identicon.js 算法", ()
   assert.equal(roleAvatar("general-purpose", 22), memberAvatar("general-purpose", 22));
 });
 
-test("mergeRoleCatalog 合并后端下发与本地定制，且保留预置回落", () => {
-  const merged = mergeRoleCatalog(
-    [{ id: "custom-ops", name: "运维专家", category: "engineering", tools_policy: "readonly" }],
-    { "backend-coding": { description: "定制后端说明" } }
-  );
-  const backend = merged.find(r => r.id === "backend-coding");
-  const custom = merged.find(r => r.id === "custom-ops");
-  assert.equal(backend.description, "定制后端说明");
-  assert.equal(backend.customized, true);
-  assert.equal(custom.name, "运维专家");
-  assert.equal(custom.tools_policy, "readonly");
+test("mergeRoleCatalog 直接归一化后端 AgentProfile 目录并动态派生分类", () => {
+  const merged = mergeRoleCatalog(SAMPLE_BACKEND_PROFILES);
+  assert.equal(merged.length, 4);
+  assert.equal(merged.find(r => r.id === "product-manager")?.origin, "builtin");
+  assert.equal(merged.find(r => r.id === "custom-ops")?.origin, "user");
+
+  const cats = deriveRoleCategories(merged);
+  assert.deepEqual(cats.map(c => c.id), ["all", "engineering", "product", "ops"]);
 });
 
-test("renderRoleList 按分类过滤并输出 identicon 头像与低饱和策略徽标", () => {
-  const roles = mergeRoleCatalog();
-  const html = renderRoleList(roles, "code-review", "engineering");
-  assert.ok(html.includes('data-role-id="code-review"'));
+test("renderRoleList 按动态分类过滤并输出 identicon 头像与可读策略徽标", () => {
+  const roles = mergeRoleCatalog(SAMPLE_BACKEND_PROFILES);
+  const html = renderRoleList(roles, "code-reviewer", "engineering");
+  assert.ok(html.includes('data-role-id="code-reviewer"'));
   assert.ok(html.includes('class="identicon"'));
-  assert.ok(html.includes('data-identicon="agent:code-review"'));
+  assert.ok(html.includes('data-identicon="agent:code-reviewer"'));
   assert.ok(html.includes("只读"));
-  assert.ok(!html.includes('data-role-id="teacher"'), "软工分类不应包含教学角色");
+  assert.ok(!html.includes('data-role-id="product-manager"'), "工程分类不应包含产品角色");
 });
 
-test("renderRoleManagementPane 渲染预置选择器与编辑表单并转义输入", () => {
-  const roles = mergeRoleCatalog();
+test("renderRoleManagementPane 消费后端模板列表并转义输入", () => {
+  const roles = mergeRoleCatalog(SAMPLE_BACKEND_PROFILES);
   const html = renderRoleManagementPane(
     { ...roles[0], name: '<script>alert(1)</script>' },
-    { plugins: [{ name: "software-engineering" }, { name: "design-studio" }] }
+    { plugins: [{ name: "software-engineering" }, { name: "design-studio" }], presets: roles }
   );
   assert.ok(html.includes('id="role-preset-select"'));
   assert.ok(html.includes('id="role-editor-form"'));
   assert.ok(html.includes('id="role-edit-plugin"'));
   assert.ok(html.includes("software-engineering"));
+  assert.ok(html.includes("product-manager"));
   assert.ok(!html.includes("<script>alert(1)</script>"));
   assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
 });

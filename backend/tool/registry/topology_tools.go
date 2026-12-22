@@ -301,6 +301,17 @@ func (r *Router) scopedDomainSwarm(ctx context.Context, argsJSON string) (string
 	if err := r.deps.TopologyRouter.UpsertDomainSwarm(ctx, swarm); err != nil {
 		return "", fmt.Errorf("domain_swarm: %w", err)
 	}
+	// 单向投影同步到本会话 Milestones 读面（session_topology.json），使 session_spawn(domain_swarm=...)
+	// 与右侧子代理画布直接消费 DomainSwarm 分组与依赖关系，彻底告别旧独立里程碑工具。
+	if r.deps.Milestones != nil {
+		projected := swarm.ProjectMilestone()
+		_, _ = r.deps.Milestones.Upsert(ctx, Milestone{
+			ID:        projected.ID,
+			Title:     projected.Title,
+			DependsOn: projected.DependsOn,
+			Status:    projected.Status,
+		})
+	}
 	resp := map[string]any{
 		"ok":              true,
 		"domain_swarm_id": strings.TrimSpace(input.ID),

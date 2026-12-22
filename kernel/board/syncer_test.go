@@ -274,7 +274,7 @@ func TestProjectBoardHookFailureNoHalfWrite(t *testing.T) {
 	}
 }
 
-// 里程碑变更动作（goal_milestone，B10d 改接拓扑表）必须真的把投影推下去。
+// 领域蜂群变更动作（domain_swarm，单向投影至拓扑表）必须真的把投影推下去。
 //
 // 这条用例从**同步器**这一侧钉：不只看触发表，而是真的落盘；
 // 同时钉住"读面不触发"——否则将来把读工具加进去，每次读都可能唤起一次落盘。
@@ -291,10 +291,10 @@ func TestProjectBoardSyncerFlushesOnTeamworkMutations(t *testing.T) {
 	syncer := NewProjectBoardSyncer(deps)
 	defer syncer.Close()
 
-	syncer.OnToolComplete("goal_milestone", nil, "s-1")
+	syncer.OnToolComplete("domain_swarm", nil, "s-1")
 	boardtest.WaitForWrites(t, st, dto.ProjectBoardTeamworkFile, 1)
 	if got := st.WriteCount(dto.ProjectBoardWorkFile); got < 1 {
-		t.Fatal("goal_milestone 命中了 teamwork 侧却没落 work 侧：触发面与文件白名单不配套")
+		t.Fatal("domain_swarm 命中了 teamwork 侧却没落 work 侧：触发面与文件白名单不配套")
 	}
 
 	// 读面不得触发落盘。

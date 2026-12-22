@@ -7,6 +7,7 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/backend/engine/agentprofile"
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
@@ -155,4 +156,18 @@ func loadStaticPluginCatalog(pluginsDir string) []protocol.PluginInfo {
 		out = append(out, info)
 	}
 	return out
+}
+
+// loadStaticAgentProfileCatalog 复用 agentprofile.NewRegistry（与 sessiondworkerapp 唯一同源实现），
+// 为 split 冷启动空草稿快照提供完整出厂 + 用户自建子代理 Role 目录。
+func loadStaticAgentProfileCatalog(storePath string) []dto.AgentProfile {
+	userDir := ""
+	if trimmed := strings.TrimSpace(storePath); trimmed != "" {
+		userDir = filepath.Join(filepath.Dir(trimmed), "agents")
+	}
+	reg, err := agentprofile.NewRegistry(agentprofile.ResolveBuiltinDir(), userDir, "")
+	if err != nil {
+		return nil
+	}
+	return reg.List()
 }

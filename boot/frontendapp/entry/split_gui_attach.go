@@ -5,7 +5,10 @@ package entry
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"strings"
 
+	"github.com/RedHuang-0622/seelex/backend/engine/agentprofile"
 	. "github.com/RedHuang-0622/seelex/boot/frontendapp"
 	"github.com/RedHuang-0622/seelex/driver/hubclient"
 	"github.com/RedHuang-0622/seelex/gui"
@@ -65,6 +68,13 @@ func attachSplitGUI(ctx context.Context, opts SplitOptions) (splitGUIAttachment,
 	if err != nil {
 		_ = client.Close()
 		return splitGUIAttachment{}, err
+	}
+	userAgentsDir := ""
+	if trimmed := strings.TrimSpace(opts.StorePath); trimmed != "" {
+		userAgentsDir = filepath.Join(filepath.Dir(trimmed), "agents")
+	}
+	if reg, regErr := agentprofile.NewRegistry(agentprofile.ResolveBuiltinDir(), userAgentsDir, ""); regErr == nil {
+		deps.AgentProfiles = reg
 	}
 	return splitGUIAttachment{Deps: deps, View: view, client: client}, nil
 }

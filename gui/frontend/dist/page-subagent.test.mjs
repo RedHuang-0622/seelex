@@ -28,6 +28,9 @@ import {
   subagentStatusText
 } from "./page-subagent.js";
 import { layoutSubagentGraph } from "./subagent-graph.js";
+import { setAgentProfiles } from "./agent-profile-labels.js";
+
+setAgentProfiles([{ id: "backend-coding", name: "Backend Coding" }]);
 import { createRightPages } from "./right-pages.js";
 
 const DIR = dirname(fileURLToPath(import.meta.url));

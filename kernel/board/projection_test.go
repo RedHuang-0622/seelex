@@ -159,7 +159,7 @@ func TestProjectBoardTriggerTable(t *testing.T) {
 		{"todo_list", "todo_status", true},
 		{"todo_list", "task_add", true},
 		{"todo_list", "task_complete", true},
-		{"todo_list", "goal_milestone", true},
+		{"todo_list", "domain_swarm", true},
 		{"todo_list", "read_file", false},
 		{"task_complete", "task_complete", true},
 		{"task_complete", "todo_add", false},

@@ -525,7 +525,7 @@ func (c *childMilestonesHub) List(ctx context.Context) ([]toolreg.Milestone, err
 	return out, nil
 }
 
-// Upsert 增改本会话拓扑表里的一条里程碑（goal_milestone 的落点）。
+// Upsert 增改本会话拓扑表里的一条领域蜂群/里程碑投影（domain_swarm 的单向投影落点）。
 //
 // 落盘判据只有一份：store/sessiontopology.UpsertMilestoneIn；本方法只做端口形状到
 // dto 的翻译，不重新判定"按 ID 还是标题匹配"，也不校验状态词表。

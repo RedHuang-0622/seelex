@@ -1595,6 +1595,7 @@ func TestDriverDependenciesFillEveryPort(t *testing.T) {
 		"ToolCapabilities":  "bridge_browser.go 先判 nil 再回退数据根 runtime-limits.json 读写",
 		"BrowserProjection": "bridge_browser.go 先判 nil 再回退空闲帧或显式未装配错误",
 		"ViewLeases":        "bridge_topology.go 先判 nil 再安全降级为空操作（mono/老板子无 ViewLease 端口）",
+		"AgentProfiles":     "bridge_agent_profiles.go 先判 nil 再安全降级（组合根 split_gui_attach 注入 agentprofile.Registry）",
 	}
 	value := reflect.ValueOf(deps)
 	typ := value.Type()

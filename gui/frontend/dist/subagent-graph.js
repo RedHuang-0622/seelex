@@ -1308,7 +1308,7 @@ export function mountSubagentGraphCanvas(host, dsl, {
   canvas.setAttribute(
     "aria-label",
     variant?.ariaLabel ||
-      `Subagent 与里程碑拓扑图：根节点 ${MAIN_AGENT_ROOT_LABEL}，${dsl.counts.milestones} 个里程碑，${dsl.counts.subagents} 个 subagent`
+      `Subagent 与领域蜂群拓扑图：根节点 ${MAIN_AGENT_ROOT_LABEL}，${dsl.counts.milestones} 个领域蜂群，${dsl.counts.subagents} 个 subagent`
   );
 
   // 跨重渲染保留动效状态机（同一 canvas 宿主）

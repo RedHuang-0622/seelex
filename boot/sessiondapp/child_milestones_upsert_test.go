@@ -13,7 +13,7 @@ import (
 // child_milestones_upsert_test.go —— 里程碑端口"写→读"同一条链路（B6 遗留）。
 //
 // 判据：Upsert 落进本会话自己的拓扑表后，紧接着的 Ready 立刻读到它；未完成的依赖
-// 被回填，依赖完成后闸门放开。这是 goal_milestone 与 session_spawn{milestone} 之间的
+// 被回填，依赖完成后闸门放开。这是 domain_swarm 投影与 session_spawn{domain_swarm} 之间的
 // 唯一接线，不引入第二份里程碑清单。
 
 func TestChildMilestonesUpsertIsReadableByReady(t *testing.T) {

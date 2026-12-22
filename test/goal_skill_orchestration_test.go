@@ -36,7 +36,7 @@ func TestGoalSkillOwnsOrchestrationTools(t *testing.T) {
 	}
 	text := string(raw)
 	required := []string{
-		"goal_begin", "goal_milestone",
+		"goal_begin", "domain_swarm",
 		"session_spawn", "job_send", "job_output", "job_close",
 	}
 	for _, name := range required {

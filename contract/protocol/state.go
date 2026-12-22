@@ -354,6 +354,7 @@ type RuntimeState struct {
 	Replan                 ReplanMonitor               `json:"replan"`
 	Plan                   *PlanState                  `json:"plan,omitempty"`
 	Plugins                []PluginInfo                `json:"plugins,omitempty"`            // 完整插件列表（含描述）
+	AgentProfiles          []dto.AgentProfile          `json:"agent_profiles,omitempty"`     // 完整子代理 Role 目录（出厂 + 用户自建单一事实源）
 	Accounts               []AccountInfo               `json:"accounts,omitempty"`           // 账号池
 	TodoItems              []dto.TodoItem              `json:"todo_items,omitempty"`         // todolist 清单（GUI 待办面板）
 	ScheduledTasks         []dto.ScheduledTaskStatus   `json:"scheduled_tasks,omitempty"`    // 定时周期任务（GUI 定时任务面板）

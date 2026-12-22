@@ -158,8 +158,6 @@ func (r *Router) Register() {
 		// 下级会话面与后台作业并列：同一个 async 开关；角色差异由装配表给出。
 		if r.deps.RegisterChildSessionTools {
 			r.RegisterChildSessionTools()
-			// 里程碑增改与 session_spawn 同属一个角色开关；端口未装配时不注册。
-			r.RegisterMilestoneTools()
 		}
 	}
 	// 泛化通信拓扑与按行日志拉取工具：仅当 TopologyRouter / TopologyLogs 端口装配时注册。

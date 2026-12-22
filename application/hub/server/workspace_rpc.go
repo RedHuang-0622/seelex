@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"sort"
 	"strings"
 	"time"
 
@@ -236,6 +237,21 @@ func handleSchedule(ctx context.Context, s *Server, frame contracthub.Frame, pro
 		return nil, protocolError(LocalCodeBadFrame, protocolMethod+" 参数非法: "+err.Error(), "检查 op")
 	}
 	raw, refusal := s.invokeOwner(ctx, params.SessionID, protocolMethod, unitMethod, params)
+	if refusal != nil && isScheduleCapabilityRefusal(refusal) {
+		for _, fallbackID := range s.scheduleFallbackSessions(ctx, params.SessionID) {
+			fallbackParams := params
+			fallbackParams.SessionID = fallbackID
+			nextRaw, nextRefusal := s.invokeOwner(ctx, fallbackID, protocolMethod, unitMethod, fallbackParams)
+			if nextRefusal == nil {
+				raw, refusal = nextRaw, nil
+				break
+			}
+			if !isScheduleCapabilityRefusal(nextRefusal) {
+				refusal = nextRefusal
+				break
+			}
+		}
+	}
 	if refusal != nil {
 		return nil, refusal
 	}
@@ -244,4 +260,65 @@ func handleSchedule(ctx context.Context, s *Server, frame contracthub.Frame, pro
 		return nil, protocolError(LocalCodeReadFailed, protocolMethod+" 回执非法: "+err.Error(), "宿主必须回 ScheduleResult")
 	}
 	return &result, nil
+}
+
+// isScheduleCapabilityRefusal 识别目标宿主因角色装配表未登记（如 dot-session 纯管家）
+// 而拒绝执行全局定时任务方法（schedule.list / schedule.edit）的错误。
+func isScheduleCapabilityRefusal(err *contracthub.ProtocolError) bool {
+	return err != nil && err.Code == "INVOKE_FAILED" && strings.Contains(err.Message, "本宿主角色不提供")
+}
+
+func isDotStewardSessionID(sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	return strings.HasPrefix(sid, "s-dot-") || strings.HasPrefix(sid, "cs-")
+}
+
+// scheduleFallbackSessions 收集可承接全局定时任务（schedule.*）的候选普通会话 ID：
+// 先取当前在线且已绑定的非 Dot、非子会话宿主（零冷启动），再从索引补充其余普通会话。
+func (s *Server) scheduleFallbackSessions(ctx context.Context, excludeID string) []string {
+	seen := map[string]struct{}{strings.TrimSpace(excludeID): {}}
+	var online []string
+	s.hostMu.Lock()
+	for sid, bindings := range s.hosts {
+		sid = strings.TrimSpace(sid)
+		if sid == "" || isDotStewardSessionID(sid) {
+			continue
+		}
+		if _, skip := seen[sid]; skip {
+			continue
+		}
+		for conn, binding := range bindings {
+			if conn != nil && binding.parent == nil && binding.hostsSession(sid) {
+				online = append(online, sid)
+				seen[sid] = struct{}{}
+				break
+			}
+		}
+	}
+	s.hostMu.Unlock()
+	sort.Strings(online)
+
+	if s.opts.Index == nil {
+		return online
+	}
+	entries, err := s.opts.Index.List(ctx)
+	if err != nil {
+		return online
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].LastActiveAt.After(entries[j].LastActiveAt)
+	})
+	candidates := online
+	for _, entry := range entries {
+		sid := strings.TrimSpace(entry.SessionID)
+		if sid == "" || isDotStewardSessionID(sid) {
+			continue
+		}
+		if _, skip := seen[sid]; skip {
+			continue
+		}
+		seen[sid] = struct{}{}
+		candidates = append(candidates, sid)
+	}
+	return candidates
 }

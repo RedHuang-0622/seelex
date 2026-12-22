@@ -365,7 +365,7 @@ func TestHubWritesNoSessionContentNegativeControl(t *testing.T) {
 
 // ============================================================================
 // §5.2 第 8 条：TestMilestonesLiveInTheTopologyTable
-// 里程碑类型定义只出现在拓扑表/契约/窄端口包里；goal_milestone 不依赖任何计划前置。
+// 里程碑类型定义只出现在拓扑表/契约/窄端口包里；domain_swarm 不依赖任何计划前置。
 // ============================================================================
 
 func milestonesTopologyViolation(root string, paths []string) string {
@@ -426,7 +426,7 @@ func milestonesTopologyViolation(root string, paths []string) string {
 		}
 	}
 	if !foundTool {
-		return "缺少 backend/tool/registry/milestones.go（goal_milestone 注册单点）"
+		return "缺少 backend/tool/registry/milestones.go（domain_swarm/里程碑闸门单点）"
 	}
 	return ""
 }

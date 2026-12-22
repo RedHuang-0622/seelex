@@ -57,8 +57,8 @@ func TestProjectBoardHookModeVocabularyMatchesTable(t *testing.T) {
 
 	// 默认档（缺省与未知都落到它）必须命中最典型的那两个动作、且不命中任意工具。
 	defaultTrigger := TriggerFor("")
-	if !defaultTrigger.Matches("todo_add") || !defaultTrigger.Matches("task_complete") || !defaultTrigger.Matches("goal_milestone") {
-		t.Fatal("缺省档（todo_list）必须命中 todo/task/goal_milestone")
+	if !defaultTrigger.Matches("todo_add") || !defaultTrigger.Matches("task_complete") || !defaultTrigger.Matches("domain_swarm") {
+		t.Fatal("缺省档（todo_list）必须命中 todo/task/domain_swarm")
 	}
 	if defaultTrigger.Matches("read_file") {
 		t.Fatal("缺省档不该命中普通读工具（否则等于 tool_complete 档）")

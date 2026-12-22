@@ -261,15 +261,6 @@ var toolDeclRows = []ToolDeclRow{
 	},
 
 	{
-		// 里程碑拓扑（B6）：session 自己的里程碑声明/更新（新子会话路径，不依赖 teamwork）。
-		Package: "backend/tool/registry",
-		Tools:   []string{"goal_milestone"},
-		Decl: defaultpolicy.Decl{
-			Effect: defaultpolicy.FSWrite,
-			Risk:   defaultpolicy.Routine,
-		},
-	},
-	{
 		// Agent Profile 目录读面（M4）。
 		Package: "backend/engine/agentprofile",
 		Tools:   []string{"agent_list", "agent_get"},

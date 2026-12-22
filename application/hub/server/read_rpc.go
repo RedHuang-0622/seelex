@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
@@ -351,18 +352,28 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// draftSnapshotView 为 split 模式冷启动空草稿（尚未唤醒 sessiond）构造静态插件目录投影，
-// 供 session.snapshot 与 session.attach 共享（唯一判据，避免前端 Plugin 页冷启动显示 0 / 暂无插件）。
+// draftSnapshotView 为 split 模式冷启动空草稿（尚未唤醒 sessiond）构造静态插件与 Role 目录投影，
+// 供 session.snapshot 与 session.attach 共享（唯一判据，避免前端冷启动显示 0 / 暂无插件或硬编码 Role）。
 func (s *Server) draftSnapshotView() json.RawMessage {
-	if s == nil || s.opts.DraftPluginCatalog == nil {
+	if s == nil {
 		return nil
 	}
-	plugins := s.opts.DraftPluginCatalog()
-	if len(plugins) == 0 {
+	var plugins []protocol.PluginInfo
+	if s.opts.DraftPluginCatalog != nil {
+		plugins = s.opts.DraftPluginCatalog()
+	}
+	var profiles []dto.AgentProfile
+	if s.opts.DraftAgentProfileCatalog != nil {
+		profiles = s.opts.DraftAgentProfileCatalog()
+	}
+	if len(plugins) == 0 && len(profiles) == 0 {
 		return nil
 	}
 	raw, err := json.Marshal(protocol.Snapshot{
-		Runtime: protocol.RuntimeState{Plugins: plugins},
+		Runtime: protocol.RuntimeState{
+			Plugins:       plugins,
+			AgentProfiles: profiles,
+		},
 	})
 	if err != nil {
 		return nil

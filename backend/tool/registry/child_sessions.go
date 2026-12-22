@@ -174,7 +174,7 @@ func sessionSpawnSchema() map[string]interface{} {
 			"input":        map[string]interface{}{"type": "string", "description": "首个回合正文（必填）"},
 			"profile":      map[string]interface{}{"type": "string", "description": "可选子代理角色（Agent Profile id，如 backend-coding / general-purpose）；省略或空串 = general-purpose（不会裸跑）；显式指定了不存在或不可派发的角色 = 报错且不派发（请改用已存在的角色 id，或省略本项走通用子代理）"},
 			"tools_policy": map[string]interface{}{"type": "string", "description": "可选工具策略，闭集：readonly（不写盘、不执行命令）|readwrite（沙箱内读/写/执行）；省略或空串 = 交给子会话默认 readonly。其它值（含 full）在派发前显式拒绝"},
-			"milestone":    map[string]interface{}{"type": "string", "description": "可选里程碑 ID 或标题；缺省不挂里程碑，直接挂在上级会话下"},
+			"domain_swarm": map[string]interface{}{"type": "string", "description": "可选领域蜂群 ID 或名称（须先用 domain_swarm 声明；缺省不挂分组，直接挂在上级会话下；前置依赖未完成时在派发前拒绝）"},
 		},
 		"required": []string{"title", "input"},
 	}
@@ -215,6 +215,7 @@ type sessionSpawnInput struct {
 	Input       string `json:"input"`
 	Profile     string `json:"profile,omitempty"`
 	ToolsPolicy string `json:"tools_policy,omitempty"`
+	DomainSwarm string `json:"domain_swarm,omitempty"`
 	Milestone   string `json:"milestone,omitempty"`
 }
 
@@ -330,12 +331,7 @@ func (r *Router) scopedSessionSpawn(ctx context.Context, argsJSON string) (strin
 	if err != nil {
 		return "", err
 	}
-	// 派发期工具策略闭集：与 delegatedSandboxFor 共用 NormalizeToolPolicy 那一份归一
-	// （不另写第二份可接受集）。闭集之外的值（含 full）必须在这里就拒绝——放行会让
-	// 它先 accepted 派发成功、到子进程启动期才被拒（sessiondapp 只接受
-	// readonly|readwrite），留下"派发成功但起不来"的破状态；而 delegatedSandboxFor
-	// 对未知值返回 ""（= 不收窄），等于把乱写的值读成 workspace_write。这次拒绝发生在
-	// 调 Spawn 端口之前：没有派发副作用（假端口计数 = 0 可为证）。
+	// 派发期工具策略闭集：与 delegatedSandboxFor 共用 NormalizeToolPolicy，闭集之外在 Spawn 前拒绝。
 	toolsPolicy, policyErr := NormalizeToolPolicy(input.ToolsPolicy)
 	if policyErr != nil {
 		return "", fmt.Errorf("%s: %w", sessionSpawnToolName, policyErr)
@@ -349,8 +345,12 @@ func (r *Router) scopedSessionSpawn(ctx context.Context, argsJSON string) (strin
 		// 发方才拿得到），随请求搬到子进程的装配面，判定面在 knobsFor 那一层应用。
 		ParentCap: r.parentDelegationCap(ctx),
 	}
-	if milestone := strings.TrimSpace(input.Milestone); milestone != "" {
-		resolved, err := r.milestoneGate(ctx, milestone)
+	groupRef := strings.TrimSpace(input.DomainSwarm)
+	if groupRef == "" {
+		groupRef = strings.TrimSpace(input.Milestone)
+	}
+	if groupRef != "" {
+		resolved, err := r.milestoneGate(ctx, groupRef)
 		if err != nil {
 			return "", err
 		}

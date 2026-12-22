@@ -65,7 +65,7 @@ node --test gui/frontend/dist/*.test.mjs
 | 能力 | 你能拿它做什么 |
 |---|---|
 | 会话与并行 | 一条会话绑一个项目根、一个权限档、一个审批队列；五类前端（TUI / 桌面 GUI / headless / 诊断控制台 / IM）共用同一套驱动协议 |
-| 目标与编排 | 会话级 Goal 栈（`goal_*`）+ 里程碑（`goal_milestone`）+ 子会话（`session_spawn` 立刻返回句柄，`job_send` 追问，`job_close` 回收） |
+| 目标与编排 | 会话级 Goal 栈（`goal_*`）+ 领域蜂群（`domain_swarm`）+ 子会话（`session_spawn` 立刻返回句柄，`job_send` 追问，`job_close` 回收） |
 | 后台作业 | `bash_bg` / `read_batch` 非阻塞派发，结果按句柄消费式取回（`job_output`），终态自动回填并唤醒父会话；串行 `bash` 只接受 ≤ 2 分钟的 `timeout` |
 | 上下文 | 稳定前缀 + 压缩帧 + 大结果引用（`read_tool_result` / `read_compressed_turn` / `search_history`）；`compact_context` 在回合边界兑换 |
 | 工具面 | 读/写/改文件、命令、`grep_search`/`glob`、记忆、任务与待办、日程、子代理、插件与 Skill、MCP（冷启动登记、按需加载）、桌面 computer use（11 个工具）、浏览器（11 个工具） |

@@ -8,7 +8,7 @@ exclude: []
 
 # Default
 
-使用全部已注册工具与全局 Skill（`$` 是 Skill 前缀，`#` 是切换 Plugin）。**规划/编排统一归 `$goal`**：原 `$plan` 与 `$teamwork` **Skill** 均已退场；长任务由 `$goal` 唯一承载——主代理（Main Agent）通过 `goal_plan` / `goal_work` / `goal_item` / `goal_milestone` / `goal_join` / `goal_close` 管里程碑屏障与工作项依赖（`milestones[].depends_on` + `work_items[].depends_on`），通过 `session_spawn` / `job_send` / `job_output` / `job_close` 派发与收口跨进程下级会话。
+使用全部已注册工具与全局 Skill（`$` 是 Skill 前缀，`#` 是切换 Plugin）。**规划/编排统一归 `$goal`**：原 `$plan` 与 `$teamwork` **Skill** 均已退场；长任务由 `$goal` 唯一承载——主代理（Main Agent）通过 `goal_begin` / `goal_update` / `goal_status` / `goal_done` 与 `domain_swarm` 管领域蜂群边界与依赖，通过 `session_spawn` / `job_send` / `job_output` / `job_close` 派发与收口跨进程下级会话。
 
 **派发时装配，别靠继承宿主**：每个 Subagent 都在派发时通过 Agent Profile 或显式 `plugins[]` 装配能力面与系统提示词（工具面 = 权限面 ∩ 该集合；该集合的技能目录注入其 system prompt）。集合受上限约束；未知名 / 重复 / 超限显式拒绝。
 

@@ -130,7 +130,8 @@ import { createRuntimeEventBinder } from "./runtime-events.js";
 import { buildScheduledTaskSpec, renderScheduledTasks, scheduledTaskFormFields } from "./scheduled-tasks-view.js";
 import { buildDotBindSpec, buildDotCreateSpec, renderContactsGroupList, renderDotContactContextMenu, renderDots, renderDotBoard, renderDotChatContextMenu, renderDotChatCreateForm, renderDotChatHeader, renderDotCreateStage, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotRouteRow, renderDotTaskStrip, renderDotWindowList, renderDotWorkerPointers, renderDotWorkspacePickerList, groupDispatchesByChat } from "./dot-view.js";
 import { renderAvatar } from "./identicon.js";
-import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
+import { mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
+import { setAgentProfiles } from "./agent-profile-labels.js";
 import { compactionStatusBadge, loadTelemetryConfig, saveTelemetryConfig, syncTelemetryConfigToHost } from "./telemetry-panel.js";
 import { RIGHT_OVERVIEW_CSS } from "./right-overview.js";
 import { renderRoleSessionDetail, roleDisplayName } from "./role-session-view.js";
@@ -1259,6 +1260,9 @@ const client = createGUIClient({
     // 「工具名 → 权限组」目录随快照整份下发（进程级，与 permission_profiles 同层）：
     // 每次快照重设一次（幂等），工具图标的权限组判定全靠它（tool-permission-icon.js）。
     setToolPermissionGroups(snapshot?.runtime?.tool_permission_groups);
+    if (Array.isArray(snapshot?.runtime?.agent_profiles)) {
+      setAgentProfiles(snapshot.runtime.agent_profiles);
+    }
     // 视图会话切换 = Bridge 重建订阅：宿主侧 ack 游标随新订阅从 0 重计，
     // 渲染层的待发回执水位也必须跟着复位，否则旧会话的高水位会把新订阅的
     // 回执吞掉（seq <= ackPendingSeq 直接 return），Bridge 误判渲染层落后并
@@ -3375,27 +3379,14 @@ function renderPlugins(runtime) {
   renderRoleSettingsOptions();
 }
 
-const ROLE_OVERRIDES_STORAGE_KEY = "seelex.subagent-roles.v1";
 let roleMgmtState = {
-  selectedID: "general-purpose",
+  selectedID: "",
   category: "all",
   isCreating: false,
   tab: "roles"
 };
-
-function readRoleOverrides() {
-  try {
-    const raw = storageGet(ROLE_OVERRIDES_STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : {};
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeRoleOverrides(map) {
-  storageSet(ROLE_OVERRIDES_STORAGE_KEY, JSON.stringify(map || {}));
-}
+let lastRoleCatalog = [];
+let roleCatalogFetching = false;
 
 function setManagementTab(tab) {
   const active = tab === "plugins" ? "plugins" : "roles";
@@ -3404,11 +3395,12 @@ function setManagementTab(tab) {
   elements["plugin-management-pane"]?.classList.toggle("hidden", active !== "plugins");
 }
 
-function renderRoleManagement(runtime = lastPluginsRuntime || {}) {
-  const backendProfiles = runtime?.agent_profiles || runtime?.role_catalog || [];
-  const roles = mergeRoleCatalog(backendProfiles, readRoleOverrides());
+function applyRoleCatalog(profiles, runtime = lastPluginsRuntime || {}) {
+  const roles = mergeRoleCatalog(profiles);
+  lastRoleCatalog = roles;
+  setAgentProfiles(roles);
   if (!roleMgmtState.isCreating && !roles.some(r => r.id === roleMgmtState.selectedID)) {
-    roleMgmtState.selectedID = roles[0]?.id || "general-purpose";
+    roleMgmtState.selectedID = roles[0]?.id || "";
   }
   if (elements["role-count"]) {
     elements["role-count"].textContent = String(roles.length);
@@ -3417,15 +3409,42 @@ function renderRoleManagement(runtime = lastPluginsRuntime || {}) {
     elements["role-list"].innerHTML = renderRoleList(roles, roleMgmtState.isCreating ? "" : roleMgmtState.selectedID, roleMgmtState.category);
   }
   if (elements["role-management-pane"]) {
-    const selected = roles.find(r => r.id === roleMgmtState.selectedID) || roles[0] || PRESET_SUBAGENT_ROLES[0];
+    const selected = roles.find(r => r.id === roleMgmtState.selectedID) || roles[0] || null;
     elements["role-management-pane"].innerHTML = renderRoleManagementPane(selected, {
       plugins: runtime?.plugins || [],
-      presets: PRESET_SUBAGENT_ROLES,
+      presets: roles,
       isCreating: roleMgmtState.isCreating
     });
     hydrateIcons(elements["role-management-pane"]);
   }
   setManagementTab(roleMgmtState.tab);
+}
+
+async function reloadRoleCatalogFromBackend() {
+  if (roleCatalogFetching || typeof bridge()?.AgentProfileList !== "function") return;
+  roleCatalogFetching = true;
+  try {
+    const listed = await invoke("AgentProfileList");
+    if (Array.isArray(listed)) {
+      applyRoleCatalog(listed, lastPluginsRuntime || {});
+    }
+  } catch {
+    // 快照已提供时静默忽略按需刷新失败
+  } finally {
+    roleCatalogFetching = false;
+  }
+}
+
+function renderRoleManagement(runtime = lastPluginsRuntime || {}) {
+  const backendProfiles = Array.isArray(runtime?.agent_profiles) ? runtime.agent_profiles : null;
+  if (backendProfiles && backendProfiles.length > 0) {
+    applyRoleCatalog(backendProfiles, runtime);
+    return;
+  }
+  applyRoleCatalog(lastRoleCatalog.length > 0 ? lastRoleCatalog : (backendProfiles || []), runtime);
+  if (lastRoleCatalog.length === 0) {
+    void reloadRoleCatalogFromBackend();
+  }
 }
 
 elements["new-role"]?.addEventListener("click", () => {
@@ -3445,7 +3464,7 @@ elements["role-list"]?.addEventListener("click", event => {
   const roleBtn = event.target?.closest?.("[data-role-id]");
   if (!roleBtn) return;
   roleMgmtState.isCreating = false;
-  roleMgmtState.selectedID = roleBtn.dataset.roleId || "general-purpose";
+  roleMgmtState.selectedID = roleBtn.dataset.roleId || "";
   roleMgmtState.tab = "roles";
   openPluginManagement();
   renderRoleManagement();
@@ -3453,7 +3472,7 @@ elements["role-list"]?.addEventListener("click", event => {
 elements["role-management-pane"]?.addEventListener("click", async event => {
   if (event.target?.closest?.("#role-apply-preset")) {
     const presetID = document.getElementById("role-preset-select")?.value || "";
-    const preset = PRESET_SUBAGENT_ROLES.find(p => p.id === presetID);
+    const preset = lastRoleCatalog.find(p => p.id === presetID);
     if (!preset) return;
     if (roleMgmtState.isCreating) {
       const idInput = document.getElementById("role-edit-id");
@@ -3467,7 +3486,7 @@ elements["role-management-pane"]?.addEventListener("click", async event => {
     const descInput = document.getElementById("role-edit-desc");
     const promptInput = document.getElementById("role-edit-prompt");
     if (nameInput) nameInput.value = preset.name;
-    if (catSelect) catSelect.value = preset.category;
+    if (catSelect) catSelect.value = preset.domain || preset.category;
     if (policySelect) policySelect.value = preset.tools_policy;
     if (pluginSelect) pluginSelect.value = preset.plugins?.[0] || "";
     if (skillsInput) skillsInput.value = (preset.skills || []).join(", ");
@@ -3475,21 +3494,18 @@ elements["role-management-pane"]?.addEventListener("click", async event => {
     if (promptInput) promptInput.value = preset.system_prompt || "";
     return;
   }
-  if (event.target?.closest?.("#role-reset-btn")) {
-    const overrides = readRoleOverrides();
-    delete overrides[roleMgmtState.selectedID];
-    writeRoleOverrides(overrides);
-    renderRoleManagement();
-    showToast({ message: "已恢复预置默认配置" });
-    return;
-  }
   if (event.target?.closest?.("#role-delete-btn")) {
-    const overrides = readRoleOverrides();
-    delete overrides[roleMgmtState.selectedID];
-    writeRoleOverrides(overrides);
-    roleMgmtState.selectedID = "general-purpose";
-    renderRoleManagement();
-    showToast({ message: "已删除自定义 Role" });
+    const targetID = roleMgmtState.selectedID;
+    if (!targetID) return;
+    try {
+      await invoke("AgentProfileDelete", targetID);
+      roleMgmtState.selectedID = "";
+      await reloadRoleCatalogFromBackend();
+      await refresh({ scroll: false }).catch(() => {});
+      showToast({ message: `已删除 Role：${targetID}` });
+    } catch (error) {
+      showToast(error);
+    }
   }
 });
 elements["role-management-pane"]?.addEventListener("submit", async event => {
@@ -3507,27 +3523,28 @@ elements["role-management-pane"]?.addEventListener("submit", async event => {
     .split(/[,，]/)
     .map(s => s.trim())
     .filter(Boolean);
+  const existing = lastRoleCatalog.find(r => r.id === id);
   const entry = {
     id,
     name,
-    category: String(document.getElementById("role-edit-category")?.value || "engineering"),
+    domain: String(document.getElementById("role-edit-category")?.value || "general"),
+    kind: existing?.kind || "subagent",
     tools_policy: String(document.getElementById("role-edit-policy")?.value || "readwrite"),
     plugins: pluginVal ? [pluginVal] : [],
     skills: skillsVal,
     description: String(document.getElementById("role-edit-desc")?.value || "").trim(),
     system_prompt: String(document.getElementById("role-edit-prompt")?.value || "").trim()
   };
-  const overrides = readRoleOverrides();
-  overrides[id] = entry;
-  writeRoleOverrides(overrides);
-  roleMgmtState.isCreating = false;
-  roleMgmtState.selectedID = id;
-  // Role 覆盖只落本地（readRoleOverrides/writeRoleOverrides 是唯一事实源）。
-  // 这里曾有一句对 AgentProfileSave 的 invoke：Bridge 从来没有这个方法，
-  // 调用必抛"GUI bridge 尚未就绪"再被 catch 吞掉——死调用，已删（端口普查判据：
-  // 前端字面 invoke 必须能在 Bridge 导出面找到，见 scripts/port_census.py）。
-  renderRoleManagement();
-  showToast({ message: `已保存 Role：${name}` });
+  try {
+    await invoke("AgentProfileSave", entry);
+    roleMgmtState.isCreating = false;
+    roleMgmtState.selectedID = id;
+    await reloadRoleCatalogFromBackend();
+    await refresh({ scroll: false }).catch(() => {});
+    showToast({ message: `已保存 Role：${name}` });
+  } catch (error) {
+    showToast(error);
+  }
 });
 
 // 插件页的 Skill 目录：跟着**停留位**走（不是 runtime.plugin）。旧后端不带宽 skills

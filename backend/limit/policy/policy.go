@@ -183,7 +183,7 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				// 因此跟着 ctl 一起断位（比设计稿 §3.2 的 rw 更贴合现有口径）。
 				"goal_begin", "goal_update", "goal_done",
 				// 新作业契约：下级会话派发与追问（委派面）+ 泛化通信拓扑与领域蜂群控制面。
-				"session_spawn", "job_send", "goal_milestone",
+				"session_spawn", "job_send",
 				"topology_send", "topology_broadcast", "domain_swarm",
 				// im_send（2026-11-21，v26 Dot-IM）：Dot master 的 IM 发送面。归 ctl
 				// 而非 rw：它不写项目与会话的任何持久事实（正文经 dot.send 事件过

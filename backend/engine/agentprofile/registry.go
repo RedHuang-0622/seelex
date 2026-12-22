@@ -10,7 +10,10 @@ import (
 	"sync"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	contractport "github.com/RedHuang-0622/seelex/contract/port"
 )
+
+var _ contractport.AgentProfileCatalog = (*Registry)(nil)
 
 var (
 	ErrProfileNotFound        = errors.New("agentprofile: profile not found")
@@ -155,6 +158,18 @@ func MainAgentOverlay(r *Registry) string {
 		return ""
 	}
 	return strings.TrimSpace(p.SystemPrompt)
+}
+
+// Save upserts a user profile: updates if the ID already exists, otherwise creates it.
+func (r *Registry) Save(p dto.AgentProfile) (dto.AgentProfile, error) {
+	id := strings.TrimSpace(p.ID)
+	if id == "" {
+		return dto.AgentProfile{}, errors.New("agentprofile: id is required")
+	}
+	if _, exists := r.Get(id); exists {
+		return r.Update(p)
+	}
+	return r.Create(p)
 }
 
 // Create writes a new user profile (rejects duplicate IDs).

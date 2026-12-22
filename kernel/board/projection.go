@@ -258,10 +258,10 @@ var projectBoardTriggerTable = map[string]struct {
 	// off：投影关掉（一行都不落）。
 	ProjectBoardHookModeOff: {},
 	// todo_list（**默认档**）：只看"活"变了没有——todolist 四个动作、task 的两个端点，
-	// 加上里程碑变更工具 `goal_milestone`。只收变更面：`goal_join` 是读面，不收进来。
+	// 加上领域蜂群变更工具 `domain_swarm`。只收变更面：`goal_join` 是读面，不收进来。
 	ProjectBoardHookModeTodoList: {names: []string{
 		"todo_init", "todo_add", "todo_done", "todo_status", "task_add", "task_complete",
-		"goal_milestone",
+		"domain_swarm",
 	}},
 	// task_complete：只在一次活收尾时投影（省流档；代价是进行中的状态要等收尾才上板）。
 	ProjectBoardHookModeTaskComplete: {names: []string{"task_complete"}},

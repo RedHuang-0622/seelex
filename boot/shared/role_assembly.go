@@ -155,7 +155,7 @@ var sessionRoleAssembly = RoleAssembly{
 	RegisterBuiltinTools:        true,
 	ActivateDefaultPlugin:       true,
 	// B9 切换：session 角色不再装进程内派发执行面与 teamwork。派活改走作业契约
-	// （session_spawn / job_* / goal_milestone），下级由 hub 拉起；这几项留给 subsession
+	// （session_spawn / job_* / domain_swarm），下级由 hub 拉起；这几项留给 subsession
 	// 角色，直到 B10 整批删除实现。
 	RegisterProductTools:       true,
 	RegisterScheduledTaskTools: true,

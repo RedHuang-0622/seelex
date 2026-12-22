@@ -286,4 +286,6 @@ type Dependencies struct {
 	// ViewLeases 是 UI 节点按需观察租约管理面（view.attach / view.detach / cursor.ack）。
 	// nil 时 Bridge 自动使用进程内本地 ViewLeaseManager 兜底，不阻塞前端按需订阅联调。
 	ViewLeases contractport.ViewLeaseManager
+	// AgentProfiles 是子代理 Role 目录单一事实源端口（出厂 agents/ + <dataRoot>/agents/ 读写）。
+	AgentProfiles contractport.AgentProfileCatalog
 }

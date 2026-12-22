@@ -65,7 +65,7 @@ node --test gui/frontend/dist/*.test.mjs
 | Capability | What you get |
 |---|---|
 | Sessions and concurrency | A session binds one project root, one permission tier and one approval queue; five frontends (TUI / desktop GUI / headless / diagnostic console / IM) share a single driver protocol |
-| Goals and orchestration | A session-level Goal stack (`goal_*`), milestones (`goal_milestone`) and child sessions (`session_spawn` returns a handle at once, `job_send` follows up, `job_close` reclaims) |
+| Goals and orchestration | A session-level Goal stack (`goal_*`), domain swarms (`domain_swarm`) and child sessions (`session_spawn` returns a handle at once, `job_send` follows up, `job_close` reclaims) |
 | Background jobs | `bash_bg` / `read_batch` dispatch non-blocking; results are consumed by handle (`job_output`), and the terminal state is back-filled to wake the parent. Serial `bash` refuses a `timeout` above 2 minutes |
 | Context | Stable prefix + compact frames + result references (`read_tool_result` / `read_compressed_turn` / `search_history`); `compact_context` cashes in at turn boundaries |
 | Tools | Read/write/edit files, shell, `grep_search`/`glob`, memory, tasks and todos, schedules, sub-sessions, plugins and skills, MCP (registered cold, loaded on demand), desktop computer use (11 tools), browser (11 tools) |
