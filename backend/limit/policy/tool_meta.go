@@ -52,9 +52,10 @@ func DeclaredToolMeta(name string) frameworktools.ToolMeta {
 // computer_*/browser_*、show_files、skill_activate 等有外部或会话副作用的工具，
 // 因此不能按组一刀切；按名声明是唯一明确边界（NewTool 未列出的工具默认独占）。
 var concurrencySafeViewTools = map[string]bool{
-	"read_file":   true,
-	"grep_search": true,
-	"glob":        true,
+	"read_file":         true,
+	"grep_search":       true,
+	"glob":              true,
+	"read_topology_log": true,
 }
 
 func concurrencySafeReadCall(string) bool { return true }

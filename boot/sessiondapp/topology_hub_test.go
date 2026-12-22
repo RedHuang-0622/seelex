@@ -73,3 +73,27 @@ func TestTopologyHubAdapterRPCDispatch(t *testing.T) {
 		t.Fatalf("ReadRange = %+v err=%v", slice, err)
 	}
 }
+
+func TestWorkerSessionAssemblyExposesTopologyToolsViaSharedRouter(t *testing.T) {
+	storePath := t.TempDir()
+	topoHub := newTopologyHubAdapter()
+	rt, err := initRuntime(storePath)
+	if err != nil {
+		t.Fatalf("initRuntime: %v", err)
+	}
+	defer rt.Shutdown()
+	rt.SetTopologyPorts(topoHub, topoHub, func(context.Context) dto.TopologyNode {
+		return dto.TopologyNode{ID: "s-worker-1", Kind: dto.NodeWorker}
+	})
+	rt.RegisterBuiltins()
+
+	registered := map[string]bool{}
+	for _, spec := range rt.AllTools() {
+		registered[spec.Name] = true
+	}
+	for _, tool := range []string{"domain_swarm", "topology_send", "topology_broadcast", "read_topology_log"} {
+		if !registered[tool] {
+			t.Fatalf("worker runtime missing shared topology tool %q", tool)
+		}
+	}
+}

@@ -198,3 +198,39 @@ func TestLookupToolDeclReturnsCopy(t *testing.T) {
 		t.Fatalf("查表返回值必须与表本体解耦，实际 PathArgs=%v", again.PathArgs)
 	}
 }
+
+// TestTopologyToolsApprovalBehaviorByMode 钉住泛化通信拓扑与领域蜂群工具族
+// （domain_swarm / read_topology_log / topology_send / topology_broadcast）
+// 在 confirm / auto_high / full 模式下均为放行（不弹高风险人工确认卡）。
+func TestTopologyToolsApprovalBehaviorByMode(t *testing.T) {
+	tools := []string{"domain_swarm", "read_topology_log", "topology_send", "topology_broadcast"}
+	modes := []defaultpolicy.Mode{defaultpolicy.ModeConfirm, defaultpolicy.ModeAutoHigh, defaultpolicy.ModeFull}
+	for _, name := range tools {
+		decl, ok := LookupToolDecl(name)
+		if !ok {
+			t.Fatalf("%s 必须有声明", name)
+		}
+		if decl.Risk != defaultpolicy.Routine || decl.AlwaysAsk {
+			t.Fatalf("%s 必须为 Routine 且 AlwaysAsk=false，实际 %#v", name, decl)
+		}
+		for _, mode := range modes {
+			preset, err := defaultpolicy.PresetFor(mode)
+			if err != nil {
+				t.Fatalf("PresetFor(%s): %v", mode, err)
+			}
+			env := defaultpolicy.Env{
+				Sandbox:  preset.Sandbox,
+				Approval: preset.Approval,
+				Opaque:   len(decl.PathArgs) == 0 && decl.Effect&(defaultpolicy.FSWrite|defaultpolicy.Proc) != 0,
+			}
+			judge := defaultpolicy.Judge{
+				Decl: LookupToolDecl,
+				Env:  func(context.Context, toolspermission.Call) defaultpolicy.Env { return env },
+			}
+			got := judge.Decide(context.Background(), toolspermission.Call{Name: name})
+			if got.Outcome != toolspermission.ActionAllow {
+				t.Errorf("[%s] %s 判定=%s（reason=%q），want allow", mode, name, got.Outcome, got.Reason)
+			}
+		}
+	}
+}

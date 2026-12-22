@@ -401,12 +401,14 @@ var toolDeclRows = []ToolDeclRow{
 		},
 	},
 	{
-		// 泛化通信拓扑写面与领域蜂群声明（domain_swarm / topology_send / topology_broadcast）：
-		// 仅写本地 Mailbox 与拓扑元数据，不执行外部命令、不提升权限上限。
+		// 泛化通信拓扑与领域蜂群协调面（domain_swarm / topology_send / topology_broadcast）：
+		// 不写用户工作区文件、不执行外部命令、不提升权限上限，仅操作 Hub 拓扑元数据与轻量
+		// Mailbox 信封（<=200B）；与 ask_approve / job_list 同口径按 FSRead + Routine 声明，
+		// 避免 confirm / auto_high 模式下高频弹「高风险」人工确认卡。
 		Package: "backend/tool/registry",
 		Tools:   []string{"topology_send", "topology_broadcast", "domain_swarm"},
 		Decl: defaultpolicy.Decl{
-			Effect: defaultpolicy.FSWrite,
+			Effect: defaultpolicy.FSRead,
 			Risk:   defaultpolicy.Routine,
 		},
 	},
