@@ -212,24 +212,28 @@ func (stream *frameViewStream) ReplaySince(sinceSeq uint64) protocol.ReplayResul
 		return protocol.ReplayResult{Covered: true}
 	}
 	result := protocol.ReplayResult{Covered: true}
-	for push := range pushes {
-		switch push.Method {
-		case port.PushGap, port.PushLocalGap:
-			// 窗口不再覆盖：补得多少都不算数，调用方必须整份重拉。
+	for {
+		select {
+		case <-ctx.Done():
 			return protocol.ReplayResult{}
-		case port.PushSynced:
-			return result
-		case port.PushEvent, port.PushBoardEvent, port.PushReplay:
-			// 板侧补播是一**批**事件：不展开就等于把"重放观察者"做成了空操作
-			// （重拨/切会话后的补播事件全部丢失）。实时帧与重放条目共用
-			// eventsOfPush 这一份投影。
-			result.Events = append(result.Events, eventsOfPush(push)...)
-		}
-		if ctx.Err() != nil {
-			return protocol.ReplayResult{}
+		case push, ok := <-pushes:
+			if !ok {
+				return result
+			}
+			switch push.Method {
+			case port.PushGap, port.PushLocalGap:
+				// 窗口不再覆盖：补得多少都不算数，调用方必须整份重拉。
+				return protocol.ReplayResult{}
+			case port.PushSynced:
+				return result
+			case port.PushEvent, port.PushBoardEvent, port.PushReplay:
+				// 板侧补播是一**批**事件：不展开就等于把"重放观察者"做成了空操作
+				// （重拨/切会话后的补播事件全部丢失）。实时帧与重放条目共用
+				// eventsOfPush 这一份投影。
+				result.Events = append(result.Events, eventsOfPush(push)...)
+			}
 		}
 	}
-	return result
 }
 
 // pump 把帧翻成应用事件交给 relay。

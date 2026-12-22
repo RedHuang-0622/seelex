@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/store"
 	storeworkspace "github.com/RedHuang-0622/seelex/store/workspace"
@@ -67,5 +68,24 @@ func TestDotConversationIsNotUnderSessionsJSON(t *testing.T) {
 func TestDotConversationSessionIDIsStableAcrossRestart(t *testing.T) {
 	if a, b := dto.DotConversationSessionID("dot-1"), dto.DotConversationSessionID("dot-1"); a != b || a == dto.DotConversationSessionID("dot-2") {
 		t.Fatal("Dot 对话会话 ID 必须是 Dot ID 的确定性函数")
+	}
+}
+
+func TestDotCreateSeedsHubSessionIndex(t *testing.T) {
+	dataRoot := t.TempDir()
+	idx := apphub.NewMemoryIndex()
+	registry := newHubDotRegistryWithPluginsAndIndex(dataRoot, 0, "", idx)
+	ctx := context.Background()
+	view, err := registry.Create(ctx, dto.DotSpec{Name: "alpha"}, "")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	sessionID := dto.DotConversationSessionID(view.ID)
+	entry, err := idx.Get(ctx, sessionID)
+	if err != nil {
+		t.Fatalf("新建 Dot 后 1:1 私聊 %s 必须立即可在 Hub SessionIndex 查到：%v", sessionID, err)
+	}
+	if entry.Title != "alpha" {
+		t.Fatalf("索引行 Title = %q, want alpha", entry.Title)
 	}
 }

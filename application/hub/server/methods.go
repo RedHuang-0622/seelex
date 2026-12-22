@@ -48,6 +48,18 @@ var methodHandlers = map[string]methodHandler{
 	contracthub.MethodObserverAck:      handleObserverAck,
 	contracthub.MethodObserverUnreg:    handleObserverUnregister,
 
+	// 泛化通信拓扑、按行并发日志拉取与 UI 视图租约（docs/arch/agent-topology-messaging.md）。
+	contracthub.MethodTopologyEdgeUpsert:         handleTopologyEdgeUpsert,
+	contracthub.MethodTopologyEdgeRemove:         handleTopologyEdgeRemove,
+	contracthub.MethodTopologyEgo:                handleTopologyEgo,
+	contracthub.MethodTopologyNotify:             handleTopologyNotify,
+	contracthub.MethodTopologyLogRead:            handleTopologyLogRead,
+	contracthub.MethodTopologyDomainUpsert:       handleTopologyDomainUpsert,
+	contracthub.MethodTopologyDomainBreakthrough: handleTopologyDomainBreakthrough,
+	contracthub.MethodViewAttach:                 handleViewAttach,
+	contracthub.MethodViewDetach:                 handleViewDetach,
+	contracthub.MethodCursorAck:                  handleCursorAck,
+
 	// 驱动命令面（wi-p2-host）：turn.on/turn.off 只受理 + 翻译成宿主下行，
 	// 真实起止由宿主 append 的 turn.* 事件决定（D16）。
 	contracthub.MethodTurnOn:  handleTurnOn,

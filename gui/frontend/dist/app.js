@@ -19,6 +19,7 @@ import {
 } from "./right-pages.js";
 import { createEditQueue, createEditQueueItem, editQueueCommitItems, editQueueDropTarget } from "./edit-queue.js";
 import { bridgeAPI, invokeBridge } from "./bridge-api.js";
+import { createUIViewLRU } from "./ui-view-lru.js";
 import { renderPluginDocView, renderPluginSkillRows } from "./plugin-doc-view.js";
 // 技能页 / 内置浏览器页：页面模块只负责挂载，打开路由与对话链接判据都只在本文件。
 import {
@@ -267,7 +268,7 @@ const elements = Object.fromEntries([
   // 顶栏即标题栏：窗口三键与它们的宿主（无 Wails 运行时时整块保持 hidden）。
   "window-controls", "window-min", "window-max", "window-close",
   "session-list", "session-count", "new-session",
-  "plugin-list", "plugin-count", "plugin-refresh", "role-list", "role-count", "new-role", "role-management-pane", "plugin-management-pane", "mgmt-tab-roles", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-subtab-plugin-md", "plugin-subtab-readme", "plugin-subtab-skills", "plugin-doc-pane", "plugin-skill-section", "plugin-skill-note", "plugin-skill-doc-pane", "plugin-skill-count", "conversation", "conversation-tabs", "conversation-shell", "trajectory",
+  "plugin-list", "plugin-count", "plugin-refresh", "role-list", "role-count", "new-role", "role-management-pane", "plugin-management-pane", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-subtab-plugin-md", "plugin-subtab-readme", "plugin-subtab-skills", "plugin-doc-pane", "plugin-skill-section", "plugin-skill-note", "plugin-skill-doc-pane", "plugin-skill-count", "conversation", "conversation-tabs", "conversation-shell", "trajectory",
   "empty-state", "composer", "prompt", "composer-status", "composer-project-chip", "stop-button", "send-button", "branch-origin",
   "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "skill-list", "history-bar",
   "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins", "left-page-contacts", "left-page-dots", "dot-section", "dot-view", "dot-count", "new-dot", "dot-task-strip",
@@ -457,18 +458,6 @@ function showLeftPage(page, persist = true) {
     void refreshDotPanel({ ensureActiveSession: true });
   } else if (active === "contacts") {
     void refreshDotPanel({ ensureActiveSession: false });
-  } else if (active === "tasks" && isDotConversationSession(activeSessionID)) {
-    let fallbackID = lastAgentSessionID;
-    if (!fallbackID) {
-      try {
-        const snap = client?.current?.();
-        const nonDot = (snap?.sessions || []).find(s => s?.id && !isDotConversationSession(s.id, snap?.session_workspaces));
-        fallbackID = nonDot?.id || "";
-      } catch {}
-    }
-    if (fallbackID && fallbackID !== activeSessionID) {
-      void resumeSessionFromList(fallbackID, { keepLeftPage: true });
-    }
   }
 }
 
@@ -1275,13 +1264,20 @@ const client = createGUIClient({
     // 回执吞掉（seq <= ackPendingSeq 直接 return），Bridge 误判渲染层落后并
     // 反复重推同一批事件。
     const sessionID = snapshot?.session?.id;
+    const isRunning = Boolean(snapshot?.chat?.running);
     if (sessionID !== lastViewSessionID) {
       // 切走时把上一个视图会话的实时事实收回 idle：视图会话的增量不会投递给
       // 别的订阅，而 split 形态的目录行不带状态事实（driver_deps.go 只填
       // ID/Name/UpdatedAt）——不收回就会把上一会话的蓝点/黄点永久挂在后台行上。
       clearLiveSessionStatus(lastViewSessionID);
+      if (lastViewSessionID) {
+        uiViewLRU.onPushIdle(lastViewSessionID);
+      }
       lastViewSessionID = sessionID;
       resetAckWatermark();
+      if (sessionID) {
+        uiViewLRU.attach(sessionID, { fromCursor: uiViewLRU.cursorOf(sessionID), active: isRunning });
+      }
       // 门禁进度按会话路由投递：跟着视图走的那条进度条属于上一个会话的压缩，
       // 切过来还挂着就是把别的会话的压缩说成当前会话的。权威快照随后重绘徽标。
       dropCompactionProgress();
@@ -1289,6 +1285,16 @@ const client = createGUIClient({
       // 同 id 重订阅：新订阅 delivery_seq 从 1 重计，待发回执水位也要复位；
       // 否则旧高水位会把新订阅的回执一直吞掉（seq <= ackPendingSeq）。
       resetAckWatermark();
+      if (sessionID) {
+        uiViewLRU.attach(sessionID, { fromCursor: uiViewLRU.cursorOf(sessionID), active: isRunning });
+      }
+    }
+    if (sessionID) {
+      if (isRunning) {
+        uiViewLRU.onPushActivity(sessionID);
+      } else {
+        uiViewLRU.onPushIdle(sessionID);
+      }
     }
     render(snapshot, options);
   },
@@ -1318,6 +1324,7 @@ const client = createGUIClient({
   onBoardEvent: payload => {
     if (!payload || typeof payload !== "object") return;
     if (payload.kind === "deleted" && payload.session_id) {
+      uiViewLRU.detach(payload.session_id, { reason: "deleted" });
       refresh({ scroll: false }).catch(showToast);
     }
     // hub 的状态事实账本变了（F4）：后台会话跑完/失败/开始跑，目录行的事实随之
@@ -1329,12 +1336,16 @@ const client = createGUIClient({
         const currentDot = (dotPanelDots || []).find(entry => entry?.id === dotPanelSelectedID);
         if (currentDot) syncDotPanels(currentDot).catch(() => {});
       }
+      if (isDotConversationSession(currentActiveSessionID())) {
+        syncDotTaskStrip(true).catch(() => {});
+      }
     }
     if (payload.kind === "dot.board.worker_settled" ||
         payload.kind === "dot.board.dispatched" ||
         payload.kind === "dot.board.cancelled") {
       const currentDot = (dotPanelDots || []).find(entry => entry?.id === dotPanelSelectedID);
       if (currentDot) syncDotPanels(currentDot).catch(() => {});
+      syncDotTaskStrip(true).catch(() => {});
       refresh({ scroll: false }).catch(showToast);
     }
     if (payload.kind === "prompt.optimize.delta") {
@@ -1361,9 +1372,30 @@ function resetAckWatermark() {
   ackPendingSeq = 0;
 }
 
+const uiViewLRU = createUIViewLRU({
+  onAttach: (nodeID, { fromCursor }) => {
+    if (typeof bridge()?.ViewAttach === "function") {
+      invoke("ViewAttach", nodeID, fromCursor).catch(() => {});
+    }
+  },
+  onAck: (nodeID, { appliedSeq }) => {
+    if (typeof bridge()?.CursorAck === "function") {
+      invoke("CursorAck", nodeID, appliedSeq).catch(() => {});
+    }
+  },
+  onDetach: (nodeID) => {
+    if (typeof bridge()?.ViewDetach === "function") {
+      invoke("ViewDetach", nodeID).catch(() => {});
+    }
+  }
+});
+
 function reportAppliedEvents(seq) {
   if (!seq || seq <= ackPendingSeq) return;
   ackPendingSeq = seq;
+  if (lastViewSessionID) {
+    uiViewLRU.onPushActivity(lastViewSessionID, { seq });
+  }
   if (ackTimer !== null) return;
   ackTimer = window.setTimeout(() => {
     ackTimer = null;
@@ -2545,18 +2577,23 @@ function clearLiveSessionStatus(sessionID) {
 // 没有 `data-workspace-group`、更没有「未关联会话」。「未绑定」和「工作区已消失」
 // 的口径一个字都没放宽：它们只在依据到位之后才判定。
 function renderSessionGroups(items, currentID, sessionWorkspaces, workspaceNames, workspaceNameCounts) {
+  const DOT_CONVERSATION_GROUP = "__dots__";
   const groupingFacts = hasWorkspaceGroupingFacts(workspaceNames, sessionWorkspaces);
   const groups = new Map();
   for (const session of items) {
     const workspaceID = sessionWorkspaces[session.id];
-    if (isDotConversationSession(session?.id, sessionWorkspaces)) continue;
-    const key = !groupingFacts
-      ? WORKSPACE_GROUP_PENDING
-      : (workspaceID && workspaceNames.has(workspaceID) ? workspaceID : UNBOUND_WORKSPACE);
+    const isDot = isDotConversationSession(session?.id, sessionWorkspaces);
+    const key = isDot
+      ? DOT_CONVERSATION_GROUP
+      : (!groupingFacts
+          ? WORKSPACE_GROUP_PENDING
+          : (workspaceID && workspaceNames.has(workspaceID) ? workspaceID : UNBOUND_WORKSPACE));
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(session);
   }
   const keys = [...groups.keys()].sort((a, b) => {
+    if (a === DOT_CONVERSATION_GROUP) return -1;
+    if (b === DOT_CONVERSATION_GROUP) return 1;
     if (a === UNBOUND_WORKSPACE) return 1;
     if (b === UNBOUND_WORKSPACE) return -1;
     return String(workspaceNames.get(a)).localeCompare(String(workspaceNames.get(b)), "zh-Hans-CN");
@@ -2581,8 +2618,10 @@ function renderSessionGroups(items, currentID, sessionWorkspaces, workspaceNames
     // 分组依据未到的中性占位：这一屏**不画组头**（不知道该叫什么就不起名字），
     // 也不存在可折叠的桶；行本身与常态渲染完全同源。
     if (key === WORKSPACE_GROUP_PENDING) return rows;
-    let label = key === UNBOUND_WORKSPACE ? "未关联会话" : workspaceNames.get(key) || key;
-    if (key !== UNBOUND_WORKSPACE) {
+    let label = key === DOT_CONVERSATION_GROUP
+      ? "Dot 对话"
+      : (key === UNBOUND_WORKSPACE ? "未关联会话" : workspaceNames.get(key) || key);
+    if (key !== UNBOUND_WORKSPACE && key !== DOT_CONVERSATION_GROUP) {
       const name = label;
       const total = workspaceNameCounts?.get(name) || 0;
       if (total > 1) {
@@ -2592,7 +2631,7 @@ function renderSessionGroups(items, currentID, sessionWorkspaces, workspaceNames
       }
     }
     const collapsed = collapsedWorkspaceGroups.has(key);
-    const addButton = key === UNBOUND_WORKSPACE
+    const addButton = (key === UNBOUND_WORKSPACE || key === DOT_CONVERSATION_GROUP)
       ? ""
       : `<button type="button" class="session-group-add" data-workspace-new-session="${escapeHtml(key)}" title="在该工作区新建会话" aria-label="在该工作区新建会话">${icon("plus", 12)}</button>`;
     return `<div class="session-group${collapsed ? " is-collapsed" : ""}" data-workspace-group="${escapeHtml(key)}">
@@ -2765,6 +2804,8 @@ async function resumeSessionFromList(sessionID, options = {}) {
       // 切换期间详情抽屉的工作区守卫被跳过：清位后按最终快照补一次
       // （旧根的文件详情绝不留到新根上）。
       syncPreviewWorkspace(latest);
+      // 切进 Dot 对话或派发出的 Worker 会话后立即对齐顶部任务进程条。
+      void syncDotTaskStrip(true);
     } else {
       rerenderSessions();
     }
@@ -3290,11 +3331,15 @@ function renderPlugins(runtime) {
     const isSelected = plugin.name === state.selectedPlugin;
     const isCurrent = plugin.name === currentName;
     const skillCount = Array.isArray(plugin.skills) ? plugin.skills.length : 0;
+    const currentBadge = isCurrent ? `<span class="chip plugin-entry-status">当前</span>` : "";
     return `
     <button class="stack-button plugin-entry${isSelected ? " selected" : ""}${isCurrent ? " is-current" : ""}" data-plugin="${escapeHtml(plugin.name)}" aria-pressed="${isSelected}"${title}>
-      <span class="plugin-entry-name">${icon(isCurrent ? "dot" : "circle", 12)}${escapeHtml(plugin.name)}</span>
-      <span class="chip plugin-entry-count" title="随包携带 ${skillCount} 个 Skill">${skillCount}</span>
-      ${badge}
+      <span class="plugin-entry-name">${icon("plugin", 14)}<span>${escapeHtml(plugin.name)}</span></span>
+      <span class="plugin-entry-meta">
+        ${currentBadge}
+        <span class="chip plugin-entry-count">${skillCount} 个 Skill</span>
+        ${badge}
+      </span>
     </button>`;
   }).join(""));
   if (elements["plugin-management-title"]) {
@@ -3316,9 +3361,9 @@ function renderPlugins(runtime) {
       const source = pluginSourceBadge(selected);
       const skillCount = Array.isArray(selected.skills) ? selected.skills.length : 0;
       writePanelHTML(elements["plugin-management-meta"], pluginSignature, [
-        `<span class="chip">plugin ${escapeHtml(selected.name)}</span>`,
-        `<span class="chip">${skillCount} 个 Skill</span>`,
-        source.label ? `<span class="chip" title="${escapePluginSourceText(source.note)}">${escapePluginSourceText(source.label)}</span>` : "",
+        `<span class="chip">插件 ${escapeHtml(selected.name)}</span>`,
+        `<span class="chip">随包 ${skillCount} 个 Skill</span>`,
+        source.label ? `<span class="chip" title="${escapePluginSourceText(source.note)}">来源：${escapePluginSourceText(source.label)}</span>` : "",
         source.hint ? `<span class="chip" title="${escapePluginSourceText(source.note)}">${escapePluginSourceText(source.hint)}</span>` : ""
       ].filter(Boolean).join(""));
     }
@@ -3355,8 +3400,6 @@ function writeRoleOverrides(map) {
 function setManagementTab(tab) {
   const active = tab === "plugins" ? "plugins" : "roles";
   roleMgmtState.tab = active;
-  elements["mgmt-tab-roles"]?.classList.toggle("is-active", active === "roles");
-  elements["mgmt-tab-roles"]?.setAttribute("aria-selected", String(active === "roles"));
   elements["role-management-pane"]?.classList.toggle("hidden", active !== "roles");
   elements["plugin-management-pane"]?.classList.toggle("hidden", active !== "plugins");
 }
@@ -3385,9 +3428,6 @@ function renderRoleManagement(runtime = lastPluginsRuntime || {}) {
   setManagementTab(roleMgmtState.tab);
 }
 
-elements["mgmt-tab-roles"]?.addEventListener("click", () => {
-  setManagementTab("roles");
-});
 elements["new-role"]?.addEventListener("click", () => {
   roleMgmtState.isCreating = true;
   roleMgmtState.tab = "roles";
@@ -6639,6 +6679,7 @@ elements["wallpaper-workbench"]?.addEventListener("drop", event => {
 });
 
 window.addEventListener("pagehide", () => {
+  uiViewLRU.dispose();
   wallpaperController?.destroy();
 }, { once: true });
 
@@ -9810,7 +9851,24 @@ async function syncDotTaskStrip(force = false) {
       return;
     }
   }
-  const dot = dots.find(entry => entry?.master_session_ref?.session_id === sessionID)
+  let matchedChat = (dotUnifiedSessions || []).find(s => String(s?.session_id || "") === sessionID) || null;
+  if (!matchedChat && sessionID.startsWith("cs-") && dots.length > 0) {
+    // 冷启动尚未进入过 dots 页签时，按需查一次群聊归属以定位群主 Dot。
+    for (const entry of dots) {
+      if (!entry?.id) continue;
+      try {
+        const chats = await invoke("DotChatSessions", entry.id);
+        if (Array.isArray(chats)) {
+          matchedChat = chats.find(s => String(s?.session_id || "") === sessionID) || null;
+          if (matchedChat) break;
+        }
+      } catch {}
+    }
+  }
+  const dot = dots.find(entry => entry?.master_session_ref?.session_id === sessionID
+    || entry?.conversation_ref?.session_id === sessionID
+    || (entry?.id && sessionID === `s-${entry.id}`))
+    ?? (matchedChat?.owner_dot_id ? dots.find(entry => entry?.id === matchedChat.owner_dot_id) : null)
     // 不是 master 本体：看它是不是某个 master 看板里的任务/worker 会话（跳进任务
     // 会话后进程条留住，显示所属 masteragent 的整体进程，本行高亮）。
     ?? dots.find(entry => boardOwnsSession(dotStripBoards.get(entry?.id || ""), sessionID));

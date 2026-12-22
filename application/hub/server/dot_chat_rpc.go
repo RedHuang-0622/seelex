@@ -73,6 +73,9 @@ func handleDotChatCreate(ctx context.Context, s *Server, _ *connState, frame con
 		return nil, protocolError(LocalCodeBadFrame, "dot.chat.create 失败: "+err.Error(), "结构不变式与判据见 store/chatsession")
 	}
 	s.logf("dot.chat.create: session=%s kind=%s owner=%s", session.SessionID, session.Kind, session.OwnerDotID)
+	s.publishBoardEvent(contracthub.MethodBoardEvent, "", map[string]any{
+		"kind": "sessions.changed", "session_ids": []string{session.SessionID},
+	})
 	return &contracthub.DotChatCreateResult{Session: session}, nil
 }
 
@@ -146,6 +149,9 @@ func handleDotChatSummon(ctx context.Context, s *Server, _ *connState, frame con
 		}
 	}
 	s.logf("dot.chat.summon: session=%s caller=%s target=%s", session.SessionID, params.CallerDotID, params.TargetDotID)
+	s.publishBoardEvent(contracthub.MethodBoardEvent, "", map[string]any{
+		"kind": "sessions.changed", "session_ids": []string{session.SessionID},
+	})
 	return &contracthub.DotChatSummonResult{Session: session}, nil
 }
 
@@ -196,6 +202,9 @@ func handleDotChatDelete(ctx context.Context, s *Server, _ *connState, frame con
 			"owner 才能删除；member 收 guest_cannot_delete，非成员收 not_in_jurisdiction")
 	}
 	s.logf("dot.chat.delete: session=%s actor=%s", params.SessionID, params.ActorDotID)
+	s.publishBoardEvent(contracthub.MethodBoardEvent, "", map[string]any{
+		"kind": "sessions.changed", "session_ids": []string{params.SessionID},
+	})
 	if !found {
 		return &contracthub.DotChatSessionResult{Deleted: true}, nil
 	}

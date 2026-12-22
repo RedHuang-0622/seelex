@@ -215,22 +215,23 @@ test("dist 下每个第一方 .js 模块都从入口可达（待接线台账里�
 });
 
 test("阴性对照：台账只放过它自己列出的模块，且条目失效时会被点名", () => {
-  // 不在台账里的孤儿照常被点名；台账里的那条不算问题。
+  const ledgerKeys = [...PENDING_REWIRE_LEDGER.keys()].sort();
+  // 不在台账里的孤儿照常被点名；台账里的条目不算问题。
   assert.deepEqual(
-    auditOrphans(["account-window.js", "new-orphan.js"], PENDING_REWIRE_LEDGER, ["account-window.js", "new-orphan.js"]),
+    auditOrphans([...ledgerKeys, "new-orphan.js"], PENDING_REWIRE_LEDGER, [...ledgerKeys, "new-orphan.js"]),
     { unlisted: ["new-orphan.js"], staleLedger: [] },
     "台账不得替未登记的孤儿兜底"
   );
   // 台账里的模块一旦被接回入口（可达），条目必须删。
   assert.deepEqual(
-    auditOrphans([], PENDING_REWIRE_LEDGER, ["account-window.js"]),
-    { unlisted: [], staleLedger: ["account-window.js（已可达，请删除台账条目）"] },
+    auditOrphans([], PENDING_REWIRE_LEDGER, ledgerKeys),
+    { unlisted: [], staleLedger: ledgerKeys.map((name) => `${name}（已可达，请删除台账条目）`) },
     "台账模块变得可达时必须报红"
   );
   // 台账里的模块被删了，条目也必须删。
   assert.deepEqual(
     auditOrphans([], PENDING_REWIRE_LEDGER, []),
-    { unlisted: [], staleLedger: ["account-window.js（文件不存在，请删除台账条目）"] },
+    { unlisted: [], staleLedger: ledgerKeys.map((name) => `${name}（文件不存在，请删除台账条目）`) },
     "台账模块已不存在时必须报红"
   );
 });

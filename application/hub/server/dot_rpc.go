@@ -136,6 +136,9 @@ func dotCreate(ctx context.Context, s *Server, dots apphub.DotRegistry, params c
 		if seedErr := s.seedDormantSessionRow(ctx, directID, view.Name); seedErr != nil {
 			s.logf("dot.create 预热私聊索引失败（id=%s session=%s）: %v", view.ID, directID, seedErr)
 		}
+		s.publishBoardEvent(contracthub.MethodBoardEvent, "", map[string]any{
+			"kind": "sessions.changed", "session_ids": []string{directID},
+		})
 	}
 	s.logf("dot.create: id=%s name=%s plugin=%s project=%s", view.ID, view.Name, view.Plugin, params.ProjectID)
 	return &contracthub.DotEditResult{Dot: view}, nil
@@ -173,6 +176,11 @@ func dotDelete(ctx context.Context, s *Server, dots apphub.DotRegistry, id strin
 		}
 	}
 	s.logf("dot.delete: id=%s", id)
+	if directID := dto.DotConversationSessionID(id); directID != "" {
+		s.publishBoardEvent(contracthub.MethodBoardEvent, "", map[string]any{
+			"kind": "sessions.changed", "session_ids": []string{directID},
+		})
+	}
 	return &contracthub.DotEditResult{Dot: view}, nil
 }
 
@@ -244,6 +252,9 @@ func dotStart(ctx context.Context, s *Server, dots apphub.DotRegistry, id string
 		return nil, wakeFailure(err, sessionID)
 	}
 	s.logf("dot.start: id=%s master=%s", id, sessionID)
+	s.publishBoardEvent(contracthub.MethodBoardEvent, "", map[string]any{
+		"kind": "sessions.changed", "session_ids": []string{sessionID},
+	})
 	return &contracthub.DotEditResult{Dot: bound}, nil
 }
 
@@ -277,6 +288,9 @@ func dotStop(ctx context.Context, s *Server, dots apphub.DotRegistry, id string)
 		return nil, dotWriteFailure(err)
 	}
 	s.logf("dot.stop: id=%s master=%s", id, sessionID)
+	s.publishBoardEvent(contracthub.MethodBoardEvent, "", map[string]any{
+		"kind": "sessions.changed", "session_ids": []string{sessionID},
+	})
 	return &contracthub.DotEditResult{Dot: unbound}, nil
 }
 

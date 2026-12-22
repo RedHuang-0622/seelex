@@ -18,6 +18,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -49,6 +50,11 @@ type sseMessage struct {
 	data  []byte
 }
 
+type sseSubscriber struct {
+	ch       chan sseMessage
+	overflow atomic.Bool
+}
+
 // WebHost 将 *Bridge 的导出方法与 EventEmitter 适配为本地环回 HTTP + SSE 服务，
 // 供浏览器开发调试直接复用同一份 gui/frontend/dist/ 与 *Bridge 实例。
 type WebHost struct {
@@ -64,7 +70,7 @@ type WebHost struct {
 	methods     map[string]reflect.Method
 
 	subMu sync.RWMutex
-	subs  map[chan sseMessage]struct{}
+	subs  map[*sseSubscriber]struct{}
 }
 
 // NewWebHost 构造 WebHost 并校验环回地址、静态资源根与 Bridge 反射分发表。
@@ -134,7 +140,7 @@ func NewWebHost(bridge *Bridge, opts WebOptions) (*WebHost, error) {
 		noStore:     noStore,
 		staticFS:    staticFS,
 		methods:     collectBridgeRPCMethods(),
-		subs:        make(map[chan sseMessage]struct{}),
+		subs:        make(map[*sseSubscriber]struct{}),
 	}, nil
 }
 
@@ -288,28 +294,28 @@ func (wh *WebHost) authorizeAPI(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-func (wh *WebHost) addSubscriber() chan sseMessage {
-	ch := make(chan sseMessage, 256)
+func (wh *WebHost) addSubscriber() *sseSubscriber {
+	sub := &sseSubscriber{ch: make(chan sseMessage, 256)}
 	wh.subMu.Lock()
-	wh.subs[ch] = struct{}{}
+	wh.subs[sub] = struct{}{}
 	wh.subMu.Unlock()
-	return ch
+	return sub
 }
 
-func (wh *WebHost) removeSubscriber(ch chan sseMessage) {
+func (wh *WebHost) removeSubscriber(sub *sseSubscriber) {
 	wh.subMu.Lock()
-	if _, ok := wh.subs[ch]; ok {
-		delete(wh.subs, ch)
-		close(ch)
+	if _, ok := wh.subs[sub]; ok {
+		delete(wh.subs, sub)
+		close(sub.ch)
 	}
 	wh.subMu.Unlock()
 }
 
 func (wh *WebHost) closeSubscribers() {
 	wh.subMu.Lock()
-	for ch := range wh.subs {
-		delete(wh.subs, ch)
-		close(ch)
+	for sub := range wh.subs {
+		delete(wh.subs, sub)
+		close(sub.ch)
 	}
 	wh.subMu.Unlock()
 }
@@ -317,10 +323,13 @@ func (wh *WebHost) closeSubscribers() {
 func (wh *WebHost) broadcast(msg sseMessage) {
 	wh.subMu.RLock()
 	defer wh.subMu.RUnlock()
-	for ch := range wh.subs {
+	for sub := range wh.subs {
 		select {
-		case ch <- msg:
+		case sub.ch <- msg:
 		default:
+			if sub.overflow.CompareAndSwap(false, true) {
+				log.Printf("gui-web: SSE subscriber buffer full (256), scheduling resync.required")
+			}
 		}
 	}
 }

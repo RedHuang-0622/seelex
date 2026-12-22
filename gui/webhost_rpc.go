@@ -104,10 +104,16 @@ func (wh *WebHost) handleEvents(w http.ResponseWriter, r *http.Request) {
 	defer ticker.Stop()
 
 	for {
+		if sub.overflow.CompareAndSwap(true, false) {
+			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", eventName, `{"kind":"resync.required","payload":{"reason":"sse_buffer_overflow"}}`); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
 		select {
 		case <-r.Context().Done():
 			return
-		case msg, open := <-sub:
+		case msg, open := <-sub.ch:
 			if !open {
 				return
 			}

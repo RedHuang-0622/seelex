@@ -39,8 +39,10 @@ type Row struct {
 type Topology struct {
 	// Rows 是下属会话表（含已结束的行；在册与否由指针状态决定）。
 	Rows []Row `json:"rows,omitempty"`
-	// Milestones 是里程碑清单（标题、依赖、状态）；计划里程碑是可选项。
+	// Milestones 是旧版里程碑清单（保留用于历史盘面兼容读回）。
 	Milestones []dto.SessionMilestone `json:"milestones,omitempty"`
+	// DomainSwarms 是领域蜂群（DomainSwarm）唯一事实源；可无损投影为里程碑视图。
+	DomainSwarms []dto.DomainSwarm `json:"domain_swarms,omitempty"`
 }
 
 // Locator answers "which project scope holds this session": it returns the project
@@ -78,6 +80,19 @@ func (t Topology) Normalize() (Topology, error) {
 			ID: id, Title: milestone.Title, DependsOn: milestone.DependsOn, Status: milestone.Status,
 		})
 	}
+	seenSwarm := make(map[string]struct{}, len(t.DomainSwarms))
+	for _, rawSwarm := range t.DomainSwarms {
+		swarm, err := dto.NormalizeDomainSwarm(rawSwarm)
+		if err != nil {
+			return Topology{}, err
+		}
+		if _, dup := seenSwarm[swarm.ID]; dup {
+			return Topology{}, fmt.Errorf("session topology: domain_swarm %q 重复", swarm.ID)
+		}
+		seenSwarm[swarm.ID] = struct{}{}
+		known[swarm.ID] = struct{}{}
+		out.DomainSwarms = append(out.DomainSwarms, swarm)
+	}
 	seen := make(map[string]struct{}, len(t.Rows))
 	for _, row := range t.Rows {
 		core, err := pointer.NormalizePointer(row.Pointer)
@@ -97,6 +112,41 @@ func (t Topology) Normalize() (Topology, error) {
 		out.Rows = append(out.Rows, Row{Pointer: core, MilestoneID: milestoneID})
 	}
 	return out, nil
+}
+
+// EffectiveDomainSwarms 返回统一的领域蜂群清单（单一事实源）：优先取 DomainSwarms，
+// 旧盘上仅存在于 Milestones 的历史条目按缺省 kind=milestone 无损提升，不静默丢失。
+func (t Topology) EffectiveDomainSwarms() []dto.DomainSwarm {
+	seen := make(map[string]struct{}, len(t.DomainSwarms)+len(t.Milestones))
+	out := make([]dto.DomainSwarm, 0, len(t.DomainSwarms)+len(t.Milestones))
+	for _, raw := range t.DomainSwarms {
+		if norm, err := dto.NormalizeDomainSwarm(raw); err == nil {
+			seen[norm.ID] = struct{}{}
+			out = append(out, norm)
+		}
+	}
+	for _, m := range t.Milestones {
+		id := strings.TrimSpace(m.ID)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, dto.DomainSwarmFromMilestone(m))
+	}
+	return out
+}
+
+// ProjectedMilestones 将统一领域蜂群清单无损投影为传统 SessionMilestone 只读视图。
+func (t Topology) ProjectedMilestones() []dto.SessionMilestone {
+	swarms := t.EffectiveDomainSwarms()
+	out := make([]dto.SessionMilestone, 0, len(swarms))
+	for _, s := range swarms {
+		out = append(out, s.ProjectMilestone())
+	}
+	return out
 }
 
 // Authorize 是会话指针侧进入唯一判定链的入口：按 childID 找到这条上级名下的指针行

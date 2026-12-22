@@ -82,27 +82,26 @@ test("面板里的图标全部来自 icon-registry 已注册渲染", () => {
   check(CUSTOM_ICONS, custom);
 });
 
-test("元信息改为图标表达：删掉解释小字，但保留可访问名称", () => {
+test("元信息采用「图标 + 简明文字标签」表达：拒绝孤立 icon 猜谜并保留可访问名称", () => {
   const html = renderRoleManagementPane(sample, { plugins: [{ name: "software-engineering" }] });
 
-  // 沙箱档：旧的"读写沙箱 / 只读沙箱"文字 chip 换成图标 + 可访问名称。
-  assert.ok(!/>读写沙箱</.test(html), "沙箱档不该再以解释小字出现");
+  // 沙箱档：图标 + 直接可读的「读写」标签，无需 hover 即可读懂。
+  assert.ok(html.includes('<span class="role-meta-label">读写</span>'), "沙箱档必须直接展示可读标签（读写）");
   assert.ok(html.includes('aria-label="沙箱策略：读写"'), "沙箱档必须留可访问名称（aria-label）");
   assert.ok(html.includes('title="沙箱策略：读写"'), "沙箱档必须留 hover 全文（title）");
 
-  // 来源：旧的"预置目录 / 自定义 / 已定制 / 新建自定义"文字 chip 换成图标 + 可访问名称。
-  assert.ok(!/>预置目录</.test(html), "来源不该再以解释小字出现");
+  // 来源：图标 + 直接可读的「预置」标签，无需 hover 猜星星图标含义。
+  assert.ok(html.includes('<span class="role-meta-label">预置</span>'), "来源必须直接展示可读标签（预置）");
   assert.ok(html.includes('aria-label="来源：预置目录"'), "来源必须留可访问名称（aria-label）");
 });
 
-test("左栏 Role 行的状态徽标改为图标，且每行仍带 data-role-id / aria-pressed", () => {
+test("左栏 Role 行的状态徽标采用「图标 + 简明标签」，且每行仍带 data-role-id / aria-pressed", () => {
   const html = renderRoleList(roles, "code-review", "all");
 
   assert.ok(html.includes('data-role-id="code-review"'), "行的角色 id 钩子必须保留");
   assert.ok(html.includes('aria-pressed="true"'), "选中态钩子必须保留");
   assert.ok(html.includes('aria-label="沙箱策略：只读"'), "行上的沙箱徽标必须留可访问名称");
-  // 徽标本体是图标（svg），不再是解释小字。
-  assert.ok(!/>只读</.test(html), "行上不该再出现纯文字的状态说明");
+  assert.ok(html.includes('<span class="role-meta-label">只读</span>'), "行上必须直接展示可读策略标签（只读）");
   assert.ok(html.includes(renderIcon("lock", 13)), "只读徽标必须是已注册的 lock 图标");
 });
 

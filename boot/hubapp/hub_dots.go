@@ -31,6 +31,7 @@ type hubDotRegistry struct {
 	limit          int
 	pluginsDir     string
 	validatePlugin bool
+	index          apphub.SessionIndex
 }
 
 // newHubDotRegistry 装配 Dot 注册表（dataRoot = 数据根；limit = N4 上限，0 = 出厂值）。
@@ -43,6 +44,11 @@ func newHubDotRegistry(dataRoot string, limit int) apphub.DotRegistry {
 
 // newHubDotRegistryWithPlugins 装配带身份包存在性校验与已装列表查询的 Dot 注册表。
 func newHubDotRegistryWithPlugins(dataRoot string, limit int, pluginsDir string) apphub.DotRegistry {
+	return newHubDotRegistryWithPluginsAndIndex(dataRoot, limit, pluginsDir, nil)
+}
+
+// newHubDotRegistryWithPluginsAndIndex 装配带身份包校验与 Hub SessionIndex 同步的 Dot 注册表。
+func newHubDotRegistryWithPluginsAndIndex(dataRoot string, limit int, pluginsDir string, index apphub.SessionIndex) apphub.DotRegistry {
 	if limit <= 0 {
 		limit = storedot.DefaultMaxBoundDots
 	}
@@ -52,6 +58,7 @@ func newHubDotRegistryWithPlugins(dataRoot string, limit int, pluginsDir string)
 		limit:          limit,
 		pluginsDir:     strings.TrimSpace(pluginsDir),
 		validatePlugin: true,
+		index:          index,
 	}
 }
 
@@ -475,7 +482,7 @@ func (r *hubDotRegistry) bindConversation(ctx context.Context, sessionID, dotID,
 			return fmt.Errorf("建档默认私聊会话失败: %w", err)
 		}
 	}
-	return syncChatSessionBindingsAndOwnership(ctx, r.dataRoot, nil, r.store, session, nil, false)
+	return syncChatSessionBindingsAndOwnership(ctx, r.dataRoot, r.index, r.store, session, nil, false)
 }
 
 // UnbindMaster 解绑 master（stop / master 会话删除后的善后；幂等）。

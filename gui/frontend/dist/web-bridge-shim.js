@@ -129,6 +129,28 @@ export function installWebBridgeShim(env = {}) {
     eventSource.addEventListener(RELOAD_EVENT_NAME, () => {
       win.location?.reload?.();
     });
+    // EventSource 断线重连后通知渲染层 resync：防止连接中断窗口静默漏事件。
+    let sseOpenedOnce = false;
+    let sseDisconnected = false;
+    eventSource.addEventListener("error", () => {
+      if (sseOpenedOnce) sseDisconnected = true;
+    });
+    eventSource.addEventListener("open", () => {
+      if (sseOpenedOnce && sseDisconnected) {
+        sseDisconnected = false;
+        const callbacks = listeners.get("seelex:event");
+        if (callbacks && callbacks.size > 0) {
+          const resyncEvent = { kind: "resync.required", payload: { reason: "sse_reconnected" } };
+          for (const fn of [...callbacks]) {
+            try { fn(resyncEvent); } catch (error) {
+              console.error("[web-bridge-shim] sse reconnect resync error:", error);
+            }
+          }
+        }
+        return;
+      }
+      sseOpenedOnce = true;
+    });
   }
 
   win.runtime = {

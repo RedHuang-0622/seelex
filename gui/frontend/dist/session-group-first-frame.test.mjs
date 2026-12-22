@@ -156,3 +156,37 @@ test("首帧空 → 第二帧带 catalog：sessionsRenderSignature 必须变化"
     signature({ sessionWorkspaces: { s1: "ws-a" }, workspaces: [{ id: "ws-a", name: "项目 A" }] })
   );
 });
+
+// ④ 任务列表必须清晰呈现 Dot 对话（独立分组「Dot 对话」），不得吞掉也不得落进「未关联会话」；
+// 且 showLeftPage("tasks") 不得强制踢出正在查看的 Dot 对话（防止点击被踢回与 jumpToWorkerSession 竞态）。
+test("任务列表展示 Dot 对话独立分组「Dot 对话」，且不强制踢出 Dot 会话", () => {
+  const workspaceNames = new Map([["ws-a", "项目 A"]]);
+  const mixed = [
+    { id: "s1", name: "工程会话" },
+    { id: "s-dot-alpha", name: "Alpha 管家" },
+    { id: "cs-group-1", name: "项目群聊" }
+  ];
+  const html = renderSessionGroups(
+    mixed,
+    "s-dot-alpha",
+    { s1: "ws-a", "s-dot-alpha": "chat:s-dot-alpha", "cs-group-1": "chat:cs-group-1" },
+    workspaceNames,
+    new Map([["项目 A", 1]])
+  );
+  assert.match(html, /data-workspace-group="__dots__"/, "Dot 对话必须归入独立分组 __dots__");
+  assert.match(html, /Dot 对话/, "分组标题必须可读（Dot 对话）");
+  assert.match(html, /data-session-row="s-dot-alpha"/, "1:1 Dot 私聊必须在任务列表可见");
+  assert.match(html, /data-session-row="cs-group-1"/, "Dot 群聊必须在任务列表可见");
+  assert.equal(
+    html.includes('data-workspace-new-session="__dots__"'),
+    false,
+    "Dot 对话分组不是工作区，不得渲染新建工作区会话按钮"
+  );
+  const showLeftPageSrc = app.match(/function showLeftPage\([\s\S]*?\n\}\n/);
+  assert.ok(showLeftPageSrc, "找不到 showLeftPage");
+  assert.equal(
+    /active === "tasks" && isDotConversationSession/.test(showLeftPageSrc[0]),
+    false,
+    "showLeftPage('tasks') 不得强制踢出 Dot 对话（会导致点击被踢回及 jumpToWorkerSession 并发竞态）"
+  );
+});

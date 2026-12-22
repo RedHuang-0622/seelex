@@ -410,7 +410,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	// CAPABILITY_MISSING，不退化成空实现。
 	dots := opts.Dots
 	if dots == nil && strings.TrimSpace(opts.StorePath) != "" {
-		dots = newHubDotRegistryWithPlugins(filepath.Dir(opts.StorePath), 0, opts.PluginsDir)
+		dots = newHubDotRegistryWithPluginsAndIndex(filepath.Dir(opts.StorePath), 0, opts.PluginsDir, index)
 	}
 	// v30 D4：聊天面与 Dot 指针共用数据根（各自独立装配，互不依赖）。
 	var chatPort *hubChatPort
@@ -481,6 +481,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	if opts.StorePath != "" {
 		roleResolver = newHubRoleResolver(filepath.Dir(opts.StorePath))
 	}
+	topologyRouter, topologyLogs, viewLeases := assembleHubTopology(opts.StorePath, eventHistoryStores, opts.Now)
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:                hubUPID,
 		Index:              index,
@@ -498,6 +499,9 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		SessionStatus:      statusLedger,
 		Dots:               dots,
 		DotPointers:        dotPointers,
+		TopologyRouter:     topologyRouter,
+		TopologyLogs:       topologyLogs,
+		ViewLeases:         viewLeases,
 		// v30 D4：聊天会话面（仲裁只读索引 + 群聊静默记账缓冲）。同一份数据根
 		// 装配；数据根拿不到时不装配（turn.on 退回 v29 普通投递语义）。
 		ChatSessions:        chatSessions,
@@ -556,6 +560,22 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		eventHistory: eventHistory, eventHistoryStores: eventHistoryStores,
 		sessionTopology: sessionTopology, sessionGraph: sessionGraph, server: serving,
 		stopCh: make(chan struct{}),
+	}
+	// UI 视图租约低频到期清理（10s）：浏览器崩溃未发 view.detach 时自动摘除僵尸租约，
+	// Shutdown 关闭 app.stopCh 即刻退出无泄漏。
+	if viewLeases != nil {
+		go func() {
+			ticker := time.NewTicker(10 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-app.stopCh:
+					return
+				case now := <-ticker.C:
+					viewLeases.SweepExpired(now.UTC())
+				}
+			}
+		}()
 	}
 	// v30 M3（S21/裁决 12）：T-RESUME 自愈挂宽限窗——冷启动后给重连宿主一个
 	// 再登记窗口（宽限内不判死），窗口过后仍标 running 且无活宿主的 Worker

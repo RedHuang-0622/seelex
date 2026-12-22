@@ -142,7 +142,7 @@ function renderDotRow(dot, selectedID) {
       <span class="dot-row-avatar">${avatar}<span class="dot-avatar-status ${dotLightClass}" aria-hidden="true"></span></span>
       <div class="dot-row-main">
         <div class="dot-row-title"><span class="dot-row-name">${escapeHtml(dot.name)}</span><span class="badge">${escapeHtml(status)}</span>${stateBadge}${busyBadge}</div>
-        <div class="dot-row-sub muted">${icon("plugin", 11)}<span>${escapeHtml(dot.plugin ? `身份包 ${dot.plugin}` : "默认身份")} · ${escapeHtml(workspaceHint)}${escapeHtml(channelSummary)}${masterState?.worker_note ? ` · ${escapeHtml(masterState.worker_note)}` : ""}</span></div>
+        <div class="dot-row-sub muted">${icon("plugin", 12)}<span>${escapeHtml(dot.plugin ? `身份包 ${dot.plugin}` : "默认身份")} · ${escapeHtml(workspaceHint)}${escapeHtml(channelSummary)}</span></div>
       </div>
     </div>`;
 }
@@ -231,7 +231,7 @@ export function renderDotBoard(result) {
     lines.push('<div class="dot-board-group">任务</div>');
     lines.push(items.map(item => {
       const statusLabel = WORK_ITEM_STATUS_LABELS[item.status] || item.status || "未知";
-      const live = item.live ? " ●" : "";
+      const live = item.live ? ' <span class="badge dot-task-live" title="实时活跃">实时</span>' : "";
       const note = item.note ? ` — ${escapeHtml(item.note)}` : "";
       return `<div class="dot-board-row"><span class="badge">${escapeHtml(statusLabel)}</span> ${escapeHtml(item.name || item.id)}${item.role ? `（${escapeHtml(item.role)}）` : ""}${live}${note}</div>`;
     }).join(""));
@@ -267,11 +267,12 @@ const DOT_TASK_STATUS_CLASS = {
   running: "is-running",
   review: "is-review",
   done: "is-done",
-  failed: "is-failed"
+  failed: "is-failed",
+  interrupted: "is-failed"
 };
 
 function dotTaskBadge(status) {
-  const label = WORK_ITEM_STATUS_LABELS[status] || status || "未知";
+  const label = WORK_ITEM_STATUS_LABELS[status] || (status === "interrupted" ? "已中断" : status) || "未知";
   return `<span class="badge dot-task-badge ${DOT_TASK_STATUS_CLASS[status] || ""}">${escapeHtml(label)}</span>`;
 }
 
@@ -328,8 +329,8 @@ export function renderDotTaskStrip(result, activeSessionID = "") {
     const jumpID = String(item?.session_id || "");
     const title = item?.name || item?.id || "未命名任务";
     const role = item?.role ? `（${item.role}）` : "";
-    const live = item?.live ? ` <span class="dot-task-live" title="进行中">●</span>` : "";
-    const mark = item?.interrupted ? ` <span class="dot-task-interrupted" title="上次中断，可重派">${icon("error", 13)}</span>` : "";
+    const live = item?.live ? ` <span class="badge dot-task-live" title="实时活跃">实时</span>` : "";
+    const mark = item?.interrupted ? ` <span class="badge dot-task-interrupted" title="上次中断，可重派">${icon("error", 12)} ${item?.status === "interrupted" ? "可重派" : "上次中断"}</span>` : "";
     const current = jumpID && jumpID === activeSessionID ? " is-current" : "";
     const hover = dotTaskHover([
       item?.worktree ? `worktree ${item.worktree}` : "",
@@ -408,14 +409,14 @@ export function renderDotPointers(pointers, dotID = "") {
     const shareBadge = grantCount > 0 ? `<span class="badge dot-pointer-shared">已分享 ${grantCount}</span>` : "";
     const roleBadge = `<span class="badge dot-pointer-role ${isOwner ? "is-owner" : "is-guest"}">${isOwner ? "主场" : "客场"}</span>`;
     const continueBtn = isActive && sessionID
-      ? `<button class="icon-button" type="button" data-jump-session="${escapeHtml(sessionID)}" title="继续任务会话">${icon("arrow-up-right", 14)}</button>`
+      ? `<button class="dot-pointer-btn" type="button" data-jump-session="${escapeHtml(sessionID)}" title="继续任务会话">${icon("arrow-up-right", 13)}<span>继续</span></button>`
       : "";
     const endBtn = isActive && sessionID
-      ? `<button class="icon-button" type="button" data-pointer-action="end" data-dot-id="${escapeHtml(dotID)}" data-session-id="${escapeHtml(sessionID)}" title="结束指针">${icon("stop", 14)}</button>`
+      ? `<button class="dot-pointer-btn" type="button" data-pointer-action="end" data-dot-id="${escapeHtml(dotID)}" data-session-id="${escapeHtml(sessionID)}" title="结束指针">${icon("stop", 13)}<span>结束</span></button>`
       : "";
     const deleteBtn = isOwner
-      ? `<button class="icon-button" type="button" data-pointer-action="delete" data-dot-id="${escapeHtml(dotID)}" data-session-id="${escapeHtml(sessionID)}" title="删除任务会话"${state === "session_gone" || state === "orphan" ? " disabled" : ""}>${icon("trash", 14)}</button>`
-      : `<button class="icon-button is-disabled" type="button" data-pointer-action="delete" data-dot-id="${escapeHtml(dotID)}" data-session-id="${escapeHtml(sessionID)}" disabled title="客场地不能删除会话">${icon("trash", 14)}</button>`;
+      ? `<button class="dot-pointer-btn is-danger" type="button" data-pointer-action="delete" data-dot-id="${escapeHtml(dotID)}" data-session-id="${escapeHtml(sessionID)}" title="删除任务会话"${state === "session_gone" || state === "orphan" ? " disabled" : ""}>${icon("trash", 13)}<span>删除</span></button>`
+      : `<button class="dot-pointer-btn is-disabled" type="button" data-pointer-action="delete" data-dot-id="${escapeHtml(dotID)}" data-session-id="${escapeHtml(sessionID)}" disabled title="客场地不能删除会话">${icon("trash", 13)}<span>删除</span></button>`;
     return `<div class="dot-pointer-row" data-pointer-id="${escapeHtml(ptr?.id || "")}" data-pointer-role="${escapeHtml(role)}">
       <div class="dot-pointer-main">
         ${icon("subagents", 14)}

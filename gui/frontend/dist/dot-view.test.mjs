@@ -94,7 +94,7 @@ test("renderDotTaskStrip 进程行：状态徽标 + hover 详情 + 跳转键（�
   assert.ok(html.includes('data-jump-session="s-wi-9"'), "任务会话跳转键（work item + member 各一）");
   assert.ok(html.includes("重构分片"), "任务名");
   assert.ok(html.includes("进行中"), "任务状态词表（权威直陈）");
-  assert.ok(html.includes("●"), "live 标记");
+  assert.ok(html.includes('class="badge dot-task-live"'), "live 标记使用可读徽标而非裸符号");
   assert.ok(html.includes("worktree wt/impl-9"), "hover 上下文：worktree");
   assert.ok(html.includes("卡点 等验收"), "hover 上下文：gate");
   assert.ok(html.includes("干活中"), "worker 段状态");
@@ -138,7 +138,7 @@ test("renderDotBoard 权威状态直陈（不分组、不造判据）", () => {
   assert.ok(html.includes("回合进行中"), "busy 展示");
   assert.ok(html.includes("进行中"), "权威状态直陈");
   assert.ok(html.includes("重构分片"), "任务名");
-  assert.ok(html.includes("●"), "live 标记");
+  assert.ok(html.includes('class="badge dot-task-live"'), "live 标记使用可读徽标而非裸符号");
   assert.ok(html.includes("首版分片落地"), "里程碑");
   assert.ok(html.includes("impl 回合"), "作业");
   assert.ok(html.includes("每日巡检"), "定时任务");

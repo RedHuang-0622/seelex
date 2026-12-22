@@ -305,6 +305,16 @@ var (
 		MethodToolCapabilitiesGet,
 		MethodToolCapabilitiesSet,
 		MethodBrowserAction,
+		MethodTopologyEdgeUpsert,
+		MethodTopologyEdgeRemove,
+		MethodTopologyEgo,
+		MethodTopologyNotify,
+		MethodTopologyLogRead,
+		MethodTopologyDomainUpsert,
+		MethodTopologyDomainBreakthrough,
+		MethodViewAttach,
+		MethodViewDetach,
+		MethodCursorAck,
 	}
 
 	boardToDriverMethods = []string{

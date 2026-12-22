@@ -354,6 +354,9 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			"session.input_index",
 			"telemetry.configure", "telemetry.status",
 			"runtime.tool_capabilities", "runtime.tool_capabilities.set", "browser.action",
+			"topology.edge.upsert", "topology.edge.remove", "topology.ego", "topology.notify",
+			"topology.log.read", "topology.domain.upsert", "topology.domain.breakthrough",
+			"view.attach", "view.detach", "cursor.ack",
 		},
 		hub.DirectionBoardToDriver: {
 			"event", "session_state", "board_event", "gap", "replay", "synced", "error", "policy.changed",
@@ -391,8 +394,8 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 110 {
-		t.Fatalf("方法总数 = %d，期望 110", len(seen))
+	if len(seen) != 120 {
+		t.Fatalf("方法总数 = %d，期望 120", len(seen))
 	}
 	if hub.MethodsByDirection("nope") != nil {
 		t.Fatal("未知方向必须返回 nil")

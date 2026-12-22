@@ -27,6 +27,7 @@ import (
 	"context"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	contractport "github.com/RedHuang-0622/seelex/contract/port"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -282,4 +283,7 @@ type Dependencies struct {
 	// 它是**唯一**从驱动面接进 GUI 的端口（P2 只接这一格）：窗口内其它面仍走本地
 	// owner，逐面迁移是后续工作。接这一格不为渲染，只为"托盘退出 = 唯一真退出"。
 	Residency port.Residency
+	// ViewLeases 是 UI 节点按需观察租约管理面（view.attach / view.detach / cursor.ack）。
+	// nil 时 Bridge 自动使用进程内本地 ViewLeaseManager 兜底，不阻塞前端按需订阅联调。
+	ViewLeases contractport.ViewLeaseManager
 }

@@ -22,6 +22,7 @@ import (
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	contractport "github.com/RedHuang-0622/seelex/contract/port"
 )
 
 // 本地拒绝码：不在 §3 的 13 个协议错误码内，与 contract/hub.LocalCodeUnknownMethod
@@ -178,6 +179,10 @@ type Options struct {
 	// BuildID 是本板二进制的构建标识（P3：`<产物名>@<version>+proto<N>`）。
 	// 它只用于握手回执与兼容矩阵校验，不参与任何判定。
 	BuildID string
+	// TopologyRouter / TopologyLogs / ViewLeases 是泛化通信拓扑与 UI 按需租约的可选板侧窄端口。
+	TopologyRouter contractport.TopologyRouter
+	TopologyLogs   contractport.TopologyLogReader
+	ViewLeases     contractport.ViewLeaseManager
 	// ExitWhenDrained 让板在**一次 board.shutdown 收尾完成**之后自己退（P2）。
 	//
 	// 注意它等的信号是 board.shutdown 的"在册清零"，不是"现在没有宿主"——

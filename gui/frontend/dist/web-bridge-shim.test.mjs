@@ -173,3 +173,27 @@ test("window.runtime 通过 EventSource 分发事件、支持 EventsOff、不伪
 
   void off;
 });
+
+test("EventSource 断线重连后必须向 seelex:event 派发 resync.required，防静默漏帧", () => {
+  const fakeWindow = {
+    location: { href: "http://127.0.0.1:17777/" },
+    sessionStorage: createFakeStorage()
+  };
+  const { FakeEventSource, instances } = createFakeEventSourceClass();
+  installWebBridgeShim({
+    window: fakeWindow,
+    EventSource: FakeEventSource,
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ result: null }) })
+  });
+  const received = [];
+  fakeWindow.runtime.EventsOn("seelex:event", payload => received.push(payload));
+
+  // 首次 open 不发 resync；error 后再次 open（重连）必须派发 resync.required。
+  instances[0].emit("open", "");
+  assert.equal(received.length, 0);
+  instances[0].emit("error", "");
+  instances[0].emit("open", "");
+  assert.equal(received.length, 1);
+  assert.equal(received[0]?.kind, "resync.required");
+  assert.equal(received[0]?.payload?.reason, "sse_reconnected");
+});

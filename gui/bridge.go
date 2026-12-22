@@ -262,7 +262,21 @@ func (bridge *Bridge) Start(ctx context.Context, emit EventEmitter) {
 	// 同时决定订阅键、被记入 subscribedSessionID，并作为新 relay 首帧 seelex:ready
 	// 的权威基线原样投递——比较/订阅/基线三处复用，不跨时刻拼接。
 	snapshot := bridge.viewSnapshot()
-	subscription := bridge.subscribeViewLocked(snapshot)
+	sessionID := snapshot.Session.ID
+	fromCursor := bridge.sessionCursors[sessionID]
+	bridge.subscribedSessionID = sessionID
+	bridge.mu.Unlock()
+
+	// 跨进程 Observe RPC 必须在 bridge.mu 锁外执行：否则 Stop() 等 bridge.mu
+	// 才能 cancel loopContext，与阻塞中的 Observe 构成死锁。
+	subscription := bridge.openViewStream(loopContext, sessionID, fromCursor)
+
+	bridge.mu.Lock()
+	if !bridge.running {
+		bridge.mu.Unlock()
+		subscription.Close()
+		return
+	}
 	bridge.sub = subscription
 	bridge.mu.Unlock()
 	bridge.startRelay(loopContext, emit, subscription, bridge.nextRelayGeneration(), snapshot)
@@ -388,17 +402,12 @@ func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter,
 // delivery_seq 增量补取而不是整份重拉快照（C4）。后两档是**运行期错误**回退
 // （owner 拒绝会话级订阅 / 拒绝重放窗口时），不是能力探测：有没有这些能力只由
 // 装配表说话，缺 owner 是装配错误（见 dependencies.go 的 ViewEvents）。
-func (bridge *Bridge) subscribeViewLocked(snapshot protocol.Snapshot) viewStream {
-	sessionID := snapshot.Session.ID
-	bridge.subscribedSessionID = sessionID
-	// 记忆游标（B3c）：本会话渲染层确认到哪，重订阅就从哪补播（板按 per-session
-	// 游标回放重放环）。首次打开 / 进程重启 = 0，与旧行为一致。
-	fromCursor := bridge.sessionCursors[sessionID]
+func (bridge *Bridge) openViewStream(loopContext context.Context, sessionID string, fromCursor uint64) viewStream {
 	// W2 片 3：删掉进程内回退，只剩帧通道。注册失败**不能**静默退回——那样界面
 	// 看起来在实时刷新，其实收的是本地订阅，运维永远发现不了。这里把原因说出来，
 	// 并交回一条只会推一次 `resync.required` 的死流：渲染层据此整份重拉、停在快照态，
 	// 不装成"还活着"。（W3 会把这条抬成启动期关键失败：拒绝启动并点名。）
-	stream, err := openFrameViewStream(bridge.loopContext(), bridge.deps.Observations, sessionID, eventSubscriptionBuffer, fromCursor)
+	stream, err := openFrameViewStream(loopContext, bridge.deps.Observations, sessionID, eventSubscriptionBuffer, fromCursor)
 	if err != nil {
 		log.Printf("seelex: observer.register 失败（事件通道不可用）：%v", err)
 		return newUnavailableViewStream(err)
@@ -452,7 +461,21 @@ func (bridge *Bridge) resubscribeWithSnapshot(snapshot protocol.Snapshot) {
 	}
 	loopContext := bridge.loopContext()
 	emit := bridge.emitFn
-	subscription := bridge.subscribeViewLocked(snapshot)
+	sessionID := snapshot.Session.ID
+	fromCursor := bridge.sessionCursors[sessionID]
+	bridge.mu.Unlock()
+
+	// 跨进程 Observe 必须在 bridge.mu 锁外执行（resubMu 已串行化换代），
+	// 否则 Bridge.Stop() 等 bridge.mu 才能 cancel loopContext，引发持锁 I/O 死锁。
+	subscription := bridge.openViewStream(loopContext, sessionID, fromCursor)
+
+	bridge.mu.Lock()
+	if !bridge.running {
+		bridge.mu.Unlock()
+		subscription.Close()
+		return
+	}
+	bridge.subscribedSessionID = sessionID
 	bridge.sub = subscription
 	// 回执水位从记忆游标起步（B3c）：渲染层对该会话已确认到 cursor；新订阅补播
 	// 的只是 cursor 之后的区间。清零会让 catchUpRenderer 把"补播中的区间"当成
@@ -515,7 +538,9 @@ func (bridge *Bridge) Stop() {
 	if cancel != nil {
 		cancel()
 	}
-	subscription.Close()
+	if subscription != nil {
+		subscription.Close()
+	}
 	bridge.wg.Wait()
 	// 终端随宿主退出一起结束：先杀子进程再关伪控制台，否则退出路径会留下
 	// 悬挂的 shell（Windows 上还会拖住 conhost）。
@@ -648,7 +673,7 @@ func (bridge *Bridge) armResend() {
 // 处，避免对补不回来的区间无限重推。
 func (bridge *Bridge) catchUpRenderer() {
 	bridge.mu.Lock()
-	if !bridge.running || bridge.emitFn == nil {
+	if !bridge.running || bridge.emitFn == nil || bridge.sub == nil {
 		bridge.mu.Unlock()
 		return
 	}
@@ -666,8 +691,10 @@ func (bridge *Bridge) catchUpRenderer() {
 		return
 	}
 	bridge.resendTries++
-	replay := subscription.ReplaySince(acked)
 	bridge.mu.Unlock()
+	// ReplaySince 会发起跨进程观察者补取，必须在 bridge.mu 锁外执行，
+	// 避免补取超时/阻塞时拖死 Bridge.Stop() 与其它持锁路径。
+	replay := subscription.ReplaySince(acked)
 
 	if replay.Covered {
 		// 覆盖但 0 条是"没有可补取的窗口"（单观察者传输上主观察者健在时）：

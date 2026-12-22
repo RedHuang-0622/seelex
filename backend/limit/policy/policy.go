@@ -123,6 +123,7 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				"dot_chat_inspect",
 				"dot_roster",
 				"dot_task_board",
+				"read_topology_log",
 				// skill_activate（2026-10-31 改档）：把当前插件的**一个技能**注入本会话的
 				// skill 层，等价于"按目录翻开一页说明"——读的是技能目录，改的只有本会话
 				// 的 ActiveSkills，不碰项目文件、不扩工具面、不改任何跨会话共享状态。
@@ -181,8 +182,9 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				// goal 栈是主代理的治理状态：policy.go 对子代理整族不可见，
 				// 因此跟着 ctl 一起断位（比设计稿 §3.2 的 rw 更贴合现有口径）。
 				"goal_begin", "goal_update", "goal_done",
-				// 新作业契约：下级会话派发与追问（委派面）。
+				// 新作业契约：下级会话派发与追问（委派面）+ 泛化通信拓扑与领域蜂群控制面。
 				"session_spawn", "job_send", "goal_milestone",
+				"topology_send", "topology_broadcast", "domain_swarm",
 				// im_send（2026-11-21，v26 Dot-IM）：Dot master 的 IM 发送面。归 ctl
 				// 而非 rw：它不写项目与会话的任何持久事实（正文经 dot.send 事件过
 				// 板落盘，工具本身零写），是"会话对外发一条消息"的循环控制面——

@@ -17,6 +17,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/limit/sandbox"
 	"github.com/RedHuang-0622/seelex/backend/tool/io/fs"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	contractport "github.com/RedHuang-0622/seelex/contract/port"
 )
 
 // Deps is the runtime callback set injected by the root package (Runtime).
@@ -59,6 +60,10 @@ type Deps struct {
 	ResolveSubagentProfile func(profileID string) error
 	// Milestones 是里程碑读写的窄端口（实现读写上级会话的拓扑表）。
 	Milestones Milestones
+	// TopologyRouter / TopologyLogs / TopologySelfNode 是泛化通信拓扑与按行拉取工具面的窄端口。
+	TopologyRouter   contractport.TopologyRouter
+	TopologyLogs     contractport.TopologyLogReader
+	TopologySelfNode func(ctx context.Context) dto.TopologyNode
 	// Sandbox 是**沙箱执行面**（组合根注入 backend/limit/sandbox.Manager；nil =
 	// NewRouter 内部构造默认 Manager）。进程类工具（bash/bash_bg）的执行必经
 	// 它——"router 必须调 sandbox"由 execution_gateway.go 的调用结构保证，
@@ -157,6 +162,8 @@ func (r *Router) Register() {
 			r.RegisterMilestoneTools()
 		}
 	}
+	// 泛化通信拓扑与按行日志拉取工具：仅当 TopologyRouter / TopologyLogs 端口装配时注册。
+	r.RegisterTopologyTools()
 }
 
 // readFileDefaultLimit 对齐 DSH read 的默认窗口：不传 limit 时最多返回 2000 行。

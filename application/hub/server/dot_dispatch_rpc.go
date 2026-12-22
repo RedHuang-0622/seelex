@@ -316,15 +316,16 @@ func handleDotDispatchCreate(ctx context.Context, s *Server, _ *connState, frame
 	}
 	s.logf("dot.dispatch.create: dispatch=%s owner=%s workers=%d rejected=%d",
 		record.DispatchID, params.OwnerDotID, len(record.Workers), len(rejections))
+	// 新派发单立即广播给打开着该 Dot 的前端，右栏看板与任务列表无需刷新即可出现 running Worker；
+	// 同批部分 Worker 被拒时，已照常派发的那部分同样需要广播。
+	s.publishBoardEvent(contracthub.MethodBoardEvent, "", map[string]any{
+		"kind": "dot.board.dispatched", "dot_id": params.OwnerDotID, "dispatch_id": record.DispatchID,
+	})
 	if len(rejections) > 0 {
 		// 这一批里有人没派出去：明确报错（点名 Worker / role 或 plugin / 原因），并说明同批
 		// 其它 Worker 已经照常派发——一个失败不阻断整批，但错误绝不藏进回执。
 		return nil, dispatchWorkerRejectionError(rejections, len(plans), record.DispatchID)
 	}
-	// 新派发单立即广播给打开着该 Dot 的前端，右栏看板无需刷新即可出现 running Worker。
-	s.publishBoardEvent(contracthub.MethodBoardEvent, "", map[string]any{
-		"kind": "dot.board.dispatched", "dot_id": params.OwnerDotID, "dispatch_id": record.DispatchID,
-	})
 	return &contracthub.DotDispatchCreateResult{Record: record}, nil
 }
 
@@ -447,5 +448,8 @@ func handleDotResumeWorker(ctx context.Context, s *Server, _ *connState, frame c
 			"账本已置回 running；可重试 dot.resume_worker（锚点仍有效）")
 	}
 	s.logf("dot.resume.worker: worker=%s actor=%s consent=%s", params.WorkerSessionID, params.ActorDotID, params.ConsentMessageID)
+	s.publishBoardEvent(contracthub.MethodBoardEvent, "", map[string]any{
+		"kind": "dot.board.dispatched", "dot_id": params.ActorDotID, "worker_session_id": params.WorkerSessionID,
+	})
 	return &contracthub.DotResumeWorkerResult{Resumed: true}, nil
 }

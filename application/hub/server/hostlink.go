@@ -543,6 +543,36 @@ func (s *Server) noteLiveFacts(ctx context.Context, sessionID string, events []c
 					s.publishBoardEvent(contracthub.MethodBoardEvent, "", boardPayload)
 				}
 			}
+			// Hook 3（on_output）：Hub 托管确定性自动扇出轻量 Notification-Pointer（不靠 LLM 自觉）。
+			if s.opts.TopologyRouter != nil {
+				var seqTo uint64
+				if s.opts.Index != nil {
+					if entry, idxErr := s.opts.Index.Get(ctx, sessionID); idxErr == nil {
+						seqTo = entry.LastSeq
+					}
+				}
+				var seqFrom uint64
+				if seqTo > 0 && uint64(len(events)) <= seqTo {
+					seqFrom = seqTo - uint64(len(events)) + 1
+				} else if seqTo > 0 {
+					seqFrom = 1
+				}
+				env := dto.NotificationEnvelope{
+					EventID:      fmt.Sprintf("term-%s-%d", sessionID, seqTo),
+					OriginNodeID: sessionID,
+					FromNode:     dto.TopologyNode{ID: sessionID},
+					Kind:         event.Kind,
+					Status:       event.Kind,
+					Summary:      fmt.Sprintf("session %s reached %s (%d events)", sessionID, event.Kind, len(events)),
+					LogRef: dto.LogPointer{
+						SessionID: sessionID,
+						SeqFrom:   seqFrom,
+						SeqTo:     seqTo,
+						LineCount: len(events),
+					},
+				}
+				_, _ = s.opts.TopologyRouter.Route(ctx, env)
+			}
 			s.requestSweep()
 			return
 		}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
 func newWebTestBridge(t *testing.T) (*fakeApplication, *Bridge) {
@@ -464,5 +465,217 @@ func TestWebHostWatchBroadcastsReload(t *testing.T) {
 	case <-reloaded:
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for event: seelex:reload after file modification")
+	}
+}
+
+func TestWebHostSSEDotSessionResumeAndInteraction(t *testing.T) {
+	fake := &sessionAwareFakeApplication{fakeApplication: newFakeApplication()}
+	fake.snapshotMu.Lock()
+	fake.snapshot.Sessions = append(fake.snapshot.Sessions, protocol.SessionInfo{
+		ID:   "s-dot-alpha",
+		Name: "Alpha",
+	})
+	fake.snapshotMu.Unlock()
+
+	bridge, err := NewBridge(fake.deps(), Options{Title: "Seelex Dot SSE Test", Version: "test-dot-sse"})
+	if err != nil {
+		t.Fatalf("NewBridge: %v", err)
+	}
+	host, err := NewWebHost(bridge, WebOptions{
+		Addr:      "127.0.0.1:0",
+		Heartbeat: 50 * time.Millisecond,
+		Token:     "dot-sse-tok",
+	})
+	if err != nil {
+		t.Fatalf("NewWebHost: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	readyURL := make(chan string, 1)
+	go func() {
+		_ = host.Serve(ctx, func(u string) { readyURL <- u })
+	}()
+	baseURL := strings.Split(<-readyURL, "?")[0]
+
+	bridge.Start(ctx, host.Emit)
+	defer bridge.Stop()
+
+	req, err := http.NewRequest(http.MethodGet, baseURL+"api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Seelex-Token", "dot-sse-tok")
+	sseResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/events: %v", err)
+	}
+	defer sseResp.Body.Close()
+
+	type sseFrame struct {
+		event string
+		data  string
+	}
+	frames := make(chan sseFrame, 64)
+	go func() {
+		reader := bufio.NewReader(sseResp.Body)
+		var ev, data string
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			line = strings.TrimRight(line, "\r\n")
+			if line == "" {
+				if ev != "" || data != "" {
+					frames <- sseFrame{event: ev, data: data}
+					ev, data = "", ""
+				}
+				continue
+			}
+			if v, ok := strings.CutPrefix(line, "event:"); ok {
+				ev = strings.TrimSpace(v)
+			} else if v, ok := strings.CutPrefix(line, "data:"); ok {
+				data = strings.TrimSpace(v)
+			}
+		}
+	}()
+
+	// 1. 经 HTTP RPC 点开 Dot 对话会话：应触发 Bridge 重订阅并经 SSE 推送 seelex:ready。
+	rpcPost := func(method, body string) {
+		t.Helper()
+		r, err := http.NewRequest(http.MethodPost, baseURL+"api/bridge/"+method, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("X-Seelex-Token", "dot-sse-tok")
+		r.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatalf("POST %s: %v", method, err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK || strings.Contains(string(raw), `"error":"`) {
+			t.Fatalf("POST %s failed: status=%d body=%s", method, resp.StatusCode, string(raw))
+		}
+	}
+	rpcPost("ResumeSession", `{"args":["s-dot-alpha"]}`)
+
+	sawReady := false
+	deadline := time.After(3 * time.Second)
+	for !sawReady {
+		select {
+		case f := <-frames:
+			if f.event == "seelex:ready" && strings.Contains(f.data, `"id":"s-dot-alpha"`) {
+				sawReady = true
+			}
+		case <-deadline:
+			t.Fatal("点开 Dot 会话后未收到 SSE seelex:ready 基线推送")
+		}
+	}
+
+	// 2. 向该 Dot 会话提交消息并模拟宿主推流：应经 SSE 实时推送 seelex:event。
+	rpcPost("SubmitToSession", `{"args":["s-dot-alpha","你好 Dot",[]]}`)
+	if fake.submitted != "s-dot-alpha:你好 Dot" {
+		t.Fatalf("SubmitToSession 未路由到 Dot 会话：got %q", fake.submitted)
+	}
+	fake.hub.Publish(protocol.EventMessageAdded, 2, "s-dot-alpha", map[string]any{
+		"role": "assistant", "content": "收到，正在派发 Worker",
+	})
+
+	sawLive := false
+	var seen []string
+	deadline = time.After(3 * time.Second)
+	for !sawLive {
+		select {
+		case f := <-frames:
+			seen = append(seen, f.event+":"+f.data)
+			if f.event == eventName && strings.Contains(f.data, `"kind":"message.added"`) && strings.Contains(f.data, "收到，正在派发 Worker") {
+				sawLive = true
+			}
+		case <-deadline:
+			t.Fatalf("Dot 会话交互后未收到 SSE 实时推送 seelex:event（已收到：%v）", seen)
+		}
+	}
+}
+
+func TestWebHostSSEBroadcastOverflowEmitsResyncRequired(t *testing.T) {
+	_, bridge := newWebTestBridge(t)
+	host, err := NewWebHost(bridge, WebOptions{
+		Addr:      "127.0.0.1:0",
+		Heartbeat: time.Hour,
+		Token:     "overflow-tok",
+	})
+	if err != nil {
+		t.Fatalf("NewWebHost: %v", err)
+	}
+	sub := host.addSubscriber()
+	defer host.removeSubscriber(sub)
+
+	// 灌满 256 帧并溢出 5 帧，验证不会静默丢帧：overflow 标记必须置位。
+	for i := 0; i < 261; i++ {
+		host.broadcast(sseMessage{event: eventName, data: []byte(`{"kind":"message.delta"}`)})
+	}
+	if !sub.overflow.Load() {
+		t.Fatal("SSE 缓冲溢出后必须置位 overflow 标记，不得静默丢帧")
+	}
+}
+
+type blockingObservations struct {
+	entered chan struct{}
+}
+
+func (b *blockingObservations) Observe(ctx context.Context, _ port.ObservationOptions) (<-chan port.Push, error) {
+	select {
+	case b.entered <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (b *blockingObservations) Ack(context.Context, map[string]uint64) error { return nil }
+
+// TestBridgeStopDoesNotDeadlockWhileObserveBlocks 钉住 Bridge.Start / resubscribe
+// 在锁外调用跨进程 Observe RPC：当 Observe 阻塞在 ctx 上时，Bridge.Stop() 必须能
+// 立刻取消 ctx 并正常返回，不得因持 bridge.mu 产生永久死锁。
+func TestBridgeStopDoesNotDeadlockWhileObserveBlocks(t *testing.T) {
+	fake := newFakeApplication()
+	deps := fake.deps()
+	obs := &blockingObservations{entered: make(chan struct{}, 1)}
+	deps.Observations = obs
+
+	bridge, err := NewBridge(deps, Options{Title: "Deadlock Test", Version: "test"})
+	if err != nil {
+		t.Fatalf("NewBridge: %v", err)
+	}
+	started := make(chan struct{})
+	go func() {
+		bridge.Start(context.Background(), func(context.Context, string, any) {})
+		close(started)
+	}()
+
+	select {
+	case <-obs.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Observe 未在预期时间内被调用")
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		bridge.Stop()
+		close(stopped)
+	}()
+
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Observe 阻塞期间 Bridge.Stop() 死锁（持 bridge.mu 执行跨进程 I/O）")
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Bridge.Stop() 取消 ctx 后 Start 未退出")
 	}
 }

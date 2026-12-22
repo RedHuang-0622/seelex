@@ -391,6 +391,25 @@ var toolDeclRows = []ToolDeclRow{
 			AlwaysAsk: true,
 		},
 	},
+	{
+		// 泛化通信拓扑按行只读拉取（Notification-Pointer）：纯只读、受拓扑边鉴权与 watermark 约束。
+		Package: "backend/tool/registry",
+		Tools:   []string{"read_topology_log"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSRead,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		// 泛化通信拓扑写面与领域蜂群声明（domain_swarm / topology_send / topology_broadcast）：
+		// 仅写本地 Mailbox 与拓扑元数据，不执行外部命令、不提升权限上限。
+		Package: "backend/tool/registry",
+		Tools:   []string{"topology_send", "topology_broadcast", "domain_swarm"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSWrite,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
 }
 
 // DynamicToolDecl 是**运行时注册工具**（MCP server 工具、由插件/第三方在装配后
