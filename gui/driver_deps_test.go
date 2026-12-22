@@ -1594,6 +1594,7 @@ func TestDriverDependenciesFillEveryPort(t *testing.T) {
 		"Residency":         "attachResidency 文档允许 nil（没有板子时退出只断连接）",
 		"ToolCapabilities":  "bridge_browser.go 先判 nil 再回退数据根 runtime-limits.json 读写",
 		"BrowserProjection": "bridge_browser.go 先判 nil 再回退空闲帧或显式未装配错误",
+		"ViewLeases":        "bridge_topology.go 先判 nil 再安全降级为空操作（mono/老板子无 ViewLease 端口）",
 	}
 	value := reflect.ValueOf(deps)
 	typ := value.Type()

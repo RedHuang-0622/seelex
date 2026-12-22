@@ -42,9 +42,11 @@ type NodeLifecycleChecker interface {
 	IsTerminal(nodeID string) bool
 }
 
-// UIViewLeaseChecker 判断 UI 观察者对目标节点是否持有活跃 ViewLease。
+// UIViewLeaseChecker 判断 UI 观察者对目标 Agent 节点是否持有活跃 ViewLease，
+// 并返回盯着该 Agent 输出源的全部活跃观察者列表。
 type UIViewLeaseChecker interface {
 	IsActive(observerID, targetNodeID string) bool
+	ActiveObservers(targetNodeID string) []string
 }
 
 // TopologyRouterOptions 配置 TopologyRouter 的可选外部依赖与限流参数。
@@ -290,8 +292,10 @@ func (r *TopologyRouter) Route(ctx context.Context, env dto.NotificationEnvelope
 	env.Summary = dto.TruncateNotificationSummary(env.Summary)
 
 	r.mu.RLock()
+	fromNode := r.nodes[fromID]
 	edges := append([]dto.TopologyEdge(nil), r.outgoing[fromID]...)
-	if targetID := strings.TrimSpace(env.TargetNodeID); targetID != "" {
+	targetID := strings.TrimSpace(env.TargetNodeID)
+	if targetID != "" {
 		filtered := edges[:0]
 		for _, edge := range edges {
 			if edge.ToNodeID == targetID {
@@ -300,7 +304,11 @@ func (r *TopologyRouter) Route(ctx context.Context, env dto.NotificationEnvelope
 		}
 		edges = filtered
 	}
-	if len(edges) == 0 {
+	var uiObservers []string
+	if targetID == "" && r.opts.ViewLeases != nil {
+		uiObservers = r.opts.ViewLeases.ActiveObservers(fromID)
+	}
+	if len(edges) == 0 && !fromNode.HasUIOutput && len(uiObservers) == 0 {
 		r.mu.RUnlock()
 		return dto.RouteReport{}, ErrEdgeForbidden
 	}
@@ -311,34 +319,25 @@ func (r *TopologyRouter) Route(ctx context.Context, env dto.NotificationEnvelope
 	}
 
 	var report dto.RouteReport
-	plans := make([]plannedDelivery, 0, len(edges))
+	plans := make([]plannedDelivery, 0, len(edges)+len(uiObservers))
 	wakeCount := 0
 	isBroadcast := len(edges) > 1
 
+	// Agent 节点的 UI 输出源（Output Sink）：不再建模为假节点边，而是按 ViewLease 活跃观察者按需推送。
+	for _, observerID := range uiObservers {
+		nextEnv := env
+		nextEnv.HopCount = env.HopCount + 1
+		nextEnv.Delivery = dto.DeliveryNotify
+		plans = append(plans, plannedDelivery{
+			targetID: observerID,
+			isUI:     true,
+			delivery: dto.DeliveryNotify,
+			env:      nextEnv,
+		})
+		report.DeliveredUI++
+	}
+
 	for _, edge := range edges {
-		toNode := r.nodes[edge.ToNodeID]
-		toKind := edge.ToKind
-		if toKind == "" {
-			toKind = toNode.Kind
-		}
-
-		// UI 节点走 ViewLease 门禁，绝不盲推，且不受 Agent 领域局域网隔离限制。
-		if toKind == dto.NodeUIView {
-			if r.opts.ViewLeases != nil && r.opts.ViewLeases.IsActive(edge.ToNodeID, fromID) {
-				nextEnv := env
-				nextEnv.HopCount = env.HopCount + 1
-				nextEnv.Delivery = dto.DeliveryNotify
-				plans = append(plans, plannedDelivery{
-					targetID: edge.ToNodeID,
-					isUI:     true,
-					delivery: dto.DeliveryNotify,
-					env:      nextEnv,
-				})
-				report.DeliveredUI++
-			}
-			continue
-		}
-
 		// DomainSwarm 局域网隔离门禁：同域内放行，跨域仅允许经唯一出口网关转发。
 		if !r.allowDomainRouteLocked(fromID, edge.ToNodeID) {
 			report.Rejected = append(report.Rejected, dto.RouteTargetStatus{

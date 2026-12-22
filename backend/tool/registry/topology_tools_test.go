@@ -124,3 +124,56 @@ func TestTopologyToolSchemasCleanAndPointToPoint(t *testing.T) {
 		t.Fatalf("worker-c mailbox len = %d, want 0 (point-to-point send must not leak to other edges)", len(tr.MailboxOf("worker-c")))
 	}
 }
+
+func TestDomainSwarmAutoResolvesSelfGatewayAndMembers(t *testing.T) {
+	ctx := context.Background()
+	tr := apphub.NewTopologyRouter(apphub.TopologyRouterOptions{})
+	handlers := map[string]func(context.Context, string) (string, error){}
+	router := NewRouter(Deps{
+		RegisterTool: func(name, _ string, _ map[string]interface{}, h func(context.Context, string) (string, error)) {
+			handlers[name] = h
+		},
+		TopologyRouter: tr,
+		TopologySelfNode: func(context.Context) dto.TopologyNode {
+			return dto.TopologyNode{ID: "s-worker-real-42", Kind: dto.NodeWorker}
+		},
+	})
+	router.RegisterTopologyTools()
+
+	for _, tc := range []struct {
+		name string
+		args string
+		id   string
+	}{
+		{"empty_gateway", `{"id":"dom-empty","kind":"domain","name":"前端域","status":"active"}`, "dom-empty"},
+		{"literal_self", `{"id":"dom-self","kind":"domain","name":"后端域","gateway_node_id":"SELF","member_node_ids":["self","worker-2","s-worker-real-42"],"status":"active"}`, "dom-self"},
+	} {
+		raw, err := handlers[toolDomainSwarm](ctx, tc.args)
+		if err != nil {
+			t.Fatalf("%s: domain_swarm failed: %v", tc.name, err)
+		}
+		var resp struct {
+			OK            bool     `json:"ok"`
+			GatewayNodeID string   `json:"gateway_node_id"`
+			MemberNodeIDs []string `json:"member_node_ids"`
+		}
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+			t.Fatalf("%s: decode resp: %v", tc.name, err)
+		}
+		if resp.GatewayNodeID != "s-worker-real-42" {
+			t.Fatalf("%s: resp gateway_node_id = %q, want s-worker-real-42", tc.name, resp.GatewayNodeID)
+		}
+		stored, ok := tr.DomainSwarm(tc.id)
+		if !ok {
+			t.Fatalf("%s: swarm %q not stored", tc.name, tc.id)
+		}
+		if stored.GatewayNodeID != "s-worker-real-42" {
+			t.Fatalf("%s: stored gateway_node_id = %q, want s-worker-real-42 (must never persist literal self)", tc.name, stored.GatewayNodeID)
+		}
+		for _, m := range stored.MemberNodeIDs {
+			if m == "self" || m == "SELF" {
+				t.Fatalf("%s: member_node_ids still contains literal %q: %v", tc.name, m, stored.MemberNodeIDs)
+			}
+		}
+	}
+}

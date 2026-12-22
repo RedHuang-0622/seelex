@@ -25,11 +25,7 @@ func TestUIViewLeaseSuppressesColdPushAndExpiresWithoutAck(t *testing.T) {
 		Now:        clock,
 	})
 	ctx := context.Background()
-	router.UpsertNode(dto.TopologyNode{ID: "worker-cold", Kind: dto.NodeWorker})
-	router.UpsertNode(dto.TopologyNode{ID: "ui-browser-1", Kind: dto.NodeUIView})
-	_ = router.UpsertEdge(ctx, dto.TopologyEdge{
-		FromNodeID: "worker-cold", ToNodeID: "ui-browser-1", ToKind: dto.NodeUIView,
-	})
+	router.UpsertNode(dto.TopologyNode{ID: "worker-cold", Kind: dto.NodeWorker, HasUIOutput: true})
 
 	// 1. 冷态（未 attach）：产出 100 条事件，UI 推送帧必须为 0。
 	for i := 0; i < 100; i++ {

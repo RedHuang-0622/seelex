@@ -33,33 +33,34 @@ const (
 	ErrCodeFanoutWakeDowngraded   = "fanout_wake_downgraded"
 )
 
-// TopologyNodeKind 是泛化拓扑中节点的封闭五分类。
+// TopologyNodeKind 标识消息路由图中的纯 Agent 节点类型（封闭 3 元词表：仅画 Agent；
+// 人类用户输入与前端 UI 输出端不是拓扑图节点，而是挂载在 Agent 节点上的输入/输出源）。
 type TopologyNodeKind string
 
 const (
-	NodeDot       TopologyNodeKind = "dot"
-	NodeWorker    TopologyNodeKind = "worker"
-	NodeSubagent  TopologyNodeKind = "subagent"
-	NodeUserInput TopologyNodeKind = "user_input"
-	NodeUIView    TopologyNodeKind = "ui_view"
+	NodeDot      TopologyNodeKind = "dot"
+	NodeWorker   TopologyNodeKind = "worker"
+	NodeSubagent TopologyNodeKind = "subagent"
 )
 
-// ValidTopologyNodeKind 判定节点类型是否在封闭词表内。
+// ValidTopologyNodeKind 判定节点类型是否在纯 Agent 封闭词表内。
 func ValidTopologyNodeKind(kind TopologyNodeKind) bool {
 	switch kind {
-	case NodeDot, NodeWorker, NodeSubagent, NodeUserInput, NodeUIView:
+	case NodeDot, NodeWorker, NodeSubagent:
 		return true
 	default:
 		return false
 	}
 }
 
-// TopologyNode 是消息路由图中的一个一等节点。
+// TopologyNode 是消息路由图中的一个纯 Agent 节点，并携带其输入/输出源挂载属性。
 type TopologyNode struct {
-	ID       string           `json:"id"`
-	Kind     TopologyNodeKind `json:"kind"`
-	DomainID string           `json:"domain_id,omitempty"`
-	Label    string           `json:"label,omitempty"`
+	ID               string           `json:"id"`
+	Kind             TopologyNodeKind `json:"kind"`
+	DomainID         string           `json:"domain_id,omitempty"`
+	Label            string           `json:"label,omitempty"`
+	AcceptsUserInput bool             `json:"accepts_user_input,omitempty"`
+	HasUIOutput      bool             `json:"has_ui_output,omitempty"`
 }
 
 // TopologyEdgeMode 声明边的通信形态（点对点直连或一对多广播）。

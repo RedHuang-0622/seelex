@@ -121,8 +121,8 @@ func domainSwarmSchema() map[string]interface{} {
 			"id":              map[string]interface{}{"type": "string", "description": "领域蜂群唯一 ID（如 dom-auth / ms-api-v1）"},
 			"kind":            map[string]interface{}{"type": "string", "enum": []string{"module", "domain", "milestone"}, "description": "领域分类：module（模块）/ domain（领域）/ milestone（里程碑，兼容投影到里程碑视图）"},
 			"name":            map[string]interface{}{"type": "string", "description": "领域蜂群人类可读名称"},
-			"gateway_node_id": map[string]interface{}{"type": "string", "description": "本域唯一出口网关节点 ID（跨域通知与依赖交付只能经此网关进出，自动计入域成员）"},
-			"member_node_ids": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "域内成员节点/会话 ID 列表（同域局域网内可自由协作，非网关成员禁止直连跨域节点）"},
+			"gateway_node_id": map[string]interface{}{"type": "string", "description": "本域唯一出口网关节点 ID（默认可留空或填 \"self\"，由系统自动权威绑定当前自身真实节点 ID，严禁调用 bash 或其它工具去猜/查自己的节点 ID；跨域通知与依赖交付只能经此网关进出）"},
+			"member_node_ids": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "域内成员节点/会话 ID 列表（可填 \"self\" 代表当前自身节点，系统自动替换为真实节点 ID 并去重；同域局域网内可自由协作，非网关成员禁止直连跨域节点）"},
 			"depends_on": map[string]interface{}{
 				"type":        "array",
 				"description": "本域依赖的上游领域蜂群列表（上游置 breakthrough 时将通知本域网关）",
@@ -260,21 +260,54 @@ func (r *Router) scopedDomainSwarm(ctx context.Context, argsJSON string) (string
 	if err := json.Unmarshal([]byte(strings.TrimSpace(argsJSON)), &input); err != nil {
 		return "", fmt.Errorf("domain_swarm: invalid args: %w", err)
 	}
+	self := r.selfTopologyNode(ctx)
+	gatewayID := strings.TrimSpace(input.GatewayNodeID)
+	if gatewayID == "" || strings.EqualFold(gatewayID, "self") {
+		gatewayID = strings.TrimSpace(self.ID)
+	}
+	members := make([]string, 0, len(input.MemberNodeIDs)+1)
+	seenMember := make(map[string]struct{}, len(input.MemberNodeIDs)+1)
+	for _, rawMember := range input.MemberNodeIDs {
+		m := strings.TrimSpace(rawMember)
+		if m == "" {
+			continue
+		}
+		if strings.EqualFold(m, "self") {
+			m = strings.TrimSpace(self.ID)
+		}
+		if m == "" {
+			continue
+		}
+		if _, dup := seenMember[m]; dup {
+			continue
+		}
+		seenMember[m] = struct{}{}
+		members = append(members, m)
+	}
+	if gatewayID != "" {
+		if _, dup := seenMember[gatewayID]; !dup {
+			members = append(members, gatewayID)
+		}
+	}
 	swarm := dto.DomainSwarm{
 		ID:            input.ID,
 		Kind:          input.Kind,
 		Name:          input.Name,
-		GatewayNodeID: input.GatewayNodeID,
-		MemberNodeIDs: input.MemberNodeIDs,
+		GatewayNodeID: gatewayID,
+		MemberNodeIDs: members,
 		DependsOn:     input.DependsOn,
 		Status:        input.Status,
 	}
 	if err := r.deps.TopologyRouter.UpsertDomainSwarm(ctx, swarm); err != nil {
 		return "", fmt.Errorf("domain_swarm: %w", err)
 	}
-	resp := map[string]any{"ok": true, "domain_swarm_id": strings.TrimSpace(input.ID)}
+	resp := map[string]any{
+		"ok":              true,
+		"domain_swarm_id": strings.TrimSpace(input.ID),
+		"gateway_node_id": gatewayID,
+		"member_node_ids": members,
+	}
 	if swarm.Status == dto.DomainStatusBreakthrough {
-		self := r.selfTopologyNode(ctx)
 		report, err := r.deps.TopologyRouter.NotifyDomainBreakthrough(
 			ctx, swarm.ID, input.Summary, dto.LogPointer{SessionID: self.ID},
 		)

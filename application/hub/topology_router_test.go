@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -24,6 +25,17 @@ type fakeViewLeases struct {
 
 func (f *fakeViewLeases) IsActive(observerID, targetNodeID string) bool {
 	return f.active[observerID+"|"+targetNodeID]
+}
+
+func (f *fakeViewLeases) ActiveObservers(targetNodeID string) []string {
+	suffix := "|" + targetNodeID
+	var out []string
+	for k, ok := range f.active {
+		if ok && strings.HasSuffix(k, suffix) {
+			out = append(out, strings.TrimSuffix(k, suffix))
+		}
+	}
+	return out
 }
 
 // TestTopologyRouterAllowsPeerMessagingAcrossSameTier（D1 红测）：
@@ -253,11 +265,7 @@ func TestTopologyRouterUIViewLeaseGateAndConcurrentStress(t *testing.T) {
 			uiMu.Unlock()
 		},
 	})
-	router.UpsertNode(dto.TopologyNode{ID: "worker-1", Kind: dto.NodeWorker})
-	router.UpsertNode(dto.TopologyNode{ID: "ui-1", Kind: dto.NodeUIView})
-	router.UpsertNode(dto.TopologyNode{ID: "ui-cold", Kind: dto.NodeUIView})
-	_ = router.UpsertEdge(ctx, dto.TopologyEdge{FromNodeID: "worker-1", ToNodeID: "ui-1", ToKind: dto.NodeUIView})
-	_ = router.UpsertEdge(ctx, dto.TopologyEdge{FromNodeID: "worker-1", ToNodeID: "ui-cold", ToKind: dto.NodeUIView})
+	router.UpsertNode(dto.TopologyNode{ID: "worker-1", Kind: dto.NodeWorker, HasUIOutput: true})
 
 	var wg sync.WaitGroup
 	for i := 0; i < 16; i++ {

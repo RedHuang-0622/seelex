@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	contractport "github.com/RedHuang-0622/seelex/contract/port"
 	"github.com/RedHuang-0622/seelex/kernel/board"
 )
 
@@ -29,4 +30,20 @@ func (r *Runtime) SessionMilestonesFor(sessionID string) ([]dto.SessionMilestone
 		}
 	}
 	return out, true
+}
+
+type topologyPorts struct {
+	topologyRouter   contractport.TopologyRouter
+	topologyLogs     contractport.TopologyLogReader
+	topologySelfNode func(context.Context) dto.TopologyNode
+}
+
+// SetTopologyPorts 注入泛化通信拓扑与按行日志拉取窄端口（须在 RegisterBuiltins 之前调用）。
+func (r *Runtime) SetTopologyPorts(router contractport.TopologyRouter, logs contractport.TopologyLogReader, selfNode func(context.Context) dto.TopologyNode) {
+	if r == nil {
+		return
+	}
+	r.topologyRouter = router
+	r.topologyLogs = logs
+	r.topologySelfNode = selfNode
 }

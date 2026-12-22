@@ -39,8 +39,12 @@
 1. **两张正交图**：
    - **所有权图（Lineage DAG，既有）**：定义谁拉起谁、谁关机级联清理谁、`ParentCap` 权限上限与 LRU 忙碌保护。**永远严格无环**。
    - **消息路由图（Messaging Topology Graph，新增）**：定义任意节点之间的信息流动——支持 `subagent↔subagent`、`workeragent↔workeragent`、`dot↔dot`、`1→N` 多播广播，以及 `user_input` 与 `ui_view` 作为一等拓扑节点接入。**只传信息，不传权限，不承载生命周期所有权**。
-2. **统一拓扑节点（`TopologyNode`）与独立 `Mailbox`**：
-   - 节点类型封闭为 5 类：`dot` | `worker` | `subagent` | `user_input` | `ui_view`。
+2. **纯 Agent 拓扑节点（`TopologyNode`）+ 节点输入/输出源 + 独立 `Mailbox`**：
+   - **拓扑图与 Canvas 只画 Agent**：`TopologyNode` 的节点类型严格封闭为 **3 类 Agent**：`dot` | `worker` | `subagent`。
+   - **`user_input` 与 `ui_view` 不是拓扑图节点，而是挂载在 Agent 节点上的输入源（Input Source）与输出源（Output Sink）**：
+     - 每个 Agent 节点的输入源 = `{ 人类用户输入 (user_input), 上游 Agent 节点入边 }`；
+     - 每个 Agent 节点的输出源 = `{ 前端 UI 输出端 (ui_view，受前端 LRU + ViewLease 按需开关), 下游 Agent 节点出边 }`。
+   - **自身 `node_id` 由 `sessiond` 运行时权威自动回填**：绝不依赖大模型从上下文里手抄自身 `node_id`（防止幻觉或误调 `bash` 查环境变量）；调用 `domain_swarm` / `topology_send` / `topology_broadcast` / `read_topology_log` 时，发起方自身身份与缺省/`"self"` 网关均由 `sessiond` 从请求上下文权威填入真实节点 ID。
    - 节点间通过有向边 `TopologyEdge` 连接，边属性声明 `mode`（`direct` | `broadcast`）、`delivery`（`notify` 仅入 `Mailbox` 不唤醒，默认 | `wake` 入 `Mailbox` 并唤醒新回合）、`auto_publish`（回合终态是否由 Hub 自动扇出）。
    - **明确区分 `Mailbox` 与既有「用户消息队列（pending/message queue）」**：
      - 既有用户消息队列只承载用户在 Agent 忙碌期间输入的排队指令，会在当前回合结束后自动合并消费并触发下一轮 LLM；
@@ -56,12 +60,13 @@
      - **跨域隔离（硬红线）**：`DomainSwarm A` 内部的 Agent **绝对禁止**直接跨界联系 `DomainSwarm B` 内部的 Agent；
      - **唯一出口网关（Gateway / Egress）**：领域模型的结果只能从该域指定的唯一出口节点（本域负责人 `workeragent` 或 `dot`）对外输出；若域内 Agent 需要与另一领域沟通，顶多上报给本域出口/父 Agent（`workeragent` 或 `dot`），由父 Agent 作为网关代为转发。
    - 领域蜂群支持按需投影为阶段进度/里程碑视图（单向只读投影），旧 `session_topology.json` 仅在读取历史数据时做一次兼容迁移，新契约与工具面完全启用 `domain_swarm`。
-5. **UI / UserInput 节点的按需订阅与前端 LRU 退订状态机（`UIViewLRU + ViewLease + CursorAck`）**：
-   - **冷态（未点开 ∧ 不在前端订阅 LRU）**：无 `UIViewEdge`，Hub 零正文/delta 推送，前端仅收 `@board` 极轻目录/未读红点；
-   - **点开订阅 + 推送中移出 LRU 淘汰队列**：用户点开节点后前端发 `view.attach(node_id, from_cursor)` 建立 `UIViewEdge` 并补播增量；**只要该节点正在接收推送更新（活跃流式/执行中），前端立即将其移出 LRU 淘汰队列（免淘汰保护）**；
-   - **推送停止后从队尾插入 LRU**：当该节点推送停止（回合结束/进入空闲），前端将其**重新插入 LRU 淘汰队列队尾（最新位）**；
-   - **切走不立即退订，LRU 淘汰到了才退订**：切到其他页面后该空闲节点仍保持订阅，直到前端 LRU 容量满、被从队头淘汰时，才主动发 `view.detach(node_id)` 退订停更；
-   - **回执续租与崩溃兜底**：活跃订阅期间前端 150ms 节流回发 `cursor.ack(node_id, applied_seq)`（单包完成确认送达 + 推进重放水位 + 续租 30s Lease）；若浏览器异常崩溃未发 `view.detach`，Hub 超过 30s 无 `cursor.ack` 自动摘边，零僵尸连接。
+5. **Agent 的 UI 输出源按需更新与前端 LRU 退订状态机（`UIViewLRU + ViewLease + CursorAck`）**：
+   - `ui_view` 作为 Agent 节点的**输出源（Output Sink）**而非独立图节点，受三态按需门禁控制：
+   - **冷态（未点开 ∧ 不在前端订阅 LRU）**：该 Agent 的 UI 输出源关闭，Hub 零正文/delta 推送，前端仅收 `@board` 极轻目录/未读红点；
+   - **点开订阅 + 推送中移出 LRU 淘汰队列**：用户点开该 Agent 窗口后前端发 `view.attach(agent_node_id, from_cursor)` 打开其 UI 输出源并补播增量；**只要该 Agent 正在推送更新（活跃流式/执行中），前端立即将其移出 LRU 淘汰队列（免淘汰保护）**；
+   - **推送停止后从队尾插入 LRU**：当该 Agent 推送停止（回合结束/进入空闲），前端将其**重新插入 LRU 淘汰队列队尾（最新位）**；
+   - **切走不立即退订，LRU 淘汰到了才退订**：切到其他页面后该空闲 Agent 仍保持输出源开启，直到前端 LRU 容量满、被从队头淘汰时，才主动发 `view.detach(agent_node_id)` 退订停更；
+   - **回执续租与崩溃兜底**：活跃订阅期间前端 150ms 节流回发 `cursor.ack(agent_node_id, applied_seq)`（单包完成确认送达 + 推进重放水位 + 续租 30s Lease，空闲 LRU 内每 15s 半周期续租）；若浏览器异常崩溃未发 `view.detach`，Hub 超过 30s 无 `cursor.ack` 自动关闭该输出源，零僵尸连接。
 6. **Log 推通知、按行并发拉取（Notification-Pointer）**：
    - 任意节点产出的结果/日志不直接灌入目标 Agent 上下文，仅推送 `≤200B` 结构化信封：
      `{event_id, from_node, kind, status, summary_1line, log_ref: {session_id, commit_id, seq_from, seq_to, line_count}, artifact_ref?}`。
@@ -93,20 +98,17 @@ func (r *TopologyRouter) Route(ctx context.Context, env NotificationEnvelope) (R
 
     var report RouteReport
     wakeCount := 0
+    // 2.2 Agent 节点的 UI 输出源（Output Sink）：按 ViewLease 活跃观察者按需推送，绝不盲推
+    for _, observerID := range r.viewLeases.ActiveObservers(env.FromNode.ID) {
+        r.fanout.PushToObserver(observerID, env)
+        report.DeliveredUI++
+    }
     for _, edge := range edges {
         // 2.5 领域局域网隔离门禁（LAN + Gateway）：
         // 同域内放行；跨域只允许「本域唯一出口网关（Gateway）」对外发送，
         // 或域内节点向上汇报给自己的父 Agent / 本域网关代为转发；禁止跨领域直连。
         if !r.domains.AllowRoute(env.FromNode, edge.ToNode) {
             report.Rejected = append(report.Rejected, TargetStatus{edge.ToNode.ID, "cross_domain_forbidden"})
-            continue
-        }
-        // 3. UI 节点走 ViewLease 门禁，绝不盲推
-        if edge.ToNode.Kind == NodeUIView {
-            if r.viewLeases.IsActive(edge.ToNode.ID, env.FromNode.ID) {
-                r.fanout.PushToObserver(edge.ToNode.ID, env)
-                report.DeliveredUI++
-            }
             continue
         }
         // 4. 已终结节点只拒不复活
