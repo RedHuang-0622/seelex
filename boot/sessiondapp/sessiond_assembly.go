@@ -313,6 +313,7 @@ func runSessionAssemblyWithPlugin(
 	// 下级会话作业端口（B6-2）：工具注册发生在 RegisterBuiltins 里，所以端口必须在
 	// 那之前灌进 Runtime；实现与 hub 客户端的绑定由调用方在注册之后完成。
 	runtime.SetChildSessionPorts(ports.Children, ports.Milestones, ports.RegisterTools)
+	runtime.SetTopologyPorts(ports.TopologyRouter, ports.TopologyLogs, ports.TopologySelfNode)
 	// 强制打开多进程开关（D11）：档 B 的前提就是"每会话一进程共写同一数据根"，
 	// 一致性由 per-session lease + epoch 补上（D12），不靠数据根文件锁。
 	// 关着它的话，hub 先起就会把宿主锁在门外——那不是"更安全"，是"跑不起来"。

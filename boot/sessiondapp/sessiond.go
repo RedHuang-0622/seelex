@@ -276,6 +276,19 @@ func (a *SessiondApp) Serve() error {
 	var childMilestones *childMilestonesHub
 	var dotChildren toolreg.ChildSessions
 	var ports childSessionPorts
+	// 泛化通信拓扑与按行日志拉取端口：所有宿主角色共用同一套薄 Hub RPC 适配器，
+	// host.register 后绑定 host.HostConnection()，确保运行期 Dot/Worker/Subagent 均可见并调通。
+	topoHub := newTopologyHubAdapter()
+	topoSelfKind := dto.NodeWorker
+	switch {
+	case a.wiring.IsMaster():
+		topoSelfKind = dto.NodeDot
+	case a.roleTable().SubsessionIdentity:
+		topoSelfKind = dto.NodeSubagent
+	}
+	topoSelfNode := func(context.Context) dto.TopologyNode {
+		return dto.TopologyNode{ID: strings.TrimSpace(a.opts.SessionID), Kind: topoSelfKind}
+	}
 	if a.roleTable().RegisterChildSessionTools {
 		if a.roleTable().StewardToolWhitelist {
 			if a.opts.DotChildSessionPortFactory == nil {
@@ -309,6 +322,9 @@ func (a *SessiondApp) Serve() error {
 			}
 		}
 	}
+	ports.TopologyRouter = topoHub
+	ports.TopologyLogs = topoHub
+	ports.TopologySelfNode = topoSelfNode
 	// Worker 选定插件：以 wiring.WorkerPlugin 为权威（旧 spec 空 → default），并让
 	// wiring.Plugins 同源单元素；装配期在默认插件基线之后由 plugin.Manager.Activate
 	// 同时切 visibility.Active 与 skill.Registry.activePlugin（找不到插件显式失败）。
@@ -426,7 +442,10 @@ func (a *SessiondApp) Serve() error {
 				Out:       a.opts.Out,
 				ErrOut:    a.opts.ErrOut,
 				// B7：派工账本端口随装配面交给纯管家组合根，由它注册同一套作业工具。
-				ChildSessions: dotChildren,
+				ChildSessions:    dotChildren,
+				TopologyRouter:   topoHub,
+				TopologyLogs:     topoHub,
+				TopologySelfNode: topoSelfNode,
 			})
 		}
 		if a.roleTable().StewardToolWhitelist {
@@ -554,6 +573,7 @@ func (a *SessiondApp) Serve() error {
 			if childHub != nil {
 				childHub.BindHub(host.HostConnection())
 			}
+			topoHub.BindHub(host.HostConnection())
 			if err := a.wireJobReporter(host, assembly); err != nil {
 				return err
 			}

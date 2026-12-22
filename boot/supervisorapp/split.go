@@ -24,6 +24,7 @@ func EnsureSplitBoard(ctx context.Context, opts SplitOptions) (*Supervisor, erro
 		StateDir:       stateDir,
 		PipePath:       strings.TrimSpace(opts.PipePath),
 		StorePath:      opts.StorePath,
+		PluginsDir:     strings.TrimSpace(opts.PluginsPaths),
 		HubBinary:      opts.HubBinary,
 		SessiondBinary: opts.SessiondBinary,
 		Out:            opts.Out,

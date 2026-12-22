@@ -9,6 +9,8 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/backend/tool/task"
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	contractport "github.com/RedHuang-0622/seelex/contract/port"
 	"github.com/RedHuang-0622/seelex/internal/docker"
 	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
 )
@@ -217,6 +219,9 @@ func (r *Runtime) scopedToolsDeps() toolreg.Deps {
 		RegisterChildSessionTools: r.registerChildSessionTools,
 		ChildSessions:             r.childSessions,
 		Milestones:                r.childMilestones,
+		TopologyRouter:            r.topologyRouter,
+		TopologyLogs:              r.topologyLogs,
+		TopologySelfNode:          r.topologySelfNode,
 		// 派发期角色校验：闭包读 Runtime 字段，注入发生在工具注册之后同样生效。
 		ResolveSubagentProfile: func(profileID string) error {
 			if r == nil || r.resolveSubagentProfile == nil {
@@ -242,6 +247,16 @@ func (r *Runtime) SetChildSessionPorts(children toolreg.ChildSessions, milestone
 	r.childSessions = children
 	r.childMilestones = milestones
 	r.registerChildSessionTools = register
+}
+
+// SetTopologyPorts 注入泛化通信拓扑与按行日志拉取窄端口（须在 RegisterBuiltins 之前调用）。
+func (r *Runtime) SetTopologyPorts(router contractport.TopologyRouter, logs contractport.TopologyLogReader, selfNode func(context.Context) dto.TopologyNode) {
+	if r == nil {
+		return
+	}
+	r.topologyRouter = router
+	r.topologyLogs = logs
+	r.topologySelfNode = selfNode
 }
 
 // SetSubagentProfileResolver 注入 session_spawn 的派发期角色校验面（Agent Profile

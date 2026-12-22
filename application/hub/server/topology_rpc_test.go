@@ -198,3 +198,44 @@ func TestEmptyDraftSnapshotIncludesStaticPluginCatalog(t *testing.T) {
 		t.Fatalf("unexpected draft plugins: %+v", view.Runtime.Plugins)
 	}
 }
+
+// TestEmptyDraftAttachIncludesStaticPluginCatalog 钉住 split 模式冷启动空草稿期
+// session.attach（GUI 实际首屏读路径）同样携带静态插件目录投影。
+func TestEmptyDraftAttachIncludesStaticPluginCatalog(t *testing.T) {
+	idx := apphub.NewMemoryIndex()
+	mustPut(t, idx, contracthub.SessionEntry{
+		SessionID: "s-empty-draft-attach",
+		State:     contracthub.SessionStateDormant,
+		LastSeq:   0,
+	})
+	h := newHarnessWithOptions(t, Options{
+		Index:  idx,
+		Leases: apphub.NewMemoryLeases(),
+		DraftPluginCatalog: func() []protocol.PluginInfo {
+			return []protocol.PluginInfo{
+				{
+					Name:        "software-engineering",
+					Description: "软件工程插件",
+					SourceKind:  "builtin",
+					Skills:      []protocol.SkillInfo{{Name: "code-review", Description: "代码审查"}},
+				},
+			}
+		},
+		Now: func() time.Time { return fixedNow },
+	})
+
+	driver := h.dialAndHello()
+	attached := decodeResult[contracthub.SessionAttachResult](t, driver.mustRequest(contracthub.MethodSessionAttach, contracthub.SessionAttachParams{
+		SessionID: "s-empty-draft-attach",
+	}))
+	if len(attached.View) == 0 {
+		t.Fatal("empty draft attach View must include static plugin catalog")
+	}
+	var view protocol.Snapshot
+	if err := json.Unmarshal(attached.View, &view); err != nil {
+		t.Fatalf("decode draft attach View: %v", err)
+	}
+	if len(view.Runtime.Plugins) != 1 || view.Runtime.Plugins[0].Name != "software-engineering" || len(view.Runtime.Plugins[0].Skills) != 1 {
+		t.Fatalf("unexpected draft attach plugins: %+v", view.Runtime.Plugins)
+	}
+}

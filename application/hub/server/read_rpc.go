@@ -50,16 +50,6 @@ func handleSessionSnapshot(ctx context.Context, s *Server, _ *connState, frame c
 	}
 	limit := contracthub.NormalizeReadLimit(params.Limit, s.opts.HistoryWindow)
 	if s.isUnmaterializedEmptyDraft(entry) {
-		var draftView json.RawMessage
-		if s.opts.DraftPluginCatalog != nil {
-			if plugins := s.opts.DraftPluginCatalog(); len(plugins) > 0 {
-				if raw, err := json.Marshal(protocol.Snapshot{
-					Runtime: protocol.RuntimeState{Plugins: plugins},
-				}); err == nil {
-					draftView = raw
-				}
-			}
-		}
 		return &contracthub.SessionSnapshotResult{
 			SessionID:   params.SessionID,
 			State:       entry.State,
@@ -68,7 +58,7 @@ func handleSessionSnapshot(ctx context.Context, s *Server, _ *connState, frame c
 			Window:      readWindow(apphub.SessionContent{}, limit, s.opts.HistoryWindow),
 			Interaction: s.residency.PendingPrompt(params.SessionID),
 			GeneratedAt: s.opts.Now().UTC(),
-			View:        draftView,
+			View:        s.draftSnapshotView(),
 		}, nil
 	}
 	reads := s.sessionReads()
@@ -359,6 +349,25 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// draftSnapshotView 为 split 模式冷启动空草稿（尚未唤醒 sessiond）构造静态插件目录投影，
+// 供 session.snapshot 与 session.attach 共享（唯一判据，避免前端 Plugin 页冷启动显示 0 / 暂无插件）。
+func (s *Server) draftSnapshotView() json.RawMessage {
+	if s == nil || s.opts.DraftPluginCatalog == nil {
+		return nil
+	}
+	plugins := s.opts.DraftPluginCatalog()
+	if len(plugins) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(protocol.Snapshot{
+		Runtime: protocol.RuntimeState{Plugins: plugins},
+	})
+	if err != nil {
+		return nil
+	}
+	return raw
 }
 
 // isUnmaterializedEmptyDraft 判断会话是否处于「未物化空草稿」状态（I5 + M3 lazy spawn）：

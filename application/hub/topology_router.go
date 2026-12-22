@@ -291,6 +291,15 @@ func (r *TopologyRouter) Route(ctx context.Context, env dto.NotificationEnvelope
 
 	r.mu.RLock()
 	edges := append([]dto.TopologyEdge(nil), r.outgoing[fromID]...)
+	if targetID := strings.TrimSpace(env.TargetNodeID); targetID != "" {
+		filtered := edges[:0]
+		for _, edge := range edges {
+			if edge.ToNodeID == targetID {
+				filtered = append(filtered, edge)
+			}
+		}
+		edges = filtered
+	}
 	if len(edges) == 0 {
 		r.mu.RUnlock()
 		return dto.RouteReport{}, ErrEdgeForbidden

@@ -65,6 +65,7 @@ func handleSessionAttach(ctx context.Context, s *Server, _ *connState, frame con
 			Title:       entry.Title,
 			Rows:        []contracthub.ConversationRow{},
 			Window:      readWindow(applicationhub.SessionContent{}, limit, s.opts.HistoryWindow),
+			View:        s.draftSnapshotView(),
 			Interaction: s.residency.PendingPrompt(params.SessionID),
 			GeneratedAt: s.opts.Now().UTC(),
 		}, nil

@@ -9,6 +9,8 @@ import (
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/boot/shared"
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	contractport "github.com/RedHuang-0622/seelex/contract/port"
 	"github.com/RedHuang-0622/seelex/kernel/dream"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
@@ -30,6 +32,10 @@ type DotMasterContext struct {
 	// 由 Serve 按 DotChildSessionPortFactory 建好后带进来；纯管家组合根据此
 	// 注册同一套 session_spawn / job_* 工具面（实现不是 hub 图索引版）。
 	ChildSessions toolreg.ChildSessions
+	// TopologyRouter / TopologyLogs / TopologySelfNode 是泛化通信拓扑与按行日志拉取的 Hub 端口。
+	TopologyRouter   contractport.TopologyRouter
+	TopologyLogs     contractport.TopologyLogReader
+	TopologySelfNode func(context.Context) dto.TopologyNode
 }
 
 // DotChildSessionPortInput 是 dot-session 下级会话端口的装配输入。
@@ -132,6 +138,11 @@ var dotStewardToolWhitelist = map[string]struct{}{
 	"dot_dispatch_workers":      {},
 	"dot_cancel_dispatch":       {},
 	"dot_resume_worker":         {},
+	// 泛化通信拓扑与领域蜂群工具面（零代码执行权限，仅路由轻量通知、按行只读日志与声明领域边界）。
+	"domain_swarm":       {},
+	"topology_send":      {},
+	"topology_broadcast": {},
+	"read_topology_log":  {},
 	// B7：管家与 agent 用同一套下级会话作业工具；端口实现是派工账本，
 	// 不是 boot/sessiondapp 的 hub 图索引适配器。
 	"session_spawn":        {},

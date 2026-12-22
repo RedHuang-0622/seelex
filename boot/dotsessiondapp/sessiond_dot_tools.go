@@ -10,9 +10,11 @@ import (
 	"github.com/RedHuang-0622/Seele/seelectx"
 	"github.com/RedHuang-0622/Seele/types"
 	"github.com/RedHuang-0622/seelex/backend/tool/dotchat"
+	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	contractport "github.com/RedHuang-0622/seelex/contract/port"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
 	chatstore "github.com/RedHuang-0622/seelex/store/chatsession"
@@ -112,6 +114,26 @@ func registerDotTools(ctx sessiondapp.DotMasterContext) {
 	// job_list / job_output / job_kill / job_close）；端口是派工账本（ctx 由
 	// sessiondapp 的工厂建好后带进来）。dot 不装 RegisterBuiltins，所以显式注册。
 	registerDotChildSessionTools(assembly.Runtime, ctx.ChildSessions)
+	// 泛化通信拓扑与领域蜂群工具面（domain_swarm / topology_send / topology_broadcast /
+	// read_topology_log）：复用唯一实现 toolreg.Router.RegisterTopologyTools。
+	registerDotTopologyTools(assembly.Runtime, ctx.TopologyRouter, ctx.TopologyLogs, ctx.TopologySelfNode)
+}
+
+func registerDotTopologyTools(
+	runtime dotToolRegister,
+	routerPort contractport.TopologyRouter,
+	logsPort contractport.TopologyLogReader,
+	selfNode func(context.Context) dto.TopologyNode,
+) {
+	if runtime == nil || (routerPort == nil && logsPort == nil) {
+		return
+	}
+	toolreg.NewRouter(toolreg.Deps{
+		RegisterTool:     runtime.RegisterTool,
+		TopologyRouter:   routerPort,
+		TopologyLogs:     logsPort,
+		TopologySelfNode: selfNode,
+	}).RegisterTopologyTools()
 }
 
 // registerDotChatManageTools 注册管家侧群管理三工具（dot_chat_create / dot_chat_invite /

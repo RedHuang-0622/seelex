@@ -74,3 +74,53 @@ func TestTopologyToolsEndToEnd(t *testing.T) {
 		t.Fatal("domain_swarm dom-1 not persisted in router")
 	}
 }
+
+func TestTopologyToolSchemasCleanAndPointToPoint(t *testing.T) {
+	ctx := context.Background()
+	tr := apphub.NewTopologyRouter(apphub.TopologyRouterOptions{})
+	_ = tr.UpsertEdge(ctx, dto.TopologyEdge{FromNodeID: "worker-a", ToNodeID: "worker-b", Delivery: dto.DeliveryNotify})
+	_ = tr.UpsertEdge(ctx, dto.TopologyEdge{FromNodeID: "worker-a", ToNodeID: "worker-c", Delivery: dto.DeliveryNotify})
+	lr := apphub.NewTopologyLogReader(tr.CanRead, &stubRangeBackend{watermark: 1})
+
+	handlers := map[string]func(context.Context, string) (string, error){}
+	schemas := map[string]map[string]interface{}{}
+	descs := map[string]string{}
+	router := NewRouter(Deps{
+		RegisterTool: func(name, desc string, schema map[string]interface{}, h func(context.Context, string) (string, error)) {
+			handlers[name] = h
+			schemas[name] = schema
+			descs[name] = desc
+		},
+		TopologyRouter:   tr,
+		TopologyLogs:     lr,
+		TopologySelfNode: func(context.Context) dto.TopologyNode { return dto.TopologyNode{ID: "worker-a", Kind: dto.NodeWorker} },
+	})
+	router.RegisterTopologyTools()
+
+	sendProps := schemas[toolTopologySend]["properties"].(map[string]interface{})
+	if _, ok := sendProps["target_node_id"]; !ok {
+		t.Fatal("topology_send schema missing target_node_id")
+	}
+	for _, forbidden := range []string{"hop_count", "triggered_by_broadcast"} {
+		if _, ok := sendProps[forbidden]; ok {
+			t.Fatalf("topology_send schema must not expose internal field %q", forbidden)
+		}
+	}
+
+	bcastProps := schemas[toolTopologyBroadcast]["properties"].(map[string]interface{})
+	for _, forbidden := range []string{"target_node_id", "hop_count", "triggered_by_broadcast"} {
+		if _, ok := bcastProps[forbidden]; ok {
+			t.Fatalf("topology_broadcast schema must not expose %q", forbidden)
+		}
+	}
+
+	if _, err := handlers[toolTopologySend](ctx, `{"target_node_id":"worker-b","summary":"point-to-point only"}`); err != nil {
+		t.Fatalf("topology_send target_node_id: %v", err)
+	}
+	if len(tr.MailboxOf("worker-b")) != 1 {
+		t.Fatalf("worker-b mailbox len = %d, want 1", len(tr.MailboxOf("worker-b")))
+	}
+	if len(tr.MailboxOf("worker-c")) != 0 {
+		t.Fatalf("worker-c mailbox len = %d, want 0 (point-to-point send must not leak to other edges)", len(tr.MailboxOf("worker-c")))
+	}
+}

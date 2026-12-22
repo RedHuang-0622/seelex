@@ -148,6 +148,7 @@ type NotificationEnvelope struct {
 	CorrelationID        string               `json:"correlation_id,omitempty"`
 	OriginNodeID         string               `json:"origin_node_id,omitempty"`
 	FromNode             TopologyNode         `json:"from_node"`
+	TargetNodeID         string               `json:"target_node_id,omitempty"`
 	Kind                 string               `json:"kind"`
 	Status               string               `json:"status,omitempty"`
 	Summary              string               `json:"summary"`

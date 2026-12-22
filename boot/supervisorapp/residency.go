@@ -77,6 +77,8 @@ type SupervisorOptions struct {
 	StorePath string
 	// PipePath 覆盖默认管道（测试/多安装联调用）；空 = 读 endpoint 或交给默认值。
 	PipePath string
+	// PluginsDir 是 `-plugins` 透传给 seelex-hub `--plugins-dir` 的插件根列表（逗号分隔）。
+	PluginsDir string
 	// HubBinary / SessiondBinary 是可执行文件路径；空则按环境变量与同目录探测。
 	HubBinary      string
 	SessiondBinary string
@@ -176,15 +178,7 @@ func (s *Supervisor) EnsureHub(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	args := []string{"--state-dir=" + s.opts.StateDir}
-	if strings.TrimSpace(s.opts.StorePath) != "" {
-		args = append(args, "--store-path="+s.opts.StorePath)
-	}
-	if strings.TrimSpace(s.opts.PipePath) != "" {
-		args = append(args, "--pipe-path="+s.opts.PipePath)
-	}
-	// P2：板要能"收完自己退"，否则级联的最后一步永远缺（编排面只能强杀它）。
-	args = append(args, "--exit-when-drained")
+	args := s.hubLaunchArgs()
 	command := exec.Command(binary, args...)
 	winhide.Apply(command)
 	command.Env = s.opts.Environment
@@ -202,6 +196,22 @@ func (s *Supervisor) EnsureHub(ctx context.Context) error {
 }
 
 // waitHubEndpoint 等 endpoint 出现并探通（"等发现文件"，不是"等注册"）。
+func (s *Supervisor) hubLaunchArgs() []string {
+	args := []string{"--state-dir=" + s.opts.StateDir}
+	if strings.TrimSpace(s.opts.StorePath) != "" {
+		args = append(args, "--store-path="+s.opts.StorePath)
+	}
+	if strings.TrimSpace(s.opts.PipePath) != "" {
+		args = append(args, "--pipe-path="+s.opts.PipePath)
+	}
+	if strings.TrimSpace(s.opts.PluginsDir) != "" {
+		args = append(args, "--plugins-dir="+strings.TrimSpace(s.opts.PluginsDir))
+	}
+	// P2：板要能"收完自己退"，否则级联的最后一步永远缺（编排面只能强杀它）。
+	args = append(args, "--exit-when-drained")
+	return args
+}
+
 func (s *Supervisor) waitHubEndpoint(ctx context.Context) error {
 	deadline := s.opts.Now().Add(s.opts.HubStartTimeout)
 	for {

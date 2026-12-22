@@ -27,6 +27,7 @@ import (
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	contractport "github.com/RedHuang-0622/seelex/contract/port"
 	"github.com/RedHuang-0622/seelex/store/sessiontopology"
 )
 
@@ -51,9 +52,12 @@ type hubCaller interface {
 // childSessionPorts 是 runSessionAssemblyWithScope 的装配输入：两个可选端口 + 角色开关。
 // 零值 = 本角色不管理下级会话（工具面不注册、端口为 nil）。
 type childSessionPorts struct {
-	Children      toolreg.ChildSessions
-	Milestones    toolreg.Milestones
-	RegisterTools bool
+	Children         toolreg.ChildSessions
+	Milestones       toolreg.Milestones
+	RegisterTools    bool
+	TopologyRouter   contractport.TopologyRouter
+	TopologyLogs     contractport.TopologyLogReader
+	TopologySelfNode func(context.Context) dto.TopologyNode
 }
 
 // childSessionHub 把一个会话进程的作业端口落到 hub 与自己的拓扑表上。

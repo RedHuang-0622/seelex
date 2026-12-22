@@ -29,6 +29,7 @@ import (
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/backend/tool/task"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	contractport "github.com/RedHuang-0622/seelex/contract/port"
 	"github.com/RedHuang-0622/seelex/internal/docker"
 	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
 	context_runtime "github.com/RedHuang-0622/seelex/kernel/context"
@@ -195,6 +196,10 @@ type Runtime struct {
 	// 注入。nil = 本角色不管理下级会话。
 	childSessions   toolreg.ChildSessions
 	childMilestones toolreg.Milestones
+	// topologyRouter / topologyLogs / topologySelfNode 是泛化通信拓扑与按行日志拉取的窄端口。
+	topologyRouter   contractport.TopologyRouter
+	topologyLogs     contractport.TopologyLogReader
+	topologySelfNode func(context.Context) dto.TopologyNode
 	// resolveSubagentProfile 是 session_spawn 的派发期角色校验面（Agent Profile 目录
 	// 适配器）：组合根在装配 Agent Profile 目录后经 SetSubagentProfileResolver 注入。
 	// nil = 本角色没有可查的角色目录（Dot 纯管家不装配 Agent Profile），派发只做
