@@ -165,6 +165,14 @@ const (
 	MethodToolCapabilitiesSet = "runtime.tool_capabilities.set"
 	MethodBrowserAction       = "browser.action"
 
+	// 驱动/宿主 → 板：记忆系统 v2（方案 E+）异步收敛调度与输入框交互心跳（见 memory.go）。
+	MethodMemoryEnqueue           = "memory.enqueue"
+	MethodMemoryStatus            = "memory.status"
+	MethodMemoryRollback          = "memory.rollback"
+	MethodMemoryPause             = "memory.pause"
+	MethodMemoryResume            = "memory.resume"
+	MethodSessionComposerActivity = "session.composer_activity"
+
 	// 板 → 驱动（推送面）
 	MethodEvent        = "event"
 	MethodSessionState = "session_state"
@@ -315,6 +323,12 @@ var (
 		MethodViewAttach,
 		MethodViewDetach,
 		MethodCursorAck,
+		MethodMemoryEnqueue,
+		MethodMemoryStatus,
+		MethodMemoryRollback,
+		MethodMemoryPause,
+		MethodMemoryResume,
+		MethodSessionComposerActivity,
 	}
 
 	boardToDriverMethods = []string{

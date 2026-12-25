@@ -299,3 +299,106 @@ func TestReadIndexRespectsLimitAndFlagsTruncation(t *testing.T) {
 		t.Fatalf("索引截断口径不对: %+v", listing)
 	}
 }
+
+func TestReadLineRangeAndSearchInRangeFilters(t *testing.T) {
+	registrar, port := newToolSet(t)
+
+	// 写入 3 条带明确区间、分类与来源类型的记忆
+	changes := []storememory.Change{
+		{
+			Scope:      storememory.ScopeProject,
+			ID:         "m-001",
+			Action:     storememory.ActionAdd,
+			Title:      "电商初始化",
+			Body:       "初始化电商系统，订单时间用 string 存",
+			Kind:       storememory.KindDecision,
+			SourceKind: "session",
+			LineFrom:   1,
+			LineTo:     20,
+		},
+		{
+			Scope:      storememory.ScopeProject,
+			ID:         "m-002",
+			Action:     storememory.ActionAdd,
+			Title:      "支付回调",
+			Body:       "Stripe 回调必须验签并幂等",
+			Kind:       storememory.KindGotcha,
+			SourceKind: "session",
+			LineFrom:   21,
+			LineTo:     40,
+		},
+		{
+			Scope:      storememory.ScopeProject,
+			ID:         "m-003",
+			Action:     storememory.ActionAdd,
+			Title:      "时间改时间戳",
+			Body:       "订单时间改为 Unix timestamp 存储",
+			Kind:       storememory.KindDecision,
+			SourceKind: "l1_promotion",
+			LineFrom:   41,
+			LineTo:     60,
+		},
+	}
+	for _, ch := range changes {
+		if _, err := port.Apply(context.Background(), ch); err != nil {
+			t.Fatalf("Apply %s: %v", ch.ID, err)
+		}
+	}
+
+	// 1. memory_read 按闭区间 [21, 40] 读回
+	rawRead, err := registrar.handlers[ToolRead](context.Background(),
+		`{"scope":"project","line_from":21,"line_to":40}`)
+	if err != nil {
+		t.Fatalf("memory_read range: %v", err)
+	}
+	var readRes struct {
+		Count   int `json:"count"`
+		Entries []struct {
+			ID       string `json:"id"`
+			LineFrom uint64 `json:"line_from"`
+			LineTo   uint64 `json:"line_to"`
+			Body     string `json:"body"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal([]byte(rawRead), &readRes); err != nil {
+		t.Fatalf("unmarshal read range: %v", err)
+	}
+	if readRes.Count != 1 || readRes.Entries[0].ID != "m-002" || readRes.Entries[0].LineFrom != 21 {
+		t.Fatalf("read range mismatch: %+v", readRes)
+	}
+
+	// 2. memory_search 按区间 + contains + kind + source_kind 过滤
+	rawSearch, err := registrar.handlers[ToolSearch](context.Background(),
+		`{"scope":"project","line_from":1,"line_to":60,"contains":"timestamp","kind":"decision","source_kind":"l1_promotion"}`)
+	if err != nil {
+		t.Fatalf("memory_search range: %v", err)
+	}
+	var searchRes struct {
+		Count int `json:"count"`
+		Hits  []struct {
+			ID       string `json:"id"`
+			LineFrom uint64 `json:"line_from"`
+			LineTo   uint64 `json:"line_to"`
+		} `json:"hits"`
+		Stats struct {
+			BlocksTotal    int `json:"blocks_total"`
+			BlocksPruned   int `json:"blocks_pruned"`
+			EntriesScanned int `json:"entries_scanned"`
+		} `json:"stats"`
+	}
+	if err := json.Unmarshal([]byte(rawSearch), &searchRes); err != nil {
+		t.Fatalf("unmarshal search range: %v", err)
+	}
+	if searchRes.Count != 1 || searchRes.Hits[0].ID != "m-003" {
+		t.Fatalf("search range mismatch: %+v", searchRes)
+	}
+	if searchRes.Stats.BlocksTotal == 0 {
+		t.Fatalf("expected non-zero dyadic stats: %+v", searchRes.Stats)
+	}
+
+	// 3. 非法区间 line_from > line_to 显式报错
+	if _, err := registrar.handlers[ToolRead](context.Background(),
+		`{"scope":"project","line_from":50,"line_to":10}`); err == nil {
+		t.Fatal("expected error for line_from > line_to")
+	}
+}

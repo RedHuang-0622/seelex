@@ -254,7 +254,7 @@ func sessionHostRuntimeLimits(base limit.RuntimeLimits) limit.RuntimeLimits {
 // 跨会话破坏性操作（删/淘汰/退役/保留策略）一律交给 hub（见 store/writescope.go）。
 func RunSessionAssembly(storePath, sessionID, parentWorkspaceID string) (*SessionAssembly, error) {
 	return runSessionAssemblyWithScope(storePath, sessionID, parentWorkspaceID,
-		storesession.SessionScope(sessionID), shared.DefaultRoleAssembly(), nil, nil, childSessionPorts{})
+		storesession.SessionScope(sessionID), shared.DefaultRoleAssembly(), nil, childSessionPorts{})
 }
 
 func runSessionAssemblyWithScope(
@@ -264,12 +264,11 @@ func runSessionAssemblyWithScope(
 	// turnContext 把本进程的角色装配面注入 Application 发起的回合（绕过
 	// host.deliver 的续跑/对话链路）；nil = 纯主会话/测试装配。
 	turnContext func(ctx context.Context, sessionID string, runtime pluginAssembler) context.Context,
-	dotDigestRefresher DotDigestRefresher,
 	ports childSessionPorts,
 	extraToolRegistrars ...func(runtime *assemble.Runtime, storePath string, table shared.RoleAssembly),
 ) (*SessionAssembly, error) {
 	return runSessionAssemblyWithPlugin(
-		storePath, sessionID, parentWorkspaceID, scope, table, turnContext, dotDigestRefresher,
+		storePath, sessionID, parentWorkspaceID, scope, table, turnContext,
 		ports, "", extraToolRegistrars...,
 	)
 }
@@ -283,7 +282,6 @@ func runSessionAssemblyWithPlugin(
 	// turnContext 把本进程的角色装配面注入 Application 发起的回合（绕过
 	// host.deliver 的续跑/对话链路）；nil = 纯主会话/测试装配。
 	turnContext func(ctx context.Context, sessionID string, runtime pluginAssembler) context.Context,
-	dotDigestRefresher DotDigestRefresher,
 	ports childSessionPorts,
 	workerPlugin string,
 	extraToolRegistrars ...func(runtime *assemble.Runtime, storePath string, table shared.RoleAssembly),
@@ -461,8 +459,7 @@ func runSessionAssemblyWithPlugin(
 		sessionTurnContext, storePath,
 		InitialSessionOptions{
 			SessionID: sessionID, Draft: !hasPersistedHistory, LiveEvents: out.LiveEvents,
-			DisableDream:       !table.AssembleDream,
-			DotDigestRefresher: dotDigestRefresher,
+			DisableDream: !table.AssembleDream,
 		})
 	if err != nil {
 		return fail(err)

@@ -165,3 +165,152 @@ export function isComposingEnter(event, composing = false) {
   if (event.isComposing) return true;
   return event.keyCode === 229;
 }
+
+// ── 输入框交互心跳（composer_activity）──────────────────────────────
+// 记忆系统 v2（docs/arch/memory-system-v2.md §1.7 / §2.3 / §5）：
+// 用户在 3 分钟热缓存冷却窗内敲击键盘、粘贴或使用输入法合成时，前端以 15 秒节流
+// 上报 `composer_activity` 心跳，用于重置后端空闲倒计时。
+// 要求：零阻塞（不等待 RPC、吞掉异步拒绝/同步异常，绝不拖慢打字）且定时器可彻底清理。
+
+export const COMPOSER_ACTIVITY_THROTTLE_MS = 15_000;
+
+export const COMPOSER_ACTIVITY_EVENTS = Object.freeze([
+  "input",
+  "keydown",
+  "paste",
+  "compositionstart",
+  "compositionupdate",
+  "compositionend",
+]);
+
+// createComposerActivityReporter 构造一个 15 秒前缘节流的输入框活跃心跳上报器。
+//
+// 入参：
+//   onReport(payload): 实际发送心跳的回调（可返回 Promise；拒绝或抛错一律静默，零阻塞）；
+//   getContext():      可选，未在 notify 显式传入时提供 { sessionID, projectID, dotID }；
+//   throttleMs:        节流窗口毫秒数，默认 15_000；
+//   now:               时钟函数，默认 Date.now（测试可注入）；
+//   setTimer/clearTimer: 定时器原语，默认 setTimeout/clearTimeout（测试可注入）。
+//
+// 行为：
+//   - 同一会话 15s 内多次触发只立即上报 1 次；窗口到期后下一次触发再次上报；
+//   - 切换会话后立即允许为新会话上报；
+//   - bind(target) 监听输入/按键/粘贴/IME 事件并返回 unbind 函数；
+//   - dispose() 清理全部定时器与事件监听，此后 notify 为 no-op。
+export function createComposerActivityReporter({
+  onReport,
+  getContext,
+  throttleMs = COMPOSER_ACTIVITY_THROTTLE_MS,
+  now = () => Date.now(),
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+  clearTimer = (id) => clearTimeout(id),
+} = {}) {
+  const windowMs = Number.isFinite(throttleMs) && throttleMs > 0 ? throttleMs : COMPOSER_ACTIVITY_THROTTLE_MS;
+  let lastEmittedAt = null;
+  let lastSessionID = "";
+  let cooldownTimer = null;
+  let disposed = false;
+  const unbinders = new Set();
+
+  function clearCooldownTimer() {
+    if (cooldownTimer !== null) {
+      clearTimer(cooldownTimer);
+      cooldownTimer = null;
+    }
+  }
+
+  function resolveContext(input) {
+    const fallback = typeof getContext === "function" ? (getContext() || {}) : {};
+    const source = input && typeof input === "object" ? input : {};
+    return {
+      sessionID: String(source.sessionID ?? source.session_id ?? fallback.sessionID ?? fallback.session_id ?? "").trim(),
+      projectID: String(source.projectID ?? source.project_id ?? fallback.projectID ?? fallback.project_id ?? "").trim(),
+      dotID: String(source.dotID ?? source.dot_id ?? fallback.dotID ?? fallback.dot_id ?? "").trim(),
+    };
+  }
+
+  function notify(input) {
+    if (disposed || typeof onReport !== "function") return false;
+    const ctx = resolveContext(input);
+    if (ctx.sessionID === "") return false;
+
+    const currentMs = Number(now());
+    if (
+      lastEmittedAt !== null &&
+      ctx.sessionID === lastSessionID &&
+      currentMs - lastEmittedAt < windowMs
+    ) {
+      return false;
+    }
+
+    lastEmittedAt = currentMs;
+    lastSessionID = ctx.sessionID;
+    clearCooldownTimer();
+    cooldownTimer = setTimer(() => {
+      cooldownTimer = null;
+    }, windowMs);
+
+    const payload = {
+      type: "composer_activity",
+      session_id: ctx.sessionID,
+      timestamp: new Date(currentMs).toISOString(),
+    };
+    if (ctx.projectID !== "") payload.project_id = ctx.projectID;
+    if (ctx.dotID !== "") payload.dot_id = ctx.dotID;
+
+    try {
+      const result = onReport(payload);
+      if (result && typeof result.catch === "function") {
+        result.catch(() => {});
+      }
+    } catch {
+      // 零阻塞保证：上报异常不得影响输入框编辑体验。
+    }
+    return true;
+  }
+
+  function bind(target, contextProvider) {
+    if (disposed || !target || typeof target.addEventListener !== "function") {
+      return () => {};
+    }
+    const listener = () => {
+      const ctx = typeof contextProvider === "function" ? contextProvider() : undefined;
+      notify(ctx);
+    };
+    const options = { passive: true };
+    for (const eventName of COMPOSER_ACTIVITY_EVENTS) {
+      target.addEventListener(eventName, listener, options);
+    }
+    let active = true;
+    const unbind = () => {
+      if (!active) return;
+      active = false;
+      unbinders.delete(unbind);
+      if (typeof target.removeEventListener === "function") {
+        for (const eventName of COMPOSER_ACTIVITY_EVENTS) {
+          target.removeEventListener(eventName, listener, options);
+        }
+      }
+    };
+    unbinders.add(unbind);
+    return unbind;
+  }
+
+  function reset() {
+    lastEmittedAt = null;
+    lastSessionID = "";
+    clearCooldownTimer();
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    clearCooldownTimer();
+    for (const unbind of Array.from(unbinders)) {
+      unbind();
+    }
+    unbinders.clear();
+  }
+
+  return { notify, bind, reset, dispose };
+}

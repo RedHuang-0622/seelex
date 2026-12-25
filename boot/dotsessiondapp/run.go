@@ -34,23 +34,22 @@ type Options struct {
 
 // Run 装配 Dot 宿主。Dot 专属能力面在这里作为装配的一部分接好：
 //   - DotMasterHook：注册 Dot 管家工具，并包上同室多 Dot 人设切换层与群聊静默期归并层；
-//   - DotDigestRefresher：Dream 周期尾刷新 store/dot 的主观所有权摘要。
+//   - DotChildSessionPortFactory：装配派工账本下级会话端口。
 //
-// 两个注入点都留在本包，infra/dot-sessiond 的入口不再直接引用它们（薄壳只转发选项）。
+// 注入点留在本包，infra/dot-sessiond 的入口不再直接引用它们（薄壳只转发选项）。
 func Run(opts Options) (*sessiondapp.SessiondApp, error) {
 	return sessiondapp.RunSessiond(sessiondapp.SessiondOptions{
-		Version:            opts.Version,
-		Role:               opts.Role,
-		SpecPath:           opts.SpecPath,
-		StorePath:          opts.StorePath,
-		SessionID:          opts.SessionID,
-		WorkspaceID:        opts.WorkspaceID,
-		PipePath:           opts.PipePath,
-		StateDir:           opts.StateDir,
-		StartedAt:          opts.StartedAt,
-		IdleSuspend:        opts.IdleSuspend,
-		DotMasterHook:      dotMasterHook,
-		DotDigestRefresher: refreshDotOwnershipDigestsHook,
+		Version:       opts.Version,
+		Role:          opts.Role,
+		SpecPath:      opts.SpecPath,
+		StorePath:     opts.StorePath,
+		SessionID:     opts.SessionID,
+		WorkspaceID:   opts.WorkspaceID,
+		PipePath:      opts.PipePath,
+		StateDir:      opts.StateDir,
+		StartedAt:     opts.StartedAt,
+		IdleSuspend:   opts.IdleSuspend,
+		DotMasterHook: dotMasterHook,
 		// B7：dot 的下级会话端口实现是派工账本（不是 hub 图索引适配器）。
 		DotChildSessionPortFactory: dotChildSessionPortsFactory,
 		Out:                        opts.Out,

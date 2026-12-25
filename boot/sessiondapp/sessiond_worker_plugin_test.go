@@ -74,7 +74,7 @@ func assembleWorkerWithPlugin(t *testing.T, sessionID, workerPlugin string) (*Se
 	}
 	dataRoot := t.TempDir()
 	return runSessionAssemblyWithPlugin(
-		filepath.Join(dataRoot, "sessions"), sessionID, "", nil, table, nil, nil, childSessionPorts{}, workerPlugin,
+		filepath.Join(dataRoot, "sessions"), sessionID, "", nil, table, nil, childSessionPorts{}, workerPlugin,
 	)
 }
 

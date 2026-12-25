@@ -395,9 +395,20 @@ func TestDreamConfigDefaultsAndLoad(t *testing.T) {
 	if loaded.Dream.Enabled {
 		t.Fatal("出厂 config/seelex.yaml 中 dream.enabled 必须为 false")
 	}
-	cfg := loaded.Dream.ToDTO()
-	if cfg.Enabled || cfg.MinSessions != 5 || cfg.MinUserTurns != 20 || cfg.Cooldown != 24*time.Hour {
-		t.Fatalf("Dream.ToDTO() = %+v", cfg)
+	// 含旧 limits.dream 显式配置时保留向后兼容反序列化并发出弃用告警
+	deprecatedPath := filepath.Join(t.TempDir(), "seelex.yaml")
+	if err := os.WriteFile(deprecatedPath, []byte("limits:\n  dream:\n    enabled: false\n    cooldown: 24h\n    min_sessions: 5\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	depLoaded, err := LoadLimits(deprecatedPath)
+	if err != nil {
+		t.Fatalf("LoadLimits deprecated dream block: %v", err)
+	}
+	if !depLoaded.Dream.IsConfigured() {
+		t.Fatal("expected Dream.IsConfigured() == true for explicit limits.dream block")
+	}
+	if warn := depLoaded.Dream.DeprecationWarning(); warn == "" {
+		t.Fatal("expected non-empty Dream.DeprecationWarning()")
 	}
 }
 

@@ -47,6 +47,9 @@ type Overlay struct {
 	// ToolCapabilities 是界面上改过的「工具族总开关」（键 = ToolCapabilityID）。
 	// 缺省键 = 未改过，走内置默认；环境变量可强制覆盖。
 	ToolCapabilities map[string]bool `json:"tool_capabilities,omitempty"`
+	// MemoryConsolidationEnabled 是界面上改过的「异步记忆收敛（Memory v2）开关」。
+	// 指针区分 nil（未改过，沿用配置/默认开启）与 explicit false（用户显式关闭）。
+	MemoryConsolidationEnabled *bool `json:"memory_consolidation_enabled,omitempty"`
 }
 
 // Path 是覆盖层的落盘路径：数据根，与 workspace_index.json 同级。调用方（组合根）负责把数据根取出来传进来。
@@ -76,6 +79,9 @@ func Read(path string) Overlay {
 // Apply 把覆盖层叠到 limits 上（覆盖层优先）。取值不合法的格子
 // 只记一条日志并跳过，不让一份坏文件把启动拦下。
 func Apply(base limit.Limits, overlay Overlay) limit.Limits {
+	if overlay.MemoryConsolidationEnabled != nil {
+		base.MemoryConsolidation.Enabled = *overlay.MemoryConsolidationEnabled
+	}
 	if overlay.SessionReleaseWindow <= 0 {
 		return base
 	}
@@ -132,6 +138,16 @@ func WriteToolRecordEnabled(path string, enabled bool) error {
 	}
 	current := Read(path)
 	current.ToolRecordEnabled = &enabled
+	return writeFile(path, current)
+}
+
+// WriteMemoryConsolidationEnabled 把「异步记忆收敛（Memory v2）开关」原子写入覆盖层。
+func WriteMemoryConsolidationEnabled(path string, enabled bool) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("runtime-limits: 落盘路径为空")
+	}
+	current := Read(path)
+	current.MemoryConsolidationEnabled = &enabled
 	return writeFile(path, current)
 }
 

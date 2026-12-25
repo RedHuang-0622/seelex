@@ -11,7 +11,6 @@ import (
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contractport "github.com/RedHuang-0622/seelex/contract/port"
-	"github.com/RedHuang-0622/seelex/kernel/dream"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
@@ -72,21 +71,13 @@ func RunRoleAssembly(storePath, sessionID, role string, ports DotChildSessionPor
 	return runSessionAssemblyWithScope(
 		storePath, sessionID, "",
 		storesession.SessionScope(sessionID),
-		table, nil, nil,
+		table, nil,
 		childSessionPorts{Children: ports.Children, Milestones: ports.Milestones, RegisterTools: table.RegisterChildSessionTools},
 	)
 }
 
 // DotMasterHook 由 boot/dotsessiondapp 注入，负责注册 Dot 专属工具面并包上人设切换与静默归并装饰层。
 type DotMasterHook func(DotMasterContext) TurnRunner
-
-// DotDigestChat 是 Dream 周期尾主观摘要提取的最小对话面。
-type DotDigestChat interface {
-	CompleteDigest(ctx context.Context, system, user string) (string, error)
-}
-
-// DotDigestRefresher 由 boot/dotsessiondapp 注入，负责刷新 store/dot 的主观所有权摘要。
-type DotDigestRefresher func(ctx context.Context, sessions dream.SessionSource, qc DotDigestChat, dataRoot, dotID string, target dream.Target) error
 
 // DotTurnContext 导出 dotTurnContext 给入口组合根与 Dot 测试使用。
 func DotTurnContext(ctx context.Context, dotID, sessionID string, runtime *assemble.Runtime, plugins []string) context.Context {

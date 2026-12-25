@@ -784,13 +784,14 @@
               </div>
               <div class="settings-group">
                 <div class="settings-group-title">长期记忆与巩固</div>
-                <div class="settings-row" data-settings-keywords="记忆 长期记忆 Dream 巩固 上下文 memory consolidation agent">
+                <div class="settings-row" data-settings-keywords="记忆 长期记忆 记忆系统 异步收敛 Memory v2 巩固 热缓存 上下文 memory consolidation agent">
                   <div class="settings-row-copy">
-                    <div class="settings-row-title">长期记忆 / Dream 巩固</div>
-                    <div class="settings-row-desc">跨会话经验沉淀与自动巩固策略（规划卡位，待后端记忆服务接线）。</div>
+                    <div class="settings-row-title">异步记忆收敛（Memory v2）</div>
+                    <div class="settings-row-desc">回合结束 3 分钟无输入后，由独立记忆进程 <code>seelex-memoryd</code> 复用热缓存异步收敛 L1 项目记忆、即时升格 L2 全局记忆与 Dot 管辖记忆；关闭后暂停后台自动收敛（已有记忆保留只读）。</div>
+                    <div id="memory-consolidation-status" class="muted"></div>
                   </div>
                   <div class="settings-row-control">
-                    <span class="badge">规划中</span>
+                    <input id="memory-consolidation-enabled-setting" type="checkbox" class="ui-switch" aria-label="异步记忆收敛（Memory v2）">
                   </div>
                 </div>
               </div>

@@ -39,6 +39,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // 记忆作用域（工具参数 scope 的取值）。
@@ -154,14 +156,41 @@ type Row struct {
 	CreatedAt time.Time `json:"created_at"`
 	// Origin 是记忆来源（"" | "session" | "dream"）。
 	Origin string `json:"origin,omitempty"`
-	// DreamID 归属哪一次 Dream（用于整批回滚）。
+	// DreamID 归属哪一次 Dream（用于整批回滚；M5 移除前与 ConsolidationID 共存）。
 	DreamID string `json:"dream_id,omitempty"`
+	// ConsolidationID 归属哪一次异步记忆收敛（用于整批回滚与审计）。
+	ConsolidationID string `json:"consolidation_id,omitempty"`
 	// Kind 是记忆分类（fact | decision | preference | gotcha | pointer）。
 	Kind string `json:"kind,omitempty"`
 	// Confidence 是置信度（"" | "observed" | "inferred"）。
 	Confidence string `json:"confidence,omitempty"`
 	// Evidence 钉住原始出处。
 	Evidence []Evidence `json:"evidence,omitempty"`
+	// Time 是首次观测/收敛时间（只进账本与索引，不进确定性 MEMORY.md）。
+	Time time.Time `json:"time,omitempty"`
+	// LineFrom / LineTo 是域内逻辑闭区间 [line_from, line_to]（非重叠、修订不漂移）。
+	LineFrom uint64 `json:"line_from,omitempty"`
+	LineTo   uint64 `json:"line_to,omitempty"`
+	// SourceRef 钉死原文溯源坐标 (session_id, [event_from, event_to])。
+	SourceRef dto.MemorySourceRef `json:"source_ref,omitempty"`
+	// Revision / RevisedBy / RevisionReason 记录局部冲突修订元数据。
+	Revision       int    `json:"revision,omitempty"`
+	RevisedBy      string `json:"revised_by,omitempty"`
+	RevisionReason string `json:"revision_reason,omitempty"`
+	// SourceKind 是收敛来源类型（session / l1_promotion / dot_chat / managed_worker）。
+	SourceKind dto.MemorySourceKind `json:"source_kind,omitempty"`
+	// OrderKey 是 Stern-Brocot 既约正有理序键 p/q。
+	OrderKey dto.RationalKey `json:"order_key,omitempty"`
+	// TermMask 是梅森素数双哈希 64-bit 词项位图。
+	TermMask uint64 `json:"term_mask,omitempty"`
+	// MinHash 是 32 字节 MinHash 签名。
+	MinHash [8]uint32 `json:"minhash,omitempty"`
+	// Activation 是 ACT-R 幂律激活统计。
+	Activation dto.MemoryActivation `json:"activation,omitempty"`
+	// Refs 是跨层溯源指针列表（如 project:<ws_hash>:<entry_id>）。
+	Refs []string `json:"refs,omitempty"`
+	// NeedsRecheck 标记该条目引用的底层条目已被修订，需在所属队列内复核。
+	NeedsRecheck bool `json:"needs_recheck,omitempty"`
 }
 
 // Entry 是折叠后的一条记忆（账本里同 ID 的最后一条有效改动）。
@@ -186,19 +215,46 @@ type Entry struct {
 	Origin string `json:"origin,omitempty"`
 	// DreamID 归属哪一次 Dream。
 	DreamID string `json:"dream_id,omitempty"`
+	// ConsolidationID 归属哪一次异步记忆收敛。
+	ConsolidationID string `json:"consolidation_id,omitempty"`
 	// Kind 是记忆分类。
 	Kind string `json:"kind,omitempty"`
 	// Confidence 是置信度（"" | "observed" | "inferred"）。
 	Confidence string `json:"confidence,omitempty"`
 	// Evidence 钉住原始出处。
 	Evidence []Evidence `json:"evidence,omitempty"`
+	// Time 是首次观测/收敛时间。
+	Time time.Time `json:"time,omitempty"`
+	// LineFrom / LineTo 是域内逻辑闭区间 [line_from, line_to]。
+	LineFrom uint64 `json:"line_from,omitempty"`
+	LineTo   uint64 `json:"line_to,omitempty"`
+	// SourceRef 钉死原文溯源坐标。
+	SourceRef dto.MemorySourceRef `json:"source_ref,omitempty"`
+	// Revision / RevisedBy / RevisionReason 记录修订元数据。
+	Revision       int    `json:"revision,omitempty"`
+	RevisedBy      string `json:"revised_by,omitempty"`
+	RevisionReason string `json:"revision_reason,omitempty"`
+	// SourceKind 是收敛来源类型。
+	SourceKind dto.MemorySourceKind `json:"source_kind,omitempty"`
+	// OrderKey 是 Stern-Brocot 既约正有理序键。
+	OrderKey dto.RationalKey `json:"order_key,omitempty"`
+	// TermMask 是梅森素数双哈希 64-bit 词项位图。
+	TermMask uint64 `json:"term_mask,omitempty"`
+	// MinHash 是 32 字节 MinHash 签名。
+	MinHash [8]uint32 `json:"minhash,omitempty"`
+	// Activation 是 ACT-R 幂律激活统计。
+	Activation dto.MemoryActivation `json:"activation,omitempty"`
+	// Refs 是跨层溯源指针列表。
+	Refs []string `json:"refs,omitempty"`
+	// NeedsRecheck 标记待复核。
+	NeedsRecheck bool `json:"needs_recheck,omitempty"`
 }
 
 // State 是一个作用域账本的折叠结果。
 type State struct {
-	// Scope 是作用域（project / global）。
+	// Scope 是作用域（project / global / dot）。
 	Scope string
-	// Entries 按 ID 升序（确定性，供渲染与列表复用）。
+	// Entries 按 OrderKey（若已分配）或 ID 升序（确定性，供渲染与列表复用）。
 	Entries []Entry
 	// Rows 是参与折叠的账本行数。
 	Rows int
@@ -206,18 +262,33 @@ type State struct {
 
 // Change 是一次要落到账本上的改动。零值不可用：Scope / ID / Action 必须给。
 type Change struct {
-	Scope      string
-	ID         string
-	Action     string
-	Title      string
-	Body       string
-	Tags       []string
-	Source     string
-	Origin     string     `json:"origin,omitempty"`
-	DreamID    string     `json:"dream_id,omitempty"`
-	Kind       string     `json:"kind,omitempty"`
-	Confidence string     `json:"confidence,omitempty"`
-	Evidence   []Evidence `json:"evidence,omitempty"`
+	Scope           string
+	ID              string
+	Action          string
+	Title           string
+	Body            string
+	Tags            []string
+	Source          string
+	Origin          string               `json:"origin,omitempty"`
+	DreamID         string               `json:"dream_id,omitempty"`
+	ConsolidationID string               `json:"consolidation_id,omitempty"`
+	Kind            string               `json:"kind,omitempty"`
+	Confidence      string               `json:"confidence,omitempty"`
+	Evidence        []Evidence           `json:"evidence,omitempty"`
+	Time            time.Time            `json:"time,omitempty"`
+	LineFrom        uint64               `json:"line_from,omitempty"`
+	LineTo          uint64               `json:"line_to,omitempty"`
+	SourceRef       dto.MemorySourceRef  `json:"source_ref,omitempty"`
+	Revision        int                  `json:"revision,omitempty"`
+	RevisedBy       string               `json:"revised_by,omitempty"`
+	RevisionReason  string               `json:"revision_reason,omitempty"`
+	SourceKind      dto.MemorySourceKind `json:"source_kind,omitempty"`
+	OrderKey        dto.RationalKey      `json:"order_key,omitempty"`
+	TermMask        uint64               `json:"term_mask,omitempty"`
+	MinHash         [8]uint32            `json:"minhash,omitempty"`
+	Activation      dto.MemoryActivation `json:"activation,omitempty"`
+	Refs            []string             `json:"refs,omitempty"`
+	NeedsRecheck    bool                 `json:"needs_recheck,omitempty"`
 }
 
 // Receipt 是一次改动的回执（模型面工具结果的正文来源）。
@@ -334,6 +405,7 @@ func (c *Change) Validate() error {
 		c.Kind, c.Confidence, c.Evidence = "", "", nil
 		c.Origin = strings.TrimSpace(c.Origin)
 		c.DreamID = strings.TrimSpace(c.DreamID)
+		c.ConsolidationID = strings.TrimSpace(c.ConsolidationID)
 		c.Source = strings.TrimSpace(c.Source)
 		return nil
 	default:
@@ -378,6 +450,9 @@ func (c *Change) Validate() error {
 		return fmt.Errorf("memory: 未知 origin %q", c.Origin)
 	}
 	c.DreamID = strings.TrimSpace(c.DreamID)
+	c.ConsolidationID = strings.TrimSpace(c.ConsolidationID)
+	c.RevisedBy = strings.TrimSpace(c.RevisedBy)
+	c.RevisionReason = strings.TrimSpace(c.RevisionReason)
 	c.Kind = strings.TrimSpace(c.Kind)
 	if c.Kind != "" {
 		switch c.Kind {
@@ -394,6 +469,21 @@ func (c *Change) Validate() error {
 		if utf8.RuneCountInString(ev.Quote) > MaxEvidenceQuoteRunes {
 			return fmt.Errorf("memory: evidence[%d].quote 太长（>%d rune）", index, MaxEvidenceQuoteRunes)
 		}
+	}
+	if c.LineTo > 0 && c.LineFrom > c.LineTo {
+		return fmt.Errorf("memory: line_from (%d) > line_to (%d)", c.LineFrom, c.LineTo)
+	}
+	if err := c.SourceRef.Validate(); err != nil {
+		return err
+	}
+	if c.SourceKind != "" && !dto.IsKnownMemorySourceKind(string(c.SourceKind)) {
+		return fmt.Errorf("memory: 未知 source_kind %q", c.SourceKind)
+	}
+	if !c.OrderKey.IsZero() && !c.OrderKey.Valid() {
+		return fmt.Errorf("memory: 非法 order_key (%d/%d)", c.OrderKey.P, c.OrderKey.Q)
+	}
+	if len(c.Refs) > 0 {
+		c.Refs = normalizeRefs(c.Refs)
 	}
 	return nil
 }
@@ -427,24 +517,74 @@ func Fold(rows []Row) ([]Entry, error) {
 		if len(row.Evidence) > 0 {
 			evidence = append([]Evidence(nil), row.Evidence...)
 		}
+		refs := normalizeRefs(row.Refs)
 		entry := Entry{
-			ID:         id,
-			Title:      row.Title,
-			Body:       row.Body,
-			Tags:       append([]string(nil), row.Tags...),
-			Source:     row.Source,
-			Seq:        row.Seq,
-			CreatedAt:  row.CreatedAt,
-			UpdatedAt:  row.CreatedAt,
-			Origin:     row.Origin,
-			DreamID:    row.DreamID,
-			Kind:       row.Kind,
-			Confidence: row.Confidence,
-			Evidence:   evidence,
+			ID:              id,
+			Title:           row.Title,
+			Body:            row.Body,
+			Tags:            append([]string(nil), row.Tags...),
+			Source:          row.Source,
+			Seq:             row.Seq,
+			CreatedAt:       row.CreatedAt,
+			UpdatedAt:       row.CreatedAt,
+			Origin:          row.Origin,
+			DreamID:         row.DreamID,
+			ConsolidationID: row.ConsolidationID,
+			Kind:            row.Kind,
+			Confidence:      row.Confidence,
+			Evidence:        evidence,
+			Time:            row.Time,
+			LineFrom:        row.LineFrom,
+			LineTo:          row.LineTo,
+			SourceRef:       row.SourceRef,
+			Revision:        row.Revision,
+			RevisedBy:       row.RevisedBy,
+			RevisionReason:  row.RevisionReason,
+			SourceKind:      row.SourceKind,
+			OrderKey:        row.OrderKey,
+			TermMask:        row.TermMask,
+			MinHash:         row.MinHash,
+			Activation:      row.Activation,
+			Refs:            refs,
+			NeedsRecheck:    row.NeedsRecheck,
+		}
+		if entry.Time.IsZero() {
+			entry.Time = row.CreatedAt
 		}
 		if seen {
 			entry.CreatedAt = existing.CreatedAt
 			entry.Seq = row.Seq
+			if row.Time.IsZero() && !existing.Time.IsZero() {
+				entry.Time = existing.Time
+			}
+			if row.LineFrom == 0 && row.LineTo == 0 {
+				entry.LineFrom = existing.LineFrom
+				entry.LineTo = existing.LineTo
+			}
+			if row.OrderKey.IsZero() {
+				entry.OrderKey = existing.OrderKey
+			}
+			if row.SourceRef.IsZero() {
+				entry.SourceRef = existing.SourceRef
+			}
+			if row.SourceKind == "" {
+				entry.SourceKind = existing.SourceKind
+			}
+			if row.Revision == 0 {
+				entry.Revision = existing.Revision
+			}
+			if row.Activation.Hits == 0 && row.Activation.LastUsedTS == 0 {
+				entry.Activation = existing.Activation
+			}
+			if len(row.Refs) == 0 && len(existing.Refs) > 0 {
+				entry.Refs = append([]string(nil), existing.Refs...)
+			}
+		}
+		if entry.TermMask == 0 {
+			entry.TermMask = ComputeEntryTermMask(entry.Title, entry.Body, entry.ID, entry.Tags)
+		}
+		if isZeroMinHash(entry.MinHash) {
+			entry.MinHash = ComputeEntryMinHash(entry.Title, entry.Body)
 		}
 		byID[id] = entry
 	}
@@ -452,8 +592,50 @@ func Fold(rows []Row) ([]Entry, error) {
 	for _, entry := range byID {
 		entries = append(entries, entry)
 	}
-	sort.Slice(entries, func(left, right int) bool { return entries[left].ID < entries[right].ID })
+	sort.Slice(entries, func(left, right int) bool { return compareEntries(entries[left], entries[right]) })
 	return entries, nil
+}
+
+// compareEntries 定义折叠与渲染的确定性全序：
+// 若条目已分配合法 Stern-Brocot OrderKey，则按 OrderKey 升序（同值按 ID）；
+// 未分配 OrderKey 的条目排在之后并按 ID 升序，100% 兼容旧账本。
+func compareEntries(a, b Entry) bool {
+	aValid := a.OrderKey.Valid()
+	bValid := b.OrderKey.Valid()
+	if aValid != bValid {
+		return aValid
+	}
+	if aValid && bValid {
+		if cmp := CompareRationalKey(a.OrderKey, b.OrderKey); cmp != 0 {
+			return cmp < 0
+		}
+	}
+	return a.ID < b.ID
+}
+
+// normalizeRefs 对跨层引用去空、去重并升序排列。
+func normalizeRefs(refs []string) []string {
+	if len(refs) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(refs))
+	out := make([]string, 0, len(refs))
+	for _, r := range refs {
+		trimmed := strings.TrimSpace(r)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Render 把折叠结果渲染成人读件（确定性：同状态 → 逐字节相同）。
@@ -488,8 +670,8 @@ func Render(scope string, entries []Entry) string {
 		}
 		active = append(active, entry)
 	}
-	sort.Slice(active, func(i, j int) bool { return active[i].ID < active[j].ID })
-	sort.Slice(inferred, func(i, j int) bool { return inferred[i].ID < inferred[j].ID })
+	sort.Slice(active, func(i, j int) bool { return compareEntries(active[i], active[j]) })
+	sort.Slice(inferred, func(i, j int) bool { return compareEntries(inferred[i], inferred[j]) })
 
 	if len(active) == 0 {
 		builder.WriteString("\n（暂无条目）\n")

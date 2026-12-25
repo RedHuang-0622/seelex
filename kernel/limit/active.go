@@ -37,6 +37,18 @@ func SetSessionReleaseWindow(window int) {
 	active.Store(&current)
 }
 
+// SetMemoryConsolidationEnabled 原子切换异步记忆收敛（Memory v2）总开关，现读现生效。
+func SetMemoryConsolidationEnabled(enabled bool) {
+	current := Get()
+	current.MemoryConsolidation.Enabled = enabled
+	active.Store(&current)
+}
+
+// MemoryConsolidationEnabled 返回当前生效的异步记忆收敛开关状态。
+func MemoryConsolidationEnabled() bool {
+	return Get().MemoryConsolidation.ToDTO().Enabled
+}
+
 // Get 返回当前生效的运行时上限（只读拷贝语义）。
 func Get() Limits {
 	if snapshot := active.Load(); snapshot != nil {

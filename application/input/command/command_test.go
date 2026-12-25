@@ -160,3 +160,135 @@ func TestMutationCommandsKeepSessionAndPolicyBoundaries(t *testing.T) {
 		t.Fatalf("compact = %+v err=%v", result, err)
 	}
 }
+
+func TestMemoryCommandSubcommandsAndValidation(t *testing.T) {
+	registry := newFakeRegistry()
+	var calls [][]string
+	application := New(registry, Deps{
+		Mutation: MutationDeps{
+			Memory: func(_ context.Context, args []string) (string, error) {
+				cp := append([]string(nil), args...)
+				calls = append(calls, cp)
+				return "ok:" + strings.Join(args, " "), nil
+			},
+		},
+	})
+	if err := application.RegisterMutations(); err != nil {
+		t.Fatalf("register mutations: %v", err)
+	}
+	cmd, ok := registry.commands["memory"]
+	if !ok {
+		t.Fatal("missing /memory command")
+	}
+
+	// 支持的五个子命令（含大小写归一化）
+	validInputs := [][]string{
+		{"consolidate"},
+		{"CONSOLIDATE", "--scope=project"},
+		{"status"},
+		{"rollback", "cons-001"},
+		{"pause", "--scope=project"},
+		{"resume"},
+	}
+	for _, args := range validInputs {
+		res, err := cmd.Execute(context.Background(), args)
+		if err != nil {
+			t.Fatalf("/memory %v error = %v", args, err)
+		}
+		if !strings.HasPrefix(res.Notice, "ok:") {
+			t.Fatalf("/memory %v notice = %q", args, res.Notice)
+		}
+	}
+	if len(calls) != len(validInputs) {
+		t.Fatalf("handler calls = %d, want %d", len(calls), len(validInputs))
+	}
+	if calls[1][0] != "consolidate" || calls[1][1] != "--scope=project" {
+		t.Fatalf("normalized args = %v", calls[1])
+	}
+
+	// 无参数 / 缺 rollback id / 未知子命令均返回用法提示且不调 handler
+	beforeCalls := len(calls)
+	if res, err := cmd.Execute(context.Background(), nil); err != nil || !strings.Contains(res.Notice, "consolidate") {
+		t.Fatalf("empty /memory = %+v err=%v", res, err)
+	}
+	if res, err := cmd.Execute(context.Background(), []string{"rollback"}); err != nil || !strings.Contains(res.Notice, "consolidation_id") {
+		t.Fatalf("rollback missing id = %+v err=%v", res, err)
+	}
+	if res, err := cmd.Execute(context.Background(), []string{"unknown"}); err != nil || !strings.Contains(res.Notice, "未知子命令") {
+		t.Fatalf("unknown subcommand = %+v err=%v", res, err)
+	}
+	if len(calls) != beforeCalls {
+		t.Fatalf("invalid invocations should not call handler: got %d calls", len(calls)-beforeCalls)
+	}
+}
+
+func TestDreamCommandDeprecationRedirectToMemory(t *testing.T) {
+	registry := newFakeRegistry()
+	var gotCalls [][]string
+	application := New(registry, Deps{
+		Mutation: MutationDeps{
+			Memory: func(_ context.Context, args []string) (string, error) {
+				gotCalls = append(gotCalls, append([]string(nil), args...))
+				return "memory:" + strings.Join(args, " "), nil
+			},
+		},
+	})
+	if err := application.RegisterMutations(); err != nil {
+		t.Fatalf("register mutations: %v", err)
+	}
+	dreamCmd := registry.commands["dream"]
+
+	cases := []struct {
+		args     []string
+		wantArgs string
+	}{
+		{nil, "consolidate"},
+		{[]string{"--scope=project", "--dry-run"}, "consolidate --scope=project --dry-run"},
+		{[]string{"status"}, "status"},
+		{[]string{"rollback", "cons-99"}, "rollback cons-99"},
+	}
+	for _, tc := range cases {
+		res, err := dreamCmd.Execute(context.Background(), tc.args)
+		if err != nil {
+			t.Fatalf("/dream %v error = %v", tc.args, err)
+		}
+		if !strings.Contains(res.Notice, "[已弃用]") {
+			t.Fatalf("/dream %v missing deprecation notice: %q", tc.args, res.Notice)
+		}
+		if !strings.Contains(res.Notice, "memory:"+tc.wantArgs) {
+			t.Fatalf("/dream %v did not forward to %q: %q", tc.args, tc.wantArgs, res.Notice)
+		}
+	}
+	if len(gotCalls) != len(cases) {
+		t.Fatalf("forwarded calls = %d, want %d", len(gotCalls), len(cases))
+	}
+
+	// /dream rollback 缺 ID 时仍带弃用提示并校验 ID
+	res, err := dreamCmd.Execute(context.Background(), []string{"rollback"})
+	if err != nil || !strings.Contains(res.Notice, "[已弃用]") || !strings.Contains(res.Notice, "consolidation_id") {
+		t.Fatalf("/dream rollback (no id) = %+v err=%v", res, err)
+	}
+}
+
+func TestDreamCommandLegacyFallbackWhenMemoryUnwired(t *testing.T) {
+	registry := newFakeRegistry()
+	legacyCalled := false
+	application := New(registry, Deps{
+		Mutation: MutationDeps{
+			Dream: func(_ context.Context, args []string) (string, error) {
+				legacyCalled = true
+				return "legacy:" + strings.Join(args, " "), nil
+			},
+		},
+	})
+	if err := application.RegisterMutations(); err != nil {
+		t.Fatalf("register mutations: %v", err)
+	}
+	res, err := registry.commands["dream"].Execute(context.Background(), []string{"status"})
+	if err != nil || !legacyCalled {
+		t.Fatalf("legacy fallback failed: called=%v err=%v", legacyCalled, err)
+	}
+	if !strings.Contains(res.Notice, "[已弃用]") || !strings.Contains(res.Notice, "legacy:status") {
+		t.Fatalf("unexpected fallback notice: %q", res.Notice)
+	}
+}

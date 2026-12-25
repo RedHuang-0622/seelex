@@ -2,6 +2,7 @@ package hubapp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -131,6 +132,11 @@ type HubOptions struct {
 	// GUIBinary and PluginsDir are used only by the hub-owned tray.
 	GUIBinary  string
 	PluginsDir string
+	// MemoryBackend 注入记忆系统 v2 后端（测试或自定义装配方）；nil 时按需惰性拉起 seelex-memoryd。
+	MemoryBackend MemoryBackend
+	// MemorydBinary / MemorydAddr 是独立记忆进程 seelex-memoryd 的二进制路径与监听地址（留空自动探测/分配）。
+	MemorydBinary string
+	MemorydAddr   string
 }
 
 // HubApp 是一次 hub 装配的产物。
@@ -154,6 +160,7 @@ type HubApp struct {
 	// 没有数据根时为 nil；后续里程碑把 Wake 与删除级联接到图上。
 	sessionTopology *sessiontopology.Store
 	sessionGraph    *apphub.SessionGraph
+	memory          *HubMemoryRouter
 	server          *hubsrv.Server
 
 	shutdownOnce sync.Once
@@ -562,7 +569,8 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		opts: opts, stateDir: stateDir, installID: installID, hub: hubUPID,
 		lock: lock, endpoint: endpoint, index: index, leases: leases, push: push,
 		eventHistory: eventHistory, eventHistoryStores: eventHistoryStores,
-		sessionTopology: sessionTopology, sessionGraph: sessionGraph, server: serving,
+		sessionTopology: sessionTopology, sessionGraph: sessionGraph,
+		memory: newHubMemoryRouterFromOptions(opts), server: serving,
 		stopCh: make(chan struct{}),
 	}
 	// UI 视图租约低频到期清理（10s）：浏览器崩溃未发 view.detach 时自动摘除僵尸租约，
@@ -706,6 +714,9 @@ func (a *HubApp) Shutdown() error {
 		if a.server != nil {
 			failures = append(failures, a.server.Close())
 		}
+		if a.memory != nil {
+			failures = append(failures, a.memory.Close())
+		}
 		if a.stateDir != "" {
 			failures = append(failures, RemoveHubEndpoint(a.stateDir))
 		}
@@ -731,6 +742,32 @@ func (a *HubApp) HubUPID() contracthub.HubUPID { return a.hub }
 // 只用于读取派生观察面（Lifecycle / DrainedRecords），不用于驱动业务方法——
 // 方法面一律走协议（否则会绕开 fencing 与协议语义）。
 func (a *HubApp) Server() *hubsrv.Server { return a.server }
+
+// Memory 返回 Hub 侧记忆系统 v2 路由器（负责 memory.* 路由、Dot 管辖权门禁与 memoryd 故障隔离）。
+func (a *HubApp) Memory() *HubMemoryRouter {
+	if a == nil {
+		return nil
+	}
+	return a.memory
+}
+
+// DispatchMemoryMethod 分发 memory.* 与 session.composer_activity 控制面方法。
+func (a *HubApp) DispatchMemoryMethod(ctx context.Context, method string, params json.RawMessage) (any, *contracthub.ProtocolError) {
+	if a == nil || a.memory == nil {
+		return nil, contracthub.NewProtocolError(contracthub.ErrCodeCapabilityMissing, "hub memory router is not wired")
+	}
+	switch method {
+	case contracthub.MethodMemoryEnqueue,
+		contracthub.MethodMemoryStatus,
+		contracthub.MethodMemoryRollback,
+		contracthub.MethodMemoryPause,
+		contracthub.MethodMemoryResume,
+		contracthub.MethodSessionComposerActivity:
+		return a.memory.Dispatch(ctx, method, params)
+	default:
+		return nil, contracthub.NewUnknownMethodError(method)
+	}
+}
 
 // LiveSessionIDs returns the sessiond hosts currently claimed by the board.
 func (a *HubApp) LiveSessionIDs() []string {

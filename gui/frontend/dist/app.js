@@ -284,6 +284,7 @@ const elements = Object.fromEntries([
   "tool-record-enabled-setting", "tool-record-setting-status",
   "live-diag-probe-setting-section", "live-diag-probe-enabled-setting",
   "interactive-mode-enabled-setting", "interactive-mode-status",
+  "memory-consolidation-enabled-setting", "memory-consolidation-status",
   "command-modal", "command-close", "command-triggers", "command-search", "command-results",
   // 文件引用（J-1b）：草稿 chip 条 + `+` 加号的候选面板。
   "composer-file-refs", "file-button", "composer-file-picker", "composer-file-close", "composer-file-search", "composer-file-results",
@@ -6237,6 +6238,8 @@ async function ensureSettingsView() {
   // 工具记录开关：**进程级**设置（落数据根 runtime-limits.json），与上面那条同一条读法。
   await syncToolRecordSetting();
   await syncToolCapabilitiesSetting();
+  // 异步记忆收敛（Memory v2）开关：**进程级**设置（落数据根 runtime-limits.json）。
+  await syncMemoryConsolidationSetting();
   // 账户：角色词表（宿主下发）。读数不进快照，点一次查一次。
   await syncAccountAdminForm();
 }
@@ -9091,6 +9094,50 @@ function bindToolCapabilitySwitch(checkboxId, capabilityId) {
 
 bindToolCapabilitySwitch("browser-use-enabled-setting", "browser_use");
 bindToolCapabilitySwitch("computer-use-enabled-setting", "computer_use");
+
+function setMemoryConsolidationStatus(text) {
+  const node = elements["memory-consolidation-status"];
+  if (node) node.textContent = text || "";
+}
+
+function applyMemoryConsolidationSetting(cfg) {
+  const enabled = typeof cfg === "object" && cfg !== null ? Boolean(cfg.enabled) : Boolean(cfg);
+  const cooldown = typeof cfg === "object" && cfg !== null && Number(cfg.idle_cooldown_seconds) > 0
+    ? Number(cfg.idle_cooldown_seconds)
+    : 180;
+  const checkbox = elements["memory-consolidation-enabled-setting"];
+  if (checkbox) checkbox.checked = enabled;
+  setMemoryConsolidationStatus(
+    enabled
+      ? `已开启：回合空闲 ${cooldown}s 后热缓存异步收敛（L1 → L2 ∥ Dot）`
+      : "已关闭：暂停后台自动记忆收敛（已有记忆只读保留）"
+  );
+}
+
+async function syncMemoryConsolidationSetting() {
+  try {
+    const cfg = await invoke("MemoryConsolidationSettings");
+    applyMemoryConsolidationSetting(cfg);
+  } catch (error) {
+    setMemoryConsolidationStatus("读数暂不可用：" + (error?.message || error));
+  }
+}
+
+elements["memory-consolidation-enabled-setting"]?.addEventListener("change", async event => {
+  const checkbox = event.target;
+  const wanted = Boolean(checkbox.checked);
+  checkbox.disabled = true;
+  setMemoryConsolidationStatus("正在应用…");
+  try {
+    const applied = await invoke("SetMemoryConsolidationEnabled", wanted);
+    applyMemoryConsolidationSetting(applied);
+  } catch (error) {
+    checkbox.checked = !wanted;
+    setMemoryConsolidationStatus("没生效：" + (error?.message || error));
+  } finally {
+    checkbox.disabled = false;
+  }
+});
 
 async function syncReleaseWindowReading() {
   try {

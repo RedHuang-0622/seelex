@@ -229,11 +229,20 @@ type Limits struct {
 	// **出厂放开**（2026-12-17 用户口径：子代理不应默认卡并发数）：0 / 未配置 =
 	// 不设上限；显式正整数 = 收紧上限（仍可配置）；负数在 LoadLimits 显式报错。
 	ChildSpawnMaxPerParent int `yaml:"child_spawn_max_per_parent"`
-	// Dream 是离线记忆巩固（Dream）的配置块（默认关闭：enabled=false）。
+	// Dream 是离线记忆巩固（Dream）的配置块（已弃用，保留一期向后兼容反序列化，
+	// 请迁移至 limits.memory_consolidation；默认关闭：enabled=false）。
 	Dream DreamLimits `yaml:"dream"`
+	// MemoryConsolidation 是记忆系统 v2（方案 E+）的异步记忆收敛配置块
+	// （docs/arch/memory-system-v2.md §0.7 / §1.7）。
+	// 配置文件层缺省 = 开（与 dto.DefaultMemoryConsolidationConfig() 一致）；
+	// 显式 `enabled: false` 为回滚臂。
+	MemoryConsolidation MemoryConsolidationLimits `yaml:"memory_consolidation"`
 }
 
-// DreamLimits 是 config/seelex.yaml `limits.dream` 块（默认关闭：Enabled=false）。
+// DreamDeprecationMessage 是检测到旧 limits.dream 配置时输出的显式弃用提示。
+const DreamDeprecationMessage = "DEPRECATED: limits.dream 已弃用并将在下一版本移除，请迁移至 limits.memory_consolidation"
+
+// DreamLimits 是 config/seelex.yaml `limits.dream` 块（已弃用，默认关闭：Enabled=false）。
 type DreamLimits struct {
 	Enabled           bool   `yaml:"enabled"`
 	Account           string `yaml:"account"`
@@ -247,38 +256,125 @@ type DreamLimits struct {
 	MaxSessionTokens  int    `yaml:"max_session_tokens"`
 }
 
-// ToDTO 将配置块与 dto.DefaultDreamConfig 合并（零值保留默认，Enabled 显式覆盖）。
-func (d DreamLimits) ToDTO() dto.DreamConfig {
-	cfg := dto.DefaultDreamConfig()
-	cfg.Enabled = d.Enabled
-	if acc := strings.TrimSpace(d.Account); acc != "" {
+// IsConfigured 报告旧 limits.dream 块是否配置了任何非零参数。
+func (d DreamLimits) IsConfigured() bool {
+	return d != (DreamLimits{})
+}
+
+// DeprecationWarning 在旧 limits.dream 块存在非零配置时返回显式弃用告警，否则返回空串。
+func (d DreamLimits) DeprecationWarning() string {
+	if !d.IsConfigured() {
+		return ""
+	}
+	return DreamDeprecationMessage
+}
+
+// MemoryConsolidationLimits 是 config/seelex.yaml `limits.memory_consolidation` 块
+// （对应契约 dto.MemoryConsolidationConfig，零值字段由 ToDTO 套用默认值）。
+type MemoryConsolidationLimits struct {
+	Enabled              bool    `yaml:"enabled"`
+	IdleCooldown         string  `yaml:"idle_cooldown"`
+	CacheTTL             string  `yaml:"cache_ttl"`
+	SafetyMargin         string  `yaml:"safety_margin"`
+	MaxConcurrentSlots   int     `yaml:"max_concurrent_slots"`
+	MinHashHighThreshold float64 `yaml:"minhash_high_threshold"`
+	MinHashMidThreshold  float64 `yaml:"minhash_mid_threshold"`
+	ACTRDecay            float64 `yaml:"actr_decay"`
+	AccountOverride      string  `yaml:"account_override"`
+}
+
+// ToDTO 将配置块与 dto.DefaultMemoryConsolidationConfig 合并
+// （未配置的零值字段保留默认，Enabled 显式覆盖）。
+func (m MemoryConsolidationLimits) ToDTO() dto.MemoryConsolidationConfig {
+	cfg := dto.DefaultMemoryConsolidationConfig()
+	cfg.Enabled = m.Enabled
+	if raw := strings.TrimSpace(m.IdleCooldown); raw != "" {
+		if dur, err := time.ParseDuration(raw); err == nil && dur >= 0 {
+			cfg.IdleCooldown = dur
+		}
+	}
+	if raw := strings.TrimSpace(m.CacheTTL); raw != "" {
+		if dur, err := time.ParseDuration(raw); err == nil && dur > 0 {
+			cfg.CacheTTL = dur
+		}
+	}
+	if raw := strings.TrimSpace(m.SafetyMargin); raw != "" {
+		if dur, err := time.ParseDuration(raw); err == nil && dur >= 0 {
+			cfg.SafetyMargin = dur
+		}
+	}
+	if m.MaxConcurrentSlots > 0 {
+		cfg.MaxConcurrentSlots = m.MaxConcurrentSlots
+	}
+	if m.MinHashHighThreshold > 0 {
+		cfg.MinHashHighThreshold = m.MinHashHighThreshold
+	}
+	if m.MinHashMidThreshold > 0 {
+		cfg.MinHashMidThreshold = m.MinHashMidThreshold
+	}
+	if m.ACTRDecay > 0 {
+		cfg.ACTRDecay = m.ACTRDecay
+	}
+	if acc := strings.TrimSpace(m.AccountOverride); acc != "" {
 		cfg.AccountOverride = acc
 	}
-	if dur, err := time.ParseDuration(strings.TrimSpace(d.Cooldown)); err == nil && dur > 0 {
-		cfg.Cooldown = dur
-	}
-	if dur, err := time.ParseDuration(strings.TrimSpace(d.IdleThreshold)); err == nil && dur > 0 {
-		cfg.IdleThreshold = dur
-	}
-	if d.MinSessions > 0 {
-		cfg.MinSessions = d.MinSessions
-	}
-	if d.MinUserTurns > 0 {
-		cfg.MinUserTurns = d.MinUserTurns
-	}
-	if d.MaxSessionsPerRun > 0 {
-		cfg.MaxSessionsPerRun = d.MaxSessionsPerRun
-	}
-	if d.MaxCalls > 0 {
-		cfg.MaxCalls = d.MaxCalls
-	}
-	if d.MaxInputTokens > 0 {
-		cfg.MaxInputTokens = d.MaxInputTokens
-	}
-	if d.MaxSessionTokens > 0 {
-		cfg.MaxSessionTokens = d.MaxSessionTokens
-	}
 	return cfg
+}
+
+// Validate 校验 limits.memory_consolidation 块的时长格式、数值边界与相对约束。
+func (m MemoryConsolidationLimits) Validate() error {
+	if raw := strings.TrimSpace(m.IdleCooldown); raw != "" {
+		dur, err := time.ParseDuration(raw)
+		if err != nil {
+			return fmt.Errorf("limits: memory_consolidation.idle_cooldown invalid duration %q: %w", raw, err)
+		}
+		if dur < 0 {
+			return fmt.Errorf("limits: memory_consolidation.idle_cooldown must be >= 0, got %s", dur)
+		}
+	}
+	if raw := strings.TrimSpace(m.CacheTTL); raw != "" {
+		dur, err := time.ParseDuration(raw)
+		if err != nil {
+			return fmt.Errorf("limits: memory_consolidation.cache_ttl invalid duration %q: %w", raw, err)
+		}
+		if dur <= 0 {
+			return fmt.Errorf("limits: memory_consolidation.cache_ttl must be > 0, got %s", dur)
+		}
+	}
+	if raw := strings.TrimSpace(m.SafetyMargin); raw != "" {
+		dur, err := time.ParseDuration(raw)
+		if err != nil {
+			return fmt.Errorf("limits: memory_consolidation.safety_margin invalid duration %q: %w", raw, err)
+		}
+		if dur < 0 {
+			return fmt.Errorf("limits: memory_consolidation.safety_margin must be >= 0, got %s", dur)
+		}
+	}
+	if m.MaxConcurrentSlots < 0 {
+		return fmt.Errorf("limits: memory_consolidation.max_concurrent_slots must not be negative, got %d", m.MaxConcurrentSlots)
+	}
+	if m.MinHashHighThreshold < 0 || m.MinHashHighThreshold > 1 {
+		return fmt.Errorf("limits: memory_consolidation.minhash_high_threshold must be in [0,1], got %v", m.MinHashHighThreshold)
+	}
+	if m.MinHashMidThreshold < 0 || m.MinHashMidThreshold > 1 {
+		return fmt.Errorf("limits: memory_consolidation.minhash_mid_threshold must be in [0,1], got %v", m.MinHashMidThreshold)
+	}
+	if m.ACTRDecay < 0 || m.ACTRDecay >= 1 {
+		return fmt.Errorf("limits: memory_consolidation.actr_decay must be in (0,1), got %v", m.ACTRDecay)
+	}
+	if err := m.ToDTO().Validate(); err != nil {
+		return fmt.Errorf("limits: %w", err)
+	}
+	return nil
+}
+
+// DeprecationWarnings 返回当前配置中触发的全部弃用告警（按固定顺序，空切片表示无告警）。
+func (l Limits) DeprecationWarnings() []string {
+	var warnings []string
+	if msg := l.Dream.DeprecationWarning(); msg != "" {
+		warnings = append(warnings, msg)
+	}
+	return warnings
 }
 
 // SandboxLimits 是进程沙箱的档位与 provider 选择块（词表与 fail closed 语义见
@@ -579,6 +675,9 @@ func DefaultLimits() Limits {
 		// Limits{} 的宿主/测试也仍然是关（字段零值不变）。
 		ContextCompactionSummary: CompactionSummaryLimits{Enabled: true},
 		ChildSpawnMaxPerParent:   DefaultChildSpawnMaxPerParent,
+		// 记忆系统 v2（方案 E+）：配置文件层缺省 = 开（与 dto.DefaultMemoryConsolidationConfig() 一致）；
+		// 显式 `enabled: false` 为回滚臂。
+		MemoryConsolidation: MemoryConsolidationLimits{Enabled: dto.DefaultMemoryConsolidationConfig().Enabled},
 	}
 }
 
@@ -845,6 +944,10 @@ func LoadLimits(path string) (Limits, error) {
 	if err := ValidateRuntimeLimits(check.Runtime); err != nil {
 		return Limits{}, err
 	}
+	// memory_consolidation 块的时长格式与数值边界校验（写错直接显式失败）。
+	if err := check.MemoryConsolidation.Validate(); err != nil {
+		return Limits{}, err
+	}
 	teamContent := documentContent(limitsContent["team"])
 	_, legacyRolesWritten := teamContent["max_teammates"]
 	_, rolesWritten := teamContent["max_roles"]
@@ -928,7 +1031,22 @@ func LoadLimits(path string) (Limits, error) {
 	if compactionSummaryDefaultsOpen(limitsContent) {
 		check.ContextCompactionSummary.Enabled = true
 	}
+	if memoryConsolidationDefaultsOpen(limitsContent) {
+		check.MemoryConsolidation.Enabled = dto.DefaultMemoryConsolidationConfig().Enabled
+	}
 	return check, nil
+}
+
+// memoryConsolidationDefaultsOpen 报告配置里的 memory_consolidation 开关是否落在"缺省"一侧
+// （缺省 = dto.DefaultMemoryConsolidationConfig().Enabled，即开）：整块缺失或块在但没写 enabled 键
+// 都算缺省；写了 enabled 键（无论 true/false）为显式值，显式值优先。
+func memoryConsolidationDefaultsOpen(limitsContent map[string]*yaml.Node) bool {
+	block, written := limitsContent["memory_consolidation"]
+	if !written {
+		return true
+	}
+	_, hasEnabled := documentContent(block)["enabled"]
+	return !hasEnabled
 }
 
 // compactionSummaryDefaultsOpen 报告配置里的压缩处厚摘要开关是否落在"缺省"一侧

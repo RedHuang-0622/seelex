@@ -1,11 +1,14 @@
 package memory
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -119,101 +122,513 @@ func decodeRows(path string, data []byte) ([]Row, error) {
 	return rows, nil
 }
 
-// Apply 把一次改动落到账本上，并刷新确定性渲染件。
+// Apply 把一次改动落到账本上，并刷新确定性渲染件与派生索引。
 //
 // 顺序是"先校验、再裁决、后落盘"：参数不合规、目标不存在、条目数超限，全部在
 // 碰磁盘之前显式报错——不会出现"写了一半才发现不该写"。
 func Apply(baseDir string, change Change) (Receipt, error) {
-	if err := change.Validate(); err != nil {
+	receipts, err := ApplyBatch(context.Background(), baseDir, change.Scope, []Change{change})
+	if err != nil {
 		return Receipt{}, err
+	}
+	return receipts[0], nil
+}
+
+// ApplyBatch 在进程内互斥锁 + OS 短排他文件锁（~2ms）保护下原子追加一批改动，
+// 同步刷新 MEMORY.md 与 memory_index.json。
+func ApplyBatch(ctx context.Context, baseDir, scope string, changes []Change) ([]Receipt, error) {
+	receipts, _, err := ApplyBatchWithCursors(ctx, baseDir, scope, changes, nil)
+	return receipts, err
+}
+
+// ApplyBatchWithCursors 在 OS 短排他文件锁保护下原子追加账本行、按并半格 max 合并 left_cursors、
+// 重建派生索引 memory_index.json 并刷新确定性 MEMORY.md。
+func ApplyBatchWithCursors(
+	ctx context.Context,
+	baseDir, scope string,
+	changes []Change,
+	incomingCursors map[string]uint64,
+) ([]Receipt, ScopeState, error) {
+	normalized, err := NormalizeScope(scope)
+	if err != nil {
+		return nil, ScopeState{}, err
 	}
 	base := strings.TrimSpace(baseDir)
 	if base == "" {
-		return Receipt{}, fmt.Errorf("memory: %s 记忆缺少落点目录", change.Scope)
+		return nil, ScopeState{}, fmt.Errorf("memory: %s 记忆缺少落点目录", normalized)
 	}
-	ledger := LedgerPath(base, change.Scope)
+
+	validated := make([]Change, len(changes))
+	for i := range changes {
+		c := changes[i]
+		if strings.TrimSpace(c.Scope) == "" {
+			c.Scope = normalized
+		}
+		if err := c.Validate(); err != nil {
+			return nil, ScopeState{}, err
+		}
+		if c.Scope != normalized {
+			return nil, ScopeState{}, fmt.Errorf("memory: 批量改动第 %d 条 scope=%q 与目标 %q 不一致", i, c.Scope, normalized)
+		}
+		validated[i] = c
+	}
+
+	ledger := LedgerPath(base, normalized)
+	markdown := MarkdownPath(base, normalized)
 	mutex := lockFor(ledger)
 	mutex.Lock()
 	defer mutex.Unlock()
 
-	rows, err := readRowsForAppend(ledger)
+	var (
+		receipts   []Receipt
+		scopeState ScopeState
+	)
+	lockErr := storeroot.WithFileLock(ctx, LockPath(base, normalized), func() error {
+		rows, err := readRowsForAppend(ledger)
+		if err != nil {
+			return err
+		}
+		entries, err := Fold(rows)
+		if err != nil {
+			return err
+		}
+
+		// 先在内存演练整批改动，保证任何一条违规都不会落半批脏行。
+		simEntries := make(map[string]Entry, len(entries))
+		var maxLineTo uint64
+		for _, e := range entries {
+			simEntries[e.ID] = e
+			if e.LineTo > maxLineTo {
+				maxLineTo = e.LineTo
+			}
+		}
+
+		highest := uint64(0)
+		for _, row := range rows {
+			if row.Seq > highest {
+				highest = row.Seq
+			}
+		}
+
+		now := time.Now().UTC()
+		newRows := make([]Row, 0, len(validated))
+		var lastConsolidationID string
+		for _, change := range validated {
+			existing, exists := simEntries[change.ID]
+			switch change.Action {
+			case ActionAdd:
+				if exists {
+					return fmt.Errorf("memory: 条目 %q 已存在；要改内容请用 action=update", change.ID)
+				}
+				if len(simEntries) >= MaxEntries {
+					return fmt.Errorf("memory: %s 记忆已有 %d 条（上限 %d）；请先 remove 过时条目，不要靠丢弃新记忆",
+						change.Scope, len(simEntries), MaxEntries)
+				}
+			case ActionUpdate, ActionRemove:
+				if !exists {
+					return fmt.Errorf("%w: %s（%s 作用域）", ErrNotFound, change.ID, change.Scope)
+				}
+			}
+
+			highest++
+			seq := highest
+			rowTime := change.Time
+			if rowTime.IsZero() {
+				rowTime = now
+			}
+			lineFrom, lineTo := change.LineFrom, change.LineTo
+			switch change.Action {
+			case ActionAdd:
+				if lineFrom == 0 && lineTo == 0 {
+					lineFrom = maxLineTo + 1
+					span := entryLineSpan(change.Body)
+					lineTo = lineFrom + span - 1
+				}
+				if lineTo > maxLineTo {
+					maxLineTo = lineTo
+				}
+			case ActionUpdate:
+				if lineFrom == 0 && lineTo == 0 {
+					lineFrom = existing.LineFrom
+					lineTo = existing.LineTo
+				}
+				if lineTo > maxLineTo {
+					maxLineTo = lineTo
+				}
+			}
+
+			var evidence []Evidence
+			if len(change.Evidence) > 0 {
+				evidence = append([]Evidence(nil), change.Evidence...)
+			}
+			row := Row{
+				Seq:             seq,
+				ID:              change.ID,
+				Action:          change.Action,
+				Title:           change.Title,
+				Body:            change.Body,
+				Tags:            append([]string(nil), change.Tags...),
+				Source:          change.Source,
+				CreatedAt:       now,
+				Origin:          change.Origin,
+				DreamID:         change.DreamID,
+				ConsolidationID: change.ConsolidationID,
+				Kind:            change.Kind,
+				Confidence:      change.Confidence,
+				Evidence:        evidence,
+				Time:            rowTime,
+				LineFrom:        lineFrom,
+				LineTo:          lineTo,
+				SourceRef:       change.SourceRef,
+				Revision:        change.Revision,
+				RevisedBy:       change.RevisedBy,
+				RevisionReason:  change.RevisionReason,
+				SourceKind:      change.SourceKind,
+				OrderKey:        change.OrderKey,
+				TermMask:        change.TermMask,
+				MinHash:         change.MinHash,
+				Activation:      change.Activation,
+				Refs:            append([]string(nil), change.Refs...),
+				NeedsRecheck:    change.NeedsRecheck,
+			}
+			if row.Action != ActionRemove {
+				if row.TermMask == 0 {
+					row.TermMask = ComputeEntryTermMask(row.Title, row.Body, row.ID, row.Tags)
+				}
+				if isZeroMinHash(row.MinHash) {
+					row.MinHash = ComputeEntryMinHash(row.Title, row.Body)
+				}
+			}
+			if row.ConsolidationID != "" {
+				lastConsolidationID = row.ConsolidationID
+			} else if row.DreamID != "" {
+				lastConsolidationID = row.DreamID
+			}
+			newRows = append(newRows, row)
+
+			switch change.Action {
+			case ActionRemove:
+				delete(simEntries, change.ID)
+			default:
+				simEntries[change.ID] = Entry{
+					ID:       row.ID,
+					LineFrom: row.LineFrom,
+					LineTo:   row.LineTo,
+				}
+			}
+		}
+
+		// 追加全部新行到账本
+		for _, row := range newRows {
+			encoded, err := json.Marshal(row)
+			if err != nil {
+				return fmt.Errorf("memory: 编码账本行失败: %w", err)
+			}
+			if err := appendRow(ledger, encoded); err != nil {
+				return err
+			}
+			rows = append(rows, row)
+		}
+
+		entries, err = Fold(rows)
+		if err != nil {
+			return fmt.Errorf("memory: 追加后折叠失败（账本 %s）: %w", ledger, err)
+		}
+		rendered := Render(normalized, entries)
+		if err := storeroot.WriteAtomic(markdown, []byte(rendered), 0o600); err != nil {
+			return fmt.Errorf("memory: 账本已追加，但渲染件 %s 写失败: %w", markdown, err)
+		}
+		if err := writeIndexAtomic(base, normalized, entries); err != nil {
+			return fmt.Errorf("memory: 账本已追加，但派生索引写失败: %w", err)
+		}
+
+		// 若传入了水位指针或有收敛 ID，则推进并半格 ScopeState
+		curState, err := loadScopeStateUnlocked(base, normalized)
+		if err != nil {
+			return err
+		}
+		if len(incomingCursors) > 0 || lastConsolidationID != "" {
+			if len(incomingCursors) > 0 {
+				curState.LeftCursors = JoinCursors(curState.LeftCursors, incomingCursors)
+			}
+			if lastConsolidationID != "" {
+				curState.LastConsolidationID = lastConsolidationID
+			}
+			curState.UpdatedAt = now
+			if err := saveScopeStateUnlocked(base, normalized, curState); err != nil {
+				return err
+			}
+		}
+		scopeState = curState
+
+		receipts = make([]Receipt, 0, len(newRows))
+		for _, row := range newRows {
+			receipts = append(receipts, Receipt{
+				Scope:    normalized,
+				ID:       row.ID,
+				Action:   row.Action,
+				Seq:      row.Seq,
+				Entries:  len(entries),
+				Bytes:    len(rendered),
+				Ledger:   ledger,
+				Markdown: markdown,
+			})
+		}
+		return nil
+	})
+	if lockErr != nil {
+		return nil, ScopeState{}, lockErr
+	}
+	return receipts, scopeState, nil
+}
+
+// AppendRefOnly 为既有条目仅追加一条跨层引用 ref（供 L2 MinHash ≥0.85 0-LLM 去重合并来源），
+// 若该 ref 已存在则幂等返回当前回执。
+func AppendRefOnly(ctx context.Context, baseDir, scope, targetID, ref string) (Receipt, error) {
+	normalized, err := NormalizeScope(scope)
 	if err != nil {
 		return Receipt{}, err
 	}
-	entries, err := Fold(rows)
+	base := strings.TrimSpace(baseDir)
+	if base == "" {
+		return Receipt{}, fmt.Errorf("memory: %s 记忆缺少落点目录", normalized)
+	}
+	id, err := NormalizeID(targetID)
 	if err != nil {
 		return Receipt{}, err
 	}
-	exists := findEntry(entries, change.ID) != nil
-	switch change.Action {
-	case ActionAdd:
-		if exists {
-			return Receipt{}, fmt.Errorf("memory: 条目 %q 已存在；要改内容请用 action=update", change.ID)
-		}
-		if len(entries) >= MaxEntries {
-			return Receipt{}, fmt.Errorf("memory: %s 记忆已有 %d 条（上限 %d）；请先 remove 过时条目，不要靠丢弃新记忆",
-				change.Scope, len(entries), MaxEntries)
-		}
-	case ActionUpdate, ActionRemove:
-		if !exists {
-			return Receipt{}, fmt.Errorf("%w: %s（%s 作用域）", ErrNotFound, change.ID, change.Scope)
-		}
+	trimmedRef := strings.TrimSpace(ref)
+	if trimmedRef == "" {
+		return Receipt{}, errors.New("memory: ref 不能为空")
 	}
 
-	highest := uint64(0)
-	for _, row := range rows {
-		if row.Seq > highest {
-			highest = row.Seq
+	ledger := LedgerPath(base, normalized)
+	markdown := MarkdownPath(base, normalized)
+	mutex := lockFor(ledger)
+	mutex.Lock()
+	defer mutex.Unlock()
+
+	var receipt Receipt
+	lockErr := storeroot.WithFileLock(ctx, LockPath(base, normalized), func() error {
+		rows, err := readRowsForAppend(ledger)
+		if err != nil {
+			return err
+		}
+		entries, err := Fold(rows)
+		if err != nil {
+			return err
+		}
+		target := findEntry(entries, id)
+		if target == nil {
+			return fmt.Errorf("%w: %s（%s 作用域）", ErrNotFound, id, normalized)
+		}
+		for _, existingRef := range target.Refs {
+			if existingRef == trimmedRef {
+				rendered := Render(normalized, entries)
+				receipt = Receipt{
+					Scope:    normalized,
+					ID:       id,
+					Action:   ActionUpdate,
+					Seq:      target.Seq,
+					Entries:  len(entries),
+					Bytes:    len(rendered),
+					Ledger:   ledger,
+					Markdown: markdown,
+				}
+				return nil
+			}
+		}
+		highest := uint64(0)
+		for _, row := range rows {
+			if row.Seq > highest {
+				highest = row.Seq
+			}
+		}
+		seq := highest + 1
+		newRefs := normalizeRefs(append(append([]string(nil), target.Refs...), trimmedRef))
+		row := entryToUpdateRow(*target, seq, time.Now().UTC(), "append_ref_only")
+		row.Refs = newRefs
+
+		encoded, err := json.Marshal(row)
+		if err != nil {
+			return fmt.Errorf("memory: 编码追加 ref 行失败: %w", err)
+		}
+		if err := appendRow(ledger, encoded); err != nil {
+			return err
+		}
+		rows = append(rows, row)
+		entries, err = Fold(rows)
+		if err != nil {
+			return err
+		}
+		rendered := Render(normalized, entries)
+		if err := storeroot.WriteAtomic(markdown, []byte(rendered), 0o600); err != nil {
+			return err
+		}
+		if err := writeIndexAtomic(base, normalized, entries); err != nil {
+			return err
+		}
+		receipt = Receipt{
+			Scope:    normalized,
+			ID:       id,
+			Action:   ActionUpdate,
+			Seq:      seq,
+			Entries:  len(entries),
+			Bytes:    len(rendered),
+			Ledger:   ledger,
+			Markdown: markdown,
+		}
+		return nil
+	})
+	if lockErr != nil {
+		return Receipt{}, lockErr
+	}
+	return receipt, nil
+}
+
+// MarkNeedsRecheck 按条目 ID 或跨层 refs 前缀批量标脏 needs_recheck=true，
+// 返回本次新标脏的条目 ID 列表（升序）。
+func MarkNeedsRecheck(ctx context.Context, baseDir, scope string, refPrefixOrIDs []string) ([]string, error) {
+	normalized, err := NormalizeScope(scope)
+	if err != nil {
+		return nil, err
+	}
+	base := strings.TrimSpace(baseDir)
+	if base == "" {
+		return nil, fmt.Errorf("memory: %s 记忆缺少落点目录", normalized)
+	}
+	patterns := normalizeRefs(refPrefixOrIDs)
+	if len(patterns) == 0 {
+		return nil, nil
+	}
+
+	ledger := LedgerPath(base, normalized)
+	markdown := MarkdownPath(base, normalized)
+	mutex := lockFor(ledger)
+	mutex.Lock()
+	defer mutex.Unlock()
+
+	var marked []string
+	lockErr := storeroot.WithFileLock(ctx, LockPath(base, normalized), func() error {
+		rows, err := readRowsForAppend(ledger)
+		if err != nil {
+			return err
+		}
+		entries, err := Fold(rows)
+		if err != nil {
+			return err
+		}
+
+		matched := make([]Entry, 0)
+		for _, e := range entries {
+			if e.NeedsRecheck {
+				continue
+			}
+			if entryMatchesRefOrID(e, patterns) {
+				matched = append(matched, e)
+			}
+		}
+		if len(matched) == 0 {
+			return nil
+		}
+		sort.Slice(matched, func(i, j int) bool { return matched[i].ID < matched[j].ID })
+
+		highest := uint64(0)
+		for _, row := range rows {
+			if row.Seq > highest {
+				highest = row.Seq
+			}
+		}
+		now := time.Now().UTC()
+		for _, e := range matched {
+			highest++
+			row := entryToUpdateRow(e, highest, now, "mark_needs_recheck")
+			row.NeedsRecheck = true
+			encoded, err := json.Marshal(row)
+			if err != nil {
+				return fmt.Errorf("memory: 编码标脏行失败: %w", err)
+			}
+			if err := appendRow(ledger, encoded); err != nil {
+				return err
+			}
+			rows = append(rows, row)
+			marked = append(marked, e.ID)
+		}
+
+		entries, err = Fold(rows)
+		if err != nil {
+			return err
+		}
+		rendered := Render(normalized, entries)
+		if err := storeroot.WriteAtomic(markdown, []byte(rendered), 0o600); err != nil {
+			return err
+		}
+		return writeIndexAtomic(base, normalized, entries)
+	})
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	return marked, nil
+}
+
+func entryMatchesRefOrID(e Entry, patterns []string) bool {
+	for _, p := range patterns {
+		if e.ID == p {
+			return true
+		}
+		for _, ref := range e.Refs {
+			if ref == p || strings.HasPrefix(ref, p) {
+				return true
+			}
 		}
 	}
-	seq := highest + 1
-	var evidence []Evidence
-	if len(change.Evidence) > 0 {
-		evidence = append([]Evidence(nil), change.Evidence...)
+	return false
+}
+
+func entryToUpdateRow(e Entry, seq uint64, now time.Time, source string) Row {
+	var ev []Evidence
+	if len(e.Evidence) > 0 {
+		ev = append([]Evidence(nil), e.Evidence...)
 	}
-	row := Row{
-		Seq:        seq,
-		ID:         change.ID,
-		Action:     change.Action,
-		Title:      change.Title,
-		Body:       change.Body,
-		Tags:       change.Tags,
-		Source:     change.Source,
-		CreatedAt:  time.Now().UTC(),
-		Origin:     change.Origin,
-		DreamID:    change.DreamID,
-		Kind:       change.Kind,
-		Confidence: change.Confidence,
-		Evidence:   evidence,
+	return Row{
+		Seq:             seq,
+		ID:              e.ID,
+		Action:          ActionUpdate,
+		Title:           e.Title,
+		Body:            e.Body,
+		Tags:            append([]string(nil), e.Tags...),
+		Source:          source,
+		CreatedAt:       now,
+		Origin:          e.Origin,
+		DreamID:         e.DreamID,
+		ConsolidationID: e.ConsolidationID,
+		Kind:            e.Kind,
+		Confidence:      e.Confidence,
+		Evidence:        ev,
+		Time:            e.Time,
+		LineFrom:        e.LineFrom,
+		LineTo:          e.LineTo,
+		SourceRef:       e.SourceRef,
+		Revision:        e.Revision,
+		RevisedBy:       e.RevisedBy,
+		RevisionReason:  e.RevisionReason,
+		SourceKind:      e.SourceKind,
+		OrderKey:        e.OrderKey,
+		TermMask:        e.TermMask,
+		MinHash:         e.MinHash,
+		Activation:      e.Activation,
+		Refs:            append([]string(nil), e.Refs...),
+		NeedsRecheck:    e.NeedsRecheck,
 	}
-	encoded, err := json.Marshal(row)
-	if err != nil {
-		return Receipt{}, fmt.Errorf("memory: 编码账本行失败: %w", err)
+}
+
+// entryLineSpan 计算条目的确定性逻辑行跨度（至少 1 行）。
+func entryLineSpan(body string) uint64 {
+	trimmed := strings.TrimRight(body, "\n")
+	if trimmed == "" {
+		return 1
 	}
-	if err := appendRow(ledger, encoded); err != nil {
-		return Receipt{}, err
-	}
-	rows = append(rows, row)
-	entries, err = Fold(rows)
-	if err != nil {
-		// 刚写进去的行自己读不回来：账本已被这行污染，显式报错让人看见。
-		return Receipt{}, fmt.Errorf("memory: 追加后折叠失败（账本 %s 已写入 seq=%d）: %w", ledger, seq, err)
-	}
-	rendered := Render(change.Scope, entries)
-	markdown := MarkdownPath(base, change.Scope)
-	if err := storeroot.WriteAtomic(markdown, []byte(rendered), 0o600); err != nil {
-		return Receipt{}, fmt.Errorf("memory: 账本已追加 seq=%d，但渲染件 %s 写失败: %w", seq, markdown, err)
-	}
-	return Receipt{
-		Scope:    change.Scope,
-		ID:       change.ID,
-		Action:   change.Action,
-		Seq:      seq,
-		Entries:  len(entries),
-		Bytes:    len(rendered),
-		Ledger:   ledger,
-		Markdown: markdown,
-	}, nil
+	return uint64(strings.Count(trimmed, "\n") + 1)
 }
 
 // appendRow 追加一行账本（残尾已在 readRowsForAppend 里截掉，这里只负责写）。

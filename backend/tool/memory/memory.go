@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	storememory "github.com/RedHuang-0622/seelex/store/memory"
 )
 
@@ -115,9 +116,17 @@ func readSchema() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"scope": scopeSchema(),
 			"id":    map[string]interface{}{"type": "string", "description": "给了就读这一条的全文；不给就回一份有界索引（id/标题/标签/字节数）"},
+			"line_from": map[string]interface{}{
+				"type": "integer", "minimum": 1,
+				"description": "可选：按逻辑行号闭区间 [line_from, line_to] 读回相交条目的起始行号（含端点）",
+			},
+			"line_to": map[string]interface{}{
+				"type": "integer", "minimum": 1,
+				"description": "可选：按逻辑行号闭区间 [line_from, line_to] 读回相交条目的结束行号（含端点）",
+			},
 			"limit": map[string]interface{}{
 				"type": "integer", "minimum": 1, "maximum": MaxReadLimit,
-				"description": fmt.Sprintf("索引条数上限（缺省 %d，硬上限 %d）", DefaultReadLimit, MaxReadLimit),
+				"description": fmt.Sprintf("索引或区间读取条数上限（缺省 %d，硬上限 %d）", DefaultReadLimit, MaxReadLimit),
 			},
 		},
 		"required": []string{"scope"},
@@ -130,12 +139,34 @@ func searchSchema() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"scope": scopeSchema(),
 			"query": map[string]interface{}{"type": "string", "description": "检索词（ASCII 词 + 中文 2-gram，与上下文里的相关记忆同一套词法口径）"},
+			"line_from": map[string]interface{}{
+				"type": "integer", "minimum": 1,
+				"description": "可选：逻辑行号闭区间起始行（含端点），启用 2-adic 位图范围检索",
+			},
+			"line_to": map[string]interface{}{
+				"type": "integer", "minimum": 1,
+				"description": "可选：逻辑行号闭区间结束行（含端点），启用 2-adic 位图范围检索",
+			},
+			"contains": map[string]interface{}{
+				"type":        "string",
+				"description": "可选：范围检索的包含关键词（缺省回退使用 query）",
+			},
+			"kind": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{storememory.KindFact, storememory.KindDecision, storememory.KindPreference, storememory.KindGotcha, storememory.KindPointer},
+				"description": "可选：按记忆分类过滤",
+			},
+			"source_kind": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{string(dto.MemorySourceSession), string(dto.MemorySourceL1Promotion), string(dto.MemorySourceDotChat), string(dto.MemorySourceManagedWorker)},
+				"description": "可选：按记忆收敛来源类型过滤",
+			},
 			"limit": map[string]interface{}{
 				"type": "integer", "minimum": 1, "maximum": storememory.MaxSearchHits,
 				"description": fmt.Sprintf("返回条数上限（缺省 %d，硬上限 %d）", storememory.DefaultSearchHits, storememory.MaxSearchHits),
 			},
 		},
-		"required": []string{"scope", "query"},
+		"required": []string{"scope"},
 	}
 }
 
@@ -270,13 +301,15 @@ func DeleteHandler(port Port) func(context.Context, string) (string, error) {
 	}
 }
 
-// ReadHandler 返回 memory_read 的 handler（有 id 读单条全文，无 id 回有界索引）。
+// ReadHandler 返回 memory_read 的 handler（有 id 读单条全文；带 line_from/line_to 读区间；否则回有界索引）。
 func ReadHandler(port Port) func(context.Context, string) (string, error) {
 	return func(ctx context.Context, argsJSON string) (string, error) {
 		var input struct {
-			Scope string `json:"scope"`
-			ID    string `json:"id"`
-			Limit int    `json:"limit"`
+			Scope    string `json:"scope"`
+			ID       string `json:"id"`
+			LineFrom uint64 `json:"line_from"`
+			LineTo   uint64 `json:"line_to"`
+			Limit    int    `json:"limit"`
 		}
 		if err := decodeArgs(ToolRead, argsJSON, &input); err != nil {
 			return "", err
@@ -298,7 +331,7 @@ func ReadHandler(port Port) func(context.Context, string) (string, error) {
 				if entry.ID != normalized {
 					continue
 				}
-				return encodeResult(map[string]interface{}{
+				payload := map[string]interface{}{
 					"scope":  state.Scope,
 					"id":     entry.ID,
 					"title":  entry.Title,
@@ -307,7 +340,18 @@ func ReadHandler(port Port) func(context.Context, string) (string, error) {
 					"source": entry.Source,
 					"seq":    entry.Seq,
 					"bytes":  len(entry.Body),
-				})
+				}
+				if entry.LineFrom > 0 || entry.LineTo > 0 {
+					payload["line_from"] = entry.LineFrom
+					payload["line_to"] = entry.LineTo
+				}
+				if entry.Kind != "" {
+					payload["kind"] = entry.Kind
+				}
+				if entry.SourceKind != "" {
+					payload["source_kind"] = entry.SourceKind
+				}
+				return encodeResult(payload)
 			}
 			return "", fmt.Errorf("%s: %w: %s（%s 作用域，共 %d 条）",
 				ToolRead, storememory.ErrNotFound, id, state.Scope, len(state.Entries))
@@ -319,17 +363,54 @@ func ReadHandler(port Port) func(context.Context, string) (string, error) {
 		if limit > MaxReadLimit {
 			limit = MaxReadLimit
 		}
+		if input.LineFrom > 0 || input.LineTo > 0 {
+			matched, err := storememory.ReadLineRangeFromState(state, input.LineFrom, input.LineTo)
+			if err != nil {
+				return "", fmt.Errorf("%s: %w", ToolRead, err)
+			}
+			rows := make([]map[string]interface{}, 0, len(matched))
+			for index, entry := range matched {
+				if index >= limit {
+					break
+				}
+				rows = append(rows, map[string]interface{}{
+					"id":          entry.ID,
+					"title":       entry.Title,
+					"tags":        entry.Tags,
+					"body":        entry.Body,
+					"line_from":   entry.LineFrom,
+					"line_to":     entry.LineTo,
+					"kind":        entry.Kind,
+					"source_kind": entry.SourceKind,
+					"bytes":       len(entry.Body),
+				})
+			}
+			return encodeResult(map[string]interface{}{
+				"scope":     state.Scope,
+				"line_from": input.LineFrom,
+				"line_to":   input.LineTo,
+				"count":     len(matched),
+				"returned":  len(rows),
+				"truncated": len(rows) < len(matched),
+				"entries":   rows,
+			})
+		}
 		rows := make([]map[string]interface{}, 0, len(state.Entries))
 		for index, entry := range state.Entries {
 			if index >= limit {
 				break
 			}
-			rows = append(rows, map[string]interface{}{
+			item := map[string]interface{}{
 				"id":    entry.ID,
 				"title": entry.Title,
 				"tags":  entry.Tags,
 				"bytes": len(entry.Body),
-			})
+			}
+			if entry.LineFrom > 0 || entry.LineTo > 0 {
+				item["line_from"] = entry.LineFrom
+				item["line_to"] = entry.LineTo
+			}
+			rows = append(rows, item)
 		}
 		return encodeResult(map[string]interface{}{
 			"scope":     state.Scope,
@@ -341,13 +422,18 @@ func ReadHandler(port Port) func(context.Context, string) (string, error) {
 	}
 }
 
-// SearchHandler 返回 memory_search 的 handler。
+// SearchHandler 返回 memory_search 的 handler（支持传统词法检索与 2-adic 行号区间/分类过滤检索）。
 func SearchHandler(port Port) func(context.Context, string) (string, error) {
 	return func(ctx context.Context, argsJSON string) (string, error) {
 		var input struct {
-			Scope string `json:"scope"`
-			Query string `json:"query"`
-			Limit int    `json:"limit"`
+			Scope      string `json:"scope"`
+			Query      string `json:"query"`
+			LineFrom   uint64 `json:"line_from"`
+			LineTo     uint64 `json:"line_to"`
+			Contains   string `json:"contains"`
+			Kind       string `json:"kind"`
+			SourceKind string `json:"source_kind"`
+			Limit      int    `json:"limit"`
 		}
 		if err := decodeArgs(ToolSearch, argsJSON, &input); err != nil {
 			return "", err
@@ -360,6 +446,63 @@ func SearchHandler(port Port) func(context.Context, string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", ToolSearch, err)
 		}
+
+		useRangeSearch := input.LineFrom > 0 || input.LineTo > 0 ||
+			strings.TrimSpace(input.Contains) != "" ||
+			strings.TrimSpace(input.Kind) != "" ||
+			strings.TrimSpace(input.SourceKind) != ""
+
+		if useRangeSearch {
+			limit := input.Limit
+			if limit <= 0 {
+				limit = storememory.DefaultSearchHits
+			}
+			if limit > storememory.MaxSearchHits {
+				limit = storememory.MaxSearchHits
+			}
+			contains := strings.TrimSpace(input.Contains)
+			if contains == "" {
+				contains = strings.TrimSpace(input.Query)
+			}
+			q := dto.MemoryRangeQuery{
+				LineFrom:   input.LineFrom,
+				LineTo:     input.LineTo,
+				Contains:   contains,
+				Kind:       strings.TrimSpace(input.Kind),
+				SourceKind: dto.MemorySourceKind(strings.TrimSpace(input.SourceKind)),
+				Limit:      limit,
+			}
+			res, err := storememory.SearchInRangeState(state, q)
+			if err != nil {
+				return "", fmt.Errorf("%s: %w", ToolSearch, err)
+			}
+			rows := make([]map[string]interface{}, 0, len(res.Entries))
+			for _, entry := range res.Entries {
+				rows = append(rows, map[string]interface{}{
+					"id":          entry.ID,
+					"title":       entry.Title,
+					"tags":        entry.Tags,
+					"line_from":   entry.LineFrom,
+					"line_to":     entry.LineTo,
+					"kind":        entry.Kind,
+					"source_kind": entry.SourceKind,
+					"snippet":     storememory.Snippet(entry.Body, SnippetBytes),
+				})
+			}
+			return encodeResult(map[string]interface{}{
+				"scope":   state.Scope,
+				"query":   contains,
+				"count":   len(rows),
+				"entries": len(state.Entries),
+				"hits":    rows,
+				"stats": map[string]interface{}{
+					"blocks_total":    res.Stats.BlocksTotal,
+					"blocks_pruned":   res.Stats.BlocksPruned,
+					"entries_scanned": res.Stats.EntriesScanned,
+				},
+			})
+		}
+
 		hits, err := storememory.Search(state, input.Query, input.Limit)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", ToolSearch, err)

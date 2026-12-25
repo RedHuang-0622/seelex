@@ -27,7 +27,7 @@ import (
 	"text/template"
 )
 
-//go:embed assets/system/*.md assets/effort/*.md assets/subagent/*.md assets/dream/*.md
+//go:embed assets/system/*.md assets/effort/*.md assets/subagent/*.md assets/memory/*.md
 var files embed.FS
 
 // Entry 是提示词资产目录在外部目录里的入口文件（相对目录，用 / 分隔）：
@@ -102,11 +102,11 @@ type SubagentData struct {
 	Evidence        string
 }
 
-// DreamExtractData 是离线记忆巩固提示词模板的运行时事实。
-type DreamExtractData struct {
-	Scope        string
-	SessionCount int
-	Today        string
+// MemoryConsolidateData 是记忆系统 v2 异步收敛提示词模板的运行时事实。
+type MemoryConsolidateData struct {
+	Scope      string
+	SourceKind string
+	Today      string
 }
 
 func SystemIdentity() string { return read("assets/system/identity.md") }
@@ -142,9 +142,12 @@ func SubagentCharter(data SubagentData) string {
 	return SubagentSystemCharter() + "\n\n" + SubagentTaskPrompt(data)
 }
 
-// DreamExtract 渲染离线记忆巩固的提取提示词（assets/dream/extract.md）。
-func DreamExtract(data DreamExtractData) string {
-	return render("assets/dream/extract.md", data)
+// MemoryConsolidate 渲染记忆系统 v2 异步收敛提示词（assets/memory/consolidate.md）。
+func MemoryConsolidate(data MemoryConsolidateData) string {
+	if strings.TrimSpace(data.SourceKind) == "" {
+		data.SourceKind = "session"
+	}
+	return render("assets/memory/consolidate.md", data)
 }
 
 // Validate loads every production prompt and executes each template once.
@@ -167,10 +170,10 @@ func Validate() error {
 	if _, err := renderAsset("assets/subagent/task.md", SubagentData{}); err != nil {
 		return err
 	}
-	if _, err := renderAsset("assets/dream/extract.md", DreamExtractData{
-		Scope:        "project",
-		SessionCount: 1,
-		Today:        "2026-01-01",
+	if _, err := renderAsset("assets/memory/consolidate.md", MemoryConsolidateData{
+		Scope:      "project",
+		SourceKind: "session",
+		Today:      "2026-01-01",
 	}); err != nil {
 		return err
 	}

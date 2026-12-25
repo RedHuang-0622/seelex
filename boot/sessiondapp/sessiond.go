@@ -84,10 +84,9 @@ type SessiondOptions struct {
 	// ExtraToolRegistrars 由入口组合根（infra/sessiond 等）按二进制形态注入角色专属工具面，
 	// 避免共享内核包级 import 仅单侧使用的工具包（如 computer / websearch / schedule / agentprofile）。
 	ExtraToolRegistrars []func(runtime *assemble.Runtime, storePath string, table shared.RoleAssembly)
-	// DotMasterHook 与 DotDigestRefresher 由 boot/dotsessiondapp 注入 Dot 专属能力面，
+	// DotMasterHook 由 boot/dotsessiondapp 注入 Dot 专属能力面，
 	// 避免非 dot 入口（infra/sessiond）链接 store/dot、store/chatsession 与 backend/tool/dotchat（M6）。
-	DotMasterHook      DotMasterHook
-	DotDigestRefresher DotDigestRefresher
+	DotMasterHook DotMasterHook
 	// DotChildSessionPortFactory 只服务 dot-session 角色（B7）：下级会话端口实现是
 	// 派工账本，由 boot/dotsessiondapp 建；其它角色不读它。
 	DotChildSessionPortFactory DotChildSessionPortFactory
@@ -342,7 +341,6 @@ func (a *SessiondApp) Serve() error {
 		scope,
 		a.roleTable(),
 		a.applicationTurnContext,
-		a.opts.DotDigestRefresher,
 		ports,
 		workerPlugin,
 		a.opts.ExtraToolRegistrars...,

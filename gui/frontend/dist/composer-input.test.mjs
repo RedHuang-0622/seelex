@@ -3,7 +3,17 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const source = await readFile(new URL("./composer-input.js", import.meta.url), "utf8");
-const { clearSubmittedText, shouldRestoreDraft, isComposingEnter, isSigilInput, composerSubmitPlan, composerViewSwitch } = await import(
+const {
+  clearSubmittedText,
+  shouldRestoreDraft,
+  isComposingEnter,
+  isSigilInput,
+  composerSubmitPlan,
+  composerViewSwitch,
+  COMPOSER_ACTIVITY_THROTTLE_MS,
+  COMPOSER_ACTIVITY_EVENTS,
+  createComposerActivityReporter,
+} = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`
 );
 
@@ -283,4 +293,205 @@ test("app.js：composer 提交链只有一个入口，其它来源（图形视�
     3,
     "提交 RPC（sigil / 回执 / 带文档）各只在一处发起"
   );
+});
+
+// ── 输入框交互心跳（composer_activity）：15s 节流、零阻塞、可清理 ──────────
+
+function createFakeClockAndTimers(startMs = 1_700_000_000_000) {
+  let currentMs = startMs;
+  let nextID = 1;
+  const activeTimers = new Map();
+  return {
+    now: () => currentMs,
+    advance(ms) {
+      currentMs += ms;
+      for (const [id, entry] of Array.from(activeTimers.entries())) {
+        if (entry.fireAt <= currentMs) {
+          activeTimers.delete(id);
+          entry.fn();
+        }
+      }
+    },
+    setTimer(fn, ms) {
+      const id = nextID++;
+      activeTimers.set(id, { fn, fireAt: currentMs + ms });
+      return id;
+    },
+    clearTimer(id) {
+      activeTimers.delete(id);
+    },
+    activeTimerCount() {
+      return activeTimers.size;
+    },
+  };
+}
+
+function createFakeEventTarget() {
+  const listeners = new Map();
+  return {
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatch(type) {
+      for (const fn of listeners.get(type) ?? []) fn({ type });
+    },
+    listenerCount() {
+      let total = 0;
+      for (const set of listeners.values()) total += set.size;
+      return total;
+    },
+  };
+}
+
+test("composer_activity：15s 窗口内多次敲击仅上报 1 次，满 15s 后再次敲击才重新上报", () => {
+  assert.equal(COMPOSER_ACTIVITY_THROTTLE_MS, 15_000);
+  const clock = createFakeClockAndTimers();
+  const reports = [];
+  const reporter = createComposerActivityReporter({
+    onReport: (payload) => reports.push(payload),
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  // 第 0ms 首次输入：立即上报
+  assert.equal(reporter.notify({ sessionID: "sess-1", projectID: "proj-a" }), true);
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].type, "composer_activity");
+  assert.equal(reports[0].session_id, "sess-1");
+  assert.equal(reports[0].project_id, "proj-a");
+
+  // 15s 内连续多次敲击：全部节流抑制
+  clock.advance(1_000);
+  assert.equal(reporter.notify({ sessionID: "sess-1", projectID: "proj-a" }), false);
+  clock.advance(8_000);
+  assert.equal(reporter.notify({ sessionID: "sess-1", projectID: "proj-a" }), false);
+  clock.advance(5_999); // 累计 14_999ms
+  assert.equal(reporter.notify({ sessionID: "sess-1", projectID: "proj-a" }), false);
+  assert.equal(reports.length, 1, "15s 内多次输入只能上报一次");
+
+  // 满 15_000ms：下一次输入重新上报
+  clock.advance(1);
+  assert.equal(reporter.notify({ sessionID: "sess-1", projectID: "proj-a" }), true);
+  assert.equal(reports.length, 2, "超过 15s 后的下一次输入必须再次上报");
+
+  // 新窗口内再次抑制，再过 15s 再放行
+  clock.advance(14_999);
+  assert.equal(reporter.notify({ sessionID: "sess-1" }), false);
+  assert.equal(reports.length, 2);
+  clock.advance(1);
+  assert.equal(reporter.notify({ sessionID: "sess-1" }), true);
+  assert.equal(reports.length, 3);
+
+  reporter.dispose();
+  assert.equal(clock.activeTimerCount(), 0, "dispose 必须清理活跃定时器");
+});
+
+test("composer_activity：切换会话立即上报，缺失 sessionID 静默跳过", () => {
+  const clock = createFakeClockAndTimers();
+  const reports = [];
+  const reporter = createComposerActivityReporter({
+    onReport: (payload) => reports.push(payload),
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  assert.equal(reporter.notify({ sessionID: "" }), false);
+  assert.equal(reporter.notify({ sessionID: "   " }), false);
+  assert.equal(reports.length, 0);
+
+  assert.equal(reporter.notify({ sessionID: "sess-a" }), true);
+  clock.advance(2_000);
+  assert.equal(reporter.notify({ sessionID: "sess-b", dotID: "dot-1" }), true, "切到新会话不受旧会话节流窗口阻塞");
+  assert.equal(reports.length, 2);
+  assert.equal(reports[1].session_id, "sess-b");
+  assert.equal(reports[1].dot_id, "dot-1");
+
+  reporter.dispose();
+});
+
+test("composer_activity：bind 覆盖 typing/paste/composition 事件，dispose 彻底解绑并清定时器", () => {
+  const clock = createFakeClockAndTimers();
+  const target = createFakeEventTarget();
+  const reports = [];
+  const reporter = createComposerActivityReporter({
+    onReport: (payload) => reports.push(payload),
+    getContext: () => ({ sessionID: "sess-dom" }),
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  const unbind = reporter.bind(target);
+  assert.equal(target.listenerCount(), COMPOSER_ACTIVITY_EVENTS.length);
+
+  // 各类输入事件共享 15s 节流窗口
+  target.dispatch("keydown");
+  target.dispatch("input");
+  target.dispatch("paste");
+  target.dispatch("compositionstart");
+  target.dispatch("compositionupdate");
+  target.dispatch("compositionend");
+  assert.equal(reports.length, 1);
+
+  clock.advance(15_000);
+  target.dispatch("paste");
+  assert.equal(reports.length, 2);
+  assert.equal(clock.activeTimerCount(), 1);
+
+  // unbind 移除事件监听；dispose 清理定时器并永久停止上报
+  unbind();
+  assert.equal(target.listenerCount(), 0);
+  reporter.dispose();
+  assert.equal(clock.activeTimerCount(), 0);
+  clock.advance(20_000);
+  assert.equal(reporter.notify({ sessionID: "sess-dom" }), false, "dispose 后不得再上报");
+  assert.equal(reports.length, 2);
+});
+
+test("composer_activity：零阻塞——回调同步抛错或异步 reject 均不影响输入流程", async () => {
+  const clock = createFakeClockAndTimers();
+  const throwingReporter = createComposerActivityReporter({
+    onReport: () => { throw new Error("sync boom"); },
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+  assert.equal(throwingReporter.notify({ sessionID: "sess-1" }), true);
+  throwingReporter.dispose();
+
+  const rejectingReporter = createComposerActivityReporter({
+    onReport: () => Promise.reject(new Error("async boom")),
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+  assert.equal(rejectingReporter.notify({ sessionID: "sess-1" }), true);
+  // 等待微任务排空，确认不会触发未处理拒绝
+  await new Promise((resolve) => setImmediate(resolve));
+  rejectingReporter.dispose();
+});
+
+test("composer_activity：reset 清空节流状态与定时器，允许下一次立即上报", () => {
+  const clock = createFakeClockAndTimers();
+  const reports = [];
+  const reporter = createComposerActivityReporter({
+    onReport: (payload) => reports.push(payload),
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  assert.equal(reporter.notify({ sessionID: "sess-1" }), true);
+  assert.equal(clock.activeTimerCount(), 1);
+  reporter.reset();
+  assert.equal(clock.activeTimerCount(), 0);
+  assert.equal(reporter.notify({ sessionID: "sess-1" }), true);
+  assert.equal(reports.length, 2);
+  reporter.dispose();
 });

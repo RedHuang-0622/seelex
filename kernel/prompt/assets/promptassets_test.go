@@ -28,25 +28,24 @@ func TestPromptCompletionHarness(t *testing.T) {
 	}
 }
 
-func TestDreamExtractAssetValidationAndRender(t *testing.T) {
+func TestMemoryConsolidateAssetValidationAndRender(t *testing.T) {
 	if err := Validate(); err != nil {
 		t.Fatalf("Validate() failed: %v", err)
 	}
-	rendered := DreamExtract(DreamExtractData{
-		Scope:        "project",
-		SessionCount: 3,
-		Today:        "2026-11-24",
+	rendered := MemoryConsolidate(MemoryConsolidateData{
+		Scope:      "project",
+		SourceKind: "session",
+		Today:      "2026-12-25",
 	})
 	for _, want := range []string{
-		"scope=project",
-		"3 finished sessions",
-		"2026-11-24",
+		"project",
+		"session",
+		"2026-12-25",
 		"observed",
 		"inferred",
-		"evidence",
 	} {
 		if !strings.Contains(rendered, want) {
-			t.Fatalf("DreamExtract missing %q in:\n%s", want, rendered)
+			t.Fatalf("MemoryConsolidate missing %q in:\n%s", want, rendered)
 		}
 	}
 }

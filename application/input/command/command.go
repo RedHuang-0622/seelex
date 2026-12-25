@@ -52,7 +52,10 @@ type MutationDeps struct {
 	// SetPermission 切本会话权限模式；第二个返回值非空 = 输入是旧档位值且已折算，
 	// 回执要把折算如实报出来。
 	SetPermission func(value string) (effective string, foldedFrom string, err error)
-	Dream         func(context.Context, []string) (notice string, err error)
+	// Dream 为旧离线巩固命令保留一期兼容回调（优先走 Memory 转发）。
+	Dream func(context.Context, []string) (notice string, err error)
+	// Memory 处理记忆系统 v2 命令：consolidate | status | rollback <id> | pause | resume。
+	Memory func(context.Context, []string) (notice string, err error)
 }
 
 // Application registers the builtin read side of the command surface.
@@ -389,16 +392,103 @@ func (application *Application) mutationCommands() []contract.Command {
 			},
 		},
 		commandFunc{
-			name: "dream", description: "离线记忆巩固: /dream [--scope=project|global] [--dry-run] | status | rollback <dream_id>",
+			name: "memory", description: "记忆系统管理: /memory <consolidate|status|rollback <id>|pause|resume>",
 			execute: func(ctx context.Context, args []string) (contract.CommandResult, error) {
-				if deps.Dream == nil {
-					return contract.CommandResult{Notice: "Dream 功能未装配"}, nil
+				return executeMemoryCommand(ctx, deps.Memory, args)
+			},
+		},
+		commandFunc{
+			name: "dream", description: "[已弃用，请改用 /memory] 兼容转发至 /memory consolidate | status | rollback <id>",
+			execute: func(ctx context.Context, args []string) (contract.CommandResult, error) {
+				mapped := mapDreamArgsToMemory(args)
+				deprecationNotice := fmt.Sprintf("[已弃用] /dream 已迁移至 /memory（请改用 /memory %s）", strings.Join(mapped, " "))
+				if deps.Memory != nil {
+					res, err := executeMemoryCommand(ctx, deps.Memory, mapped)
+					if err != nil {
+						return res, err
+					}
+					res.Notice = joinNotice(deprecationNotice, res.Notice)
+					return res, nil
 				}
-				notice, err := deps.Dream(ctx, args)
-				return contract.CommandResult{Notice: notice}, err
+				if deps.Dream != nil {
+					notice, err := deps.Dream(ctx, args)
+					if err != nil {
+						return contract.CommandResult{Notice: notice}, err
+					}
+					return contract.CommandResult{Notice: joinNotice(deprecationNotice, notice)}, nil
+				}
+				return contract.CommandResult{Notice: joinNotice(deprecationNotice, "记忆收敛功能未装配")}, nil
 			},
 		},
 	}
+}
+
+const memoryCommandUsage = "用法: /memory <consolidate|status|rollback <consolidation_id>|pause|resume>"
+
+func executeMemoryCommand(ctx context.Context, handler func(context.Context, []string) (string, error), args []string) (contract.CommandResult, error) {
+	if len(args) == 0 {
+		return contract.CommandResult{Notice: memoryCommandUsage}, nil
+	}
+	sub := strings.ToLower(strings.TrimSpace(args[0]))
+	normalized := make([]string, len(args))
+	copy(normalized, args)
+	normalized[0] = sub
+
+	switch sub {
+	case "consolidate", "status", "pause", "resume":
+	case "rollback":
+		if len(normalized) < 2 || strings.TrimSpace(normalized[1]) == "" {
+			return contract.CommandResult{Notice: "用法: /memory rollback <consolidation_id>"}, nil
+		}
+	default:
+		return contract.CommandResult{Notice: fmt.Sprintf("未知子命令 %q；%s", args[0], memoryCommandUsage)}, nil
+	}
+
+	if handler == nil {
+		return contract.CommandResult{Notice: "记忆收敛功能未装配"}, nil
+	}
+	notice, err := handler(ctx, normalized)
+	return contract.CommandResult{Notice: notice}, err
+}
+
+// mapDreamArgsToMemory 将旧 /dream 参数映射为 /memory 子命令参数：
+//   - /dream [flags...]       -> /memory consolidate [flags...]
+//   - /dream status [...]     -> /memory status [...]
+//   - /dream rollback <id>    -> /memory rollback <id>
+func mapDreamArgsToMemory(args []string) []string {
+	if len(args) == 0 {
+		return []string{"consolidate"}
+	}
+	first := strings.TrimSpace(args[0])
+	lower := strings.ToLower(first)
+	switch {
+	case first == "" || strings.HasPrefix(first, "-"):
+		mapped := make([]string, 0, len(args)+1)
+		mapped = append(mapped, "consolidate")
+		mapped = append(mapped, args...)
+		return mapped
+	case lower == "status" || lower == "rollback" || lower == "consolidate":
+		mapped := make([]string, len(args))
+		copy(mapped, args)
+		mapped[0] = lower
+		return mapped
+	default:
+		mapped := make([]string, len(args))
+		copy(mapped, args)
+		return mapped
+	}
+}
+
+func joinNotice(head, body string) string {
+	head = strings.TrimSpace(head)
+	body = strings.TrimSpace(body)
+	if head == "" {
+		return body
+	}
+	if body == "" {
+		return head
+	}
+	return head + "\n" + body
 }
 
 type commandFunc struct {
