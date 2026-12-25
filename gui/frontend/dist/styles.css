@@ -954,21 +954,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   background: transparent;
   box-shadow: none;
 }
-.plan-card::before {
-  content: "";
-  position: absolute;
-  top: 10px;
-  left: -24px;
-  width: 7px;
-  height: 7px;
-  border: 1px solid var(--tick);
-  border-radius: 50%;
-  box-sizing: border-box;
-  background: var(--bg);
-}
-.plan-card.is-running::before { border-color: var(--tick-hot); background: var(--tick-hot); }
-.plan-card.is-ok::before { border-color: var(--status-done); background: var(--status-done); }
-.plan-card.is-err::before { border-color: var(--status-failed); background: var(--status-failed); }
+/* 左侧轨道小点（原 .message::before / .plan-card::before）已整体移除，保持对话与卡片左沿清爽。 */
 /* ---------- F-6 · 消息块 / 工具过程块的邻接圆角（融合 vs 分割）----------
    中介类由渲染层给出（components.js 的 blocksFuse / joinedAttrs）：交界处两侧圆角
    置 0、块间距归零 ⇒ 上下两块读起来是一块；融合组的**外侧角**不受影响，仍是基础
@@ -976,9 +962,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
    自全圆角、中间保留基础间距，正是"圆角相对"的形态。
    谁是块：llm 正文块 = .message（它的"框"长在 .message-body 上，user 气泡取
    --r-xl）；工具调用行 = .tool-run.tool-call-row。两者直接相邻，不再有外层轴卡。
-   D4 信号条：融合只作用于**顶 / 底圆角与间距**；`.message::before` / `.plan-card
-   ::before` 仍是按块各自画的信号点，按块保留（做成贯通竖条要把点改线，超出本次
-   融合口径）。 */
+   D4 信号条：融合只作用于**顶 / 底圆角与间距**；左侧小点已移除。 */
 .message.is-joined-above, .message.is-joined-both,
 .tool-run.is-joined-above, .tool-run.is-joined-both {
   margin-top: 0;
@@ -5556,7 +5540,7 @@ input[type="checkbox"].ui-switch:disabled {
 .command-hint { margin-top: 10px; color: var(--faint); font-size: 12px; text-align: center; }
 /* 补全候选是 composer 上方的独立浮层边界：候选数量只改变这层的高度，
    不参与表单排版，也不触发表单/对话的重排。 */
-.composer-suggestion-overlay { position: absolute; left: 0; right: 0; bottom: calc(100% + 7px); pointer-events: none; }
+.composer-suggestion-overlay { position: absolute; left: 0; right: 0; bottom: calc(100% + 7px); z-index: var(--layer-modal); pointer-events: none; }
 .inline-suggestions { position: relative; z-index: var(--layer-inflow); max-height: 290px; overflow-y: auto; padding: 6px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface-opaque); box-shadow: var(--shadow); pointer-events: auto; }
 .toast { position: fixed; z-index: var(--layer-toast); right: 18px; bottom: 18px; max-width: 380px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); color: var(--text-strong); background: var(--surface-2); box-shadow: var(--shadow); font-size: var(--text-sm); }
 
@@ -8644,7 +8628,7 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 .terminal-view.is-active { display: block; }
 /* 内边距压在 xterm 元素上：addon-fit 用「宿主尺寸 − xterm 内边距」算行列，
    放在宿主上会被算成可用空间而溢出。 */
-.terminal-view .xterm { height: 100%; padding: 6px 4px 4px 8px; }
+.terminal-view .xterm { height: 100%; padding: 6px 8px 4px 14px; }
 /* 视口底色跟随终端主题（xterm.css 的 #000 由更高特异性覆盖，不用 !important） */
 .terminal-body .xterm .xterm-viewport { background-color: transparent; }
 

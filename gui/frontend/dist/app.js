@@ -6453,17 +6453,22 @@ function skinPreviewStyle(skinId, mode) {
 // syncWindowAppearance 把"当前皮肤 + 自定义背景状态 → 窗口材质"经责任链确认后交给 Go 落盘。
 // 窗口透明/亚克力只能在建窗时设（Wails 无运行时开关），所以这一步只写设置；
 // 当启用自定义背景图/动图时，窗口回退 opaque 以确保正文清晰可读，清除背景后再恢复皮肤材质。
+let inFlightWindowAppearanceKey = "";
+
 async function syncWindowAppearance() {
   const skinId = themeController?.current()?.skin?.id || "";
   const hasWallpaper = Boolean(wallpaperController?.getState?.().hasWallpaper);
   const treatment = hasWallpaper ? WINDOW_TREATMENT_OPAQUE : resolveWindowTreatment(skinId);
   const key = `${skinId}:${treatment}`;
-  if (key === lastWindowAppearanceKey) return;
+  if (key === lastWindowAppearanceKey || key === inFlightWindowAppearanceKey) return;
+  inFlightWindowAppearanceKey = key;
   try {
     await invoke("SetWindowAppearance", skinId, treatment);
     lastWindowAppearanceKey = key;
   } catch {
     // 桥未就绪（浏览器预览 / headless）或宿主不落盘：换肤本身不受影响，下次回流再试。
+  } finally {
+    if (inFlightWindowAppearanceKey === key) inFlightWindowAppearanceKey = "";
   }
 }
 
@@ -6895,6 +6900,11 @@ function fileRefIndexStale() {
 
 async function ensureFileRefIndex() {
   const root = client.current()?.current_workspace?.root_path || "";
+  if (!root) {
+    fileRefIndex = [];
+    fileRefIndexRoot = "";
+    return fileRefIndex;
+  }
   if (!fileRefIndexStale()) return fileRefIndex;
   if (fileRefIndexLoading) return fileRefIndexLoading;
   fileRefIndexLoading = invoke("WorkspaceTree", "", FILE_REF_TREE_DEPTH)
@@ -6904,9 +6914,9 @@ async function ensureFileRefIndex() {
       return fileRefIndex;
     })
     .catch(error => {
-      // 索引是增强面：拉取失败只是"没有候选"，不打断输入（非法路径也进不了引用）。
-      // 失败不记 root（下一次需要时再试一次），也不清掉上一次的索引。
-      showToast(error);
+      // 索引是增强面：未绑定工作区等情况静默返回空索引，不弹底层 RPC 报错打断输入。
+      const msg = String(error?.message || error || "");
+      if (!/no workspace bound/i.test(msg)) showToast(error);
       return fileRefIndex;
     })
     .finally(() => { fileRefIndexLoading = null; });
@@ -6990,8 +7000,16 @@ function renderFilePickerResults() {
 // 内联面板的 `@` 分支：候选只来自已加载索引（首次为空时补一次），**不调 Bridge**
 // （后端的 Suggestions 表里没有 `@`——它不是前缀）。
 function renderFileReferenceSuggestions(request, query) {
-  const items = fileReferenceCandidates(fileRefIndex, query, FILE_REF_CANDIDATE_LIMIT);
   if (request !== state.inlineRequest) return;
+  const hasWorkspace = Boolean(client.current()?.current_workspace?.root_path);
+  if (!hasWorkspace) {
+    state.inlineSuggestions = [];
+    state.inlineSelected = 0;
+    elements["inline-suggestions"].classList.remove("hidden");
+    renderSuggestionList(elements["inline-suggestions"], [], 0, FILE_REF_TRIGGER, FILE_REF_CANDIDATE_LIMIT, "当前会话未绑定项目工作区，绑定项目后可用 @ 引用文件");
+    return;
+  }
+  const items = fileReferenceCandidates(fileRefIndex, query, FILE_REF_CANDIDATE_LIMIT);
   state.inlineSuggestions = fileReferenceRows(items);
   state.inlineSelected = Math.min(state.inlineSelected, Math.max(state.inlineSuggestions.length - 1, 0));
   elements["inline-suggestions"].classList.toggle("hidden", state.inlineSuggestions.length === 0);
@@ -8236,6 +8254,16 @@ for (const [modalID, close] of [["runtime-modal", closeRuntime], ["command-modal
     if (event.target === elements[modalID]) close();
   });
 }
+
+// 全局 Esc 关闭命令面板（即使焦点移出弹窗内部也能一键关闭）。
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  if (elements["command-modal"] && !elements["command-modal"].classList.contains("hidden")) {
+    event.preventDefault();
+    closeCommandPalette();
+    elements.prompt?.focus();
+  }
+});
 
 elements["node-detail-close"].addEventListener("click", closeNodeDetail);
 

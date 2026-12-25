@@ -118,6 +118,9 @@ export function createWorkTreeView(container, options = {}) {
 // renderWorkTreeHTML 渲染整棵展开树（根列表 + 已展开子级递归）。
 export function renderWorkTreeHTML(rootEntries, state) {
   const rows = renderLevel(rootEntries, state, 0, []);
+  if (state.error && /no workspace bound/i.test(state.error)) {
+    return '<div class="worktree-empty">当前会话尚未绑定本地项目工作区，选择或新建项目后即可浏览文件树。</div>';
+  }
   const error = state.error
     ? `<div class="worktree-error">${escapeHtml(state.error)}</div>`
     : "";

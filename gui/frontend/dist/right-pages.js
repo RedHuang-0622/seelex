@@ -892,6 +892,9 @@ export function createRightPages(options = {}) {
       entry.tab.setAttribute("aria-selected", String(on));
       entry.body.hidden = !on;
     }
+    if (active?.tab && typeof active.tab.scrollIntoView === "function") {
+      active.tab.scrollIntoView({ inline: "nearest", block: "nearest" });
+    }
     const guideNode = ensureGuide();
     if (guideNode) {
       const wasHidden = Boolean(guideNode.hidden);

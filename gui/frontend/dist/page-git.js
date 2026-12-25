@@ -427,7 +427,13 @@ export function mount(host, ports = { invoke: invokeBridge }) {
   function renderRepoError(error) {
     repoTabs.innerHTML = "";
     repoTabs.classList.add("is-hidden");
-    const message = escapeHtml(error?.message || String(error));
+    const raw = error?.message || String(error);
+    if (/no workspace bound/i.test(raw)) {
+      logHost.innerHTML = '<div class="git-log-empty">当前会话尚未绑定本地项目工作区，选择或新建项目后即可查看 Git 提交历史。</div>';
+      changesHost.innerHTML = '<div class="changes-empty">绑定本地项目工作区后即可查看工作区更改。</div>';
+      return;
+    }
+    const message = escapeHtml(raw);
     logHost.innerHTML = `<div class="git-log-error">${message}</div>`;
     changesHost.innerHTML = "";
   }
@@ -459,6 +465,10 @@ export function mount(host, ports = { invoke: invokeBridge }) {
       return;
     }
     if (logView.error) {
+      if (/no workspace bound/i.test(logView.error)) {
+        logHost.innerHTML = '<div class="git-log-empty">当前会话尚未绑定本地项目工作区，选择或新建项目后即可查看 Git 提交历史。</div>';
+        return;
+      }
       logHost.innerHTML = `<div class="git-log-error">${escapeHtml(logView.error)}</div>`;
       return;
     }
@@ -475,6 +485,10 @@ export function mount(host, ports = { invoke: invokeBridge }) {
       return;
     }
     if (changesView.error) {
+      if (/no workspace bound/i.test(changesView.error)) {
+        changesHost.innerHTML = '<div class="changes-empty">绑定本地项目工作区后即可查看工作区更改。</div>';
+        return;
+      }
       changesHost.innerHTML = `<div class="changes-error">${escapeHtml(changesView.error)}</div>`;
       return;
     }
@@ -506,7 +520,13 @@ export function mount(host, ports = { invoke: invokeBridge }) {
     },
     onError: error => {
       if (destroyed) return;
-      const message = escapeHtml(error?.message || String(error));
+      const raw = error?.message || String(error);
+      if (/no workspace bound/i.test(raw)) {
+        logHost.innerHTML = '<div class="git-log-empty">当前会话尚未绑定本地项目工作区，选择或新建项目后即可查看 Git 提交历史。</div>';
+        changesHost.innerHTML = '<div class="changes-empty">绑定本地项目工作区后即可查看工作区更改。</div>';
+        return;
+      }
+      const message = escapeHtml(raw);
       logHost.innerHTML = `<div class="git-log-error">${message}</div>`;
       changesHost.innerHTML = `<div class="changes-error">${message}</div>`;
     }

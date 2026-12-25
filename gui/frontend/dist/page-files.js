@@ -316,7 +316,12 @@ export function mount(host, ports = { invoke: invokeBridge }) {
       else paintSelection();
     },
     onError: error => {
-      treeHost.innerHTML = `<div class="worktree-error">${escapeHtml(error?.message || String(error))}</div>`;
+      const raw = error?.message || String(error);
+      if (/no workspace bound/i.test(raw)) {
+        treeHost.innerHTML = '<div class="worktree-empty">当前会话尚未绑定本地项目工作区，选择或新建项目后即可浏览文件树。</div>';
+        return;
+      }
+      treeHost.innerHTML = `<div class="worktree-error">${escapeHtml(raw)}</div>`;
     }
   });
 

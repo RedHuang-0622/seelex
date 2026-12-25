@@ -165,6 +165,10 @@ export function createGitLogView(container, options = {}) {
       return;
     }
     if (current.error) {
+      if (/no workspace bound/i.test(current.error)) {
+        container.innerHTML = '<div class="git-log-empty">当前会话尚未绑定本地项目工作区，选择或新建项目后即可查看 Git 提交历史。</div>';
+        return;
+      }
       container.innerHTML = `<div class="git-log-error">${escapeHtml(current.error)}</div>`;
       return;
     }
