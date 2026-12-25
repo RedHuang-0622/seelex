@@ -152,8 +152,10 @@ func systemPromptPriority(kind string) int {
 		return 2
 	case "instructions":
 		return 3
-	default:
+	case "interactive":
 		return 4
+	default:
+		return 5
 	}
 }
 

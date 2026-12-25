@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Seelex 对话排版与无框 HTML 沙盒演示</title>
+  <link rel="stylesheet" href="../dist/styles.css" />
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+    }
+    .demo-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 10px 20px;
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in srgb, var(--panel) 92%, transparent);
+      backdrop-filter: blur(8px);
+    }
+    .demo-toolbar strong {
+      font-size: 13px;
+      color: var(--text-strong);
+      margin-right: auto;
+    }
+    .demo-btn {
+      padding: 5px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r-md);
+      background: var(--surface);
+      color: var(--text);
+      font: 12px var(--font-ui);
+      cursor: pointer;
+    }
+    .demo-btn:hover {
+      background: var(--surface-2);
+    }
+    .demo-btn.is-active {
+      border-color: var(--status-info);
+      color: var(--text-strong);
+    }
+    .demo-wrap {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 28px 24px 64px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+    .demo-settings-card {
+      padding: 14px 16px;
+      border: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+      border-radius: var(--r-xl);
+      background: color-mix(in srgb, var(--surface) 55%, transparent);
+    }
+    .demo-settings-card .settings-group-title {
+      margin: 0 0 8px;
+      font-size: 12px;
+      color: var(--faint);
+    }
+    .demo-settings-card .settings-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .demo-settings-card .settings-row-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-strong);
+    }
+    .demo-settings-card .settings-row-desc {
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    #interactive-mode-status {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--status-info);
+    }
+    .demo-chat {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+    .demo-note {
+      font-size: 12px;
+      color: var(--faint);
+    }
+  </style>
+</head>
+<body>
+  <header class="demo-toolbar">
+    <strong>Seelex 对话排版 · 无框 HTML 沙盒 · 交互模式演示</strong>
+    <button id="toggle-theme" class="demo-btn" type="button">切换浅色/深色</button>
+    <button id="toggle-loading" class="demo-btn" type="button">预览加载态 (active)</button>
+    <button id="toggle-defer" class="demo-btn" type="button">预览流式占位 (defer)</button>
+  </header>
+
+  <main class="demo-wrap">
+    <section class="demo-settings-card" aria-label="设置演示">
+      <div class="settings-group-title">设置 → Agent 与记忆 → 对话与交互</div>
+      <div class="settings-row">
+        <div>
+          <div class="settings-row-title">交互模式</div>
+          <div class="settings-row-desc">开启后鼓励 Agent 优先使用 HTML 沙盒输出图表、示意图、对比面板与可交互视图，融入对话正文展示。</div>
+          <div id="interactive-mode-status"></div>
+        </div>
+        <input id="interactive-mode-enabled-setting" type="checkbox" class="ui-switch" aria-label="交互模式" />
+      </div>
+    </section>
+
+    <section class="demo-chat" id="chat-root" aria-label="对话演示"></section>
+    <p class="demo-note">注：本页直接使用仓库内真实的 <code>styles.css</code>、<code>markdown.js</code>、<code>html-embed.js</code> 与 <code>embed-theme.js</code>；Dot（IM 通道）会话不会注入交互模式提示词。</p>
+  </main>
+
+  <script type="module">
+    import { renderMarkdown } from "../dist/markdown.js";
+    import { createEmbedThemeRelay } from "../dist/embed-theme.js";
+    import { INTERACTIVE_MODE_STORAGE_KEY, parseInteractiveMode } from "../dist/html-embed.js";
+
+    const userText = "帮我对比一下重构前后的首屏加载耗时分布，并画个融入对话的交互图。";
+    const assistantMarkdown = [
+      "重构后首屏耗时明显收敛，主线程阻塞从 `412ms` 降到 `168ms`。主要改进来自两处：",
+      "",
+      "### 核心改动",
+      "- **按需挂载沙盒帧**：流式输出期间不重建 `<iframe>`，定稿后一次交叉淡入。",
+      "- **移除重型卡片边框**：标题、说明和源码入口退居背景，视觉直接融入正文。",
+      "",
+      "```seelex-html title=\"首屏阶段耗时对比（可点击柱条高亮）\" height=230 interactive=1",
+      "<style>",
+      "  .bars{display:grid;gap:10px;padding:6px 0}",
+      "  .row{display:grid;grid-template-columns:88px 1fr 64px;align-items:center;gap:10px;cursor:pointer;padding:4px 6px;border-radius:8px;transition:background-color .15s ease}",
+      "  .row:hover,.row.is-active{background:var(--sx-surface-2)}",
+      "  .label{color:var(--sx-text-soft);font-size:12px}",
+      "  .track{height:10px;border-radius:999px;background:var(--sx-surface-2);overflow:hidden;position:relative}",
+      "  .fill{height:100%;border-radius:999px;transition:opacity .15s ease}",
+      "  .val{font:12px var(--sx-font-mono);color:var(--sx-text);text-align:right;font-variant-numeric:tabular-nums}",
+      "  .hint{margin-top:8px;font-size:12px;color:var(--sx-muted)}",
+      "</style>",
+      "<div class='bars'>",
+      "  <div class='row is-active' data-name='样式与布局 (140ms → 62ms)'><span class='label'>样式与布局</span><div class='track'><div class='fill' style='width:34%;background:var(--sx-ok)'></div></div><span class='val'>62ms</span></div>",
+      "  <div class='row' data-name='脚本解析 (182ms → 74ms)'><span class='label'>脚本解析</span><div class='track'><div class='fill' style='width:42%;background:var(--sx-info)'></div></div><span class='val'>74ms</span></div>",
+      "  <div class='row' data-name='帧挂载 (90ms → 32ms)'><span class='label'>帧挂载</span><div class='track'><div class='fill' style='width:18%;background:var(--sx-accent)'></div></div><span class='val'>32ms</span></div>",
+      "</div>",
+      "<div class='hint' id='hint'>当前选中：样式与布局 (140ms → 62ms)</div>",
+      "<script>",
+      "  const hint=document.getElementById('hint');",
+      "  document.querySelectorAll('.row').forEach(r=>r.addEventListener('click',()=>{",
+      "    document.querySelectorAll('.row').forEach(x=>x.classList.remove('is-active'));",
+      "    r.classList.add('is-active');",
+      "    hint.textContent='当前选中：'+r.dataset.name;",
+      "  }));",
+      "<\/script>",
+      "```",
+      "",
+      "| 指标 | 重构前 | 重构后 | 变化 |",
+      "| :--- | ---: | ---: | ---: |",
+      "| 首屏总耗时 | 412ms | 168ms | -59% |",
+      "| 沙盒闪烁次数 | 7 次 | 0 次 | 消除 |",
+      "| 帧切换 CLS | 0.08 | 0.00 | 零抖动 |",
+      "",
+      "> 提示：悬停在图形上方或下方可以看到弱化的「沙箱渲染 · 不联网 · 可驱动会话」和「查看源码」入口。"
+    ].join("\n");
+
+    const chatRoot = document.getElementById("chat-root");
+    chatRoot.innerHTML = `
+      <article class="message user">
+        <div class="message-user-cluster">
+          <div class="message-body">${renderMarkdown(userText)}</div>
+        </div>
+      </article>
+      <article class="message assistant">
+        <div class="message-body">${renderMarkdown(assistantMarkdown, { embedKeyPrefix: "demo-1" })}</div>
+      </article>
+    `;
+
+    const themeRelay = createEmbedThemeRelay();
+    themeRelay.start();
+    setTimeout(() => themeRelay.broadcast(), 120);
+
+    const toggleTheme = document.getElementById("toggle-theme");
+    toggleTheme.addEventListener("click", () => {
+      const root = document.documentElement;
+      root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+      themeRelay.broadcast();
+    });
+
+    const embedBody = document.querySelector("[data-embed-body]");
+    const loadingText = document.querySelector("[data-embed-loading-text]");
+    const btnActive = document.getElementById("toggle-loading");
+    const btnDefer = document.getElementById("toggle-defer");
+
+    function setLoadingMode(mode) {
+      btnActive.classList.toggle("is-active", mode === "active");
+      btnDefer.classList.toggle("is-active", mode === "defer");
+      if (!embedBody) return;
+      if (!mode) {
+        embedBody.removeAttribute("data-embed-loading");
+        embedBody.removeAttribute("aria-busy");
+        if (loadingText) loadingText.textContent = "";
+      } else {
+        embedBody.setAttribute("data-embed-loading", mode);
+        embedBody.setAttribute("aria-busy", "true");
+        if (loadingText) loadingText.textContent = mode === "defer" ? "等待内容稳定" : "正在渲染图形";
+      }
+    }
+
+    btnActive.addEventListener("click", () => {
+      setLoadingMode(embedBody?.getAttribute("data-embed-loading") === "active" ? "" : "active");
+    });
+    btnDefer.addEventListener("click", () => {
+      setLoadingMode(embedBody?.getAttribute("data-embed-loading") === "defer" ? "" : "defer");
+    });
+
+    const checkbox = document.getElementById("interactive-mode-enabled-setting");
+    const status = document.getElementById("interactive-mode-status");
+    function syncMode(on) {
+      checkbox.checked = on;
+      status.textContent = on ? "已开启：Agent 将更积极地输出融入对话的沙盒可视化内容（演示模式，本地偏好）" : "已关闭";
+    }
+    let stored = false;
+    try { stored = parseInteractiveMode(localStorage.getItem(INTERACTIVE_MODE_STORAGE_KEY)); } catch {}
+    syncMode(stored);
+    checkbox.addEventListener("change", () => {
+      const on = checkbox.checked;
+      try { localStorage.setItem(INTERACTIVE_MODE_STORAGE_KEY, on ? "on" : "off"); } catch {}
+      syncMode(on);
+    });
+  </script>
+</body>
+</html>

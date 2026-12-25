@@ -8,7 +8,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { hydrateMermaid, MERMAID_VENDOR_SRC } from "./mermaid-diagram.js";
+import {
+  hydrateMermaid,
+  openMermaidViewer,
+  closeMermaidViewer,
+  mermaidViewerOpen,
+  MERMAID_VENDOR_SRC
+} from "./mermaid-diagram.js";
 
 function fakeDiagram(source, { state = "" } = {}) {
   const code = { textContent: source };
@@ -141,4 +147,86 @@ test("没有可水合的 root 时安全返回（调用方不必判空）", async
   resetGlobals();
   assert.equal(await hydrateMermaid(null), 0);
   assert.equal(await hydrateMermaid({}), 0);
+});
+
+test("mermaid 查看器：支持缩放、拖拽平移、重置与 Escape 关闭", () => {
+  resetGlobals();
+  const listeners = new Map();
+  const makeEl = tag => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      textContent: "",
+      innerHTML: "",
+      style: {},
+      attributes: new Map(),
+      children: [],
+      listeners: new Map(),
+      classList: {
+        set: new Set(),
+        add(v) { this.set.add(v); },
+        remove(v) { this.set.delete(v); },
+        contains(v) { return this.set.has(v); }
+      },
+      setAttribute(k, v) { this.attributes.set(k, String(v)); },
+      getAttribute(k) { return this.attributes.get(k); },
+      append(...nodes) { this.children.push(...nodes); },
+      appendChild(n) { this.children.push(n); return n; },
+      addEventListener(type, fn) {
+        const list = this.listeners.get(type) || [];
+        list.push(fn);
+        this.listeners.set(type, list);
+      },
+      fire(type, event = {}) {
+        for (const fn of this.listeners.get(type) || []) fn(event);
+      },
+      remove() { this.removed = true; },
+      focus() {}
+    };
+    return el;
+  };
+  const body = makeEl("body");
+  globalThis.document = {
+    body,
+    activeElement: null,
+    createElement: makeEl,
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    removeEventListener(type) { listeners.delete(type); }
+  };
+
+  assert.equal(mermaidViewerOpen(), false);
+  const close = openMermaidViewer("<svg></svg>", { title: "架构图" });
+  assert.equal(mermaidViewerOpen(), true);
+
+  const overlay = body.children[0];
+  const [toolbar, stage] = overlay.children;
+  const content = stage.children[0];
+  const zoomOutBtn = toolbar.children[1];
+  const zoomLabel = toolbar.children[2];
+  const zoomInBtn = toolbar.children[3];
+  const resetBtn = toolbar.children[4];
+
+  assert.equal(zoomLabel.textContent, "100%");
+  zoomInBtn.fire("click");
+  assert.equal(zoomLabel.textContent, "125%");
+  assert.equal(content.style.transform, "translate(0px, 0px) scale(1.25)");
+
+  stage.fire("pointerdown", { button: 0, clientX: 10, clientY: 20, pointerId: 1 });
+  assert.equal(stage.classList.contains("is-dragging"), true);
+  stage.fire("pointermove", { clientX: 60, clientY: 50 });
+  assert.equal(content.style.transform, "translate(50px, 30px) scale(1.25)");
+  stage.fire("pointerup", { pointerId: 1 });
+  assert.equal(stage.classList.contains("is-dragging"), false);
+
+  zoomOutBtn.fire("click");
+  assert.equal(zoomLabel.textContent, "100%");
+
+  resetBtn.fire("click");
+  assert.equal(content.style.transform, "translate(0px, 0px) scale(1)");
+
+  listeners.get("keydown")?.({ key: "Escape" });
+  assert.equal(mermaidViewerOpen(), false);
+  close();
+  assert.equal(mermaidViewerOpen(), false);
+  closeMermaidViewer();
 });

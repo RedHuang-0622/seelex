@@ -90,6 +90,7 @@ import { inputIndexSignature as inputIndexSignatureOf } from "./conversation-whe
 import { branchOriginModel } from "./branch-origin.js";
 import { createEmbedActionGate, resolveEmbedAction } from "./embed-bridge.js";
 import { createEmbedThemeRelay } from "./embed-theme.js";
+import { INTERACTIVE_MODE_STORAGE_KEY, parseInteractiveMode } from "./html-embed.js";
 import { createTrajectoryView } from "./trajectory-view.js";
 import { buildTrajectory } from "./trajectory.js";
 import { createComposerKnobs, REASONING_EFFORT_LEVELS, REASONING_EFFORT_LABELS } from "./composer-knobs.js";
@@ -282,6 +283,7 @@ const elements = Object.fromEntries([
   "runtime-modal", "runtime-close", "settings-button", "settings-page", "settings-close", "settings-nav", "settings-search-input", "settings-account-overview", "settings-account-add-btn", "settings-diag-version", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status",   "theme-picker", "mode-picker", "icon-set-picker", "icon-override-workbench", "icon-settings-status", "wallpaper-stage", "wallpaper-ambient", "wallpaper-image", "wallpaper-video", "wallpaper-workbench", "wallpaper-dropzone", "wallpaper-file-input", "wallpaper-upload-btn", "wallpaper-clear-btn", "wallpaper-status", "wallpaper-blur-range", "wallpaper-blur-value", "wallpaper-scrim-range", "wallpaper-scrim-value", "wallpaper-panel-range", "wallpaper-panel-value", "wallpaper-fit-group", "inline-suggestions",
   "tool-record-enabled-setting", "tool-record-setting-status",
   "live-diag-probe-setting-section", "live-diag-probe-enabled-setting",
+  "interactive-mode-enabled-setting", "interactive-mode-status",
   "command-modal", "command-close", "command-triggers", "command-search", "command-results",
   // 文件引用（J-1b）：草稿 chip 条 + `+` 加号的候选面板。
   "composer-file-refs", "file-button", "composer-file-picker", "composer-file-close", "composer-file-search", "composer-file-results",
@@ -1228,6 +1230,51 @@ elements["live-diag-probe-enabled-setting"]?.addEventListener("change", event =>
     // 存储失败时仍立即应用本次显隐；下次启动回到默认显示。
   }
   mountLiveDiagProbe();
+});
+
+// 交互模式：控制是否激励 Agent 在对话中主动输出融入正文的 seelex-html 沙盒可视化内容。
+// 本地存储保存用户偏好；宿主支持 SetInteractiveMode 时立即同步到后端提示词层。
+function readStoredInteractiveMode() {
+  try {
+    return parseInteractiveMode(localStorage.getItem(INTERACTIVE_MODE_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+async function applyInteractiveMode(enabled, { silent = false } = {}) {
+  const on = Boolean(enabled);
+  const checkbox = elements["interactive-mode-enabled-setting"];
+  const status = elements["interactive-mode-status"];
+  if (checkbox) checkbox.checked = on;
+  try {
+    const api = bridgeAPI();
+    if (api && typeof api.SetInteractiveMode === "function") {
+      await api.SetInteractiveMode(on);
+      if (status) status.textContent = on ? "已开启：Agent 将更积极地输出沙盒可视化内容" : "";
+    } else if (status && !silent) {
+      status.textContent = on ? "已保存偏好（重启或连接后端后生效）" : "";
+    }
+  } catch (error) {
+    if (status) status.textContent = `同步失败：${error?.message || String(error)}`;
+  }
+}
+
+function mountInteractiveModeSetting() {
+  const on = readStoredInteractiveMode();
+  const checkbox = elements["interactive-mode-enabled-setting"];
+  if (checkbox) checkbox.checked = on;
+  if (on) void applyInteractiveMode(true, { silent: true });
+}
+
+elements["interactive-mode-enabled-setting"]?.addEventListener("change", event => {
+  const on = Boolean(event.target.checked);
+  try {
+    localStorage.setItem(INTERACTIVE_MODE_STORAGE_KEY, on ? "on" : "off");
+  } catch {
+    // 存储失败时仍尽量同步本次运行态。
+  }
+  void applyInteractiveMode(on);
 });
 
 // 顶栏即标题栏（exe 走 Wails `Frameless`，系统标题栏已经整条不存在）：
@@ -9327,6 +9374,7 @@ async function initialise() {
     elements["app-title"].textContent = info.title || "Seelex";
     elements["app-version"].textContent = info.version || "dev";
     mountLiveDiagProbe();
+    mountInteractiveModeSetting();
     await refresh({ scroll: "bottom" });
     // 面板上次是展开的就恢复展开（VS Code 同口径）：恢复时按需要新建一个终端。
     if (terminalPanel.state().open) terminalPanel.open();

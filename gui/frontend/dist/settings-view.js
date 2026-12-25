@@ -34,7 +34,7 @@ export const SETTINGS_PAGES = Object.freeze([
     id: "agent",
     title: "Agent 与记忆",
     icon: "agent",
-    keywords: Object.freeze(["Agent", "记忆", "插件", "能力", "角色", "plugin", "memory", "skill", "role"])
+    keywords: Object.freeze(["Agent", "记忆", "插件", "能力", "角色", "交互", "交互模式", "可视化", "沙盒", "图表", "interactive", "visual", "html", "plugin", "memory", "skill", "role"])
   }),
   Object.freeze({
     id: "workbench",

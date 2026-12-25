@@ -2,6 +2,7 @@ import { createConversationWheel } from "./conversation-wheel.js";
 import { QUEUE_PENDING_BADGE } from "./queue-lifecycle.js";
 import { createEmbedFrameBuffer } from "./embed-buffering.js";
 import { hydrateMessageImages } from "./message-images.js";
+import { hydrateMermaid } from "./mermaid-diagram.js";
 import { markEntering, prefersReducedMotion } from "./motion.js";
 import { animateSpring } from "./spring-motion.js";
 import { normalizeText } from "./protocol.js";
@@ -1035,7 +1036,10 @@ function reconcile(container, items, htmlByKey, payloads, buffers = {}) {
     }
     if (node !== cursor) container.insertBefore(node, cursor);
     // 换行**之后**（行进文档）才发起离屏挂载：流式期间只留同高占位。
-    if (fresh) embedBuffer?.attach(node, { streaming });
+    if (fresh) {
+      embedBuffer?.attach(node, { streaming });
+      if (!streaming) void hydrateMermaid(node);
+    }
     cursor = node.nextElementSibling;
   }
   while (cursor) {

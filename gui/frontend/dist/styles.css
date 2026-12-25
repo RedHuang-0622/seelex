@@ -954,7 +954,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   background: transparent;
   box-shadow: none;
 }
-.message::before, .plan-card::before {
+.plan-card::before {
   content: "";
   position: absolute;
   top: 10px;
@@ -966,7 +966,6 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   box-sizing: border-box;
   background: var(--bg);
 }
-.message.user::before { border-color: var(--tick-hot); background: var(--tick-hot); }
 .plan-card.is-running::before { border-color: var(--tick-hot); background: var(--tick-hot); }
 .plan-card.is-ok::before { border-color: var(--status-done); background: var(--status-done); }
 .plan-card.is-err::before { border-color: var(--status-failed); background: var(--status-failed); }
@@ -1017,9 +1016,10 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .message-body {
   min-width: 0;
   max-width: 100%;
-  color: var(--text-strong);
+  color: var(--text);
   font-size: var(--text-md);
-  line-height: 1.72;
+  line-height: 1.75;
+  letter-spacing: .005em;
   white-space: normal;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -1045,7 +1045,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   width: 100%;
   max-width: 100%;
   margin-left: 0;
-  padding: 11px 14px;
+  padding: 10px 16px;
   /* 用户消息气泡（用户口径 2026-07，定稿）：不画边框、不铺实色，只留一层**极淡的
      半透明底**——深色皮肤下比背景亮一档（玻璃感），浅色皮肤下比背景白一档。
      纯透明试过两版都不成立：去掉填充又去掉轮廓，气泡在视觉上不存在（"你把气泡
@@ -1166,47 +1166,47 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .message.system .message-body, .message.stage .message-body { color: var(--muted); font-size: var(--text-sm); }
 .message-body > :first-child { margin-top: 0; }
 .message-body > :last-child { margin-bottom: 0; }
-.message-body p { margin: 0 0 12px; }
+.message-body p { margin: 0 0 14px; }
 /* 正文里的引用 chip（同一枚 chip 的正文宿主，规则见 composer 段的 .file-ref-chip）：
    内联排，只调基线，不改半径/底色语言。 */
 .message-body .file-ref-chip { margin: 0 1px; vertical-align: baseline; }
-.message-body h1, .message-body h2, .message-body h3, .message-body h4, .message-body h5, .message-body h6 { margin: 22px 0 9px; color: var(--text); font-weight: 600; line-height: 1.3; letter-spacing: -.02em; }
-.message-body h1 { padding-bottom: 8px; border-bottom: 1px solid var(--border); font-size: 23px; }
-.message-body h2 { padding-bottom: 6px; border-bottom: 1px solid var(--border); font-size: 19px; }
-.message-body h3 { font-size: 16px; }
+.message-body h1, .message-body h2, .message-body h3, .message-body h4, .message-body h5, .message-body h6 { margin: 24px 0 10px; color: var(--text-strong); font-weight: 600; line-height: 1.35; letter-spacing: -.015em; }
+.message-body h1 { padding-bottom: 6px; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); font-size: 22px; }
+.message-body h2 { padding-bottom: 5px; border-bottom: 1px solid color-mix(in srgb, var(--border) 48%, transparent); font-size: 18px; }
+.message-body h3 { font-size: 15.5px; }
 .message-body h4, .message-body h5, .message-body h6 { font-size: var(--text-md); }
-.message-body strong { color: var(--text); font-weight: 650; }
+.message-body strong { color: var(--text-strong); font-weight: 650; }
 .message-body em { color: var(--text-soft); }
 .message-body del { color: var(--muted); }
 .message-body a { color: var(--status-info); text-decoration: none; border-bottom: 1px solid rgba(123, 163, 199, .35); }
 .message-body a:hover { color: var(--accent); border-bottom-color: var(--border-info); }
-.message-body ul, .message-body ol { margin: 8px 0 14px; padding-left: 24px; }
-.message-body li { margin: 4px 0; padding-left: 2px; }
+.message-body ul, .message-body ol { margin: 8px 0 14px; padding-left: 22px; }
+.message-body li { margin: 5px 0; padding-left: 2px; line-height: 1.72; }
 .message-body li::marker { color: var(--faint); }
 .message-body .task-item { list-style: none; margin-left: -20px; }
 .message-body .task-item input { margin: 0 8px 0 0; accent-color: var(--status-done); vertical-align: -1px; }
-.message-body blockquote { margin: 12px 0; padding: 2px 0 2px 14px; border-left: 3px solid var(--border-strong); color: var(--muted); }
-.message-body hr { height: 1px; margin: 20px 0; border: 0; background: var(--border); }
+.message-body blockquote { margin: 14px 0; padding: 2px 0 2px 14px; border-left: 2px solid color-mix(in srgb, var(--border-strong) 80%, transparent); color: var(--muted); }
+.message-body hr { height: 1px; margin: 22px 0; border: 0; background: color-mix(in srgb, var(--border) 65%, transparent); }
 .message-body pre, .preview {
   overflow: auto;
-  padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
-  border-radius: var(--r-md);
+  padding: 13px 15px;
+  border: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  border-radius: var(--r-lg);
   color: var(--text-soft);
-  background: color-mix(in srgb, var(--surface-2) 88%, var(--surface));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-bright) 4%, transparent);
+  background: color-mix(in srgb, var(--surface-2) 78%, var(--surface));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-bright) 3%, transparent);
   white-space: pre;
 }
-.message-body code { padding: 2px 5px; border-radius: var(--r-sm); color: var(--text-strong); background: var(--surface-3); font: 12px var(--font-mono); }
-.message-body pre code { padding: 0; border-radius: 0; color: inherit; background: transparent; font-size: 12px; line-height: 1.6; }
-.message-body img { display: block; max-width: min(100%, 720px); max-height: 520px; margin: 12px 0; border: 1px solid var(--border); border-radius: var(--r-lg); object-fit: contain; }
-.message-body .table-wrap { max-width: 100%; margin: var(--sp-3) 0; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-lg); }
+.message-body code { padding: 2px 6px; border-radius: var(--r-sm); color: var(--text-strong); background: color-mix(in srgb, var(--surface-3) 72%, transparent); font: 12px var(--font-mono); }
+.message-body pre code { padding: 0; border-radius: 0; color: inherit; background: transparent; font-size: 12px; line-height: 1.62; }
+.message-body img { display: block; max-width: min(100%, 720px); max-height: 520px; margin: 14px 0; border: 1px solid color-mix(in srgb, var(--border) 55%, transparent); border-radius: var(--r-lg); object-fit: contain; }
+.message-body .table-wrap { max-width: 100%; margin: 14px 0; overflow-x: auto; border: 1px solid color-mix(in srgb, var(--border) 60%, transparent); border-radius: var(--r-lg); }
 .message-body table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
-.message-body th, .message-body td { min-width: 90px; padding: 8px 10px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); text-align: left; }
+.message-body th, .message-body td { min-width: 90px; padding: 8px 12px; border-right: 1px solid color-mix(in srgb, var(--border) 48%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--border) 52%, transparent); text-align: left; }
 .message-body th:last-child, .message-body td:last-child { border-right: 0; }
 .message-body tr:last-child td { border-bottom: 0; }
-.message-body th { color: var(--text-strong); background: var(--surface-2); font-weight: 600; }
-.message-body td { color: var(--text-soft); background: var(--surface); }
+.message-body th { color: var(--text-strong); background: color-mix(in srgb, var(--surface-2) 72%, transparent); font-weight: 600; }
+.message-body td { color: var(--text-soft); background: transparent; }
 
 .reasoning-block { margin: var(--sp-2) 0; overflow: visible; border: 0; border-radius: 0; background: transparent; }
 .reasoning-block summary {
@@ -3307,7 +3307,122 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
    画布未就绪（hidden）或渲染失败时，源码代码块原样可读——不留白屏。
    选择器带上 .is-markdown 是为了压过上面 `.file-preview-content.is-markdown pre`
    的边框/底色（同源一份口径，见 markdown.js: mermaidBlockHTML）。 */
+.message-body .mermaid-diagram {
+  position: relative;
+  margin: var(--sp-3) 0;
+  padding: 6px 0;
+  border: 0;
+  border-radius: var(--r-lg);
+  background: transparent;
+}
+.message-body pre.mermaid-source {
+  margin: 0;
+}
+.message-body .mermaid-canvas {
+  display: block;
+  min-width: 0;
+  overflow: auto;
+  text-align: center;
+  cursor: zoom-in;
+}
+.message-body .mermaid-canvas[hidden] { display: none; }
+.message-body .mermaid-canvas svg { max-width: 100%; height: auto; }
+.mermaid-actions {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: var(--layer-local-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.mermaid-diagram:hover .mermaid-actions,
+.mermaid-diagram:focus-within .mermaid-actions { opacity: 1; }
+@media (hover: none) {
+  .mermaid-actions { opacity: 1; }
+}
+.mermaid-action-btn {
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 75%, transparent);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--muted);
+  font: 11px var(--font-ui);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+}
+.mermaid-action-btn:hover,
+.mermaid-action-btn:focus-visible {
+  color: var(--text-strong);
+  background: var(--surface-2);
+}
+.mermaid-viewer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--layer-modal);
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  backdrop-filter: blur(8px);
+}
+.mermaid-viewer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+}
+.mermaid-viewer-title {
+  margin-right: auto;
+  color: var(--text-strong);
+  font: 600 13px var(--font-ui);
+}
+.mermaid-viewer-zoom-label {
+  min-width: 48px;
+  text-align: center;
+  color: var(--muted);
+  font: 12px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.mermaid-viewer-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.mermaid-viewer-stage.is-dragging { cursor: grabbing; }
+.mermaid-viewer-content {
+  transform-origin: center center;
+  will-change: transform;
+}
+.mermaid-viewer-content svg {
+  display: block;
+  max-width: none;
+  height: auto;
+}
+.mermaid-viewer-hint {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  color: var(--faint);
+  font: 11px var(--font-ui);
+  pointer-events: none;
+}
 .file-preview-content.is-markdown .mermaid-diagram {
+  position: relative;
   margin: 10px 0;
   padding: 8px 10px;
   overflow: auto;
@@ -3316,6 +3431,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   border-radius: var(--r-sm);
   background: var(--surface-2);
 }
+.file-preview-content.is-markdown .mermaid-canvas { cursor: zoom-in; }
 .file-preview-content.is-markdown pre.mermaid-source {
   margin: 0;
   padding: 0;
@@ -6391,34 +6507,49 @@ input[type="checkbox"].ui-switch:disabled {
 
 /* ---------- 会话内 HTML 渲染块（图形视图） ----------
    模型产出的 HTML 只进沙箱 iframe（sandbox="allow-scripts"，无 same-origin），
-   srcdoc 内自带 CSP 断网；宿主 DOM 永不注入它。视觉上按「仪器读数屏」处理：
-   发丝边框 + 顶部铭牌 + 黄铜信号点，高度由围栏参数决定（120–640px）。 */
+   srcdoc 内自带 CSP 断网；宿主 DOM 永不注入它。视觉上融入对话流（类似 ChatGPT
+   网页的无缝内联图形）：去外框、透明底、轻量标题与悬停才显现的次要说明/源码入口，
+   高度由围栏参数决定（120–640px）。 */
 .html-embed {
   margin: var(--sp-3) 0;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--r-lg);
-  overflow: hidden;
-  background: var(--surface);
+  background: transparent;
 }
 .html-embed-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--text-soft);
-  font: 700 12px var(--font-mono);
-  letter-spacing: .06em;
+  gap: 6px;
+  padding: 0 2px 6px;
+  border-bottom: 0;
+  background: transparent;
+  color: var(--faint);
+  font: 500 12px var(--font-ui);
+  letter-spacing: 0;
 }
 .html-embed-mark {
-  width: 10px;
-  height: 2px;
-  border-radius: 999px;
-  background: var(--tick-hot);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--faint);
+  opacity: .5;
 }
-.html-embed-title { color: var(--text); letter-spacing: 0; font-family: var(--font-ui); font-size: 12px; }
-.html-embed-note { margin-left: auto; color: var(--faint); font-weight: 400; letter-spacing: 0; }
+.html-embed[data-embed-interactive="1"] .html-embed-mark {
+  background: var(--status-info);
+  opacity: .75;
+}
+.html-embed-title { color: var(--muted); font-weight: 500; font-family: var(--font-ui); font-size: 12px; letter-spacing: 0; }
+.html-embed-note {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  opacity: .42;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.html-embed:hover .html-embed-note,
+.html-embed:focus-within .html-embed-note { opacity: .85; }
 .html-embed-frame {
   display: block;
   width: 100%;
@@ -6435,6 +6566,7 @@ input[type="checkbox"].ui-switch:disabled {
   position: relative;
   height: var(--embed-height, 260px);
   overflow: hidden;
+  border-radius: var(--r-lg);
   background: transparent;
 }
 .html-embed-stage > .html-embed-frame {
@@ -6478,9 +6610,9 @@ input[type="checkbox"].ui-switch:disabled {
    reduced-motion=static-status-text
 */
 /* 加载层：宪法 §2.1/§2.2 —— 首 100ms 不显示（data-embed-loading="pending"，视觉为空），
-   100ms 后仍未落帧才露出来（"active"）：一行说得清"在做什么"的状态文字 + 一条不确定
-   活动条。它**盖在旧帧上**而不是让旧帧消失，所以换帧期间既看得到进度、也看得到上一次
-   的画面。`defer` 是流式期间"内容还没稳定"，只给静态文字、不放活动条。 */
+   100ms 后仍未落帧才露出来（"active"）：极轻的半透明底融入对话背景，配一行安静的
+   状态文字与一条极细弱化活动线。它**盖在旧帧上**而不是让旧帧消失，换帧期间既不刺眼
+   也看得到进度。`defer` 是流式期间"内容还没稳定"，只给静态文字、不放活动条。 */
 .html-embed-status {
   position: absolute;
   inset: 0;
@@ -6490,22 +6622,24 @@ input[type="checkbox"].ui-switch:disabled {
   gap: 8px;
   margin: 0;
   padding: 0 12px;
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
-  color: var(--muted);
-  font: 12px var(--font-mono);
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--bg) 52%, transparent);
+  backdrop-filter: blur(2px);
+  color: var(--faint);
+  font: 12px var(--font-ui);
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-out);
   pointer-events: none;
 }
 .html-embed-body[data-embed-loading="active"] > .html-embed-status { opacity: 1; }
-.html-embed-body[data-embed-loading="defer"] > .html-embed-status { opacity: .72; }
+.html-embed-body[data-embed-loading="defer"] > .html-embed-status { opacity: .68; }
 .html-embed-activity {
   position: relative;
-  width: 56px;
+  width: 40px;
   height: 2px;
   overflow: hidden;
-  border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-out);
 }
@@ -6514,7 +6648,7 @@ input[type="checkbox"].ui-switch:disabled {
   content: "";
   position: absolute;
   inset: 0;
-  background: var(--accent);
+  background: color-mix(in srgb, var(--muted) 52%, transparent);
   transform: translateX(-100%);
   animation: html-embed-activity var(--duration-shimmer) var(--ease-linear) infinite;
 }
@@ -6544,22 +6678,29 @@ input[type="checkbox"].ui-switch:disabled {
   contain: strict;
   z-index: var(--layer-behind);
 }
-.html-embed-source { border-top: 1px solid var(--border); }
+.html-embed-source { border-top: 0; }
 .html-embed-source > summary {
-  padding: 5px 10px;
+  display: inline-block;
+  padding: 4px 2px 0;
   color: var(--faint);
-  font: 12px var(--font-mono);
+  font: 11px var(--font-ui);
   cursor: pointer;
   list-style: none;
+  opacity: .48;
+  transition: opacity var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
+.html-embed:hover .html-embed-source > summary,
+.html-embed:focus-within .html-embed-source > summary,
+.html-embed-source[open] > summary { opacity: 1; }
 .html-embed-source > summary::-webkit-details-marker { display: none; }
 .html-embed-source > summary:hover { color: var(--text-soft); }
 .html-embed-source pre {
-  margin: 0;
-  padding: 10px;
+  margin: 6px 0 0;
+  padding: 10px 12px;
   max-height: 240px;
   overflow: auto;
-  border-top: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  border-radius: var(--r-md);
   background: var(--code-bg);
   color: var(--muted);
   font: 12px/1.5 var(--font-mono);

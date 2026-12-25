@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  INTERACTIVE_MODE_STORAGE_KEY,
   applyHtmlResourceReplacements,
   buildEmbedBridgeScript,
   buildEmbedDocument,
@@ -10,6 +11,7 @@ import {
   extractHtmlResources,
   isHtmlEmbedLanguage,
   parseEmbedInfo,
+  parseInteractiveMode,
   renderHtmlEmbed,
   resolvePreviewResourcePath
 } from "./html-embed.js";
@@ -293,4 +295,19 @@ test("html preview resources: replacements apply from the end and keep the rest 
   ]);
   assert.equal(out, "<style>a{}</style><p>hi</p><script>b()</script>");
   assert.doesNotMatch(out, /href="a.css"|src="a.js"/);
+});
+
+test("interactive mode: preference parsing and seamless base padding", () => {
+  assert.equal(INTERACTIVE_MODE_STORAGE_KEY, "seelex.interactive_mode.v1");
+  assert.equal(parseInteractiveMode(true), true);
+  assert.equal(parseInteractiveMode("on"), true);
+  assert.equal(parseInteractiveMode("1"), true);
+  assert.equal(parseInteractiveMode("true"), true);
+  assert.equal(parseInteractiveMode("off"), false);
+  assert.equal(parseInteractiveMode("0"), false);
+  assert.equal(parseInteractiveMode(null), false);
+  assert.equal(parseInteractiveMode(undefined), false);
+
+  const document = buildEmbedDocument("<svg></svg>");
+  assert.match(document, /html,body\{margin:0;padding:4px 0;background:transparent;/);
 });

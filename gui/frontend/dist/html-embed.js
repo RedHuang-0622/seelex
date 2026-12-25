@@ -43,6 +43,15 @@ const DEFAULT_HEIGHT = 260;
 const MIN_HEIGHT = 120;
 const MAX_HEIGHT = 640;
 
+// 交互模式偏好的唯一本地键与归一函数（设置页开关 ↔ app.js 同步后端提示词层）。
+export const INTERACTIVE_MODE_STORAGE_KEY = "seelex.interactive_mode.v1";
+
+export function parseInteractiveMode(raw) {
+  if (raw === true) return true;
+  if (raw === false || raw == null) return false;
+  return /^(?:1|true|yes|on)$/i.test(String(raw).trim());
+}
+
 // ── 跨帧动作协议（iframe → 宿主唯一的出口）────────────────────────────────
 // 块内的一切交互默认留在帧内：hover、点击改类、SMIL/CSS 动画、foreignObject 控件、
 // 指针拖拽都不需要任何协议。要让"画布里的动作"变成宿主动作，只有 postMessage 一条路。
@@ -277,7 +286,7 @@ const EMBED_THEME_CSS = [
 //     时，默认参考框是 viewBox，`transform:rotate()` 会绕画布中心转；`fill-box` 才是
 //     作者通常要的"就地转"。同样用 `:where()` 兜底，作者写了自己的规则就听作者的。
 const EMBED_BASE_CSS = [
-  "html,body{margin:0;padding:10px;background:transparent;color:var(--sx-text);",
+  "html,body{margin:0;padding:4px 0;background:transparent;color:var(--sx-text);",
   "font:13px/1.5 var(--sx-font-ui)}",
   "body>*:first-child{margin-top:0}body>*:last-child{margin-bottom:0}",
   "svg{max-width:100%;height:auto}",

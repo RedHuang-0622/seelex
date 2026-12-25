@@ -71,6 +71,7 @@ type Coordinator struct {
 	// cacheMu 保护 lastSystemPrompt（prompt 域自有状态锁；G5 锁拆分：本层
 	// 只串行化自己的"前缀缓存 + 引擎同步"临界区，不借用 Core.ViewMu 护它）。
 	cacheMu          sync.Mutex
+	interactiveMode  bool              // 交互模式：开启后在 system prompt 中鼓励 Agent 输出融入对话的 seelex-html 可视化内容
 	lastSystemPrompt string            // 缓存进程默认合成前缀：内容不变时不重复 SetSystemPrompt
 	lastBySession    map[string]string // 会话级最近一次下发给引擎的提示词（按会话缓存）
 	// pinnedMu 保护会话钉住提示词：角色 wiring / Dot 人设按会话钉一次，默认合成
@@ -145,6 +146,46 @@ func (c *Coordinator) pinnedSystemPromptFor(sessionID string) string {
 	return prompt
 }
 
+// InteractiveModePrompt 返回交互模式下注入 system prompt 的指导段。
+// 单一事实源：仅在用户开启设置中的「交互模式」时追加到稳定层之后，不污染用户消息气泡。
+func InteractiveModePrompt() string {
+	return strings.TrimSpace(`
+Interactive visual mode is enabled.
+When explaining concepts, data, comparisons, flows, timelines, architecture, or stateful logic, proactively include a compact, self-contained ` + "`seelex-html`" + ` fenced block (with ` + "`title=\"...\"`" + ` and an appropriate ` + "`height`" + `) alongside concise prose.
+Design each block so it blends directly into the conversation like an inline visual rather than a heavy card:
+- Keep the outer background transparent and avoid full-width dark/boxed wrappers or redundant borders.
+- Use the sandbox ` + "`--sx-*`" + ` theme variables so colors adapt seamlessly to both light and dark themes.
+- Prefer crisp inline SVG diagrams, clean charts, visual comparisons, and lightweight interactive controls (` + "`interactive=1`" + ` only when clicking should ask the agent a follow-up).
+- Never use remote URLs or external scripts; keep everything self-contained and readable at compact heights (120–640px).
+`)
+}
+
+// InteractiveMode 返回当前是否开启交互模式。
+func (c *Coordinator) InteractiveMode() bool {
+	if c == nil {
+		return false
+	}
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	return c.interactiveMode
+}
+
+// SetInteractiveMode 切换交互模式并立即重建 system prompt 层，
+// 同时保持已钉住会话提示词（角色 wiring / Dot 人设）不被覆盖。
+func (c *Coordinator) SetInteractiveMode(enabled bool) {
+	if c == nil {
+		return
+	}
+	c.cacheMu.Lock()
+	if c.interactiveMode == enabled {
+		c.cacheMu.Unlock()
+		return
+	}
+	c.interactiveMode = enabled
+	c.buildSystemPromptLocked()
+	c.cacheMu.Unlock()
+}
+
 // BuildSystemPrompt 只组装稳定 system 层（激活技能正文由 context_runtime 作为
 // provider-only 前缀消息装配，不持久化、不进 system）。
 //
@@ -153,6 +194,10 @@ func (c *Coordinator) pinnedSystemPromptFor(sessionID string) string {
 func (c *Coordinator) BuildSystemPrompt() {
 	c.cacheMu.Lock()
 	defer c.cacheMu.Unlock()
+	c.buildSystemPromptLocked()
+}
+
+func (c *Coordinator) buildSystemPromptLocked() {
 	c.promptStack.ClearKind("identity")
 	c.promptStack.ClearKind("instructions")
 	c.promptStack.Push("identity", "identity", promptassets.SystemIdentity())
@@ -168,6 +213,10 @@ func (c *Coordinator) BuildSystemPrompt() {
 	}
 	_ = c.effortManager.Apply(c.effortManager.Current())
 	c.promptStack.Push("instructions", "instructions", promptassets.SystemInstructions())
+	c.promptStack.ClearKind("interactive")
+	if c.interactiveMode {
+		c.promptStack.Push("interactive", "interactive", InteractiveModePrompt())
+	}
 	promptText := c.promptStack.Render()
 	if promptText == c.lastSystemPrompt {
 		return

@@ -28,6 +28,15 @@ const CANVAS_SELECTOR = "[data-mermaid-canvas]";
 
 let initialized = false;
 let diagramSeq = 0;
+let activeViewer = null;
+
+const VIEWER_MIN_SCALE = 0.25;
+const VIEWER_MAX_SCALE = 5;
+const VIEWER_STEP = 0.25;
+
+function clampScale(value) {
+  return Math.min(VIEWER_MAX_SCALE, Math.max(VIEWER_MIN_SCALE, Number(value) || 1));
+}
 
 function mermaidAPI() {
   return globalThis.mermaid || (typeof window !== "undefined" ? window.mermaid : null) || null;
@@ -97,6 +106,236 @@ function applySVG(block, svg) {
   canvas.hidden = false;
   const source = typeof block.querySelector === "function" ? block.querySelector(SOURCE_SELECTOR) : null;
   if (source) source.hidden = true;
+  attachDiagramControls(block, canvas, source);
+}
+
+// attachDiagramControls 为已渲染的 Mermaid 图表挂上轻量动作条（放大 / 查看源码）
+// 以及点击画布直接放大查看的入口；纯 DOM 能力缺席（离线单测假体）时安全跳过。
+function attachDiagramControls(block, canvas, source) {
+  const doc = globalThis.document;
+  if (!block || !canvas || !doc || typeof doc.createElement !== "function") return;
+  if (typeof canvas.addEventListener === "function" && canvas.dataset?.mermaidZoomBound !== "1") {
+    if (canvas.dataset) canvas.dataset.mermaidZoomBound = "1";
+    canvas.addEventListener("click", () => {
+      const svgEl = canvas.querySelector?.("svg");
+      if (svgEl) openMermaidViewer(svgEl);
+    });
+  }
+  if (typeof block.querySelector === "function" && block.querySelector(".mermaid-actions")) return;
+  if (typeof block.appendChild !== "function") return;
+
+  const actions = doc.createElement("div");
+  actions.className = "mermaid-actions";
+
+  const zoomBtn = doc.createElement("button");
+  zoomBtn.type = "button";
+  zoomBtn.className = "mermaid-action-btn";
+  zoomBtn.textContent = "放大";
+  zoomBtn.setAttribute("data-mermaid-zoom", "");
+  zoomBtn.addEventListener("click", event => {
+    event.stopPropagation?.();
+    const svgEl = canvas.querySelector?.("svg");
+    if (svgEl) openMermaidViewer(svgEl);
+  });
+  actions.appendChild(zoomBtn);
+
+  if (source) {
+    const toggleBtn = doc.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "mermaid-action-btn";
+    toggleBtn.textContent = "源码";
+    toggleBtn.setAttribute("data-mermaid-toggle-source", "");
+    toggleBtn.addEventListener("click", event => {
+      event.stopPropagation?.();
+      const showSource = Boolean(source.hidden);
+      source.hidden = !showSource;
+      canvas.hidden = showSource;
+      toggleBtn.textContent = showSource ? "图表" : "源码";
+    });
+    actions.appendChild(toggleBtn);
+  }
+  block.appendChild(actions);
+}
+
+// openMermaidViewer 打开类 zcode 的 Mermaid 全屏缩放拖拽查看器。
+// 只使用 GPU transform（translate + scale），不触发布局重排。
+export function openMermaidViewer(svgSource, { title = "Mermaid 图表" } = {}) {
+  const doc = globalThis.document;
+  if (!doc || typeof doc.createElement !== "function" || !svgSource) return () => {};
+  closeMermaidViewer();
+
+  const previousFocus = doc.activeElement;
+  let scale = 1;
+  let tx = 0;
+  let ty = 0;
+  let dragging = false;
+  let startX = 0;
+  let startY = 0;
+  let originX = 0;
+  let originY = 0;
+
+  const overlay = doc.createElement("div");
+  overlay.className = "mermaid-viewer-overlay";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", String(title));
+  overlay.setAttribute("data-mermaid-viewer", "open");
+
+  const toolbar = doc.createElement("header");
+  toolbar.className = "mermaid-viewer-toolbar";
+  const heading = doc.createElement("span");
+  heading.className = "mermaid-viewer-title";
+  heading.textContent = String(title);
+
+  const zoomOutBtn = doc.createElement("button");
+  zoomOutBtn.type = "button";
+  zoomOutBtn.className = "mermaid-action-btn";
+  zoomOutBtn.textContent = "−";
+  zoomOutBtn.setAttribute("aria-label", "缩小");
+  zoomOutBtn.setAttribute("data-mermaid-zoom-out", "");
+
+  const zoomLabel = doc.createElement("span");
+  zoomLabel.className = "mermaid-viewer-zoom-label";
+  zoomLabel.textContent = "100%";
+
+  const zoomInBtn = doc.createElement("button");
+  zoomInBtn.type = "button";
+  zoomInBtn.className = "mermaid-action-btn";
+  zoomInBtn.textContent = "+";
+  zoomInBtn.setAttribute("aria-label", "放大");
+  zoomInBtn.setAttribute("data-mermaid-zoom-in", "");
+
+  const resetBtn = doc.createElement("button");
+  resetBtn.type = "button";
+  resetBtn.className = "mermaid-action-btn";
+  resetBtn.textContent = "重置";
+  resetBtn.setAttribute("data-mermaid-zoom-reset", "");
+
+  const closeBtn = doc.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "mermaid-action-btn";
+  closeBtn.textContent = "关闭";
+  closeBtn.setAttribute("aria-label", "关闭");
+  closeBtn.setAttribute("data-mermaid-viewer-close", "");
+
+  toolbar.append(heading, zoomOutBtn, zoomLabel, zoomInBtn, resetBtn, closeBtn);
+
+  const stage = doc.createElement("div");
+  stage.className = "mermaid-viewer-stage";
+  const content = doc.createElement("div");
+  content.className = "mermaid-viewer-content";
+
+  if (typeof svgSource === "string") {
+    content.innerHTML = svgSource;
+  } else if (typeof svgSource.cloneNode === "function") {
+    content.appendChild(svgSource.cloneNode(true));
+  }
+  stage.appendChild(content);
+
+  const hint = doc.createElement("div");
+  hint.className = "mermaid-viewer-hint";
+  hint.textContent = "滚轮缩放 · 拖拽平移 · 双击切换 200% · Esc 关闭";
+
+  overlay.append(toolbar, stage, hint);
+
+  function renderTransform() {
+    content.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+  }
+
+  function setScale(next) {
+    scale = clampScale(next);
+    renderTransform();
+  }
+
+  function resetView() {
+    scale = 1;
+    tx = 0;
+    ty = 0;
+    renderTransform();
+  }
+
+  zoomOutBtn.addEventListener("click", () => setScale(scale - VIEWER_STEP));
+  zoomInBtn.addEventListener("click", () => setScale(scale + VIEWER_STEP));
+  resetBtn.addEventListener("click", resetView);
+  closeBtn.addEventListener("click", closeMermaidViewer);
+
+  stage.addEventListener("wheel", event => {
+    event.preventDefault?.();
+    const delta = event.deltaY < 0 ? VIEWER_STEP : -VIEWER_STEP;
+    setScale(scale + delta);
+  }, { passive: false });
+
+  stage.addEventListener("dblclick", () => {
+    if (Math.abs(scale - 1) < 0.05) {
+      setScale(2);
+    } else {
+      resetView();
+    }
+  });
+
+  stage.addEventListener("pointerdown", event => {
+    if (event.button !== undefined && event.button !== 0) return;
+    dragging = true;
+    startX = Number(event.clientX) || 0;
+    startY = Number(event.clientY) || 0;
+    originX = tx;
+    originY = ty;
+    stage.classList?.add?.("is-dragging");
+    try { stage.setPointerCapture?.(event.pointerId); } catch { /* 假体或不支持捕获 */ }
+  });
+
+  stage.addEventListener("pointermove", event => {
+    if (!dragging) return;
+    tx = originX + ((Number(event.clientX) || 0) - startX);
+    ty = originY + ((Number(event.clientY) || 0) - startY);
+    renderTransform();
+  });
+
+  function stopDrag(event) {
+    if (!dragging) return;
+    dragging = false;
+    stage.classList?.remove?.("is-dragging");
+    try { stage.releasePointerCapture?.(event?.pointerId); } catch { /* ignore */ }
+  }
+  stage.addEventListener("pointerup", stopDrag);
+  stage.addEventListener("pointercancel", stopDrag);
+
+  overlay.addEventListener("click", event => {
+    if (event.target === overlay) closeMermaidViewer();
+  });
+
+  const onKey = event => {
+    if (event.key === "Escape") closeMermaidViewer();
+    else if (event.key === "+" || event.key === "=") setScale(scale + VIEWER_STEP);
+    else if (event.key === "-") setScale(scale - VIEWER_STEP);
+    else if (event.key === "0") resetView();
+  };
+  doc.addEventListener?.("keydown", onKey);
+
+  doc.body?.appendChild(overlay);
+  renderTransform();
+  try { closeBtn.focus?.(); } catch { /* ignore */ }
+
+  activeViewer = {
+    overlay,
+    close() {
+      doc.removeEventListener?.("keydown", onKey);
+      overlay.remove?.();
+      try { previousFocus?.focus?.(); } catch { /* ignore */ }
+    }
+  };
+  return () => closeMermaidViewer();
+}
+
+export function closeMermaidViewer() {
+  const current = activeViewer;
+  activeViewer = null;
+  if (current) current.close();
+}
+
+export function mermaidViewerOpen() {
+  return activeViewer !== null;
 }
 
 async function renderOne(block) {
