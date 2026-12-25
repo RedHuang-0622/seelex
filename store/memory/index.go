@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"io/fs"
 	"math/bits"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
@@ -624,32 +627,163 @@ func RebalanceOrderKeys(entries []Entry) []Entry {
 	return out
 }
 
-// writeIndexAtomic 重建并原子落盘 memory_index.json（调用方已持有锁）。
-func writeIndexAtomic(baseDir, scope string, entries []Entry) error {
+// writeIndexAtomic 重建并原子落盘 memory_index.json（调用方已持有锁），返回构建好的索引供进程内缓存复用。
+func writeIndexAtomic(baseDir, scope string, entries []Entry) (*DyadicIndex, error) {
 	idx := BuildDyadicIndex(entries)
 	raw, err := json.Marshal(idx)
 	if err != nil {
-		return fmt.Errorf("memory: 编码派生索引失败: %w", err)
+		return nil, fmt.Errorf("memory: 编码派生索引失败: %w", err)
 	}
 	raw = append(raw, '\n')
-	return storeroot.WriteAtomic(IndexPath(baseDir, scope), raw, 0o600)
+	if err := storeroot.WriteAtomic(IndexPath(baseDir, scope), raw, 0o600); err != nil {
+		return nil, err
+	}
+	return idx, nil
+}
+
+const maxLedgerCacheEntries = 64
+
+type ledgerCacheEntry struct {
+	modTimeNano int64
+	size        int64
+	state       State
+	index       *DyadicIndex
+	lastAccess  atomic.Uint64
+}
+
+type ledgerReadCache struct {
+	mu      sync.RWMutex
+	entries map[string]*ledgerCacheEntry
+	seq     atomic.Uint64
+}
+
+var readCache = &ledgerReadCache{
+	entries: make(map[string]*ledgerCacheEntry, maxLedgerCacheEntries),
+}
+
+func canonicalLedgerKey(path string) string {
+	return filepath.Clean(path)
+}
+
+func cloneStateShallow(s State) State {
+	if len(s.Entries) == 0 {
+		return State{Scope: s.Scope, Rows: s.Rows}
+	}
+	entries := make([]Entry, len(s.Entries))
+	copy(entries, s.Entries)
+	return State{
+		Scope:   s.Scope,
+		Entries: entries,
+		Rows:    s.Rows,
+	}
+}
+
+func (c *ledgerReadCache) get(ledgerPath string, modTimeNano, size int64, needIndex bool) (State, *DyadicIndex, bool) {
+	key := canonicalLedgerKey(ledgerPath)
+	c.mu.RLock()
+	entry, ok := c.entries[key]
+	if ok && entry.modTimeNano == modTimeNano && entry.size == size && (!needIndex || entry.index != nil) {
+		entry.lastAccess.Store(c.seq.Add(1))
+		state := cloneStateShallow(entry.state)
+		idx := entry.index
+		c.mu.RUnlock()
+		return state, idx, true
+	}
+	c.mu.RUnlock()
+	return State{}, nil, false
+}
+
+func (c *ledgerReadCache) put(ledgerPath string, modTimeNano, size int64, state State, idx *DyadicIndex) {
+	key := canonicalLedgerKey(ledgerPath)
+	item := &ledgerCacheEntry{
+		modTimeNano: modTimeNano,
+		size:        size,
+		state:       cloneStateShallow(state),
+		index:       idx,
+	}
+	item.lastAccess.Store(c.seq.Add(1))
+
+	c.mu.Lock()
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= maxLedgerCacheEntries {
+		var oldestKey string
+		var oldestSeq uint64 = ^uint64(0)
+		for k, v := range c.entries {
+			s := v.lastAccess.Load()
+			if s < oldestSeq {
+				oldestSeq = s
+				oldestKey = k
+			}
+		}
+		if oldestKey != "" {
+			delete(c.entries, oldestKey)
+		}
+	}
+	c.entries[key] = item
+	c.mu.Unlock()
+}
+
+func (c *ledgerReadCache) invalidate(ledgerPath string) {
+	key := canonicalLedgerKey(ledgerPath)
+	c.mu.Lock()
+	delete(c.entries, key)
+	c.mu.Unlock()
+}
+
+func refreshLedgerCache(ledgerPath string, state State, idx *DyadicIndex) {
+	info, err := os.Stat(ledgerPath)
+	if err != nil {
+		readCache.invalidate(ledgerPath)
+		return
+	}
+	readCache.put(ledgerPath, info.ModTime().UnixNano(), info.Size(), state, idx)
 }
 
 // LoadWithIndex 加载作用域折叠状态与 2-adic 派生索引；
+// 先经由 os.Stat(mtime, size) 校验进程内读缓存命中，未命中时再从磁盘加载并重建索引。
 // 若 memory_index.json 缺失、损坏或条目数与账本不一致，自动从 memory.jsonl 确定性重建。
 func LoadWithIndex(baseDir, scope string) (State, *DyadicIndex, error) {
-	state, err := Load(baseDir, scope)
+	normalized, err := NormalizeScope(scope)
 	if err != nil {
 		return State{}, nil, err
 	}
+	ledger := LedgerPath(baseDir, normalized)
+	info, statErr := os.Stat(ledger)
+	if statErr != nil {
+		if os.IsNotExist(statErr) {
+			readCache.invalidate(ledger)
+			return State{Scope: normalized}, &DyadicIndex{}, nil
+		}
+		return State{}, nil, fmt.Errorf("memory: 检查账本 %s 失败: %w", ledger, statErr)
+	}
+	mtime := info.ModTime().UnixNano()
+	size := info.Size()
+	if state, idx, ok := readCache.get(ledger, mtime, size, true); ok {
+		return state, idx, nil
+	}
+
+	rows, err := readRows(ledger)
+	if err != nil {
+		return State{}, nil, err
+	}
+	entries, err := Fold(rows)
+	if err != nil {
+		return State{}, nil, err
+	}
+	state := State{Scope: normalized, Entries: entries, Rows: len(rows)}
+
+	var idx *DyadicIndex
 	raw, err := storeroot.ReadSharedFile(IndexPath(baseDir, state.Scope))
 	if err == nil && len(raw) > 0 {
 		var cached DyadicIndex
 		if uErr := json.Unmarshal(raw, &cached); uErr == nil && len(cached.Entries) == len(state.Entries) {
-			return state, &cached, nil
+			idx = &cached
 		}
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return State{}, nil, err
 	}
-	return state, BuildDyadicIndex(state.Entries), nil
+	if idx == nil {
+		idx = BuildDyadicIndex(state.Entries)
+	}
+	readCache.put(ledger, mtime, size, state, idx)
+	return state, idx, nil
 }

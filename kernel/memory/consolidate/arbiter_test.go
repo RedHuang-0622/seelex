@@ -361,3 +361,102 @@ func TestExtractSessionDigestAndSecretGuard(t *testing.T) {
 		t.Fatalf("digest missing expected tool summary or conclusion: %s", digest.DigestText)
 	}
 }
+
+func TestArbiterL1MinHashNearDuplicateGuard(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	existing := []memory.Entry{
+		{
+			ID:         "ps-chaining-1",
+			Title:      "PowerShell 5.1 command chaining pitfall 0",
+			Body:       "Windows PowerShell 5.1 does not support && chaining operator; use semicolon and check LASTEXITCODE case 0",
+			Kind:       memory.KindGotcha,
+			Confidence: memory.ConfidenceObserved,
+		},
+	}
+
+	ops := []CRUDOp{
+		// 1. 同 Kind 近重复（新 ID）-> 应被 l1_minhash_duplicate 拦截
+		{
+			Action:     OpAdd,
+			ID:         "ps-chaining-dup-existing",
+			Kind:       memory.KindGotcha,
+			Confidence: memory.ConfidenceObserved,
+			Salience:   0.90,
+			Title:      "PowerShell 5.1 command chaining pitfall 1",
+			Body:       "Windows PowerShell 5.1 does not support && chaining operator; use semicolon and check LASTEXITCODE case 1",
+			Evidence:   []memory.Evidence{{Quote: "PowerShell 5.1"}},
+		},
+		// 2. 不同 Kind -> 不拦截
+		{
+			Action:     OpAdd,
+			ID:         "ps-chaining-as-decision",
+			Kind:       memory.KindDecision,
+			Confidence: memory.ConfidenceObserved,
+			Salience:   0.90,
+			Title:      "PowerShell 5.1 command chaining pitfall 2",
+			Body:       "Windows PowerShell 5.1 does not support && chaining operator; use semicolon and check LASTEXITCODE case 2",
+			Evidence:   []memory.Evidence{{Quote: "PowerShell 5.1"}},
+		},
+		// 3. 语义不同但同 Kind -> 不拦截
+		{
+			Action:     OpAdd,
+			ID:         "cgo-windows-gotcha",
+			Kind:       memory.KindGotcha,
+			Confidence: memory.ConfidenceObserved,
+			Salience:   0.90,
+			Title:      "Windows CGO disabled by default",
+			Body:       "When CGO_ENABLED=0 on Windows local environment, race detector cannot run and must not be claimed as passed.",
+			Evidence:   []memory.Evidence{{Quote: "CGO_ENABLED=0"}},
+		},
+		// 4. 批内同 Kind 近重复（不同标题但语义高度重叠）-> 应被 l1_minhash_duplicate 拦截
+		{
+			Action:     OpAdd,
+			ID:         "cgo-windows-gotcha-dup",
+			Kind:       memory.KindGotcha,
+			Confidence: memory.ConfidenceObserved,
+			Salience:   0.90,
+			Title:      "Windows CGO disabled by default note",
+			Body:       "When CGO_ENABLED=0 on Windows local environment, race detector cannot run and must not be claimed as passed",
+			Evidence:   []memory.Evidence{{Quote: "CGO_ENABLED=0"}},
+		},
+		// 5. 显式 revise 原 ID -> 不被拦截
+		{
+			Action:         OpRevise,
+			ID:             "ps-chaining-1",
+			Kind:           memory.KindGotcha,
+			Confidence:     memory.ConfidenceObserved,
+			Salience:       0.90,
+			Title:          "PowerShell 5.1 command chaining pitfall 0",
+			Body:           "Windows PowerShell 5.1 does not support && chaining operator; use semicolon and check LASTEXITCODE (revised).",
+			RevisedBy:      "ps-rev",
+			RevisionReason: "clarify wording",
+			Evidence:       []memory.Evidence{{Quote: "PowerShell 5.1"}},
+		},
+	}
+
+	plan := ArbitrateCRUDOps(ops, existing, nil, ArbiterContext{
+		Scope:           memory.ScopeProject,
+		ConsolidationID: "cons-l1-dedupe",
+		SourceKind:      dto.MemorySourceSession,
+		Now:             now,
+		CapacityCap:     memory.MaxEntries,
+		ACTRDecay:       0.5,
+	}, nil)
+
+	reasons := map[string]string{}
+	for _, sk := range plan.Skipped {
+		reasons[sk.ID] = sk.Reason
+	}
+	if reasons["ps-chaining-dup-existing"] != "l1_minhash_duplicate" {
+		t.Fatalf("expected ps-chaining-dup-existing skipped with l1_minhash_duplicate, got %q", reasons["ps-chaining-dup-existing"])
+	}
+	if reasons["cgo-windows-gotcha-dup"] != "l1_minhash_duplicate" {
+		t.Fatalf("expected cgo-windows-gotcha-dup skipped with l1_minhash_duplicate, got %q", reasons["cgo-windows-gotcha-dup"])
+	}
+	if len(plan.AddedIDs) != 2 {
+		t.Fatalf("expected 2 added IDs (ps-chaining-as-decision, cgo-windows-gotcha), got %v", plan.AddedIDs)
+	}
+	if len(plan.RevisedIDs) != 1 || plan.RevisedIDs[0] != "ps-chaining-1" {
+		t.Fatalf("expected ps-chaining-1 revised, got %v", plan.RevisedIDs)
+	}
+}

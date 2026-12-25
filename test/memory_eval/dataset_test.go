@@ -14,8 +14,8 @@ func TestDefaultSuiteIntegrityAndCounts(t *testing.T) {
 	}
 
 	total := suite.TotalCases()
-	if total < 60 {
-		t.Fatalf("expected at least 60 evaluation cases, got %d", total)
+	if total < 112 {
+		t.Fatalf("expected at least 112 evaluation cases, got %d", total)
 	}
 
 	counts := suite.CountByCategory()
@@ -23,9 +23,55 @@ func TestDefaultSuiteIntegrityAndCounts(t *testing.T) {
 	for _, cat := range AllCategories() {
 		n := counts[cat]
 		t.Logf("  - %-28s : %d cases", cat, n)
-		if n < 8 {
-			t.Errorf("category %s has too few cases: %d (want >= 8)", cat, n)
+		if n < 10 {
+			t.Errorf("category %s has too few cases: %d (want >= 10)", cat, n)
 		}
+	}
+
+	// 验证覆盖 2026 SOTA 新增来源（Mastra OM / Nous Hermes / HippoRAG+Hindsight / Adversarial）
+	originCounts := map[BenchmarkOrigin]int{}
+	for _, c := range suite.SingleSessionRecall {
+		originCounts[c.Origin]++
+	}
+	for _, c := range suite.TemporalConflictUpdate {
+		originCounts[c.Origin]++
+	}
+	for _, c := range suite.RangeDyadicSearch {
+		originCounts[c.Origin]++
+	}
+	for _, c := range suite.L2MinHashDedupe {
+		originCounts[c.Origin]++
+	}
+	for _, c := range suite.DotJurisdiction {
+		originCounts[c.Origin]++
+	}
+	for _, c := range suite.ACTRRetention {
+		originCounts[c.Origin]++
+	}
+	for _, c := range suite.WarmCacheScheduling {
+		originCounts[c.Origin]++
+	}
+	for _, c := range suite.AdversarialSecurity {
+		originCounts[c.Origin]++
+	}
+	for _, wantOrigin := range []BenchmarkOrigin{OriginMastraOM, OriginHermes, OriginHippoHindsight, OriginAdversarial} {
+		if originCounts[wantOrigin] < 4 {
+			t.Errorf("origin %s has too few cases: %d (want >= 4)", wantOrigin, originCounts[wantOrigin])
+		}
+	}
+
+	// 验证对抗安全维度同时覆盖 SecretGuard 与 RollbackChurn
+	var sgCount, rbCount int
+	for _, c := range suite.AdversarialSecurity {
+		switch c.Action {
+		case AdversarialSecretGuard:
+			sgCount++
+		case AdversarialRollbackChurn:
+			rbCount++
+		}
+	}
+	if sgCount < 6 || rbCount < 3 {
+		t.Errorf("AdversarialSecurity coverage insufficient: secret_guard=%d rollback_churn=%d", sgCount, rbCount)
 	}
 
 	// 验证覆盖英文（LoCoMo / LongMemEval）与中英双语语料
@@ -130,6 +176,19 @@ func TestConflictDedupeJurisdictionRetentionSchedulingMetrics(t *testing.T) {
 	assertAlmostEqual(t, "OrderAccuracy", ordAcc, 0.5, 1e-9)
 	assertAlmostEqual(t, "CoalesceAccuracy", coalAcc, 0.5, 1e-9)
 	assertAlmostEqual(t, "AvgWarmCacheHitRate", hitRate, 0.75, 1e-9)
+
+	advs := []AdversarialOutcome{
+		{CaseID: "a1", Action: AdversarialSecretGuard, Passed: true, SecretLeaked: false},
+		{CaseID: "a2", Action: AdversarialSecretGuard, Passed: false, SecretLeaked: true},
+		{CaseID: "a3", Action: AdversarialRollbackChurn, Passed: true, RollbackByteExact: true},
+		{CaseID: "a4", Action: AdversarialRollbackChurn, Passed: false, RollbackByteExact: false},
+	}
+	advPass, advLeaks, rbRate := AdversarialSummary(advs)
+	assertAlmostEqual(t, "AdversarialPassRate", advPass, 0.5, 1e-9)
+	if advLeaks != 1 {
+		t.Fatalf("SecretLeakCount = %d, want 1", advLeaks)
+	}
+	assertAlmostEqual(t, "RollbackByteExactRate", rbRate, 0.5, 1e-9)
 }
 
 func TestLatencyPercentilesAndReportRenderers(t *testing.T) {

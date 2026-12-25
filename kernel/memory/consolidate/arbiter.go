@@ -12,7 +12,10 @@ import (
 	"github.com/RedHuang-0622/seelex/store/memory"
 )
 
-const minObservedSalience = 0.65
+const (
+	minObservedSalience         = 0.65
+	l1MinHashDuplicateThreshold = 0.85
+)
 
 // CRUD 操作词表。
 const (
@@ -101,6 +104,9 @@ func ArbitrateCRUDOps(
 	byID := make(map[string]memory.Entry, len(existing)+len(ops))
 	var maxOrderKey dto.RationalKey
 	for _, e := range existing {
+		if e.MinHash == ([8]uint32{}) {
+			e.MinHash = memory.ComputeEntryMinHash(e.Title, e.Body)
+		}
 		byID[e.ID] = e
 		if e.OrderKey.Valid() && (!maxOrderKey.Valid() || memory.CompareRationalKey(e.OrderKey, maxOrderKey) > 0) {
 			maxOrderKey = e.OrderKey
@@ -296,6 +302,15 @@ func ArbitrateCRUDOps(
 
 		termMask := memory.ComputeEntryTermMask(title, body, id, tags)
 		minHash := memory.ComputeEntryMinHash(title, body)
+
+		if !hasExisting && action == OpAdd && hasL1MinHashDuplicate(byID, kind, minHash) {
+			plan.Skipped = append(plan.Skipped, dto.MemoryConsolidationSkipItem{
+				ID:     id,
+				Title:  title,
+				Reason: "l1_minhash_duplicate",
+			})
+			continue
+		}
 
 		change := memory.Change{
 			Scope:           actx.Scope,
@@ -555,6 +570,21 @@ func normalizeConfidence(conf string) string {
 	default:
 		return memory.ConfidenceInferred
 	}
+}
+
+func hasL1MinHashDuplicate(byID map[string]memory.Entry, kind string, sig [8]uint32) bool {
+	if sig == ([8]uint32{}) {
+		return false
+	}
+	for _, e := range byID {
+		if e.Kind != kind {
+			continue
+		}
+		if memory.EstimateJaccard(sig, e.MinHash) >= l1MinHashDuplicateThreshold {
+			return true
+		}
+	}
+	return false
 }
 
 func findExistingEntry(

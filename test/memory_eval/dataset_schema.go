@@ -7,11 +7,11 @@ import (
 	"fmt"
 )
 
-// Category 标识记忆系统评估基准的七大核心维度（映射 LoCoMo / LongMemEval 与方案 E+ 特性）。
+// Category 标识记忆系统评估基准的八大核心维度（映射 LoCoMo / LongMemEval / SOTA 2026 模式与方案 E+ 特性）。
 type Category string
 
 const (
-	// CategorySingleSessionRecall 单会话单跳事实召回（LoCoMo / LongMemEval 单跳风格 + 编码代理场景）。
+	// CategorySingleSessionRecall 单会话单跳事实召回（LoCoMo / LongMemEval / OM / Hermes / HippoRAG 风格与编码代理场景）。
 	CategorySingleSessionRecall Category = "single_session_recall"
 	// CategoryTemporalConflictUpdate 多会话时序演化与局部歧义覆写（含 observed > inferred 与跨层 refs 标脏）。
 	CategoryTemporalConflictUpdate Category = "temporal_conflict_update"
@@ -25,9 +25,11 @@ const (
 	CategoryACTRRetention Category = "actr_retention"
 	// CategoryWarmCacheScheduling 3 分钟热缓存 EDF×cμ 优先队列、AoI 合并与超窗降级调度。
 	CategoryWarmCacheScheduling Category = "warm_cache_scheduling"
+	// CategoryAdversarialSecurity 对抗安全与高扰动完整性（SecretGuard 凭证拦截 + 重负载回滚字节级无损恢复）。
+	CategoryAdversarialSecurity Category = "adversarial_security"
 )
 
-// AllCategories 返回全部七个评估维度的稳定有序列表。
+// AllCategories 返回全部八个评估维度的稳定有序列表。
 func AllCategories() []Category {
 	return []Category{
 		CategorySingleSessionRecall,
@@ -37,6 +39,7 @@ func AllCategories() []Category {
 		CategoryDotJurisdiction,
 		CategoryACTRRetention,
 		CategoryWarmCacheScheduling,
+		CategoryAdversarialSecurity,
 	}
 }
 
@@ -53,9 +56,13 @@ const (
 type BenchmarkOrigin string
 
 const (
-	OriginLoCoMo      BenchmarkOrigin = "locomo"
-	OriginLongMemEval BenchmarkOrigin = "longmemeval"
-	OriginSeelexV2    BenchmarkOrigin = "seelex_v2"
+	OriginLoCoMo         BenchmarkOrigin = "locomo"
+	OriginLongMemEval    BenchmarkOrigin = "longmemeval"
+	OriginSeelexV2       BenchmarkOrigin = "seelex_v2"
+	OriginMastraOM       BenchmarkOrigin = "mastra_om"
+	OriginHermes         BenchmarkOrigin = "nous_hermes"
+	OriginHippoHindsight BenchmarkOrigin = "hipporag_hindsight"
+	OriginAdversarial    BenchmarkOrigin = "adversarial"
 )
 
 // DedupeDecision 标识 L2 MinHash 三档判重裁决结果。
@@ -113,7 +120,7 @@ type MemoryEntryFixture struct {
 	ObservedAt     string   `json:"observed_at,omitempty"`
 }
 
-// SingleSessionRecallCase 定义单会话单跳事实召回用例。
+// SingleSessionRecallCase 定义单会话单跳/多跳事实召回与拒答边界用例。
 type SingleSessionRecallCase struct {
 	ID                string               `json:"id"`
 	Origin            BenchmarkOrigin      `json:"origin"`
@@ -126,6 +133,7 @@ type SingleSessionRecallCase struct {
 	ExpectedMemoryIDs []string             `json:"expected_memory_ids"`
 	ExpectedFacts     []string             `json:"expected_facts"`
 	ForbiddenFacts    []string             `json:"forbidden_facts,omitempty"`
+	ExpectAbstention  bool                 `json:"expect_abstention,omitempty"`
 	TopK              int                  `json:"top_k"`
 }
 
@@ -241,7 +249,42 @@ type WarmCacheScheduleCase struct {
 	MinCacheHitRate        float64               `json:"min_cache_hit_rate"`
 }
 
-// BenchmarkSuite 聚合七大维度的完整评估基准集。
+// AdversarialAction 标识对抗安全与完整性用例的操作类型。
+type AdversarialAction string
+
+const (
+	// AdversarialSecretGuard 验证 SecretGuard 对凭证/私钥/DSN 注入的硬拦截及正常文本零误杀。
+	AdversarialSecretGuard AdversarialAction = "secret_guard"
+	// AdversarialRollbackChurn 验证重负载混合 CRUD 批次后 RollbackConsolidation 的字节级无损回滚。
+	AdversarialRollbackChurn AdversarialAction = "rollback_churn"
+)
+
+// ChurnBatchFixture 描述一次用于回滚完整性校验的批次操作。
+type ChurnBatchFixture struct {
+	ConsolidationID string               `json:"consolidation_id"`
+	Adds            []MemoryEntryFixture `json:"adds,omitempty"`
+	Revises         []MemoryEntryFixture `json:"revises,omitempty"`
+	RemoveIDs       []string             `json:"remove_ids,omitempty"`
+}
+
+// AdversarialSecurityCase 定义对抗安全（SecretGuard）与重负载回滚字节级无损用例。
+type AdversarialSecurityCase struct {
+	ID             string               `json:"id"`
+	Origin         BenchmarkOrigin      `json:"origin"`
+	Language       Language             `json:"language"`
+	Title          string               `json:"title"`
+	Action         AdversarialAction    `json:"action"`
+	CandidateTitle string               `json:"candidate_title,omitempty"`
+	CandidateBody  string               `json:"candidate_body,omitempty"`
+	CandidateQuote string               `json:"candidate_quote,omitempty"`
+	ExpectBlocked  bool                 `json:"expect_blocked,omitempty"`
+	ExpectedRule   string               `json:"expected_rule,omitempty"`
+	SeedMemories   []MemoryEntryFixture `json:"seed_memories,omitempty"`
+	KeepBatch      *ChurnBatchFixture   `json:"keep_batch,omitempty"`
+	RollbackBatch  *ChurnBatchFixture   `json:"rollback_batch,omitempty"`
+}
+
+// BenchmarkSuite 聚合八大维度的完整评估基准集。
 type BenchmarkSuite struct {
 	Name                   string                    `json:"name"`
 	Version                string                    `json:"version"`
@@ -252,6 +295,7 @@ type BenchmarkSuite struct {
 	DotJurisdiction        []DotJurisdictionCase     `json:"dot_jurisdiction"`
 	ACTRRetention          []ACTRRetentionCase       `json:"actr_retention"`
 	WarmCacheScheduling    []WarmCacheScheduleCase   `json:"warm_cache_scheduling"`
+	AdversarialSecurity    []AdversarialSecurityCase `json:"adversarial_security"`
 }
 
 // TotalCases 返回基准集中的总用例数。
@@ -262,7 +306,8 @@ func (s BenchmarkSuite) TotalCases() int {
 		len(s.L2MinHashDedupe) +
 		len(s.DotJurisdiction) +
 		len(s.ACTRRetention) +
-		len(s.WarmCacheScheduling)
+		len(s.WarmCacheScheduling) +
+		len(s.AdversarialSecurity)
 }
 
 // CountByCategory 返回按评估维度统计的用例数量映射。
@@ -275,6 +320,7 @@ func (s BenchmarkSuite) CountByCategory() map[Category]int {
 		CategoryDotJurisdiction:        len(s.DotJurisdiction),
 		CategoryACTRRetention:          len(s.ACTRRetention),
 		CategoryWarmCacheScheduling:    len(s.WarmCacheScheduling),
+		CategoryAdversarialSecurity:    len(s.AdversarialSecurity),
 	}
 }
 
@@ -302,7 +348,7 @@ func (s BenchmarkSuite) Validate() error {
 		if err := validateCommonMeta(c.ID, c.Origin, c.Language, c.Title); err != nil {
 			return err
 		}
-		if c.Query == "" || c.TopK <= 0 || len(c.ExpectedMemoryIDs) == 0 || len(c.SeedMemories) == 0 {
+		if c.Query == "" || c.TopK <= 0 || (!c.ExpectAbstention && len(c.ExpectedMemoryIDs) == 0) || len(c.SeedMemories) == 0 {
 			return fmt.Errorf("case %s: missing query/top_k/expected_memory_ids/seed_memories", c.ID)
 		}
 		if err := validateEntries(c.ID, c.SeedMemories); err != nil {
@@ -419,6 +465,30 @@ func (s BenchmarkSuite) Validate() error {
 		}
 	}
 
+	for _, c := range s.AdversarialSecurity {
+		if err := registerID(c.ID); err != nil {
+			return err
+		}
+		if err := validateCommonMeta(c.ID, c.Origin, c.Language, c.Title); err != nil {
+			return err
+		}
+		switch c.Action {
+		case AdversarialSecretGuard:
+			if c.CandidateTitle == "" && c.CandidateBody == "" && c.CandidateQuote == "" {
+				return fmt.Errorf("case %s: secret_guard requires candidate text", c.ID)
+			}
+		case AdversarialRollbackChurn:
+			if len(c.SeedMemories) == 0 || c.RollbackBatch == nil || c.RollbackBatch.ConsolidationID == "" {
+				return fmt.Errorf("case %s: rollback_churn requires seed_memories and rollback_batch", c.ID)
+			}
+			if err := validateEntries(c.ID, c.SeedMemories); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("case %s: unsupported adversarial action %q", c.ID, c.Action)
+		}
+	}
+
 	return nil
 }
 
@@ -427,7 +497,7 @@ func validateCommonMeta(id string, origin BenchmarkOrigin, lang Language, title 
 		return fmt.Errorf("case %s: title is required", id)
 	}
 	switch origin {
-	case OriginLoCoMo, OriginLongMemEval, OriginSeelexV2:
+	case OriginLoCoMo, OriginLongMemEval, OriginSeelexV2, OriginMastraOM, OriginHermes, OriginHippoHindsight, OriginAdversarial:
 	default:
 		return fmt.Errorf("case %s: unsupported origin %q", id, origin)
 	}
@@ -515,6 +585,16 @@ type SchedulingOutcome struct {
 	LatencyMs              float64 `json:"latency_ms"`
 }
 
+// AdversarialOutcome 记录单条对抗安全 / 回滚字节级完整性用例的运行结果。
+type AdversarialOutcome struct {
+	CaseID            string            `json:"case_id"`
+	Action            AdversarialAction `json:"action"`
+	Passed            bool              `json:"passed"`
+	SecretLeaked      bool              `json:"secret_leaked,omitempty"`
+	RollbackByteExact bool              `json:"rollback_byte_exact,omitempty"`
+	LatencyMs         float64           `json:"latency_ms"`
+}
+
 // SuiteOutcomes 汇总一次完整评估运行的全部维度结果，供 AggregateReport 聚合。
 type SuiteOutcomes struct {
 	SingleSessionRecall []RetrievalOutcome    `json:"single_session_recall"`
@@ -524,4 +604,5 @@ type SuiteOutcomes struct {
 	DotJurisdiction     []JurisdictionOutcome `json:"dot_jurisdiction"`
 	ACTRRetention       []RetentionOutcome    `json:"actr_retention"`
 	WarmCacheScheduling []SchedulingOutcome   `json:"warm_cache_scheduling"`
+	AdversarialSecurity []AdversarialOutcome  `json:"adversarial_security"`
 }

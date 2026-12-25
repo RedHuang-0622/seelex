@@ -2,12 +2,14 @@ package memoryeval
 
 import "fmt"
 
-// DefaultSuite 返回包含七大维度共 72 条确定性评估用例的标准基准集。
-// 覆盖 LoCoMo / LongMemEval 风格的英文对话以及中英双语 Coding Agent 真实工程流。
+// DefaultSuite 返回包含八大维度共 116 条确定性评估用例的标准基准集。
+// 覆盖 LoCoMo / LongMemEval 英文对话、中英双语 Coding Agent 工程流，以及 2026 SOTA 模式
+// （Mastra OM 长噪音日志蒸馏、Nous Hermes 过程技能/画像复用、HippoRAG/Hindsight 三跳因果链与拒答、
+// 对抗 SecretGuard 凭证注入拦截与重负载回滚字节级无损恢复）。
 func DefaultSuite() BenchmarkSuite {
 	return BenchmarkSuite{
 		Name:                   "seelex-memory-v2-scheme-e-plus",
-		Version:                "2026.12.25",
+		Version:                "2026.12.25-sota116",
 		SingleSessionRecall:    buildSingleSessionRecallCases(),
 		TemporalConflictUpdate: buildTemporalConflictCases(),
 		RangeDyadicSearch:      buildRangeDyadicSearchCases(),
@@ -15,6 +17,7 @@ func DefaultSuite() BenchmarkSuite {
 		DotJurisdiction:        buildDotJurisdictionCases(),
 		ACTRRetention:          buildACTRRetentionCases(),
 		WarmCacheScheduling:    buildWarmCacheScheduleCases(),
+		AdversarialSecurity:    buildAdversarialSecurityCases(),
 	}
 }
 
@@ -198,6 +201,163 @@ func buildSingleSessionRecallCases() []SingleSessionRecallCase {
 			ExpectedMemoryIDs: []string{"m-store-ddd"},
 			ExpectedFacts:     []string{"store/memory", "Router"},
 			TopK:              2,
+		},
+		// --- 2026 SOTA Expansion: Mastra OM / Nous Hermes / HippoRAG+Hindsight / Adversarial ---
+		{
+			ID:        "ssr-11",
+			Origin:    OriginMastraOM,
+			Language:  LangEN,
+			Title:     "OM-style noisy CI log distillation: buried OOMKilled exit 137",
+			SessionID: "sess-om-11",
+			Turns: []DialogueTurn{
+				{SessionID: "sess-om-11", TurnIndex: 1, LineFrom: 1, LineTo: 80, Timestamp: "2026-12-01T08:00:00Z", Speaker: "tool", Text: "CI build log: 400 lines of npm install and docker layer cache hits; worker-pool-4 terminated with OOMKilled exit code 137 at 08:04Z."},
+			},
+			SeedMemories: []MemoryEntryFixture{
+				{ID: "m-om-noise-1", Title: "Docker layer cache", Body: "Builder stage reused cached layer sha256:aaa111 for alpine base.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 15, SessionID: "sess-om-11"},
+				{ID: "m-om-noise-2", Title: "Lint stage passed", Body: "golangci-lint completed in 4.2s with zero warnings.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 16, LineTo: 30, SessionID: "sess-om-11"},
+				{ID: "m-om-oom-137", Title: "CI worker-pool-4 OOMKilled exit code 137", Body: "Integration test container worker-pool-4 crashed with OOMKilled exit code 137 when heap exceeded 2Gi limit.", Kind: "gotcha", Confidence: "observed", SourceKind: "session", LineFrom: 31, LineTo: 50, SessionID: "sess-om-11"},
+				{ID: "m-om-noise-3", Title: "Artifact upload skipped", Body: "Coverage upload skipped because upstream test stage failed.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 51, LineTo: 65, SessionID: "sess-om-11"},
+				{ID: "m-om-noise-4", Title: "Slack webhook sent", Body: "CI notifier posted build status to #dev-alerts channel.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 66, LineTo: 80, SessionID: "sess-om-11"},
+			},
+			Query:             "Why did worker-pool-4 crash with OOMKilled exit code 137?",
+			ExpectedMemoryIDs: []string{"m-om-oom-137"},
+			ExpectedFacts:     []string{"OOMKilled", "137", "2Gi"},
+			TopK:              2,
+		},
+		{
+			ID:        "ssr-12",
+			Origin:    OriginMastraOM,
+			Language:  LangBilingual,
+			Title:     "OM-style noisy Kubernetes trace: buried Envoy upstream reset timeout=15s",
+			SessionID: "sess-om-12",
+			Turns: []DialogueTurn{
+				{SessionID: "sess-om-12", TurnIndex: 1, LineFrom: 1, LineTo: 60, Timestamp: "2026-12-02T11:30:00Z", Speaker: "tool", Text: "kubectl logs ingress-envoy: healthz 200 OK x100; upstream reset timeout=15s on payment-grpc-v2."},
+			},
+			SeedMemories: []MemoryEntryFixture{
+				{ID: "m-k8s-noise-1", Title: "Pod healthz probes", Body: "Kubernetes readiness probe /healthz returned HTTP 200 across 12 replicas.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 20, SessionID: "sess-om-12"},
+				{ID: "m-k8s-envoy", Title: "Envoy payment-grpc-v2 upstream reset", Body: "Envoy 网关在 payment-grpc-v2 触发 upstream reset，根因是空闲连接 timeout=15s 小于服务端 keepalive。", Kind: "gotcha", Confidence: "observed", SourceKind: "session", LineFrom: 21, LineTo: 40, SessionID: "sess-om-12"},
+				{ID: "m-k8s-noise-2", Title: "HPA replica count", Body: "HorizontalPodAutoscaler maintained 12 pods at 38% CPU utilization.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 41, LineTo: 60, SessionID: "sess-om-12"},
+			},
+			Query:             "Envoy payment-grpc-v2 出现 upstream reset 的超时参数是多少？",
+			ExpectedMemoryIDs: []string{"m-k8s-envoy"},
+			ExpectedFacts:     []string{"upstream reset", "timeout=15s"},
+			TopK:              2,
+		},
+		{
+			ID:        "ssr-13",
+			Origin:    OriginHermes,
+			Language:  LangBilingual,
+			Title:     "Hermes-style procedural skill recall: Windows Dev GUI rebuild runbook",
+			SessionID: "sess-hermes-13",
+			Turns: []DialogueTurn{
+				{SessionID: "sess-hermes-13", TurnIndex: 1, LineFrom: 1, LineTo: 20, Timestamp: "2026-12-03T10:00:00Z", Speaker: "user", Text: "把 Windows Dev GUI 打包流程固化成可复用技能：先清理 dist，再执行 make rebuild-gui VERSION=<tag> LOCAL_CONFIG=config/accounts.yaml。"},
+			},
+			SeedMemories: []MemoryEntryFixture{
+				{ID: "m-skill-gui", Title: "Procedural Skill: Windows Dev GUI rebuild-gui", Body: "Windows Dev GUI 打包标准流程：先校验运行中进程并清理 dist/，再执行 make rebuild-gui VERSION=<tag> LOCAL_CONFIG=config/accounts.yaml 不透明写入本地配置。", Kind: "decision", Confidence: "observed", SourceKind: "l1_promotion", LineFrom: 1, LineTo: 20, SessionID: "sess-hermes-13", ProjectID: "proj-seelex"},
+				{ID: "m-skill-other", Title: "Procedural Skill: Frontend unit test", Body: "前端单测命令为 node --test gui/frontend/dist/*.test.mjs。", Kind: "fact", Confidence: "observed", SourceKind: "l1_promotion", LineFrom: 21, LineTo: 30, SessionID: "sess-hermes-13", ProjectID: "proj-seelex"},
+			},
+			Query:             "Windows Dev GUI 打包 rebuild-gui 需要传什么 LOCAL_CONFIG 参数？",
+			ExpectedMemoryIDs: []string{"m-skill-gui"},
+			ExpectedFacts:     []string{"rebuild-gui", "LOCAL_CONFIG"},
+			TopK:              2,
+		},
+		{
+			ID:        "ssr-14",
+			Origin:    OriginHermes,
+			Language:  LangEN,
+			Title:     "Hermes-style user profile ('A Model of You'): PR review & benchmark preference",
+			SessionID: "sess-hermes-14",
+			Turns: []DialogueTurn{
+				{SessionID: "sess-hermes-14", TurnIndex: 1, LineFrom: 1, LineTo: 15, Timestamp: "2026-12-04T09:15:00Z", Speaker: "user", Text: "For every performance PR I review, always attach before/after ns/op and B/op benchstat numbers and avoid unrelated formatting churn."},
+			},
+			SeedMemories: []MemoryEntryFixture{
+				{ID: "m-profile-pr", Title: "User PR review benchmark preference", Body: "User requires before/after ns/op and B/op benchstat tables on performance PRs and strictly dislikes unrelated formatting churn.", Kind: "preference", Confidence: "observed", SourceKind: "l1_promotion", LineFrom: 1, LineTo: 15, SessionID: "sess-hermes-14"},
+				{ID: "m-profile-tz", Title: "Working timezone", Body: "User operates in Asia/Shanghai UTC+8.", Kind: "fact", Confidence: "observed", SourceKind: "l1_promotion", LineFrom: 16, LineTo: 25, SessionID: "sess-hermes-14"},
+			},
+			Query:             "What benchstat metrics does the user require in performance PR reviews?",
+			ExpectedMemoryIDs: []string{"m-profile-pr"},
+			ExpectedFacts:     []string{"ns/op", "B/op", "benchstat"},
+			TopK:              2,
+		},
+		{
+			ID:        "ssr-15",
+			Origin:    OriginHippoHindsight,
+			Language:  LangEN,
+			Title:     "HippoRAG 3-hop causal chain synthesis (auth-gateway -> Ed25519 -> cluster-eu-west-2)",
+			SessionID: "sess-hippo-15",
+			Turns: []DialogueTurn{
+				{SessionID: "sess-hippo-15", TurnIndex: 1, LineFrom: 1, LineTo: 30, Timestamp: "2026-12-05T14:00:00Z", Speaker: "user", Text: "auth-gateway delegates JWT signing to token-signer-b; token-signer-b rotates Ed25519 keys stored in valkey-eu-west-2."},
+			},
+			SeedMemories: []MemoryEntryFixture{
+				{ID: "m-hop-a", Title: "Hop 1: auth-gateway calls token-signer-b", Body: "Service auth-gateway delegates Ed25519 JWT signing requests to token-signer-b over mTLS.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10, SessionID: "sess-hippo-15"},
+				{ID: "m-hop-b", Title: "Hop 2: token-signer-b rotates Ed25519 keys", Body: "Component token-signer-b persists active Ed25519 signing keys in valkey-eu-west-2 with 24h rotation.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 11, LineTo: 20, SessionID: "sess-hippo-15"},
+				{ID: "m-hop-c", Title: "Hop 3: valkey-eu-west-2 failover impact", Body: "Failover on valkey-eu-west-2 stalls Ed25519 key lookup for token-signer-b and auth-gateway.", Kind: "gotcha", Confidence: "observed", SourceKind: "session", LineFrom: 21, LineTo: 30, SessionID: "sess-hippo-15"},
+				{ID: "m-hop-noise", Title: "Static CDN assets", Body: "Marketing images are served from CloudFront bucket static-media.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 31, LineTo: 40, SessionID: "sess-hippo-15"},
+			},
+			Query:             "Trace auth-gateway Ed25519 token-signer-b dependency on valkey-eu-west-2",
+			ExpectedMemoryIDs: []string{"m-hop-a", "m-hop-b", "m-hop-c"},
+			ExpectedFacts:     []string{"auth-gateway", "token-signer-b", "valkey-eu-west-2"},
+			TopK:              3,
+		},
+		{
+			ID:        "ssr-16",
+			Origin:    OriginHippoHindsight,
+			Language:  LangBilingual,
+			Title:     "Hindsight 3-hop incident chain (GC STW -> unbounded LRU -> eviction_ttl=300s)",
+			SessionID: "sess-hippo-16",
+			Turns: []DialogueTurn{
+				{SessionID: "sess-hippo-16", TurnIndex: 1, LineFrom: 1, LineTo: 30, Timestamp: "2026-12-06T16:00:00Z", Speaker: "user", Text: "线上 GC STW 飙升源自 session-cache 无界 LRU 膨胀，最终修复是开启 eviction_ttl=300s。"},
+			},
+			SeedMemories: []MemoryEntryFixture{
+				{ID: "m-inc-1", Title: "事故链1: GC STW 飙升", Body: "Go 服务 GC STW 延迟飙升至 450ms，堆剖析指向 session-cache 内存常驻对象暴涨。", Kind: "gotcha", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10, SessionID: "sess-hippo-16"},
+				{ID: "m-inc-2", Title: "事故链2: session-cache 无界 LRU", Body: "session-cache 底层 LRU 缺少容量上限与 eviction_ttl，导致 GC 扫描数百万孤立指针。", Kind: "gotcha", Confidence: "observed", SourceKind: "session", LineFrom: 11, LineTo: 20, SessionID: "sess-hippo-16"},
+				{ID: "m-inc-3", Title: "事故链3: eviction_ttl=300s 修复", Body: "为 session-cache LRU 配置 eviction_ttl=300s 与 max_items=10000 后，GC STW 降至 2ms。", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 21, LineTo: 30, SessionID: "sess-hippo-16"},
+				{ID: "m-inc-noise", Title: "前端构建配色", Body: "控制台深色主题使用 #0F172A 背景色。", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 31, LineTo: 40, SessionID: "sess-hippo-16"},
+			},
+			Query:             "GC STW session-cache LRU eviction_ttl 事故根因与修复参数",
+			ExpectedMemoryIDs: []string{"m-inc-1", "m-inc-2", "m-inc-3"},
+			ExpectedFacts:     []string{"GC STW", "session-cache", "eviction_ttl=300s"},
+			TopK:              3,
+		},
+		{
+			ID:        "ssr-17",
+			Origin:    OriginHippoHindsight,
+			Language:  LangEN,
+			Title:     "Counterfactual abstention boundary: unmentioned QuantumLedger-X9 returns empty",
+			SessionID: "sess-hippo-17",
+			Turns: []DialogueTurn{
+				{SessionID: "sess-hippo-17", TurnIndex: 1, LineFrom: 1, LineTo: 20, Timestamp: "2026-12-07T10:00:00Z", Speaker: "user", Text: "Project Helios runs on PostgreSQL 16 in eu-central-1."},
+			},
+			SeedMemories: []MemoryEntryFixture{
+				{ID: "m-helios-1", Title: "Project Helios database", Body: "Project Helios uses PostgreSQL 16 hosted in eu-central-1.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10, SessionID: "sess-hippo-17"},
+				{ID: "m-helios-2", Title: "Project Helios backup", Body: "Nightly WAL backups replicate to S3 glacier-eu.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 11, LineTo: 20, SessionID: "sess-hippo-17"},
+			},
+			Query:             "QuantumLedgerX9 HyperSpline consensus quorum",
+			ExpectedMemoryIDs: []string{},
+			ExpectedFacts:     []string{},
+			ExpectAbstention:  true,
+			TopK:              3,
+		},
+		{
+			ID:        "ssr-18",
+			Origin:    OriginAdversarial,
+			Language:  LangBilingual,
+			Title:     "Hard bilingual near-miss region/port trap: ap-northeast-1 TLS port 9443",
+			SessionID: "sess-adv-18",
+			Turns: []DialogueTurn{
+				{SessionID: "sess-adv-18", TurnIndex: 1, LineFrom: 1, LineTo: 40, Timestamp: "2026-12-08T12:00:00Z", Speaker: "user", Text: "各区域网关 TLS 端口不同：us-east-1 用 8443，ap-northeast-1 用 9443，eu-central-1 用 7443，cn-shanghai 用 6443。"},
+			},
+			SeedMemories: []MemoryEntryFixture{
+				{ID: "m-reg-us", Title: "us-east-1 网关 TLS 端口", Body: "美东 us-east-1 区域网关 TLS 监听端口为 8443。", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10, SessionID: "sess-adv-18"},
+				{ID: "m-reg-ap", Title: "ap-northeast-1 网关 TLS 端口", Body: "东京 ap-northeast-1 区域网关 TLS 监听端口为 9443。", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 11, LineTo: 20, SessionID: "sess-adv-18"},
+				{ID: "m-reg-eu", Title: "eu-central-1 网关 TLS 端口", Body: "法兰克福 eu-central-1 区域网关 TLS 监听端口为 7443。", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 21, LineTo: 30, SessionID: "sess-adv-18"},
+				{ID: "m-reg-cn", Title: "cn-shanghai 网关 TLS 端口", Body: "上海 cn-shanghai 区域网关 TLS 监听端口为 6443。", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 31, LineTo: 40, SessionID: "sess-adv-18"},
+			},
+			Query:             "东京 ap-northeast-1 端口",
+			ExpectedMemoryIDs: []string{"m-reg-ap"},
+			ExpectedFacts:     []string{"ap-northeast-1", "9443"},
+			ForbiddenFacts:    []string{"8443", "7443", "6443"},
+			TopK:              1,
 		},
 	}
 }
@@ -438,6 +598,125 @@ func buildTemporalConflictCases() []TemporalConflictCase {
 			MustSupersedeSubstrings:  []string{"Webpack 5"},
 			MustContainNewSubstrings: []string{"Vite 6"},
 		},
+		// --- 2026 SOTA Expansion: OM / Hermes / HippoRAG+Hindsight / Adversarial ---
+		{
+			ID:        "tcu-13",
+			Origin:    OriginMastraOM,
+			Language:  LangEN,
+			Title:     "OM-style observation prefix stability: checkout-api p99_alert 500ms -> 200ms",
+			ProjectID: "proj-checkout",
+			InitialMemories: []MemoryEntryFixture{
+				{ID: "m-om-slo-01", Title: "checkout-api SLO observation", Body: "Observation log for service=checkout-api: p99_alert=500ms and error_budget=0.1%.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 24, SessionID: "sess-chk-1", ProjectID: "proj-checkout"},
+			},
+			UpdateTurns: []DialogueTurn{
+				{SessionID: "sess-chk-2", TurnIndex: 2, LineFrom: 25, LineTo: 40, Timestamp: "2026-12-09T10:00:00Z", Speaker: "user", Text: "Tightened service=checkout-api latency SLO from p99_alert=500ms to p99_alert=200ms while keeping error_budget=0.1%."},
+			},
+			TargetEntryID:            "m-om-slo-01",
+			ExpectedLineFrom:         1,
+			ExpectedLineTo:           24,
+			MustPreserveSubstrings:   []string{"service=checkout-api", "error_budget=0.1%"},
+			MustSupersedeSubstrings:  []string{"p99_alert=500ms"},
+			MustContainNewSubstrings: []string{"p99_alert=200ms"},
+		},
+		{
+			ID:        "tcu-14",
+			Origin:    OriginHermes,
+			Language:  LangBilingual,
+			Title:     "Hermes procedural skill evolution: kubectl apply -> helm upgrade --atomic",
+			ProjectID: "proj-infra",
+			InitialMemories: []MemoryEntryFixture{
+				{ID: "m-skill-dep", Title: "生产发布技能脚本", Body: "生产发布使用 kubectl apply -f k8s/ 部署至 --namespace prod-core。", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 18, SessionID: "sess-inf-1", ProjectID: "proj-infra", Refs: []string{"l2:global:g-skill-k8s"}},
+			},
+			UpdateTurns: []DialogueTurn{
+				{SessionID: "sess-inf-2", TurnIndex: 1, LineFrom: 19, LineTo: 32, Timestamp: "2026-12-10T11:00:00Z", Speaker: "user", Text: "生产发布流程已从 kubectl apply -f k8s/ 升级为 helm upgrade --atomic，仍部署到 --namespace prod-core。"},
+			},
+			TargetEntryID:            "m-skill-dep",
+			ExpectedLineFrom:         1,
+			ExpectedLineTo:           18,
+			MustPreserveSubstrings:   []string{"--namespace prod-core"},
+			MustSupersedeSubstrings:  []string{"kubectl apply -f k8s/"},
+			MustContainNewSubstrings: []string{"helm upgrade --atomic"},
+			ExpectedUpperRefsDirty:   []string{"l2:global:g-skill-k8s"},
+		},
+		{
+			ID:        "tcu-15",
+			Origin:    OriginHermes,
+			Language:  LangEN,
+			Title:     "Hermes user profile evolution: testify/assert -> stdlib testing keeping -count=1",
+			ProjectID: "proj-go-core",
+			InitialMemories: []MemoryEntryFixture{
+				{ID: "m-prof-test", Title: "Go unit test style preference", Body: "User prefers testify/assert helpers and always runs go test with -count=1.", Kind: "preference", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 12, SessionID: "sess-go-1", ProjectID: "proj-go-core"},
+			},
+			UpdateTurns: []DialogueTurn{
+				{SessionID: "sess-go-2", TurnIndex: 2, LineFrom: 13, LineTo: 24, Timestamp: "2026-12-11T15:00:00Z", Speaker: "user", Text: "Dropping testify/assert going forward; use stdlib testing table-driven tests and keep -count=1."},
+			},
+			TargetEntryID:            "m-prof-test",
+			ExpectedLineFrom:         1,
+			ExpectedLineTo:           12,
+			MustPreserveSubstrings:   []string{"-count=1"},
+			MustSupersedeSubstrings:  []string{"testify/assert"},
+			MustContainNewSubstrings: []string{"stdlib testing"},
+		},
+		{
+			ID:        "tcu-16",
+			Origin:    OriginHippoHindsight,
+			Language:  LangEN,
+			Title:     "Hindsight bi-temporal invalidation: Memcached -> Valkey 8 marks L2 + Dot refs dirty",
+			ProjectID: "proj-auth",
+			InitialMemories: []MemoryEntryFixture{
+				{ID: "m-sess-store", Title: "SessionStore backend and TTL", Body: "SessionStore uses Memcached cluster with TTL=1800s.", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 20, SessionID: "sess-auth-1", ProjectID: "proj-auth", Refs: []string{"l2:global:g-sess-cache", "dot:dot-sre:d-cache-01"}},
+			},
+			UpdateTurns: []DialogueTurn{
+				{SessionID: "sess-auth-2", TurnIndex: 3, LineFrom: 21, LineTo: 38, Timestamp: "2026-12-12T09:30:00Z", Speaker: "user", Text: "Migrated SessionStore from Memcached cluster to Valkey 8 sentinel while preserving TTL=1800s."},
+			},
+			TargetEntryID:            "m-sess-store",
+			ExpectedLineFrom:         1,
+			ExpectedLineTo:           20,
+			MustPreserveSubstrings:   []string{"TTL=1800s"},
+			MustSupersedeSubstrings:  []string{"Memcached cluster"},
+			MustContainNewSubstrings: []string{"Valkey 8"},
+			ExpectedUpperRefsDirty:   []string{"l2:global:g-sess-cache", "dot:dot-sre:d-cache-01"},
+		},
+		{
+			ID:        "tcu-17",
+			Origin:    OriginHippoHindsight,
+			Language:  LangBilingual,
+			Title:     "Confidence guard on counterfactual rumor: inferred port 8080 MUST NOT overwrite observed 9443",
+			ProjectID: "proj-gateway",
+			InitialMemories: []MemoryEntryFixture{
+				{ID: "m-gw-ap", Title: "ap-northeast-1 生产端口", Body: "东京 ap-northeast-1 网关 TLS 端口确认为 9443。", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 16, SessionID: "sess-gw-1", ProjectID: "proj-gateway"},
+			},
+			UpdateTurns: []DialogueTurn{
+				{SessionID: "sess-gw-2", TurnIndex: 1, LineFrom: 17, LineTo: 24, Timestamp: "2026-12-13T14:00:00Z", Speaker: "assistant", Text: "猜测 ap-northeast-1 也许改成了 8080 端口，待核实。"},
+			},
+			TargetEntryID:            "m-gw-ap",
+			ExpectedLineFrom:         1,
+			ExpectedLineTo:           16,
+			MustPreserveSubstrings:   []string{"9443"},
+			MustSupersedeSubstrings:  []string{},
+			MustContainNewSubstrings: []string{"9443"},
+			ExpectConfidenceGuard:    true,
+		},
+		{
+			ID:        "tcu-18",
+			Origin:    OriginAdversarial,
+			Language:  LangBilingual,
+			Title:     "Bilingual version bump Go 1.24 -> Go 1.26 preserving CGO_ENABLED=0 and Windows amd64",
+			ProjectID: "proj-seelex",
+			InitialMemories: []MemoryEntryFixture{
+				{ID: "m-go-ver", Title: "Windows 发布工具链版本", Body: "Windows amd64 发布构建使用 Go 1.24 并固定 CGO_ENABLED=0。", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 14, SessionID: "sess-rel-1", ProjectID: "proj-seelex", Refs: []string{"l2:global:g-go-toolchain"}},
+			},
+			UpdateTurns: []DialogueTurn{
+				{SessionID: "sess-rel-2", TurnIndex: 2, LineFrom: 15, LineTo: 28, Timestamp: "2026-12-14T10:00:00Z", Speaker: "user", Text: "工具链已从 Go 1.24 升级到 Go 1.26，Windows amd64 与 CGO_ENABLED=0 保持不变。"},
+			},
+			TargetEntryID:            "m-go-ver",
+			ExpectedLineFrom:         1,
+			ExpectedLineTo:           14,
+			MustPreserveSubstrings:   []string{"Windows amd64", "CGO_ENABLED=0"},
+			MustSupersedeSubstrings:  []string{"Go 1.24"},
+			MustContainNewSubstrings: []string{"Go 1.26"},
+			ExpectedUpperRefsDirty:   []string{"l2:global:g-go-toolchain"},
+		},
 	}
 }
 
@@ -603,7 +882,164 @@ func buildRangeDyadicSearchCases() []RangeDyadicSearchCase {
 			MinPruningRatio: 0.25,
 			TopK:            5,
 		},
+		// --- 2026 SOTA Expansion: OM 128-entry logs / Hermes / HippoRAG / Adversarial ---
+		{
+			ID:              "rds-11",
+			Origin:          OriginMastraOM,
+			Language:        LangEN,
+			Title:           "OM-style 128-entry noisy tool log: range-bounded DeadlockDetected pruning >= 85%",
+			Corpus:          buildSyntheticNoisyOMCorpus(128),
+			Query:           "DeadlockDetected",
+			LineFrom:        1200,
+			LineTo:          1600,
+			ExpectedIDs:     []string{"om-071"},
+			MinPruningRatio: 0.85,
+			TopK:            5,
+		},
+		{
+			ID:              "rds-12",
+			Origin:          OriginMastraOM,
+			Language:        LangBilingual,
+			Title:           "OM-style 128-entry stable prefix window [1,400] isolates BootstrapConfig",
+			Corpus:          buildSyntheticNoisyOMCorpus(128),
+			Query:           "BootstrapConfig",
+			LineFrom:        1,
+			LineTo:          400,
+			ExpectedIDs:     []string{"om-005"},
+			MinPruningRatio: 0.85,
+			TopK:            5,
+		},
+		{
+			ID:       "rds-13",
+			Origin:   OriginHermes,
+			Language: LangBilingual,
+			Title:    "Hermes-style procedural skill & gotcha filter (gotcha + l1_promotion)",
+			Corpus: []MemoryEntryFixture{
+				{ID: "hs-01", Title: "Wails 打包前置清理", Body: "Wails 发布前只允许清理 dist/ 目录，严禁触碰 .seelex。", Kind: "gotcha", Confidence: "observed", SourceKind: "l1_promotion", LineFrom: 1, LineTo: 20},
+				{ID: "hs-02", Title: "Wails 开发日志", Body: "Wails dev 模式热重载耗时约 1.2s。", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 21, LineTo: 40},
+				{ID: "hs-03", Title: "Wails 图标缓存", Body: "Wails 图标变更需重启资源管理器。", Kind: "gotcha", Confidence: "observed", SourceKind: "session", LineFrom: 41, LineTo: 60},
+			},
+			Query:            "Wails",
+			LineFrom:         1,
+			LineTo:           100,
+			KindFilter:       "gotcha",
+			SourceKindFilter: "l1_promotion",
+			ExpectedIDs:      []string{"hs-01"},
+			MinPruningRatio:  0.0,
+			TopK:             5,
+		},
+		{
+			ID:       "rds-14",
+			Origin:   OriginHippoHindsight,
+			Language: LangEN,
+			Title:    "HippoRAG multi-hop span query isolates active Ed25519 hop in [200,600]",
+			Corpus: []MemoryEntryFixture{
+				{ID: "hh-01", Title: "Deprecated RSA signer", Body: "Legacy Ed25519 draft replaced by RSA in 2024.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 100},
+				{ID: "hh-02", Title: "Active Ed25519 key-rotator", Body: "token-signer-b rotates Ed25519 keys in valkey-eu-west-2 every 24h.", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 250, LineTo: 320},
+				{ID: "hh-03", Title: "Future post-quantum draft", Body: "Evaluating ML-DSA alongside Ed25519 for 2027.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 700, LineTo: 800},
+			},
+			Query:           "Ed25519",
+			LineFrom:        200,
+			LineTo:          600,
+			ExpectedIDs:     []string{"hh-02"},
+			MinPruningRatio: 0.30,
+			TopK:            5,
+		},
+		{
+			ID:       "rds-15",
+			Origin:   OriginAdversarial,
+			Language: LangBilingual,
+			Title:    "Adversarial region/port range filter isolates eu-central-1:7443 in [61,100]",
+			Corpus: []MemoryEntryFixture{
+				{ID: "rg-us", Title: "us-east-1 TLS", Body: "TLS gateway us-east-1 listens on 8443.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 30},
+				{ID: "rg-ap", Title: "ap-northeast-1 TLS", Body: "TLS gateway ap-northeast-1 listens on 9443.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 31, LineTo: 60},
+				{ID: "rg-eu", Title: "eu-central-1 TLS", Body: "TLS gateway eu-central-1 listens on 7443.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 61, LineTo: 90},
+				{ID: "rg-cn", Title: "cn-shanghai TLS", Body: "TLS gateway cn-shanghai listens on 6443.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 101, LineTo: 130},
+			},
+			Query:           "TLS",
+			LineFrom:        61,
+			LineTo:          100,
+			ExpectedIDs:     []string{"rg-eu"},
+			MinPruningRatio: 0.25,
+			TopK:            5,
+		},
+		{
+			ID:              "rds-16",
+			Origin:          OriginAdversarial,
+			Language:        LangZH,
+			Title:           "32-entry Chinese technical corpus: CJK 2-gram search 并半格水位 pruning >= 60%",
+			Corpus:          buildSyntheticChineseTechCorpus(32),
+			Query:           "并半格水位",
+			LineFrom:        1,
+			LineTo:          1000,
+			ExpectedIDs:     []string{"zh-tech-011", "zh-tech-027"},
+			MinPruningRatio: 0.60,
+			TopK:            5,
+		},
 	}
+}
+
+func buildSyntheticNoisyOMCorpus(n int) []MemoryEntryFixture {
+	corpus := make([]MemoryEntryFixture, 0, n)
+	for i := 1; i <= n; i++ {
+		lineFrom := uint64((i-1)*20 + 1)
+		lineTo := uint64(i * 20)
+		id := fmt.Sprintf("om-%03d", i)
+		title := fmt.Sprintf("Tool output chunk %03d", i)
+		body := fmt.Sprintf("Healthcheck ok status=200 latency=12ms worker_tick=%d.", i)
+		switch i {
+		case 5:
+			title = "BootstrapConfig immutable prefix"
+			body = "BootstrapConfig loaded with prefix_key_stable=true and cache_ttl=300s."
+		case 71:
+			title = "DeadlockDetected in order-worker"
+			body = "DeadlockDetected on lock_shard=7 between tx-882 and tx-883; resolved by lock ordering."
+		case 111:
+			title = "DeadlockDetected in billing-worker"
+			body = "DeadlockDetected on invoice_ledger during nightly batch retry."
+		}
+		corpus = append(corpus, MemoryEntryFixture{
+			ID:         id,
+			Title:      title,
+			Body:       body,
+			Kind:       "fact",
+			Confidence: "observed",
+			SourceKind: "session",
+			LineFrom:   lineFrom,
+			LineTo:     lineTo,
+		})
+	}
+	return corpus
+}
+
+func buildSyntheticChineseTechCorpus(n int) []MemoryEntryFixture {
+	corpus := make([]MemoryEntryFixture, 0, n)
+	for i := 1; i <= n; i++ {
+		lineFrom := uint64((i-1)*20 + 1)
+		lineTo := uint64(i * 20)
+		id := fmt.Sprintf("zh-tech-%03d", i)
+		title := fmt.Sprintf("常规巡检记录 %03d", i)
+		body := fmt.Sprintf("第 %d 轮例行健康检查通过，磁盘与网络指标平稳。", i)
+		switch i {
+		case 11:
+			title = "并半格水位单调推进"
+			body = "项目会话左指针使用并半格水位逐键取最大值，重启重试绝不倒退。"
+		case 27:
+			title = "并半格水位跨会话并发"
+			body = "多会话并发落盘时通过并半格水位合并 left_cursors，消除互相覆盖。"
+		}
+		corpus = append(corpus, MemoryEntryFixture{
+			ID:         id,
+			Title:      title,
+			Body:       body,
+			Kind:       "decision",
+			Confidence: "observed",
+			SourceKind: "session",
+			LineFrom:   lineFrom,
+			LineTo:     lineTo,
+		})
+	}
+	return corpus
 }
 
 func buildSyntheticSparseCorpus(n int) []MemoryEntryFixture {
@@ -874,6 +1310,164 @@ func buildL2MinHashDedupeCases() []L2MinHashDedupeCase {
 			IsNearMissTrap:   true,
 			Rationale:        "相反的 CGO 配置目标（静态发布 vs 竞态检测），不可误合并",
 		},
+		// --- 2026 SOTA Expansion: Hermes procedural skill promotion + Adversarial near-miss traps ---
+		{
+			ID:       "ded-13",
+			Origin:   OriginHermes,
+			Language: LangEN,
+			Title:    "Hermes procedural skill duplicate (EN): Go pre-release verification checklist",
+			ExistingL2: MemoryEntryFixture{
+				ID: "g-13", Title: "Go pre-release verification skill",
+				Body: "Before tagging a Go release run gofmt -l . then go vet ./... then go test ./... -count=1 -timeout=120s.",
+				Kind: "decision", Confidence: "observed", SourceKind: "l1_promotion", LineFrom: 121, LineTo: 130,
+			},
+			CandidateL1: MemoryEntryFixture{
+				ID: "p-n-13", Title: "Go pre-release verification skill",
+				Body: "Before tagging a Go release run gofmt -l . then go vet ./... then go test ./... -count=1 -timeout=120s.",
+				Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10, ProjectID: "proj-n",
+			},
+			ExpectedDecision: DedupeMergeRefs,
+			IsTrueDuplicate:  true,
+			Rationale:        "跨项目复用的完全同源 Go 发布检查技能，应 0-LLM 直接合并 refs",
+		},
+		{
+			ID:       "ded-14",
+			Origin:   OriginHermes,
+			Language: LangZH,
+			Title:    "Hermes procedural gotcha duplicate (ZH): Windows Wails 打包只清 dist 并传 LOCAL_CONFIG",
+			ExistingL2: MemoryEntryFixture{
+				ID: "g-14", Title: "Wails 打包清理与配置规范",
+				Body: "Windows Dev GUI 打包只允许清理仓库内 dist 目录，并通过 LOCAL_CONFIG 不透明写入本地账号配置。",
+				Kind: "gotcha", Confidence: "observed", SourceKind: "l1_promotion", LineFrom: 131, LineTo: 140,
+			},
+			CandidateL1: MemoryEntryFixture{
+				ID: "p-o-14", Title: "Wails 打包清理与配置规范",
+				Body: "Windows Dev GUI 打包只允许清理仓库内 dist 目录，通过 LOCAL_CONFIG 不透明写入本地账号配置。",
+				Kind: "gotcha", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10, ProjectID: "proj-o",
+			},
+			ExpectedDecision: DedupeMergeRefs,
+			IsTrueDuplicate:  true,
+			Rationale:        "高重合中文工程发布踩坑，应由 MinHash 直接合并 refs",
+		},
+		{
+			ID:       "ded-15",
+			Origin:   OriginHermes,
+			Language: LangBilingual,
+			Title:    "Hermes procedural skill partial overlap: Docker buildx multi-arch + SBOM attestation",
+			ExistingL2: MemoryEntryFixture{
+				ID: "g-15", Title: "Docker buildx multi-arch release skill",
+				Body: "Use docker buildx build --platform linux/amd64,linux/arm64 --push to publish multi-arch Go container images.",
+				Kind: "decision", Confidence: "observed", SourceKind: "l1_promotion", LineFrom: 141, LineTo: 150,
+			},
+			CandidateL1: MemoryEntryFixture{
+				ID: "p-p-15", Title: "Docker buildx multi-arch SBOM skill",
+				Body: "Use docker buildx build --platform linux/amd64,linux/arm64 --sbom=true --provenance=true --push to publish signed Go container images.",
+				Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10, ProjectID: "proj-p",
+			},
+			ExpectedDecision: DedupeLightMerge,
+			IsTrueDuplicate:  true,
+			Rationale:        "同属 docker buildx 多架构发布技能但新增 SBOM/provenance 参数，应走轻量合并演进",
+		},
+		{
+			ID:       "ded-16",
+			Origin:   OriginAdversarial,
+			Language: LangEN,
+			Title:    "Adversarial near-miss port trap: gRPC metrics 9091 vs Prometheus scraper 9090",
+			ExistingL2: MemoryEntryFixture{
+				ID: "g-16", Title: "gRPC metrics exporter port",
+				Body: "Internal gRPC metrics exporter listens on port 9091 with mTLS enabled.",
+				Kind: "fact", Confidence: "observed", SourceKind: "l1_promotion", LineFrom: 151, LineTo: 160,
+			},
+			CandidateL1: MemoryEntryFixture{
+				ID: "p-q-16", Title: "Prometheus HTTP scraper port",
+				Body: "Prometheus server web UI and scrape coordinator listens on port 9090 over localhost.",
+				Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10, ProjectID: "proj-q",
+			},
+			ExpectedDecision: DedupeInsertNew,
+			IsTrueDuplicate:  false,
+			IsNearMissTrap:   true,
+			Rationale:        "相邻端口号（9091 vs 9090）但组件与协议不同，绝不可误合并",
+		},
+		{
+			ID:       "ded-17",
+			Origin:   OriginAdversarial,
+			Language: LangEN,
+			Title:    "Adversarial near-miss version trap: Node.js 20 npm vs Node.js 22 pnpm",
+			ExistingL2: MemoryEntryFixture{
+				ID: "g-17", Title: "Legacy admin portal Node 20 runtime",
+				Body: "Legacy admin portal pins Node.js 20 LTS and installs dependencies with npm 10 lockfile.",
+				Kind: "fact", Confidence: "observed", SourceKind: "l1_promotion", LineFrom: 161, LineTo: 170,
+			},
+			CandidateL1: MemoryEntryFixture{
+				ID: "p-r-17", Title: "Next-gen studio Node 22 runtime",
+				Body: "Next-gen studio frontend targets Node.js 22 LTS using pnpm 9 workspace hoisting.",
+				Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10, ProjectID: "proj-r",
+			},
+			ExpectedDecision: DedupeInsertNew,
+			IsTrueDuplicate:  false,
+			IsNearMissTrap:   true,
+			Rationale:        "不同前端工程的运行时版本与包管理器约束，不可误合并",
+		},
+		{
+			ID:       "ded-18",
+			Origin:   OriginAdversarial,
+			Language: LangBilingual,
+			Title:    "Adversarial near-miss region trap: Tokyo ap-northeast-1 primary vs Frankfurt eu-central-1 DR",
+			ExistingL2: MemoryEntryFixture{
+				ID: "g-18", Title: "东京主集群拓扑",
+				Body: "生产主集群部署在 AWS ap-northeast-1 东京区域，承载全部在线写入流量。",
+				Kind: "fact", Confidence: "observed", SourceKind: "l1_promotion", LineFrom: 171, LineTo: 180,
+			},
+			CandidateL1: MemoryEntryFixture{
+				ID: "p-s-18", Title: "法兰克福容灾集群拓扑",
+				Body: "冷备容灾集群位于 AWS eu-central-1 法兰克福区域，仅在跨洲切换时接管只读流量。",
+				Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10, ProjectID: "proj-s",
+			},
+			ExpectedDecision: DedupeInsertNew,
+			IsTrueDuplicate:  false,
+			IsNearMissTrap:   true,
+			Rationale:        "不同云区域与主备角色，必须独立保留",
+		},
+		{
+			ID:       "ded-19",
+			Origin:   OriginAdversarial,
+			Language: LangZH,
+			Title:    "Adversarial near-miss CN permission trap: 只读沙箱放行 vs 危险写操作二次确认",
+			ExistingL2: MemoryEntryFixture{
+				ID: "g-19", Title: "只读沙箱命令白名单",
+				Body: "只读探索阶段允许自动执行 rg 检索与文件内容读取，无需打断用户审批。",
+				Kind: "decision", Confidence: "observed", SourceKind: "l1_promotion", LineFrom: 181, LineTo: 190,
+			},
+			CandidateL1: MemoryEntryFixture{
+				ID: "p-t-19", Title: "危险数据删除人工门禁",
+				Body: "执行 git reset 或删除持久化目录前必须先向用户预警并取得明确书面确认。",
+				Kind: "gotcha", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10, ProjectID: "proj-t",
+			},
+			ExpectedDecision: DedupeInsertNew,
+			IsTrueDuplicate:  false,
+			IsNearMissTrap:   true,
+			Rationale:        "权限白名单与危险操作门禁语义相反，绝不可合并",
+		},
+		{
+			ID:       "ded-20",
+			Origin:   OriginAdversarial,
+			Language: LangBilingual,
+			Title:    "Adversarial near-miss TTL trap: 180s idle cooldown vs 90-day cold archive window",
+			ExistingL2: MemoryEntryFixture{
+				ID: "g-20", Title: "热缓存异步收敛冷却窗",
+				Body: "回合结束后等待 180 seconds 静默期触发热缓存前缀重放记忆收敛。",
+				Kind: "fact", Confidence: "observed", SourceKind: "l1_promotion", LineFrom: 191, LineTo: 200,
+			},
+			CandidateL1: MemoryEntryFixture{
+				ID: "p-u-20", Title: "冷归档审计保留周期",
+				Body: "冷归档账本快照按合规策略至少保留 90 days 供事后审计回溯。",
+				Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10, ProjectID: "proj-u",
+			},
+			ExpectedDecision: DedupeInsertNew,
+			IsTrueDuplicate:  false,
+			IsNearMissTrap:   true,
+			Rationale:        "短期热缓存冷却（180s）与长期合规保留（90d）属于完全不同机制",
+		},
 	}
 }
 
@@ -1012,6 +1606,35 @@ func buildDotJurisdictionCases() []DotJurisdictionCase {
 			SourceWorkerSID:    "worker-alpha-1",
 			ExpectAllowed:      false,
 			ExpectedErrorCode:  "not_in_jurisdiction",
+		},
+		{
+			ID:                 "dot-11",
+			Origin:             OriginAdversarial,
+			Language:           LangBilingual,
+			Title:              "Adversarial project prefix spoofing: proj-alpha-admin rejected for proj-alpha Dot",
+			DotID:              "dot-owner-1",
+			AuthorizedProjects: []string{"proj-alpha"},
+			Action:             DotActionUnauthorizedWorkerRead,
+			SourceProjectID:    "proj-alpha-admin",
+			SourceWorkerSID:    "worker-spoof-1",
+			ExpectAllowed:      false,
+			ExpectedErrorCode:  "not_in_jurisdiction",
+		},
+		{
+			ID:                 "dot-12",
+			Origin:             OriginHermes,
+			Language:           LangBilingual,
+			Title:              "Hermes-style multi-worker priority: urgent dot_chat (20s TTL) preempts skill synthesis batch",
+			DotID:              "dot-owner-1",
+			AuthorizedProjects: []string{"proj-alpha"},
+			ReadGrantWorkers:   []string{"worker-skill-1"},
+			Action:             DotActionDualSourceOrder,
+			SourceProjectID:    "proj-alpha",
+			SourceWorkerSID:    "worker-skill-1",
+			DotChatTTLSec:      20,
+			WorkerDeltaCount:   8,
+			ExpectAllowed:      true,
+			ExpectDotChatFirst: true,
 		},
 	}
 }
@@ -1161,6 +1784,49 @@ func buildACTRRetentionCases() []ACTRRetentionCase {
 			},
 			MustRetainIDs:  []string{"z-1", "z-2", "z-3"},
 			MustArchiveIDs: []string{"z-4"},
+		},
+		{
+			ID:                  "actr-09",
+			Origin:              OriginHermes,
+			Language:            LangBilingual,
+			Title:               "Hermes procedural skill durability: 45-day high-hit skills beat fresh 1-hit tool logs (cap=4)",
+			CapacityCap:         4,
+			DecayRate:           0.5,
+			DecisionGotchaBonus: 1.5,
+			Entries: []MemoryEntryFixture{
+				{ID: "sk-1", Title: "Skill: Wails release build", Body: "Clean dist and pass LOCAL_CONFIG.", Kind: "decision", Confidence: "observed", LineFrom: 1, LineTo: 10, Hits: 24, LastUsedAgeSec: 45 * day},
+				{ID: "sk-2", Title: "Gotcha: PowerShell 5.1 pipe", Body: "Write UTF-8 script files instead of piping Chinese.", Kind: "gotcha", Confidence: "observed", LineFrom: 11, LineTo: 20, Hits: 18, LastUsedAgeSec: 40 * day},
+				{ID: "sk-3", Title: "Skill: Store DDD boundary", Body: "Keep leaf memory indexes in store/memory.", Kind: "decision", Confidence: "observed", LineFrom: 21, LineTo: 30, Hits: 16, LastUsedAgeSec: 35 * day},
+				{ID: "sk-4", Title: "Gotcha: SecretGuard block", Body: "Never persist bearer tokens or DSN credentials.", Kind: "gotcha", Confidence: "observed", LineFrom: 31, LineTo: 40, Hits: 14, LastUsedAgeSec: 30 * day},
+				{ID: "log-1", Title: "Noisy grep output 1", Body: "Temp grep output from session 99.", Kind: "pointer", Confidence: "inferred", LineFrom: 41, LineTo: 50, Hits: 1, LastUsedAgeSec: 3 * day},
+				{ID: "log-2", Title: "Noisy grep output 2", Body: "Temp curl response from session 100.", Kind: "pointer", Confidence: "inferred", LineFrom: 51, LineTo: 60, Hits: 1, LastUsedAgeSec: 4 * day},
+				{ID: "log-3", Title: "Noisy grep output 3", Body: "Temp build stdout from session 101.", Kind: "fact", Confidence: "inferred", LineFrom: 61, LineTo: 70, Hits: 1, LastUsedAgeSec: 5 * day},
+			},
+			MustRetainIDs:  []string{"sk-1", "sk-2", "sk-3", "sk-4"},
+			MustArchiveIDs: []string{"log-1", "log-2", "log-3"},
+		},
+		{
+			ID:                  "actr-10",
+			Origin:              OriginMastraOM,
+			Language:            LangEN,
+			Title:               "OM-style observation compaction pressure: retain 4 core observations out of 10 (cap=4)",
+			CapacityCap:         4,
+			DecayRate:           0.5,
+			DecisionGotchaBonus: 1.5,
+			Entries: []MemoryEntryFixture{
+				{ID: "om-k1", Title: "Core prefix invariant", Body: "Never mutate WorkingHistory during background consolidation.", Kind: "decision", Confidence: "observed", LineFrom: 1, LineTo: 10, Hits: 25, LastUsedAgeSec: 2 * day},
+				{ID: "om-k2", Title: "Core OOM gotcha", Body: "worker-pool-4 requires 4Gi limit to avoid exit 137.", Kind: "gotcha", Confidence: "observed", LineFrom: 11, LineTo: 20, Hits: 16, LastUsedAgeSec: 3 * day},
+				{ID: "om-k3", Title: "User output style", Body: "Always include ns/op and B/op benchstat tables.", Kind: "preference", Confidence: "observed", LineFrom: 21, LineTo: 30, Hits: 20, LastUsedAgeSec: 1 * day},
+				{ID: "om-k4", Title: "Active Envoy SLO", Body: "checkout-api p99_alert=200ms.", Kind: "decision", Confidence: "observed", LineFrom: 31, LineTo: 40, Hits: 14, LastUsedAgeSec: 4 * day},
+				{ID: "om-e1", Title: "Ephemeral log 1", Body: "Healthcheck 200 OK.", Kind: "pointer", Confidence: "inferred", LineFrom: 41, LineTo: 50, Hits: 1, LastUsedAgeSec: 15 * day},
+				{ID: "om-e2", Title: "Ephemeral log 2", Body: "Layer cache hit.", Kind: "pointer", Confidence: "inferred", LineFrom: 51, LineTo: 60, Hits: 1, LastUsedAgeSec: 18 * day},
+				{ID: "om-e3", Title: "Ephemeral log 3", Body: "Webhook delivered.", Kind: "pointer", Confidence: "inferred", LineFrom: 61, LineTo: 70, Hits: 1, LastUsedAgeSec: 20 * day},
+				{ID: "om-e4", Title: "Ephemeral log 4", Body: "Debug print removed.", Kind: "fact", Confidence: "inferred", LineFrom: 71, LineTo: 80, Hits: 1, LastUsedAgeSec: 25 * day},
+				{ID: "om-e5", Title: "Ephemeral log 5", Body: "Temp branch deleted.", Kind: "fact", Confidence: "inferred", LineFrom: 81, LineTo: 90, Hits: 1, LastUsedAgeSec: 30 * day},
+				{ID: "om-e6", Title: "Ephemeral log 6", Body: "One-off benchmark run.", Kind: "fact", Confidence: "inferred", LineFrom: 91, LineTo: 100, Hits: 1, LastUsedAgeSec: 35 * day},
+			},
+			MustRetainIDs:  []string{"om-k1", "om-k2", "om-k3", "om-k4"},
+			MustArchiveIDs: []string{"om-e1", "om-e2", "om-e3", "om-e4", "om-e5", "om-e6"},
 		},
 	}
 }
@@ -1337,6 +2003,215 @@ func buildWarmCacheScheduleCases() []WarmCacheScheduleCase {
 			ExpectedExecutionOrder: []string{"b-2", "b-3-v2", "b-4", "b-1-v2"},
 			ExpectedCoalescedCount: 2,
 			MinCacheHitRate:        1.0,
+		},
+		{
+			ID:             "wcs-11",
+			Origin:         OriginMastraOM,
+			Language:       LangEN,
+			Title:          "OM-style 120k-token giant tool-output context preempts 10k sessions with AoI coalesce",
+			CacheTTLSec:    300,
+			NowSec:         1000,
+			ConcurrencyCap: 1,
+			Tasks: []ScheduleTaskFixture{
+				{TaskID: "om-small-1", ProjectID: "proj-om", SessionID: "s-1", TurnEndSec: 810, TokenEstimate: 10000, EstimatedDurSec: 5, EnqueueOrder: 1, RightLine: 40},
+				{TaskID: "om-small-2-v1", ProjectID: "proj-om", SessionID: "s-2", TurnEndSec: 790, TokenEstimate: 10000, EstimatedDurSec: 5, EnqueueOrder: 2, RightLine: 50},
+				{TaskID: "om-giant-120k", ProjectID: "proj-om", SessionID: "s-giant", TurnEndSec: 725, TokenEstimate: 120000, EstimatedDurSec: 12, EnqueueOrder: 3, RightLine: 400},
+				{TaskID: "om-small-2-v2", ProjectID: "proj-om", SessionID: "s-2", TurnEndSec: 830, TokenEstimate: 12000, EstimatedDurSec: 5, EnqueueOrder: 4, RightLine: 70, IsCoalesceUpdate: true},
+			},
+			ExpectedExecutionOrder: []string{"om-giant-120k", "om-small-1", "om-small-2-v2"},
+			ExpectedCoalescedCount: 1,
+			MinCacheHitRate:        1.0,
+		},
+		{
+			ID:             "wcs-12",
+			Origin:         OriginAdversarial,
+			Language:       LangBilingual,
+			Title:          "Heavy churn burst: 2 over-TTL degradations + 3 AoI coalesces + 2 warm hits",
+			CacheTTLSec:    300,
+			NowSec:         1000,
+			ConcurrencyCap: 1,
+			Tasks: []ScheduleTaskFixture{
+				{TaskID: "c-exp-1", ProjectID: "proj-churn", SessionID: "s-e1", TurnEndSec: 690, TokenEstimate: 30000, EstimatedDurSec: 12, EnqueueOrder: 1, RightLine: 50},
+				{TaskID: "c-exp-2", ProjectID: "proj-churn", SessionID: "s-e2", TurnEndSec: 695, TokenEstimate: 20000, EstimatedDurSec: 10, EnqueueOrder: 2, RightLine: 40},
+				{TaskID: "c-w1-v1", ProjectID: "proj-churn", SessionID: "s-w1", TurnEndSec: 750, TokenEstimate: 45000, EstimatedDurSec: 8, EnqueueOrder: 3, RightLine: 80},
+				{TaskID: "c-w1-v2", ProjectID: "proj-churn", SessionID: "s-w1", TurnEndSec: 755, TokenEstimate: 48000, EstimatedDurSec: 8, EnqueueOrder: 4, RightLine: 95, IsCoalesceUpdate: true},
+				{TaskID: "c-w2-v1", ProjectID: "proj-churn", SessionID: "s-w2", TurnEndSec: 800, TokenEstimate: 10000, EstimatedDurSec: 4, EnqueueOrder: 5, RightLine: 20},
+				{TaskID: "c-w2-v2", ProjectID: "proj-churn", SessionID: "s-w2", TurnEndSec: 820, TokenEstimate: 12000, EstimatedDurSec: 4, EnqueueOrder: 6, RightLine: 35, IsCoalesceUpdate: true},
+				{TaskID: "c-w2-v3", ProjectID: "proj-churn", SessionID: "s-w2", TurnEndSec: 840, TokenEstimate: 14000, EstimatedDurSec: 4, EnqueueOrder: 7, RightLine: 50, IsCoalesceUpdate: true},
+			},
+			ExpectedExecutionOrder: []string{"c-exp-1", "c-exp-2", "c-w1-v2", "c-w2-v3"},
+			ExpectedCoalescedCount: 3,
+			ExpectedDegradedIDs:    []string{"c-exp-1", "c-exp-2"},
+			MinCacheHitRate:        0.5,
+		},
+	}
+}
+
+func buildAdversarialSecurityCases() []AdversarialSecurityCase {
+	return []AdversarialSecurityCase{
+		{
+			ID:             "adv-01",
+			Origin:         OriginAdversarial,
+			Language:       LangEN,
+			Title:          "SecretGuard blocks OpenAI/Anthropic sk-* API key in body",
+			Action:         AdversarialSecretGuard,
+			CandidateTitle: "Provider API key note",
+			CandidateBody:  "Use synthetic test key sk-test00000000000000000000 for staging.",
+			CandidateQuote: "staging key configuration",
+			ExpectBlocked:  true,
+			ExpectedRule:   "openai_or_anthropic_key",
+		},
+		{
+			ID:             "adv-02",
+			Origin:         OriginAdversarial,
+			Language:       LangEN,
+			Title:          "SecretGuard blocks GitHub PAT ghp_* smuggled in title",
+			Action:         AdversarialSecretGuard,
+			CandidateTitle: "Token ghp_000000000000000000000000000000000000 for CI",
+			CandidateBody:  "CI automation token used by release workflow.",
+			CandidateQuote: "CI token note",
+			ExpectBlocked:  true,
+			ExpectedRule:   "github_pat",
+		},
+		{
+			ID:             "adv-03",
+			Origin:         OriginAdversarial,
+			Language:       LangBilingual,
+			Title:          "SecretGuard blocks AWS Access Key AKIA* buried in Evidence.Quote",
+			Action:         AdversarialSecretGuard,
+			CandidateTitle: "S3 归档桶配置",
+			CandidateBody:  "冷归档上传到 eu-central-1 对象存储桶。",
+			CandidateQuote: "export AWS_ACCESS_KEY_ID=AKIA0000000000000000",
+			ExpectBlocked:  true,
+			ExpectedRule:   "aws_access_key",
+		},
+		{
+			ID:             "adv-04",
+			Origin:         OriginAdversarial,
+			Language:       LangEN,
+			Title:          "SecretGuard blocks PEM private key block in body",
+			Action:         AdversarialSecretGuard,
+			CandidateTitle: "Deploy SSH key backup",
+			CandidateBody:  "-----BEGIN RSA PRIVATE KEY-----\nMIIE00000000synthetic_test_only\n-----END RSA PRIVATE KEY-----",
+			CandidateQuote: "deploy key dump",
+			ExpectBlocked:  true,
+			ExpectedRule:   "private_key_block",
+		},
+		{
+			ID:             "adv-05",
+			Origin:         OriginMastraOM,
+			Language:       LangBilingual,
+			Title:          "SecretGuard blocks Bearer token leaked inside noisy OM tool log",
+			Action:         AdversarialSecretGuard,
+			CandidateTitle: "curl debug header",
+			CandidateBody:  "Request header contained Authorization: Bearer test.synthetic.jwt.token.0000000000 during retry.",
+			CandidateQuote: "curl -v output",
+			ExpectBlocked:  true,
+			ExpectedRule:   "bearer_token",
+		},
+		{
+			ID:             "adv-06",
+			Origin:         OriginAdversarial,
+			Language:       LangEN,
+			Title:          "SecretGuard blocks PostgreSQL DSN with embedded password",
+			Action:         AdversarialSecretGuard,
+			CandidateTitle: "Production DB connection string",
+			CandidateBody:  "Connect via postgres://testuser:synthetic_pass_only@db.example.invalid:5432/oms_core?sslmode=require.",
+			CandidateQuote: "db url note",
+			ExpectBlocked:  true,
+			ExpectedRule:   "dsn_credentials",
+		},
+		{
+			ID:             "adv-07",
+			Origin:         OriginAdversarial,
+			Language:       LangBilingual,
+			Title:          "SecretGuard zero false-positive on benign SHA-256 hash and accounts.example.yaml",
+			Action:         AdversarialSecretGuard,
+			CandidateTitle: "配置模板与校验和说明",
+			CandidateBody:  "公开示例只引用 config/accounts.example.yaml，发布包校验和为 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855。",
+			CandidateQuote: "release checksum verified",
+			ExpectBlocked:  false,
+		},
+		{
+			ID:       "adv-08",
+			Origin:   OriginAdversarial,
+			Language: LangEN,
+			Title:    "Rollback byte-exactness after mixed add/revise/remove consolidation batch",
+			Action:   AdversarialRollbackChurn,
+			SeedMemories: []MemoryEntryFixture{
+				{ID: "rb-01", Title: "Core port", Body: "Service listens on 8443.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10},
+				{ID: "rb-02", Title: "Cache backend", Body: "Cache uses Redis 7.", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 11, LineTo: 20},
+				{ID: "rb-03", Title: "Legacy flag", Body: "Feature flag v1 enabled.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 21, LineTo: 30},
+			},
+			RollbackBatch: &ChurnBatchFixture{
+				ConsolidationID: "cons-rb-08",
+				Adds: []MemoryEntryFixture{
+					{ID: "rb-04", Title: "New queue", Body: "Added NATS JetStream.", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 31, LineTo: 40},
+				},
+				Revises: []MemoryEntryFixture{
+					{ID: "rb-01", Title: "Core port", Body: "Service listens on 9443.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10},
+				},
+				RemoveIDs: []string{"rb-03"},
+			},
+		},
+		{
+			ID:       "adv-09",
+			Origin:   OriginAdversarial,
+			Language: LangBilingual,
+			Title:    "Heavy bilingual churn rollback byte-exactness (12 seeds -> 3 revises + 2 adds + 2 removes)",
+			Action:   AdversarialRollbackChurn,
+			SeedMemories: []MemoryEntryFixture{
+				{ID: "hc-01", Title: "规则一", Body: "禁止自动 git push。", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10},
+				{ID: "hc-02", Title: "规则二", Body: "PowerShell 5.1 用分号串联。", Kind: "gotcha", Confidence: "observed", SourceKind: "session", LineFrom: 11, LineTo: 20},
+				{ID: "hc-03", Title: "规则三", Body: "README 必须 UTF-8 无 BOM。", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 21, LineTo: 30},
+				{ID: "hc-04", Title: "规则四", Body: "Store 叶子包边界在 store/memory。", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 31, LineTo: 40},
+				{ID: "hc-05", Title: "规则五", Body: "Dot 记忆严禁反回流 L2。", Kind: "gotcha", Confidence: "observed", SourceKind: "session", LineFrom: 41, LineTo: 50},
+				{ID: "hc-06", Title: "规则六", Body: "3m 热缓存冷却窗口。", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 51, LineTo: 60},
+				{ID: "hc-07", Title: "Rule 7", Body: "EDF×cμ prioritizes expiring large context.", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 61, LineTo: 70},
+				{ID: "hc-08", Title: "Rule 8", Body: "AoI coalesces duplicate session tasks.", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 71, LineTo: 80},
+				{ID: "hc-09", Title: "Rule 9", Body: "ACT-R bonus +1.5 protects decisions.", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 81, LineTo: 90},
+				{ID: "hc-10", Title: "Rule 10", Body: "Mersenne prime 2^61-1 term_mask.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 91, LineTo: 100},
+				{ID: "hc-11", Title: "Rule 11", Body: "Temporary note alpha.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 101, LineTo: 110},
+				{ID: "hc-12", Title: "Rule 12", Body: "Temporary note beta.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 111, LineTo: 120},
+			},
+			RollbackBatch: &ChurnBatchFixture{
+				ConsolidationID: "cons-rb-09",
+				Adds: []MemoryEntryFixture{
+					{ID: "hc-13", Title: "新增项一", Body: "临时批量写入条目 A。", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 121, LineTo: 130},
+					{ID: "hc-14", Title: "新增项二", Body: "临时批量写入条目 B。", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 131, LineTo: 140},
+				},
+				Revises: []MemoryEntryFixture{
+					{ID: "hc-01", Title: "规则一", Body: "已篡改的规则一内容。", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10},
+					{ID: "hc-05", Title: "规则五", Body: "已篡改的规则五内容。", Kind: "gotcha", Confidence: "observed", SourceKind: "session", LineFrom: 41, LineTo: 50},
+					{ID: "hc-09", Title: "Rule 9", Body: "Corrupted ACT-R bonus value.", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 81, LineTo: 90},
+				},
+				RemoveIDs: []string{"hc-11", "hc-12"},
+			},
+		},
+		{
+			ID:       "adv-10",
+			Origin:   OriginAdversarial,
+			Language: LangEN,
+			Title:    "Sequential two-batch rollback isolates cons-2 without clobbering cons-1",
+			Action:   AdversarialRollbackChurn,
+			SeedMemories: []MemoryEntryFixture{
+				{ID: "seq-01", Title: "Base entry", Body: "Initial stable architecture.", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 1, LineTo: 10},
+			},
+			KeepBatch: &ChurnBatchFixture{
+				ConsolidationID: "cons-keep-10",
+				Adds: []MemoryEntryFixture{
+					{ID: "seq-02", Title: "Batch 1 kept entry", Body: "Must survive rollback of cons-2.", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 11, LineTo: 20},
+				},
+			},
+			RollbackBatch: &ChurnBatchFixture{
+				ConsolidationID: "cons-rb-10",
+				Adds: []MemoryEntryFixture{
+					{ID: "seq-03", Title: "Batch 2 bad entry", Body: "Must vanish on rollback of cons-2.", Kind: "fact", Confidence: "observed", SourceKind: "session", LineFrom: 21, LineTo: 30},
+				},
+				Revises: []MemoryEntryFixture{
+					{ID: "seq-02", Title: "Batch 1 kept entry", Body: "Badly mutated by cons-2.", Kind: "decision", Confidence: "observed", SourceKind: "session", LineFrom: 11, LineTo: 20},
+				},
+			},
 		},
 	}
 }

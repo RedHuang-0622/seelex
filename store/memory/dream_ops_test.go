@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -169,7 +170,17 @@ func TestDreamCompactLedgerPreservesRenderBytes(t *testing.T) {
 		t.Fatalf("add gamma: %v", err)
 	}
 
-	// 追加 3,400 次 update 到账本，模拟长期运行逼近 MaxFoldRows
+	if _, err := Apply(baseDir, Change{
+		Scope:  ScopeProject,
+		ID:     "beta",
+		Action: ActionAdd,
+		Title:  "Beta",
+		Body:   "Beta body",
+	}); err != nil {
+		t.Fatalf("add beta: %v", err)
+	}
+
+	// 追加 3,400 次 update 到账本，模拟外部/历史累积逼近 MaxFoldRows（绕过 Apply 自动压实以直接测试 CompactLedger）
 	ledgerPath := LedgerPath(baseDir, ScopeProject)
 	f, err := os.OpenFile(ledgerPath, os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -178,7 +189,7 @@ func TestDreamCompactLedgerPreservesRenderBytes(t *testing.T) {
 	now := time.Now().UTC()
 	for i := 1; i <= 3400; i++ {
 		row := Row{
-			Seq:       uint64(2 + i),
+			Seq:       uint64(3 + i),
 			ID:        "alpha",
 			Action:    ActionUpdate,
 			Title:     "Alpha",
@@ -198,21 +209,11 @@ func TestDreamCompactLedgerPreservesRenderBytes(t *testing.T) {
 	}
 	f.Close()
 
-	// 再走一次正常 Apply 刷新 MEMORY.md
-	if _, err := Apply(baseDir, Change{
-		Scope:  ScopeProject,
-		ID:     "beta",
-		Action: ActionAdd,
-		Title:  "Beta",
-		Body:   "Beta body",
-	}); err != nil {
-		t.Fatalf("add beta: %v", err)
-	}
-
-	beforeMD, err := os.ReadFile(MarkdownPath(baseDir, ScopeProject))
+	beforeState, err := Load(baseDir, ScopeProject)
 	if err != nil {
-		t.Fatalf("read before MEMORY.md: %v", err)
+		t.Fatalf("Load before compact: %v", err)
 	}
+	beforeMD := Render(ScopeProject, beforeState.Entries)
 
 	receipt, err := CompactLedger(baseDir, ScopeProject)
 	if err != nil {
@@ -321,5 +322,185 @@ func TestInboxRenderAndDefaultSearchFilter(t *testing.T) {
 	}
 	if len(allHits) != 2 {
 		t.Fatalf("expected 2 hits with includeInbox=true, got %d", len(allHits))
+	}
+}
+
+func TestAutoCompactBoundedBloatAndPreservesLatestConsolidationRollback(t *testing.T) {
+	ctx := context.Background()
+	baseDir := t.TempDir()
+
+	// 写入 10 条基础记忆
+	initChanges := make([]Change, 0, 10)
+	for i := 0; i < 10; i++ {
+		initChanges = append(initChanges, Change{
+			Scope:  ScopeProject,
+			ID:     fmt.Sprintf("item-%02d", i),
+			Action: ActionAdd,
+			Title:  fmt.Sprintf("Item %02d", i),
+			Body:   fmt.Sprintf("Initial body %02d", i),
+		})
+	}
+	if _, _, err := ApplyBatchWithCursors(ctx, baseDir, ScopeProject, initChanges, nil); err != nil {
+		t.Fatalf("init batch: %v", err)
+	}
+
+	// 连续修订 6 轮（累计 10 + 60 = 70 >= 64），触发自动压实
+	for r := 1; r <= 6; r++ {
+		updates := make([]Change, 0, 10)
+		for i := 0; i < 10; i++ {
+			updates = append(updates, Change{
+				Scope:           ScopeProject,
+				ID:              fmt.Sprintf("item-%02d", i),
+				Action:          ActionUpdate,
+				Title:           fmt.Sprintf("Item %02d r%d", i, r),
+				Body:            fmt.Sprintf("Revised body %02d round %d", i, r),
+				ConsolidationID: fmt.Sprintf("cons-r%d", r),
+			})
+		}
+		if r == 6 {
+			// 记录第 6 轮收敛前的 MEMORY.md，用于验证压实后仍可逐字节回滚最新批次
+			beforeMD, err := os.ReadFile(MarkdownPath(baseDir, ScopeProject))
+			if err != nil {
+				t.Fatalf("read before r6 MEMORY.md: %v", err)
+			}
+			if _, _, err := ApplyBatchWithCursors(ctx, baseDir, ScopeProject, updates, nil); err != nil {
+				t.Fatalf("round %d: %v", r, err)
+			}
+			state, err := Load(baseDir, ScopeProject)
+			if err != nil {
+				t.Fatalf("Load after auto-compact: %v", err)
+			}
+			// 压实后保留 10 条基线 + 10 条最新收敛行 = 20 行（远低于 70 行）
+			if state.Rows > 25 {
+				t.Fatalf("expected auto-compacted rows <= 25, got %d", state.Rows)
+			}
+			rb, err := RollbackConsolidation(ctx, baseDir, ScopeProject, "cons-r6")
+			if err != nil {
+				t.Fatalf("RollbackConsolidation after auto-compact: %v", err)
+			}
+			if len(rb.RolledBackIDs) != 10 {
+				t.Fatalf("expected 10 rolled back IDs, got %d", len(rb.RolledBackIDs))
+			}
+			afterMD, err := os.ReadFile(MarkdownPath(baseDir, ScopeProject))
+			if err != nil {
+				t.Fatalf("read after rollback MEMORY.md: %v", err)
+			}
+			if string(afterMD) != string(beforeMD) {
+				t.Fatalf("MEMORY.md mismatch after rollback of auto-compacted consolidation")
+			}
+			return
+		}
+		if _, _, err := ApplyBatchWithCursors(ctx, baseDir, ScopeProject, updates, nil); err != nil {
+			t.Fatalf("round %d: %v", r, err)
+		}
+	}
+}
+
+func TestAppendRefOnlyCappedAndAutoCompacted(t *testing.T) {
+	ctx := context.Background()
+	baseDir := t.TempDir()
+
+	if _, err := Apply(baseDir, Change{
+		Scope:  ScopeGlobal,
+		ID:     "shared-gotcha",
+		Action: ActionAdd,
+		Title:  "Shared gotcha",
+		Body:   "Always use semicolons in Windows PowerShell 5.1",
+		Refs:   []string{"project:p0:m-0"},
+	}); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+
+	for i := 1; i < 100; i++ {
+		if _, err := AppendRefOnly(ctx, baseDir, ScopeGlobal, "shared-gotcha", fmt.Sprintf("project:p%d:m-%d", i%5, i)); err != nil {
+			t.Fatalf("AppendRefOnly #%d: %v", i, err)
+		}
+	}
+
+	state, err := Load(baseDir, ScopeGlobal)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(state.Entries) != 1 {
+		t.Fatalf("expected 1 entry, got %d", len(state.Entries))
+	}
+	if len(state.Entries[0].Refs) != MaxRefsPerEntry {
+		t.Fatalf("expected refs capped at %d, got %d", MaxRefsPerEntry, len(state.Entries[0].Refs))
+	}
+	if state.Rows > 2 {
+		t.Fatalf("expected auto-compacted rows <= 2, got %d", state.Rows)
+	}
+}
+
+func TestLoadWithIndexStatValidatedCacheAndInvalidation(t *testing.T) {
+	baseDir := t.TempDir()
+
+	if _, err := Apply(baseDir, Change{
+		Scope:  ScopeProject,
+		ID:     "cache-1",
+		Action: ActionAdd,
+		Title:  "Cache entry one",
+		Body:   "Initial body for cache test",
+	}); err != nil {
+		t.Fatalf("Apply #1: %v", err)
+	}
+
+	st1, idx1, err := LoadWithIndex(baseDir, ScopeProject)
+	if err != nil {
+		t.Fatalf("LoadWithIndex #1: %v", err)
+	}
+	st2, idx2, err := LoadWithIndex(baseDir, ScopeProject)
+	if err != nil {
+		t.Fatalf("LoadWithIndex #2: %v", err)
+	}
+	if idx1 != idx2 {
+		t.Fatalf("expected cache hit returning same *DyadicIndex pointer")
+	}
+	if len(st1.Entries) != 1 || len(st2.Entries) != 1 {
+		t.Fatalf("unexpected entries len: %d / %d", len(st1.Entries), len(st2.Entries))
+	}
+
+	// 进程内写入必须刷新缓存
+	if _, err := Apply(baseDir, Change{
+		Scope:  ScopeProject,
+		ID:     "cache-2",
+		Action: ActionAdd,
+		Title:  "Cache entry two",
+		Body:   "Second body for cache test",
+	}); err != nil {
+		t.Fatalf("Apply #2: %v", err)
+	}
+	st3, idx3, err := LoadWithIndex(baseDir, ScopeProject)
+	if err != nil {
+		t.Fatalf("LoadWithIndex #3: %v", err)
+	}
+	if len(st3.Entries) != 2 || len(idx3.Entries) != 2 {
+		t.Fatalf("expected 2 entries after in-process write, got %d / %d", len(st3.Entries), len(idx3.Entries))
+	}
+
+	// 模拟跨进程直接追加 memory.jsonl（绕过进程内缓存）
+	ledgerPath := LedgerPath(baseDir, ScopeProject)
+	f, err := os.OpenFile(ledgerPath, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatalf("open ledger: %v", err)
+	}
+	extRow := Row{
+		Seq:       3,
+		ID:        "cache-3",
+		Action:    ActionAdd,
+		Title:     "External entry three",
+		Body:      "Written by another process",
+		CreatedAt: time.Now().UTC(),
+	}
+	b, _ := json.Marshal(extRow)
+	_, _ = f.Write(append(b, '\n'))
+	_ = f.Close()
+
+	st4, idx4, err := LoadWithIndex(baseDir, ScopeProject)
+	if err != nil {
+		t.Fatalf("LoadWithIndex #4: %v", err)
+	}
+	if len(st4.Entries) != 3 || len(idx4.Entries) != 3 {
+		t.Fatalf("expected 3 entries after external write, got %d / %d", len(st4.Entries), len(idx4.Entries))
 	}
 }

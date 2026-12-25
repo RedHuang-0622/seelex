@@ -16,7 +16,7 @@ import (
 
 const (
 	defaultConflictCandidateLimit = 12
-	defaultReplayMaxOutputTokens  = 2048
+	defaultReplayMaxOutputTokens  = 4096
 )
 
 // ConsolidationTask 是投递至分区队列（project:<pid> / dot:<dot_id>）的收敛任务载荷。

@@ -72,6 +72,15 @@ type SchedulingMetrics struct {
 	Latency             LatencyStats `json:"latency"`
 }
 
+// AdversarialMetrics 记录 SecretGuard 拦截与回滚字节级无损恢复指标汇总。
+type AdversarialMetrics struct {
+	Cases                 int          `json:"cases"`
+	PassRate              float64      `json:"pass_rate"`
+	SecretLeakCount       int          `json:"secret_leak_count"`
+	RollbackByteExactRate float64      `json:"rollback_byte_exact_rate"`
+	Latency               LatencyStats `json:"latency"`
+}
+
 // BenchmarkReport 为一次完整评估的量化汇总报告，支持 Markdown/JSON 输出与前后对比。
 type BenchmarkReport struct {
 	Label               string              `json:"label"`
@@ -83,6 +92,7 @@ type BenchmarkReport struct {
 	DotJurisdiction     JurisdictionMetrics `json:"dot_jurisdiction"`
 	ACTRRetention       RetentionMetrics    `json:"actr_retention"`
 	WarmCacheScheduling SchedulingMetrics   `json:"warm_cache_scheduling"`
+	AdversarialSecurity AdversarialMetrics  `json:"adversarial_security"`
 	OverallLatency      LatencyStats        `json:"overall_latency"`
 }
 
@@ -340,6 +350,33 @@ func SchedulingSummary(outcomes []SchedulingOutcome) (orderAccuracy, coalesceAcc
 	return float64(orderHits) / n, float64(coalesceHits) / n, sumHitRate / n
 }
 
+// AdversarialSummary 计算对抗安全与回滚完整性通过率、凭证泄漏计数与回滚字节级精确率。
+func AdversarialSummary(outcomes []AdversarialOutcome) (passRate float64, secretLeakCount int, rollbackExactRate float64) {
+	if len(outcomes) == 0 {
+		return 0.0, 0, 0.0
+	}
+	var passed, rbTotal, rbExact int
+	for _, o := range outcomes {
+		if o.Passed {
+			passed++
+		}
+		if o.SecretLeaked {
+			secretLeakCount++
+		}
+		if o.Action == AdversarialRollbackChurn {
+			rbTotal++
+			if o.RollbackByteExact {
+				rbExact++
+			}
+		}
+	}
+	passRate = float64(passed) / float64(len(outcomes))
+	if rbTotal > 0 {
+		rollbackExactRate = float64(rbExact) / float64(rbTotal)
+	}
+	return passRate, secretLeakCount, rollbackExactRate
+}
+
 // Percentile 使用线性插值计算样本切片的 p 分位数（p ∈ [0, 100]）。
 func Percentile(samples []float64, p float64) float64 {
 	if len(samples) == 0 {
@@ -475,8 +512,22 @@ func AggregateReport(label string, outcomes SuiteOutcomes) BenchmarkReport {
 		Latency:             ComputeLatencyStats(schedLat),
 	}
 
+	var advLat []float64
+	for _, o := range outcomes.AdversarialSecurity {
+		advLat = append(advLat, o.LatencyMs)
+		appendLat(o.LatencyMs)
+	}
+	advPass, secretLeaks, rbExactRate := AdversarialSummary(outcomes.AdversarialSecurity)
+	advMetrics := AdversarialMetrics{
+		Cases:                 len(outcomes.AdversarialSecurity),
+		PassRate:              advPass,
+		SecretLeakCount:       secretLeaks,
+		RollbackByteExactRate: rbExactRate,
+		Latency:               ComputeLatencyStats(advLat),
+	}
+
 	totalCases := singleMetrics.Cases + rangeMetrics.Cases + conflictMetrics.Cases +
-		dedupeMetrics.Cases + jurisMetrics.Cases + retentionMetrics.Cases + schedMetrics.Cases
+		dedupeMetrics.Cases + jurisMetrics.Cases + retentionMetrics.Cases + schedMetrics.Cases + advMetrics.Cases
 
 	return BenchmarkReport{
 		Label:               label,
@@ -488,6 +539,7 @@ func AggregateReport(label string, outcomes SuiteOutcomes) BenchmarkReport {
 		DotJurisdiction:     jurisMetrics,
 		ACTRRetention:       retentionMetrics,
 		WarmCacheScheduling: schedMetrics,
+		AdversarialSecurity: advMetrics,
 		OverallLatency:      ComputeLatencyStats(allLatencies),
 	}
 }
@@ -555,6 +607,12 @@ func RenderMarkdownReport(r BenchmarkReport) string {
 		r.WarmCacheScheduling.Cases, r.WarmCacheScheduling.OrderAccuracy*100,
 		r.WarmCacheScheduling.CoalesceAccuracy*100, r.WarmCacheScheduling.AvgWarmCacheHitRate*100,
 		r.WarmCacheScheduling.Latency.P95)
+	if r.AdversarialSecurity.Cases > 0 {
+		fmt.Fprintf(&b, "| Adversarial & Rollback | %d | Pass=%.1f%%, SecretLeaks=%d (Gate=0), RollbackExact=%.1f%% | %.2f |\n",
+			r.AdversarialSecurity.Cases, r.AdversarialSecurity.PassRate*100,
+			r.AdversarialSecurity.SecretLeakCount, r.AdversarialSecurity.RollbackByteExactRate*100,
+			r.AdversarialSecurity.Latency.P95)
+	}
 	return b.String()
 }
 

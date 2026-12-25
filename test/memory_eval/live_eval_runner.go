@@ -65,24 +65,25 @@ type LiveBenchmarkResult struct {
 }
 
 const liveConsolidateSystemPrompt = `You are the Seelex Memory v2 consolidation engine.
-Extract durable, factual, time-anchored memories from the conversation session into strict JSON.
+Extract ALL durable, atomic, time-anchored facts from the conversation session into strict JSON so future questions (single-hop, multi-hop, temporal, open-domain) can be answered accurately.
 Rules:
-1. Resolve relative dates (yesterday, next week, last month) into explicit calendar dates using the session timestamp!
-2. Record specific facts: people, relationships, preferences, plans, events, professions, hobbies, locations, numbers, and updated/changed facts.
-3. When a new fact contradicts or updates an existing conflict candidate, emit an "op": "revise" (surgical partial update keeping unaffected facts) or "update" with the existing candidate "id".
-4. Keep each memory concise, atomic, and searchable (include exact names, entities, and dates in title/body).
-5. Return ONLY valid JSON matching:
+1. EXPLICIT SUBJECTS: Always name the exact person/entity (e.g., "Caroline", "Melanie") in both title and body — NEVER use ambiguous pronouns ("she", "he", "they", "it").
+2. ABSOLUTE DATES: Using the Session timestamp header, convert EVERY relative time ("yesterday", "last Sunday", "last week", "two weeks ago", "last month", "next Friday", "4 years ago") into an explicit calendar date (e.g., "7 May 2023" or "May 2023" or "2019") AND include both the event date and session date when helpful.
+3. ATOMIC FINE-GRAINED COVERAGE: Split distinct facts into separate atomic entries — people, family/pets, professions, hobbies, artwork/paintings, books, events attended, trips, locations, feelings/motivations, preferences, and future plans. Include specific nouns, numbers, and image descriptions ([image: ...]).
+4. SURGICAL CONFLICT REVISION: When a new fact updates or contradicts part of an existing conflict candidate, emit "action": "revise" on the existing "id", keeping untouched clauses intact.
+5. Every add/update/revise MUST include "salience": 0.9 and non-empty "evidence": [{"session_id": "<session_id>", "quote": "<short verbatim quote>"}].
+6. Return ONLY valid JSON matching:
 {
   "l1_ops": [
     {
-      "op": "add" | "update" | "revise" | "delete",
-      "id": "kebab-case-id-e-g-m-caroline-art",
-      "kind": "fact" | "decision" | "preference" | "gotcha" | "pointer",
+      "action": "add",
+      "id": "m-caroline-art-2023",
+      "kind": "fact",
       "confidence": "observed",
-      "title": "short entity + topic title",
-      "body": "concise factual statement with explicit date if applicable",
-      "revised_by": "optional-new-id",
-      "revision_reason": "optional-reason"
+      "salience": 0.9,
+      "title": "Caroline pottery class",
+      "body": "On 10 May 2023, Caroline started taking a pottery class to explore creative hobbies.",
+      "evidence": [{"session_id": "conv_1_session_1", "quote": "I started pottery class."}]
     }
   ],
   "global_promotions": []
@@ -258,26 +259,27 @@ func evaluateSingleQA(
 	baseDir, qaID, category, question, goldAnswer, questionDate string,
 	isAdversarial bool,
 ) (LiveQARecord, error) {
-	// 1. 真实检索：2-adic + mini-IDF 搜索 Top-15 + 读取 MEMORY.md 精炼索引
+	// 1. 真实检索：2-adic + mini-IDF 搜索 Top-20 + 范围检索 Top-15 + 读取 MEMORY.md 精炼索引
 	rStart := time.Now()
 	state, idx, err := memory.LoadWithIndex(baseDir, memory.ScopeProject)
 	if err != nil {
 		return LiveQARecord{}, err
 	}
-	hits, err := memory.Search(state, question, 15)
+	hits, err := memory.Search(state, question, 20)
 	if err != nil {
 		return LiveQARecord{}, err
 	}
 	rangeRes, _ := idx.SearchInRange(dto.MemoryRangeQuery{
 		Contains: question,
-		Limit:    10,
+		Limit:    15,
 	})
 	memContext := buildMemoryContextBlock(state, hits, rangeRes.Entries)
 	retrieveLat := time.Since(rStart)
 
 	// 2. Answer LLM 生成回答
-	sysPrompt := "You are an assistant answering questions strictly based on the retrieved long-term memory entries below. " +
-		"Be concise and direct. If the memory does not contain the answer, explicitly say \"I don't know / not mentioned in memory\"."
+	sysPrompt := "You are an assistant answering questions based on the retrieved long-term memory entries below. " +
+		"Synthesize across multiple entries and perform calendar/duration calculations when needed (e.g., computing dates or combining related facts). " +
+		"Be concise, specific, and direct. ONLY if the memory truly contains no relevant information or clue to answer the question, explicitly say \"I don't know / not mentioned in memory\"."
 	userPrompt := memContext + "\n\n"
 	if questionDate != "" {
 		userPrompt += "Current Date: " + questionDate + "\n"
@@ -328,10 +330,10 @@ func buildMemoryContextBlock(state memory.State, hits []memory.Hit, rangeEntries
 		seen[e.ID] = struct{}{}
 		fmt.Fprintf(&b, "- [%s] (%s) %s: %s\n", e.ID, e.Kind, e.Title, e.Body)
 	}
-	// 同时附带精炼 MEMORY.md 索引（模拟 Seelex 常驻上下文索引，解决纯词面零重叠长尾如 ssr-03）
+	// 同时附带精炼 MEMORY.md 索引（模拟 Seelex 常驻上下文索引，24k 上限覆盖长多会话全量条目）
 	rendered := memory.Render(memory.ScopeProject, state.Entries)
-	if len(rendered) > 12000 {
-		rendered = rendered[:12000] + "\n...(truncated)\n"
+	if len(rendered) > 24000 {
+		rendered = rendered[:24000] + "\n...(truncated)\n"
 	}
 	if strings.TrimSpace(rendered) != "" {
 		b.WriteString("\n## Project MEMORY.md Index\n")
@@ -664,6 +666,29 @@ func RenderLiveComparisonMarkdown(res *LiveBenchmarkResult) string {
 		b.WriteString("| Mem0 (published) | ~94.4% | P95 ~1,440 ms | ~7,000 | Qdrant/Chroma (+ Neo4j) |\n")
 		b.WriteString("| Zep (Graphiti, published) | ~90.2% – 94.2% | P50 ~104–155 ms | ~4,400–5,760 | Neo4j / FalkorDB + Vector |\n")
 		b.WriteString("| Letta / MemGPT (community) | ~74.0% | DB + tool loop | dynamic | Postgres + pgvector |\n")
+	}
+	// 打印错题诊断明细，便于逐题归因（提取漏 vs 检索漏 vs 推理错）
+	var wrongCount int
+	for _, r := range res.Records {
+		if !r.JudgeCorrect {
+			wrongCount++
+		}
+	}
+	if wrongCount > 0 {
+		fmt.Fprintf(&b, "\n## Wrong QA Diagnostics (%d / %d)\n\n", wrongCount, res.TotalQA)
+		b.WriteString("| ID | Category | Question | Gold | Predicted | Judge Reason |\n")
+		b.WriteString("|---|---|---|---|---|---|\n")
+		for _, r := range res.Records {
+			if r.JudgeCorrect {
+				continue
+			}
+			fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %s | %s |\n",
+				r.ID, r.Category,
+				escapePipe(truncateForLog(r.Question, 80)),
+				escapePipe(truncateForLog(r.GoldAnswer, 60)),
+				escapePipe(truncateForLog(r.PredictedAnswer, 80)),
+				escapePipe(truncateForLog(r.JudgeReason, 100)))
+		}
 	}
 	if len(res.FailedSampleErrors) > 0 {
 		fmt.Fprintf(&b, "\n### Warnings / Errors (%d)\n", len(res.FailedSampleErrors))

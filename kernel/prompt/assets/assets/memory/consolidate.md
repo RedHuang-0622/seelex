@@ -41,6 +41,6 @@ Rules:
 - Surgical Partial Conflict Rewrite (`action: "revise"`): when a new fact or decision contradicts ONLY ONE clause of an existing entry, emit `"action": "revise"` on the existing `id`, rewrite ONLY the conflicting clause while preserving all untouched clauses verbatim, and fill `revised_by` and `revision_reason`. Original `[line_from, line_to]` is preserved automatically.
 - Same-Pass L2 Global Promotions: in the same JSON response, place strictly project-agnostic reusable knowledge (toolchain gotchas, OS/shell pitfalls, durable user preferences) in `global_promotions` with `confidence: "observed"`. Omit project-specific details from `global_promotions`.
 - Confidence discipline: use `"observed"` ONLY when directly supported by verbatim facts/commands/outcomes; use `"inferred"` for hypotheses. Never downgrade an existing `"observed"` entry with an `"inferred"` op.
-- Absolute dates only: always write `{{.Today}}` (YYYY-MM-DD), never "today", "yesterday", or "last week".
+- Explicit subjects & absolute dates: always name the concrete person/module/entity explicitly (never bare pronouns like "he/she/it/they"), and convert EVERY relative date ("today", "yesterday", "last Sunday", "two weeks ago") into an explicit calendar date anchored to `{{.Today}}` (YYYY-MM-DD).
 - Security: NEVER output API keys, tokens, passwords, private keys, or DSN credentials.
 - Evidence: every `add`, `update`, `revise`, and `global_promotions` item MUST include at least one verbatim `evidence` quote.

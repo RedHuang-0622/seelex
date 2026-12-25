@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -204,9 +205,12 @@ func RollbackConsolidation(ctx context.Context, baseDir, scope, consolidationID 
 		if err := storeroot.WriteAtomic(markdown, []byte(rendered), 0o600); err != nil {
 			return fmt.Errorf("memory: 回滚账本已追加，但渲染件 %s 写失败: %w", markdown, err)
 		}
-		if err := writeIndexAtomic(base, normalized, entries); err != nil {
+		idx, err := writeIndexAtomic(base, normalized, entries)
+		if err != nil {
+			readCache.invalidate(ledger)
 			return fmt.Errorf("memory: 回滚账本已追加，但派生索引写失败: %w", err)
 		}
+		refreshLedgerCache(ledger, State{Scope: normalized, Entries: entries, Rows: len(rows)}, idx)
 
 		receipt = RollbackReceipt{
 			Scope:           normalized,
@@ -296,40 +300,7 @@ func CompactLedger(baseDir, scope string) (CompactReceipt, error) {
 
 		var compactBuf bytes.Buffer
 		for idx, entry := range entries {
-			var ev []Evidence
-			if len(entry.Evidence) > 0 {
-				ev = append([]Evidence(nil), entry.Evidence...)
-			}
-			compactRow := Row{
-				Seq:             uint64(idx + 1),
-				ID:              entry.ID,
-				Action:          ActionAdd,
-				Title:           entry.Title,
-				Body:            entry.Body,
-				Tags:            append([]string(nil), entry.Tags...),
-				Source:          entry.Source,
-				CreatedAt:       entry.CreatedAt,
-				Origin:          entry.Origin,
-				DreamID:         entry.DreamID,
-				ConsolidationID: entry.ConsolidationID,
-				Kind:            entry.Kind,
-				Confidence:      entry.Confidence,
-				Evidence:        ev,
-				Time:            entry.Time,
-				LineFrom:        entry.LineFrom,
-				LineTo:          entry.LineTo,
-				SourceRef:       entry.SourceRef,
-				Revision:        entry.Revision,
-				RevisedBy:       entry.RevisedBy,
-				RevisionReason:  entry.RevisionReason,
-				SourceKind:      entry.SourceKind,
-				OrderKey:        entry.OrderKey,
-				TermMask:        entry.TermMask,
-				MinHash:         entry.MinHash,
-				Activation:      entry.Activation,
-				Refs:            append([]string(nil), entry.Refs...),
-				NeedsRecheck:    entry.NeedsRecheck,
-			}
+			compactRow := entryToCompactRow(entry, uint64(idx+1))
 			encoded, err := json.Marshal(compactRow)
 			if err != nil {
 				return fmt.Errorf("memory: 编码压实账本行失败: %w", err)
@@ -368,9 +339,12 @@ func CompactLedger(baseDir, scope string) (CompactReceipt, error) {
 		if err := storeroot.WriteAtomic(markdown, []byte(afterMD), 0o600); err != nil {
 			return fmt.Errorf("memory: 压实账本已写入，但刷新渲染件 %s 失败: %w", markdown, err)
 		}
-		if err := writeIndexAtomic(base, normalized, reEntries); err != nil {
+		idx, err := writeIndexAtomic(base, normalized, reEntries)
+		if err != nil {
+			readCache.invalidate(ledger)
 			return fmt.Errorf("memory: 压实账本已写入，但派生索引写失败: %w", err)
 		}
+		refreshLedgerCache(ledger, State{Scope: normalized, Entries: reEntries, Rows: len(reRows)}, idx)
 
 		receipt = CompactReceipt{
 			Scope:       normalized,
@@ -387,4 +361,129 @@ func CompactLedger(baseDir, scope string) (CompactReceipt, error) {
 		return CompactReceipt{}, lockErr
 	}
 	return receipt, nil
+}
+
+func entryToCompactRow(entry Entry, seq uint64) Row {
+	var ev []Evidence
+	if len(entry.Evidence) > 0 {
+		ev = append([]Evidence(nil), entry.Evidence...)
+	}
+	return Row{
+		Seq:             seq,
+		ID:              entry.ID,
+		Action:          ActionAdd,
+		Title:           entry.Title,
+		Body:            entry.Body,
+		Tags:            append([]string(nil), entry.Tags...),
+		Source:          entry.Source,
+		CreatedAt:       entry.CreatedAt,
+		Origin:          entry.Origin,
+		DreamID:         entry.DreamID,
+		ConsolidationID: entry.ConsolidationID,
+		Kind:            entry.Kind,
+		Confidence:      entry.Confidence,
+		Evidence:        ev,
+		Time:            entry.Time,
+		LineFrom:        entry.LineFrom,
+		LineTo:          entry.LineTo,
+		SourceRef:       entry.SourceRef,
+		Revision:        entry.Revision,
+		RevisedBy:       entry.RevisedBy,
+		RevisionReason:  entry.RevisionReason,
+		SourceKind:      entry.SourceKind,
+		OrderKey:        entry.OrderKey,
+		TermMask:        entry.TermMask,
+		MinHash:         entry.MinHash,
+		Activation:      entry.Activation,
+		Refs:            append([]string(nil), entry.Refs...),
+		NeedsRecheck:    entry.NeedsRecheck,
+	}
+}
+
+// autoCompactThreshold 返回批量写入触发自动压实的账本行数阈值：max(64, ceil(2.5 * max(liveEntries, 1)))。
+func autoCompactThreshold(liveEntries int) int {
+	if liveEntries < 1 {
+		liveEntries = 1
+	}
+	scaled := int(math.Ceil(2.5 * float64(liveEntries)))
+	if scaled < 64 {
+		return 64
+	}
+	return scaled
+}
+
+// autoCompactRefOnlyThreshold 返回 AppendRefOnly 触发自动压实的账本行数阈值：max(3, ceil(2.5 * max(liveEntries, 1)))。
+func autoCompactRefOnlyThreshold(liveEntries int) int {
+	if liveEntries < 1 {
+		liveEntries = 1
+	}
+	scaled := int(math.Ceil(2.5 * float64(liveEntries)))
+	if scaled < 3 {
+		return 3
+	}
+	return scaled
+}
+
+// autoCompactLedgerUnlocked 在写锁临界区内原子压实 memory.jsonl（不产生 .archive 碎片文件）。
+// 若传入 preserveConsolidationID，则将早于该收敛批次的历史行折叠为紧凑基线并保留该批次原行，
+// 以保证最新一次收敛仍可被 RollbackConsolidation 逐字节精确回滚。
+func autoCompactLedgerUnlocked(ledger string, rows []Row, entries []Entry, preserveConsolidationID string) ([]Row, error) {
+	if len(rows) == 0 {
+		return rows, nil
+	}
+
+	var compactRows []Row
+	if preserveConsolidationID != "" {
+		firstConsIdx := -1
+		for idx, r := range rows {
+			if r.ConsolidationID == preserveConsolidationID || r.DreamID == preserveConsolidationID {
+				firstConsIdx = idx
+				break
+			}
+		}
+		if firstConsIdx > 0 {
+			preEntries, err := Fold(rows[:firstConsIdx])
+			if err != nil {
+				return rows, err
+			}
+			tailRows := rows[firstConsIdx:]
+			if len(preEntries)+len(tailRows) >= len(rows) {
+				return rows, nil
+			}
+			compactRows = make([]Row, 0, len(preEntries)+len(tailRows))
+			for i, e := range preEntries {
+				compactRows = append(compactRows, entryToCompactRow(e, uint64(i+1)))
+			}
+			nextSeq := uint64(len(compactRows))
+			for _, tr := range tailRows {
+				nextSeq++
+				tr.Seq = nextSeq
+				compactRows = append(compactRows, tr)
+			}
+		}
+	}
+
+	if compactRows == nil {
+		if len(entries) >= len(rows) {
+			return rows, nil
+		}
+		compactRows = make([]Row, 0, len(entries))
+		for i, e := range entries {
+			compactRows = append(compactRows, entryToCompactRow(e, uint64(i+1)))
+		}
+	}
+
+	var buf bytes.Buffer
+	for _, row := range compactRows {
+		encoded, err := json.Marshal(row)
+		if err != nil {
+			return rows, fmt.Errorf("memory: 自动压实编码账本行失败: %w", err)
+		}
+		buf.Write(encoded)
+		buf.WriteByte('\n')
+	}
+	if err := storeroot.WriteAtomic(ledger, buf.Bytes(), 0o600); err != nil {
+		return rows, fmt.Errorf("memory: 自动压实写入账本 %s 失败: %w", ledger, err)
+	}
+	return compactRows, nil
 }

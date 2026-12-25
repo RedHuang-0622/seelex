@@ -131,6 +131,8 @@ const (
 	DefaultSearchHits = 5
 	// MaxSearchHits 是检索返回条数上限。
 	MaxSearchHits = 20
+	// MaxRefsPerEntry 是单条记忆保留跨层溯源引用 refs 的上限，防止高频 AppendRefOnly 导致二次方膨胀。
+	MaxRefsPerEntry = 32
 )
 
 // ErrNotFound 表示账本里没有这条记忆（update / remove 的目标不存在）。
@@ -483,7 +485,7 @@ func (c *Change) Validate() error {
 		return fmt.Errorf("memory: 非法 order_key (%d/%d)", c.OrderKey.P, c.OrderKey.Q)
 	}
 	if len(c.Refs) > 0 {
-		c.Refs = normalizeRefs(c.Refs)
+		c.Refs = normalizeEntryRefs(c.Refs)
 	}
 	return nil
 }
@@ -517,7 +519,7 @@ func Fold(rows []Row) ([]Entry, error) {
 		if len(row.Evidence) > 0 {
 			evidence = append([]Evidence(nil), row.Evidence...)
 		}
-		refs := normalizeRefs(row.Refs)
+		refs := normalizeEntryRefs(row.Refs)
 		entry := Entry{
 			ID:              id,
 			Title:           row.Title,
@@ -635,6 +637,15 @@ func normalizeRefs(refs []string) []string {
 		return nil
 	}
 	sort.Strings(out)
+	return out
+}
+
+// normalizeEntryRefs 对单条记忆的跨层引用去空、去重、升序排列并截断至 MaxRefsPerEntry。
+func normalizeEntryRefs(refs []string) []string {
+	out := normalizeRefs(refs)
+	if len(out) > MaxRefsPerEntry {
+		out = out[:MaxRefsPerEntry]
+	}
 	return out
 }
 

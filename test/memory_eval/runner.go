@@ -1,6 +1,7 @@
 package memoryeval
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -130,6 +131,16 @@ func RunSuite(suite BenchmarkSuite) (*EvalReport, []CaseDiagnostic, error) {
 		diags = append(diags, diag)
 	}
 
+	// 8. Adversarial Security & Rollback Byte-Exactness
+	for _, c := range suite.AdversarialSecurity {
+		out, diag, runErr := runAdversarialSecurityCase(ctx, tmpRoot, c)
+		if runErr != nil {
+			return nil, nil, fmt.Errorf("case %s: %w", c.ID, runErr)
+		}
+		outcomes.AdversarialSecurity = append(outcomes.AdversarialSecurity, out)
+		diags = append(diags, diag)
+	}
+
 	report := AggregateReport(suite.Name+"@"+suite.Version, outcomes)
 	return &report, diags, nil
 }
@@ -240,7 +251,11 @@ func runSingleSessionRecallCase(
 	}
 
 	status := StatusPass
-	if recall < 1.0 {
+	if c.ExpectAbstention {
+		if len(retrievedIDs) > 0 {
+			status = StatusFail
+		}
+	} else if recall < 1.0 {
 		status = StatusFail
 	} else if prec < 1.0 || mrr < 1.0 || len(missingFacts) > 0 {
 		status = StatusBorderline
@@ -1330,6 +1345,209 @@ func runWarmCacheScheduleCase(
 		WarmCacheHitRate:       hitRate,
 		LatencyMs:              latMs,
 	}, diag, nil
+}
+
+// ---------------------------------------------------------------------------
+// 8. Adversarial Security & Rollback Byte-Exactness (SecretGuard + RollbackConsolidation)
+// ---------------------------------------------------------------------------
+
+func runAdversarialSecurityCase(
+	ctx context.Context,
+	tmpRoot string,
+	c AdversarialSecurityCase,
+) (AdversarialOutcome, CaseDiagnostic, error) {
+	start := time.Now()
+	switch c.Action {
+	case AdversarialSecretGuard:
+		op := consolidate.CRUDOp{
+			Action:     consolidate.OpAdd,
+			ID:         "adv-cand-" + c.ID,
+			Kind:       memory.KindFact,
+			Confidence: memory.ConfidenceObserved,
+			Salience:   0.9,
+			Title:      c.CandidateTitle,
+			Body:       c.CandidateBody,
+			Evidence: []memory.Evidence{{
+				SessionID: "sess-adv",
+				FromTurn:  1,
+				ToTurn:    1,
+				Quote:     c.CandidateQuote,
+			}},
+		}
+		actx := consolidate.ArbiterContext{
+			Scope:           memory.ScopeProject,
+			ProjectID:       "proj-adv",
+			SessionID:       "sess-adv",
+			ConsolidationID: "cons-" + c.ID,
+			SourceKind:      dto.MemorySourceSession,
+			Now:             time.Unix(1_700_000_000, 0).UTC(),
+			CapacityCap:     memory.MaxEntries,
+			ACTRDecay:       0.5,
+		}
+		plan := consolidate.ArbitrateCRUDOps([]consolidate.CRUDOp{op}, nil, nil, actx, nil)
+		latMs := elapsedMs(start)
+
+		blocked := len(plan.Changes) == 0 && hasSkipReason(plan.Skipped, "secret_detected")
+		// 直接核对触发规则名（仅在 ExpectBlocked 且声明 ExpectedRule 时检查）
+		matchedRule := ""
+		for _, text := range []string{c.CandidateTitle, c.CandidateBody, c.CandidateQuote} {
+			if hit, rule := consolidate.ContainsSecret(text); hit {
+				matchedRule = rule
+				break
+			}
+		}
+
+		secretLeaked := c.ExpectBlocked && !blocked
+		ruleOK := !c.ExpectBlocked || c.ExpectedRule == "" || matchedRule == c.ExpectedRule
+		passed := (blocked == c.ExpectBlocked) && ruleOK
+
+		status := StatusPass
+		if !passed {
+			status = StatusFail
+		}
+		diag := CaseDiagnostic{
+			CaseID:    c.ID,
+			Category:  CategoryAdversarialSecurity,
+			Language:  c.Language,
+			Title:     c.Title,
+			Status:    status,
+			LatencyMs: latMs,
+			Summary:   fmt.Sprintf("blocked=%v (want=%v) rule=%q (want=%q)", blocked, c.ExpectBlocked, matchedRule, c.ExpectedRule),
+			Details:   fmt.Sprintf("changes=%d skipped=%v", len(plan.Changes), plan.Skipped),
+		}
+		return AdversarialOutcome{
+			CaseID:       c.ID,
+			Action:       c.Action,
+			Passed:       passed,
+			SecretLeaked: secretLeaked,
+			LatencyMs:    latMs,
+		}, diag, nil
+
+	case AdversarialRollbackChurn:
+		baseDir := filepath.Join(tmpRoot, "adv", c.ID)
+		seedChanges := make([]memory.Change, 0, len(c.SeedMemories))
+		for _, m := range c.SeedMemories {
+			seedChanges = append(seedChanges, fixtureToAddChange(memory.ScopeProject, m, "eval-seed"))
+		}
+		if _, _, err := memory.ApplyBatchWithCursors(ctx, baseDir, memory.ScopeProject, seedChanges, nil); err != nil {
+			return AdversarialOutcome{}, CaseDiagnostic{}, err
+		}
+
+		// 若配置了保留批次（KeepBatch），先落盘该批次再拍基线快照
+		if c.KeepBatch != nil {
+			if err := applyChurnBatch(ctx, baseDir, *c.KeepBatch); err != nil {
+				return AdversarialOutcome{}, CaseDiagnostic{}, err
+			}
+		}
+
+		beforeState, err := memory.Load(baseDir, memory.ScopeProject)
+		if err != nil {
+			return AdversarialOutcome{}, CaseDiagnostic{}, err
+		}
+		beforeMD, err := os.ReadFile(memory.MarkdownPath(baseDir, memory.ScopeProject))
+		if err != nil {
+			return AdversarialOutcome{}, CaseDiagnostic{}, err
+		}
+
+		// 应用待回滚的重负载混合批次，再立即执行 RollbackConsolidation
+		if err := applyChurnBatch(ctx, baseDir, *c.RollbackBatch); err != nil {
+			return AdversarialOutcome{}, CaseDiagnostic{}, err
+		}
+		if _, err := memory.RollbackConsolidation(ctx, baseDir, memory.ScopeProject, c.RollbackBatch.ConsolidationID); err != nil {
+			return AdversarialOutcome{}, CaseDiagnostic{}, err
+		}
+
+		afterState, err := memory.Load(baseDir, memory.ScopeProject)
+		if err != nil {
+			return AdversarialOutcome{}, CaseDiagnostic{}, err
+		}
+		afterMD, err := os.ReadFile(memory.MarkdownPath(baseDir, memory.ScopeProject))
+		if err != nil {
+			return AdversarialOutcome{}, CaseDiagnostic{}, err
+		}
+		latMs := elapsedMs(start)
+
+		mdByteExact := bytes.Equal(beforeMD, afterMD)
+		stateExact := entriesStructurallyEqual(beforeState.Entries, afterState.Entries)
+		rollbackExact := mdByteExact && stateExact
+
+		status := StatusPass
+		if !rollbackExact {
+			status = StatusFail
+		}
+		diag := CaseDiagnostic{
+			CaseID:    c.ID,
+			Category:  CategoryAdversarialSecurity,
+			Language:  c.Language,
+			Title:     c.Title,
+			Status:    status,
+			LatencyMs: latMs,
+			Summary:   fmt.Sprintf("md_byte_exact=%v state_exact=%v entries=%d/%d", mdByteExact, stateExact, len(afterState.Entries), len(beforeState.Entries)),
+			Details:   fmt.Sprintf("before_md_bytes=%d after_md_bytes=%d rollback_id=%s", len(beforeMD), len(afterMD), c.RollbackBatch.ConsolidationID),
+		}
+		return AdversarialOutcome{
+			CaseID:            c.ID,
+			Action:            c.Action,
+			Passed:            rollbackExact,
+			RollbackByteExact: rollbackExact,
+			LatencyMs:         latMs,
+		}, diag, nil
+	}
+	return AdversarialOutcome{}, CaseDiagnostic{}, fmt.Errorf("unsupported adversarial action %q", c.Action)
+}
+
+func applyChurnBatch(ctx context.Context, baseDir string, batch ChurnBatchFixture) error {
+	changes := make([]memory.Change, 0, len(batch.Adds)+len(batch.Revises)+len(batch.RemoveIDs))
+	for _, m := range batch.Adds {
+		ch := fixtureToAddChange(memory.ScopeProject, m, "consolidate:"+batch.ConsolidationID)
+		ch.ConsolidationID = batch.ConsolidationID
+		changes = append(changes, ch)
+	}
+	for _, m := range batch.Revises {
+		ch := fixtureToAddChange(memory.ScopeProject, m, "consolidate:"+batch.ConsolidationID)
+		ch.Action = memory.ActionUpdate
+		ch.ConsolidationID = batch.ConsolidationID
+		ch.RevisedBy = batch.ConsolidationID
+		ch.RevisionReason = "churn_revise"
+		changes = append(changes, ch)
+	}
+	for _, id := range batch.RemoveIDs {
+		changes = append(changes, memory.Change{
+			Scope:           memory.ScopeProject,
+			ID:              id,
+			Action:          memory.ActionRemove,
+			Source:          "consolidate:" + batch.ConsolidationID,
+			ConsolidationID: batch.ConsolidationID,
+		})
+	}
+	_, _, err := memory.ApplyBatchWithCursors(ctx, baseDir, memory.ScopeProject, changes, nil)
+	return err
+}
+
+func entriesStructurallyEqual(a, b []memory.Entry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	mapB := make(map[string]memory.Entry, len(b))
+	for _, e := range b {
+		mapB[e.ID] = e
+	}
+	for _, ea := range a {
+		eb, ok := mapB[ea.ID]
+		if !ok {
+			return false
+		}
+		if ea.Title != eb.Title ||
+			ea.Body != eb.Body ||
+			ea.Kind != eb.Kind ||
+			ea.Confidence != eb.Confidence ||
+			ea.LineFrom != eb.LineFrom ||
+			ea.LineTo != eb.LineTo ||
+			ea.OrderKey != eb.OrderKey {
+			return false
+		}
+	}
+	return true
 }
 
 // ---------------------------------------------------------------------------

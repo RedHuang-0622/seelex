@@ -41,7 +41,21 @@ func Load(baseDir, scope string) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	rows, err := readRows(LedgerPath(baseDir, normalized))
+	ledger := LedgerPath(baseDir, normalized)
+	info, statErr := os.Stat(ledger)
+	if statErr != nil {
+		if os.IsNotExist(statErr) {
+			readCache.invalidate(ledger)
+			return State{Scope: normalized}, nil
+		}
+		return State{}, fmt.Errorf("memory: 检查账本 %s 失败: %w", ledger, statErr)
+	}
+	mtime := info.ModTime().UnixNano()
+	size := info.Size()
+	if state, _, ok := readCache.get(ledger, mtime, size, false); ok {
+		return state, nil
+	}
+	rows, err := readRows(ledger)
 	if err != nil {
 		return State{}, err
 	}
@@ -49,7 +63,9 @@ func Load(baseDir, scope string) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	return State{Scope: normalized, Entries: entries, Rows: len(rows)}, nil
+	state := State{Scope: normalized, Entries: entries, Rows: len(rows)}
+	readCache.put(ledger, mtime, size, state, nil)
+	return state, nil
 }
 
 // readRows 以只读方式读取账本（文件不存在 → nil）。
@@ -334,13 +350,25 @@ func ApplyBatchWithCursors(
 		if err != nil {
 			return fmt.Errorf("memory: 追加后折叠失败（账本 %s）: %w", ledger, err)
 		}
+		if len(rows) >= autoCompactThreshold(len(entries)) {
+			compactedRows, cErr := autoCompactLedgerUnlocked(ledger, rows, entries, lastConsolidationID)
+			if cErr != nil {
+				readCache.invalidate(ledger)
+				return cErr
+			}
+			rows = compactedRows
+		}
 		rendered := Render(normalized, entries)
 		if err := storeroot.WriteAtomic(markdown, []byte(rendered), 0o600); err != nil {
+			readCache.invalidate(ledger)
 			return fmt.Errorf("memory: 账本已追加，但渲染件 %s 写失败: %w", markdown, err)
 		}
-		if err := writeIndexAtomic(base, normalized, entries); err != nil {
+		idx, err := writeIndexAtomic(base, normalized, entries)
+		if err != nil {
+			readCache.invalidate(ledger)
 			return fmt.Errorf("memory: 账本已追加，但派生索引写失败: %w", err)
 		}
+		refreshLedgerCache(ledger, State{Scope: normalized, Entries: entries, Rows: len(rows)}, idx)
 
 		// 若传入了水位指针或有收敛 ID，则推进并半格 ScopeState
 		curState, err := loadScopeStateUnlocked(base, normalized)
@@ -422,21 +450,26 @@ func AppendRefOnly(ctx context.Context, baseDir, scope, targetID, ref string) (R
 		if target == nil {
 			return fmt.Errorf("%w: %s（%s 作用域）", ErrNotFound, id, normalized)
 		}
+		alreadyHasRef := false
 		for _, existingRef := range target.Refs {
 			if existingRef == trimmedRef {
-				rendered := Render(normalized, entries)
-				receipt = Receipt{
-					Scope:    normalized,
-					ID:       id,
-					Action:   ActionUpdate,
-					Seq:      target.Seq,
-					Entries:  len(entries),
-					Bytes:    len(rendered),
-					Ledger:   ledger,
-					Markdown: markdown,
-				}
-				return nil
+				alreadyHasRef = true
+				break
 			}
+		}
+		if alreadyHasRef || len(target.Refs) >= MaxRefsPerEntry {
+			rendered := Render(normalized, entries)
+			receipt = Receipt{
+				Scope:    normalized,
+				ID:       id,
+				Action:   ActionUpdate,
+				Seq:      target.Seq,
+				Entries:  len(entries),
+				Bytes:    len(rendered),
+				Ledger:   ledger,
+				Markdown: markdown,
+			}
+			return nil
 		}
 		highest := uint64(0)
 		for _, row := range rows {
@@ -445,7 +478,7 @@ func AppendRefOnly(ctx context.Context, baseDir, scope, targetID, ref string) (R
 			}
 		}
 		seq := highest + 1
-		newRefs := normalizeRefs(append(append([]string(nil), target.Refs...), trimmedRef))
+		newRefs := normalizeEntryRefs(append(append([]string(nil), target.Refs...), trimmedRef))
 		row := entryToUpdateRow(*target, seq, time.Now().UTC(), "append_ref_only")
 		row.Refs = newRefs
 
@@ -461,13 +494,25 @@ func AppendRefOnly(ctx context.Context, baseDir, scope, targetID, ref string) (R
 		if err != nil {
 			return err
 		}
+		if len(rows) >= autoCompactRefOnlyThreshold(len(entries)) {
+			compactedRows, cErr := autoCompactLedgerUnlocked(ledger, rows, entries, "")
+			if cErr != nil {
+				readCache.invalidate(ledger)
+				return cErr
+			}
+			rows = compactedRows
+		}
 		rendered := Render(normalized, entries)
 		if err := storeroot.WriteAtomic(markdown, []byte(rendered), 0o600); err != nil {
+			readCache.invalidate(ledger)
 			return err
 		}
-		if err := writeIndexAtomic(base, normalized, entries); err != nil {
+		idx, err := writeIndexAtomic(base, normalized, entries)
+		if err != nil {
+			readCache.invalidate(ledger)
 			return err
 		}
+		refreshLedgerCache(ledger, State{Scope: normalized, Entries: entries, Rows: len(rows)}, idx)
 		receipt = Receipt{
 			Scope:    normalized,
 			ID:       id,
@@ -561,9 +606,16 @@ func MarkNeedsRecheck(ctx context.Context, baseDir, scope string, refPrefixOrIDs
 		}
 		rendered := Render(normalized, entries)
 		if err := storeroot.WriteAtomic(markdown, []byte(rendered), 0o600); err != nil {
+			readCache.invalidate(ledger)
 			return err
 		}
-		return writeIndexAtomic(base, normalized, entries)
+		idx, err := writeIndexAtomic(base, normalized, entries)
+		if err != nil {
+			readCache.invalidate(ledger)
+			return err
+		}
+		refreshLedgerCache(ledger, State{Scope: normalized, Entries: entries, Rows: len(rows)}, idx)
+		return nil
 	})
 	if lockErr != nil {
 		return nil, lockErr
