@@ -59,6 +59,7 @@ type serviceState struct {
 	// permissionLegacyProfile 是旧档位值→四模式的注入映射（组合根经
 	// ExternalPorts.PermissionLegacyProfile 提供唯一实现；nil = 不接受旧值）。
 	permissionLegacyProfile func(raw string) (string, bool)
+	memoryCommand           func(context.Context, []string) (string, error)
 	dreamCommand            func(context.Context, []string) (string, error)
 	turnContext             func(context.Context, string) context.Context
 

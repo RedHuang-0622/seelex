@@ -502,6 +502,11 @@ test("源码门禁：绘制与命中测试只有一份视口状态，上下限�
   // 视口样式只追加自己的类，且不带任何 transition / animation（降动效下天然无动画）
   const css = await readFile(new URL("./styles.css", import.meta.url), "utf8");
   assert.match(css, /\.subagent-graph-zoom-bar button\.subagent-graph-zoom-btn:disabled\s*\{[^}]*opacity/, "到限位有视觉弱化");
-  const ownRules = css.slice(css.indexOf(".subagent-graph-zoom-bar"));
+  const start = css.indexOf(".subagent-graph-zoom-bar");
+  assert.notEqual(start, -1, "styles.css 必须包含 .subagent-graph-zoom-bar 样式块");
+  const stageDraggingIdx = css.indexOf(".subagent-graph-stage.is-dragging", start);
+  assert.notEqual(stageDraggingIdx, -1, "styles.css 必须包含 .subagent-graph-stage.is-dragging 规则");
+  const end = css.indexOf("}", stageDraggingIdx) + 1;
+  const ownRules = css.slice(start, end);
   assert.equal(/transition|animation/.test(ownRules), false, "视口样式不得加动画/过渡");
 });

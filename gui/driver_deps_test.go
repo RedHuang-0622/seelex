@@ -1589,13 +1589,15 @@ func assertUnwired(t *testing.T, err error, want string) {
 func TestDriverDependenciesFillEveryPort(t *testing.T) {
 	deps, _ := DriverDependencies(DriverPortSet{}, DriverOptions{DriverID: "seelex-gui"})
 	allowNil := map[string]string{
-		"EventReads":        "Bridge.Events 有 nil 判据（bridge.go）：老板子没有 session.events 时该格本就缺席",
-		"Observations":      "NewBridge 构造期强制非 nil：零值装配表只用于本结构门禁，建不出可用桥",
-		"Residency":         "attachResidency 文档允许 nil（没有板子时退出只断连接）",
-		"ToolCapabilities":  "bridge_browser.go 先判 nil 再回退数据根 runtime-limits.json 读写",
-		"BrowserProjection": "bridge_browser.go 先判 nil 再回退空闲帧或显式未装配错误",
-		"ViewLeases":        "bridge_topology.go 先判 nil 再安全降级为空操作（mono/老板子无 ViewLease 端口）",
-		"AgentProfiles":     "bridge_agent_profiles.go 先判 nil 再安全降级（组合根 split_gui_attach 注入 agentprofile.Registry）",
+		"EventReads":          "Bridge.Events 有 nil 判据（bridge.go）：老板子没有 session.events 时该格本就缺席",
+		"Observations":        "NewBridge 构造期强制非 nil：零值装配表只用于本结构门禁，建不出可用桥",
+		"Residency":           "attachResidency 文档允许 nil（没有板子时退出只断连接）",
+		"ToolCapabilities":    "bridge_browser.go 先判 nil 再回退数据根 runtime-limits.json 读写",
+		"BrowserProjection":   "bridge_browser.go 先判 nil 再回退空闲帧或显式未装配错误",
+		"ViewLeases":          "bridge_topology.go 先判 nil 再使用进程内本地 ViewLease 兜底（mono/老板子无 ViewLease 端口）",
+		"AgentProfiles":       "bridge_agent_profiles.go 先判 nil 再安全降级（组合根 split_gui_local_ports 注入 agentprofile.Registry）",
+		"MemoryConsolidation": "bridge_memory.go 先判 nil 再返回未装配错误（组合根 split_gui_local_ports 注入本地覆盖层端口）",
+		"ComposerActivity":    "bridge_memory.go 先判 nil 再安全 no-op（可选 15s 输入框活跃心跳端口）",
 	}
 	value := reflect.ValueOf(deps)
 	typ := value.Type()

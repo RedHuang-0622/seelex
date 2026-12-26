@@ -324,7 +324,7 @@ test("app.js：每个面板的 innerHTML 写入都经 writePanelHTML（签名判
     /writePanelHTML\(group, runtimeSignature/,
     /writePanelHTML\(elements\["plugin-list"\], pluginSignature/,
     /writePanelHTML\(elements\["skill-list"\], pluginSkillsRenderSignature\(/,
-    /writePanelHTML\(host, signature, accounts\.map/,
+    /writePanelHTML\(host, signature, html\)/,
     /writePanelHTML\(elements\["interaction-card"\], interactionSignature/,
     /writePanelHTML\(elements\["interaction-options"\], interactionSignature/
   ]) {

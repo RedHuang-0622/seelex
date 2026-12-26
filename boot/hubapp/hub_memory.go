@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	hubsrv "github.com/RedHuang-0622/seelex/application/hub/server"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/internal/startup"
@@ -91,6 +92,8 @@ type HubMemoryRouter struct {
 	lastErrAt    time.Time
 	lastActivity map[string]time.Time
 }
+
+var _ hubsrv.MemoryDispatcher = (*HubMemoryRouter)(nil)
 
 // NewHubMemoryRouter 构造 Hub 侧记忆路由器。
 func NewHubMemoryRouter(opts HubMemoryRouterOptions) *HubMemoryRouter {

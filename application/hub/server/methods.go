@@ -175,6 +175,14 @@ var methodHandlers = map[string]methodHandler{
 	contracthub.MethodToolCapabilitiesGet: handleToolCapabilitiesGet,
 	contracthub.MethodToolCapabilitiesSet: handleToolCapabilitiesSet,
 	contracthub.MethodBrowserAction:       handleBrowserAction,
+
+	// 记忆系统 v2（方案 E+）：异步收敛队列控制面与输入框交互心跳。
+	contracthub.MethodMemoryEnqueue:           handleMemoryDispatch,
+	contracthub.MethodMemoryStatus:            handleMemoryDispatch,
+	contracthub.MethodMemoryRollback:          handleMemoryDispatch,
+	contracthub.MethodMemoryPause:             handleMemoryDispatch,
+	contracthub.MethodMemoryResume:            handleMemoryDispatch,
+	contracthub.MethodSessionComposerActivity: handleMemoryDispatch,
 }
 
 // ImplementedMethods 返回真会执行的方法名（升序）。

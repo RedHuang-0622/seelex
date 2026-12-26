@@ -436,6 +436,8 @@ func executeMemoryCommand(ctx context.Context, handler func(context.Context, []s
 
 	switch sub {
 	case "consolidate", "status", "pause", "resume":
+	case "now":
+		normalized[0] = "consolidate"
 	case "rollback":
 		if len(normalized) < 2 || strings.TrimSpace(normalized[1]) == "" {
 			return contract.CommandResult{Notice: "用法: /memory rollback <consolidation_id>"}, nil

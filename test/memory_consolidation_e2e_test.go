@@ -422,7 +422,7 @@ func TestMemoryConsolidationEndToEndPipeline(t *testing.T) {
 	prefixBefore := snapProvider.PrefixKey()
 
 	bridgeCfg := dto.DefaultMemoryConsolidationConfig()
-	bridgeCfg.IdleCooldown = 80 * time.Millisecond
+	bridgeCfg.IdleCooldown = 250 * time.Millisecond
 	bridgeCfg.CacheTTL = 5 * time.Minute
 
 	sessionBridge := sessiondapp.NewMemoryConsolidationBridge(hubRouter, snapProvider, sessiondapp.MemoryConsolidationBridgeConfig{
@@ -432,7 +432,7 @@ func TestMemoryConsolidationEndToEndPipeline(t *testing.T) {
 
 	// Trigger turn completion; send composer activity halfway to verify timer reset without premature commit.
 	sessionBridge.OnTurnCompleted("sess-ecom", "proj-ecom", projEcomDir, 40, "phase1-init: 初始化电商系统，时间用 string")
-	time.Sleep(40 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	if _, ok := sessionBridge.OnComposerActivity("sess-ecom"); !ok {
 		t.Fatal("expected OnComposerActivity to reset pending idle timer")
 	}
@@ -486,11 +486,19 @@ func TestMemoryConsolidationEndToEndPipeline(t *testing.T) {
 	})
 	t.Cleanup(opsBridge.Stop)
 
+	statusBeforePhase2, err := hubRouter.Status(ctx, contracthub.MemoryStatusRequest{})
+	if err != nil {
+		t.Fatalf("hubRouter.Status before phase 2: %v", err)
+	}
 	opsBridge.OnTurnCompleted("sess-ops", "proj-ops", projOpsDir, 10, "PowerShell 5.1 no &&")
 	waitForCondition(t, 5*time.Second, func() bool {
 		st, _, err := storememory.LoadWithIndex(projOpsDir, storememory.ScopeProject)
-		return err == nil && len(st.Entries) >= 1
-	}, "proj-ops L1 commit")
+		if err != nil || len(st.Entries) < 1 {
+			return false
+		}
+		stResp, statusErr := hubRouter.Status(ctx, contracthub.MemoryStatusRequest{})
+		return statusErr == nil && stResp.Status.L2Dedupe.TotalCandidates > statusBeforePhase2.Status.L2Dedupe.TotalCandidates
+	}, "proj-ops L1 commit + async L1->L2 fan-out")
 	if err := memApp.Server().DrainL2(ctx); err != nil {
 		t.Fatalf("DrainL2 after phase 2: %v", err)
 	}
@@ -573,34 +581,33 @@ func TestMemoryConsolidationEndToEndPipeline(t *testing.T) {
 		t.Fatal("m-003 missing ConsolidationID for rollback")
 	}
 
-	// Verify upper refs dirtying on BOTH L2 Global and Dot!
-	l2AfterRevise, _, err := storememory.LoadWithIndex(dataRoot, storememory.ScopeGlobal)
-	if err != nil {
-		t.Fatalf("LoadWithIndex L2 after revise: %v", err)
-	}
-	l2Dirty := false
-	for _, e := range l2AfterRevise.Entries {
-		if e.ID == "global-ecom-time-ref" && e.NeedsRecheck {
-			l2Dirty = true
+	// Verify upper refs dirtying on BOTH L2 Global and Dot (wait deterministically for post-commit upper notification).
+	waitForCondition(t, 5*time.Second, func() bool {
+		l2AfterRevise, _, err := storememory.LoadWithIndex(dataRoot, storememory.ScopeGlobal)
+		if err != nil {
+			return false
 		}
-	}
-	if !l2Dirty {
-		t.Fatalf("expected L2 entry global-ecom-time-ref to be marked needs_recheck=true")
-	}
-
-	dotAfterRevise, _, err := storememory.LoadWithIndex(dotOwnerBase, storememory.ScopeDot)
-	if err != nil {
-		t.Fatalf("LoadWithIndex Dot after revise: %v", err)
-	}
-	dotDirty := false
-	for _, e := range dotAfterRevise.Entries {
-		if e.ID == "dot-ecom-milestone" && e.NeedsRecheck {
-			dotDirty = true
+		l2Dirty := false
+		for _, e := range l2AfterRevise.Entries {
+			if e.ID == "global-ecom-time-ref" && e.NeedsRecheck {
+				l2Dirty = true
+				break
+			}
 		}
-	}
-	if !dotDirty {
-		t.Fatalf("expected Dot entry dot-ecom-milestone to be marked needs_recheck=true")
-	}
+		if !l2Dirty {
+			return false
+		}
+		dotAfterRevise, _, err := storememory.LoadWithIndex(dotOwnerBase, storememory.ScopeDot)
+		if err != nil {
+			return false
+		}
+		for _, e := range dotAfterRevise.Entries {
+			if e.ID == "dot-ecom-milestone" && e.NeedsRecheck {
+				return true
+			}
+		}
+		return false
+	}, "phase 3 upper refs dirtying on both L2 Global and Dot")
 
 	// Rollback via Hub -> memoryd loopback TCP RPC and assert byte-exact MEMORY.md restoration!
 	rbResp, err := hubRouter.Rollback(ctx, contracthub.MemoryRollbackRequest{

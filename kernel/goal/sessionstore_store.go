@@ -149,6 +149,18 @@ func goalFramesFromRecords(records []*GoalRecord) []storecontext.GoalFrame {
 				At: item.At, Kind: string(item.Kind), Content: item.Content,
 			})
 		}
+		if record.Continuation != nil {
+			policy := &storecontext.GoalContinuationPolicy{}
+			if record.Continuation.Enabled != nil {
+				enabled := *record.Continuation.Enabled
+				policy.Enabled = &enabled
+			}
+			if record.Continuation.MaxAttempts != nil {
+				maxAttempts := *record.Continuation.MaxAttempts
+				policy.MaxAttempts = &maxAttempts
+			}
+			frame.Continuation = policy
+		}
 		if record.Meta != nil {
 			frame.Meta = make(map[string]string, len(record.Meta))
 			for key, value := range record.Meta {
@@ -192,6 +204,18 @@ func recordsFromGoalFrames(frames []storecontext.GoalFrame) []*GoalRecord {
 			record.Progress = append(record.Progress, Progress{
 				At: item.At, Kind: ProgressKind(item.Kind), Content: item.Content,
 			})
+		}
+		if frame.Continuation != nil {
+			policy := &dto.GoalContinuationPolicy{}
+			if frame.Continuation.Enabled != nil {
+				enabled := *frame.Continuation.Enabled
+				policy.Enabled = &enabled
+			}
+			if frame.Continuation.MaxAttempts != nil {
+				maxAttempts := *frame.Continuation.MaxAttempts
+				policy.MaxAttempts = &maxAttempts
+			}
+			record.Continuation = policy
 		}
 		if len(frame.Meta) > 0 {
 			record.Meta = make(map[string]string, len(frame.Meta))

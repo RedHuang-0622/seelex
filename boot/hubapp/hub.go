@@ -491,6 +491,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		roleResolver = newHubRoleResolver(filepath.Dir(opts.StorePath))
 	}
 	topologyRouter, topologyLogs, viewLeases := assembleHubTopology(opts.StorePath, eventHistoryStores, opts.Now)
+	memoryRouter := newHubMemoryRouterFromOptions(opts)
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:                      hubUPID,
 		Index:                    index,
@@ -539,6 +540,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		BrowserActions:         browserBridge,
 		ResolveSubagentRole:    roleResolver.ResolveSubagentRole,
 		WorkerPlugins:          newHubWorkerPluginCatalog(opts.PluginsDir),
+		Memory:                 memoryRouter,
 		BuildID:                "seelex-hub@" + opts.Version + "+proto" + strconv.Itoa(contracthub.ProtoVersion),
 		Listener:               listener,
 		Now:                    opts.Now,
@@ -570,7 +572,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		lock: lock, endpoint: endpoint, index: index, leases: leases, push: push,
 		eventHistory: eventHistory, eventHistoryStores: eventHistoryStores,
 		sessionTopology: sessionTopology, sessionGraph: sessionGraph,
-		memory: newHubMemoryRouterFromOptions(opts), server: serving,
+		memory: memoryRouter, server: serving,
 		stopCh: make(chan struct{}),
 	}
 	// UI 视图租约低频到期清理（10s）：浏览器崩溃未发 view.detach 时自动摘除僵尸租约，

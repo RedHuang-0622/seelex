@@ -1144,16 +1144,16 @@ export function renderDotWorkerPointers(records = [], pointers = [], { workspace
   return `<div class="dot-worker-list">${all.join("")}</div>`;
 }
 
-// renderDotMemoryPanel 渲染右栏第 4 页「专属记忆与 Dream」（§2.5.1 / Batch 3）：
-// 展示 dots/<id>/dots_memory 条目列表、最近一次 /dream --scope=dot 报告时间与主观摘要。
+// renderDotMemoryPanel 渲染右栏第 4 页「Dot 记忆」（Memory System v2）：
+// 展示 dots/<id>/dots_memory 条目列表、最近一次记忆收敛时间与热缓存异步收敛摘要。
 export function renderDotMemoryPanel(dot, summary = null) {
   if (!dot || !dot.id) {
-    return `<div class="muted">（选中一个 Dot 后显示其专属记忆与 Dream 摘要）</div>`;
+    return `<div class="muted">（选中一个 Dot 后显示其 Memory v2 专属记忆与收敛状态）</div>`;
   }
   const memories = Array.isArray(summary?.memories) ? summary.memories : [];
   const digests = Array.isArray(summary?.digests) ? summary.digests : [];
   const lastDream = String(summary?.last_dream_at || "").trim();
-  const dreamLine = `<div class="dot-dream-status">最近 Dream 巩固：${escapeHtml(lastDream || "尚未运行")}</div>`;
+  const dreamLine = `<div class="dot-dream-status">最近记忆收敛：${escapeHtml(lastDream || "尚未运行")}</div>`;
   const memBlock = memories.length
     ? memories.map(item => `<div class="dot-memory-item">
         <div class="dot-memory-name">${escapeHtml(String(item?.name || ""))} <span class="muted">${escapeHtml(String(item?.updated_at || ""))}</span></div>
@@ -1165,12 +1165,12 @@ export function renderDotMemoryPanel(dot, summary = null) {
         <div class="dot-digest-head"><span class="chip">${escapeHtml(String(item?.role || ""))}</span> <span class="muted">${escapeHtml(String(item?.session_id || "").slice(0, 12))}…</span></div>
         <div class="dot-digest-body">${escapeHtml(String(item?.digest || ""))}</div>
       </div>`).join("")
-    : `<div class="muted">（尚未生成跨会话主观摘要；点击上方「立即运行 Dream 巩固」）</div>`;
+    : `<div class="muted">（尚未生成跨会话收敛摘要；点击上方「收敛记忆」或等待热缓存异步收敛）</div>`;
   return `<div class="dot-memory-view" data-memory-dot="${escapeHtml(String(dot.id))}">
     ${dreamLine}
     <div class="dot-ops-subhead">专属记忆条目（dots_memory）</div>
     ${memBlock}
-    <div class="dot-ops-subhead">主观 Dream 摘要（仅供检索，不注入聊天前缀）</div>
+    <div class="dot-ops-subhead">热缓存异步收敛摘要（仅供检索，不注入聊天前缀）</div>
     ${digestBlock}
   </div>`;
 }

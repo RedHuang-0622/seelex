@@ -6,27 +6,115 @@ import (
 	"sync"
 	"time"
 
-	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	contractport "github.com/RedHuang-0622/seelex/contract/port"
 )
 
 // bridge_topology.go —— UI 节点按需观察租约（view.attach / view.detach / cursor.ack）的
 // Bridge / WebHost RPC 透出层（自动经 collectBridgeRPCMethods 暴露为 /api/bridge/ViewAttach 等）。
 
-const defaultBridgeObserverID = "gui-observer"
+const (
+	defaultBridgeObserverID   = "gui-observer"
+	defaultBridgeViewLeaseTTL = 30 * time.Second
+)
+
+// localViewLeaseStore 是 deps.ViewLeases 未注入时的进程内轻量兜底实现。
+// 只保留 UI 本地租约状态（不承载 hub 路由或事件扇出），使 ./gui 生产闭包不依赖 application/hub。
+type localViewLeaseStore struct {
+	mu     sync.Mutex
+	leases map[string]dto.ViewLease
+}
+
+func newLocalViewLeaseStore() *localViewLeaseStore {
+	return &localViewLeaseStore{leases: make(map[string]dto.ViewLease)}
+}
+
+func localLeaseKey(observerID, targetNodeID string) string {
+	return observerID + "\x00" + targetNodeID
+}
+
+func normalizeLocalLeaseTTL(ttl time.Duration) time.Duration {
+	if ttl <= 0 {
+		return defaultBridgeViewLeaseTTL
+	}
+	return ttl
+}
+
+func (s *localViewLeaseStore) Attach(observerID, targetNodeID string, ttl time.Duration) dto.ViewLease {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := localLeaseKey(observerID, targetNodeID)
+	now := time.Now().UTC()
+	lease, exists := s.leases[key]
+	if !exists {
+		lease = dto.ViewLease{
+			ObserverID:   observerID,
+			TargetNodeID: targetNodeID,
+		}
+	}
+	lease.ExpiresAt = now.Add(normalizeLocalLeaseTTL(ttl))
+	s.leases[key] = lease
+	return lease
+}
+
+func (s *localViewLeaseStore) Renew(observerID, targetNodeID string, appliedSeq uint64, ttl time.Duration) (dto.ViewLease, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := localLeaseKey(observerID, targetNodeID)
+	lease, exists := s.leases[key]
+	if !exists {
+		return dto.ViewLease{}, false
+	}
+	if appliedSeq > lease.AppliedSeq {
+		lease.AppliedSeq = appliedSeq
+	}
+	lease.ExpiresAt = time.Now().UTC().Add(normalizeLocalLeaseTTL(ttl))
+	s.leases[key] = lease
+	return lease, true
+}
+
+func (s *localViewLeaseStore) Detach(observerID, targetNodeID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.leases, localLeaseKey(observerID, targetNodeID))
+}
+
+func (s *localViewLeaseStore) IsActive(observerID, targetNodeID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lease, exists := s.leases[localLeaseKey(observerID, targetNodeID)]
+	if !exists {
+		return false
+	}
+	return lease.ExpiresAt.After(time.Now().UTC())
+}
+
+func (s *localViewLeaseStore) SweepExpired(now time.Time) []dto.ViewLease {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	var expired []dto.ViewLease
+	for key, lease := range s.leases {
+		if !lease.ExpiresAt.After(now) {
+			expired = append(expired, lease)
+			delete(s.leases, key)
+		}
+	}
+	return expired
+}
 
 var (
 	fallbackLeaseOnce sync.Once
-	fallbackLeases    *apphub.ViewLeaseManager
+	fallbackLeases    *localViewLeaseStore
 )
 
-func (bridge *Bridge) viewLeasePort() contractport.ViewLeaseManager {
+func (bridge *Bridge) viewLeasePort() ViewLeasePort {
 	if bridge != nil && bridge.deps.ViewLeases != nil {
 		return bridge.deps.ViewLeases
 	}
 	fallbackLeaseOnce.Do(func() {
-		fallbackLeases = apphub.NewViewLeaseManager(nil, nil)
+		fallbackLeases = newLocalViewLeaseStore()
 	})
 	return fallbackLeases
 }
@@ -39,9 +127,9 @@ func (bridge *Bridge) ViewAttach(nodeID string, fromCursor uint64) (dto.ViewLeas
 		return dto.ViewLease{}, errors.New("gui: view.attach nodeID is required")
 	}
 	leases := bridge.viewLeasePort()
-	lease := leases.Attach(defaultBridgeObserverID, target, apphub.DefaultViewLeaseTTL)
+	lease := leases.Attach(defaultBridgeObserverID, target, defaultBridgeViewLeaseTTL)
 	if fromCursor > 0 {
-		if renewed, ok := leases.Renew(defaultBridgeObserverID, target, fromCursor, apphub.DefaultViewLeaseTTL); ok {
+		if renewed, ok := leases.Renew(defaultBridgeObserverID, target, fromCursor, defaultBridgeViewLeaseTTL); ok {
 			lease = renewed
 		}
 	}
@@ -67,10 +155,10 @@ func (bridge *Bridge) CursorAck(nodeID string, appliedSeq uint64) (dto.ViewLease
 		return dto.ViewLease{}, errors.New("gui: cursor.ack nodeID is required")
 	}
 	leases := bridge.viewLeasePort()
-	lease, ok := leases.Renew(defaultBridgeObserverID, target, appliedSeq, apphub.DefaultViewLeaseTTL)
+	lease, ok := leases.Renew(defaultBridgeObserverID, target, appliedSeq, defaultBridgeViewLeaseTTL)
 	if !ok {
-		lease = leases.Attach(defaultBridgeObserverID, target, apphub.DefaultViewLeaseTTL)
-		lease, _ = leases.Renew(defaultBridgeObserverID, target, appliedSeq, apphub.DefaultViewLeaseTTL)
+		lease = leases.Attach(defaultBridgeObserverID, target, defaultBridgeViewLeaseTTL)
+		lease, _ = leases.Renew(defaultBridgeObserverID, target, appliedSeq, defaultBridgeViewLeaseTTL)
 	}
 	return lease, nil
 }

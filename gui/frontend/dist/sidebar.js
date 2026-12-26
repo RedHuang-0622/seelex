@@ -104,6 +104,23 @@ export function sessionActivityTime(session = {}) {
   return 0;
 }
 
+// formatRelativeSessionTime 将会话最近活动时间格式化为侧栏右对齐的紧凑相对时间
+// （<1m / 12m / 19h / 1d / 2mo / 1y）；无有效时间返回 ""。
+export function formatRelativeSessionTime(raw, nowMs = Date.now()) {
+  const parsed = typeof raw === "number" ? raw : Date.parse(String(raw || ""));
+  if (!Number.isFinite(parsed) || parsed <= 0) return "";
+  const diffSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
+  if (diffSec < 60) return "<1m";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days}d`;
+  if (days < 365) return `${Math.floor(days / 30)}mo`;
+  return `${Math.floor(days / 365)}y`;
+}
+
 // compareSessionRows 是侧栏组内排序的唯一实现：置顶优先，其次最近活动时间倒序，
 // 最后按 id 倒序做确定性 tie-break（不能用标题：标题会随记忆/别名变化）。
 export function compareSessionRows(a = {}, b = {}) {

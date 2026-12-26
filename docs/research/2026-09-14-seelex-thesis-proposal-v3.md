@@ -7,7 +7,7 @@
 |---|---|
 | 课题名称 | 面向软件工程任务的开源 Coding Agent Harness 设计与实现——以 Seelex 项目为例 |
 | 课题类型 | 应用研究与工程实现（软件工程 / 人工智能交叉） |
-| 本版日期 | 2026-09-14 |
+| 本版日期 | 2026-09-14（历史开题基线；**记忆体系等后续已落地演进以 2026-12-25 架构与论文回填资料为准**，见下方状态说明） |
 | 前版 | v1（2026-09-11）、v2（2026-09-13）两版修订稿已于 2026-10-15 文档治理中退役；本版为现行版 |
 | 研究基线 | Seelex `Developer Alpha`（Go **1.25.8**，依赖 Seele **v0.2.0**；**805 个 `.go` 文件 / 136,425 行**，其中测试 **414 文件 / 67,293 行**；**90 个 Go 包**；**1,707 个 Test/Benchmark/Fuzz 函数**；全仓语句覆盖率 **58.6%**；`go.mod:9`） |
 | 预期周期 | 2026-09 — 2027-06（10 个月，见第七章） |
@@ -145,7 +145,7 @@ Seelex 是针对上述矛盾的工程回应：一个开源、本地优先、多�
 - **方向已收敛**：append-only 日志作为单一事实源，Seelex 与 Codex / OpenHands 等实现已趋同（`:34`）。
 - **压缩已从"一次调用"变为"生命周期"**：Seelex 的窗口外帧接近 Codex 的非摘要式处理；**工具结果外化 + 按需读回**在同类实现中少见（可比者仅 Gemini 的 50k 级外化）（`:38`）。
 - **Seelex 的差异化强项是压缩可逆性**（主流基本不可逆）（`coding-agent-harness-comparison.md:78`）。
-- **已确认的能力缺口**（作为本课题的研究边界声明）：无跨会话长期记忆、无"judged goal loop"、无 hooks 体系、无 completion buffer（`2026-09-12-external-harness-comparison.md:45,56,69,73`）。（其中"目标治理与裁决闭环"在本版基线上已由 goal 栈 + ADVISOR 实现，见 §3.2 内容六；该缺口条的其余三项仍然成立。）
+- **已确认的能力缺口**（作为 2026-09-14 开题时的研究边界声明）：无跨会话长期记忆、无"judged goal loop"、无 hooks 体系、无 completion buffer（`2026-09-12-external-harness-comparison.md:45,56,69,73`）。（其中"目标治理与裁决闭环"在 2026-09-14 基线上已由 goal 栈 + ADVISOR 实现，见 §3.2 内容六；**【2026-12-25 实现状态回填】**“跨会话长期记忆”缺口已由 **Memory System v2（方案 E++）** 完整闭合，离线 Dream 方案已正式下线，当前实现为独立记忆进程 `seelex-memoryd` + 3 分钟热缓存 EDF×$c\mu$/AoI 优先队列 + 2-adic 梅森素数位图/Stern-Brocot/16×`uint16` b-bit MinHash/并半格左指针/自动压实/stat 读缓存，详见 [`docs/arch/memory-system-v2.md`](../arch/memory-system-v2.md) 与 [`docs/2026-11-26-thesis-update-materials/memory-v2-thesis-chapter.md`](../2026-11-26-thesis-update-materials/memory-v2-thesis-chapter.md)。）
 - **多模态与桌面操控的接法不同（本版新增）**：多数实现（含 Seelex 自身更早的 MCP 工具面）把截图以 base64 内联返回；本项目在 Seelex 侧改为"会话媒体资产 + 随图队列"，并据此把"看"与"动"分级授权（`docs/devlog/2026-09-14-computer-use-harness-integration.md`、`seelebridge/runtime_image.go`、`config/seele.yaml`）。
 
 **（8）研究述评与本课题切入点**
@@ -189,7 +189,8 @@ Seelex 是针对上述矛盾的工程回应：一个开源、本地优先、多�
 - 相关记忆块：按当前查询从压缩帧做词法 top-K 渲染有界记忆块（`limit=3`、recency 权重 `0.15`、上限 1024 token）（`seelexctx/memory/memory.go:47`、`block.go:16`）；
 - 历史检索读回：压缩栈作为索引，命中帧范围后从事件流读回真实记录（`seelexctx/search/search.go:35-47`）；
 - 跨会话记忆：memory 块按项目粒度跨会话装配，fork 复用同 workspace 的稳定前缀（`docs/arch/context-prefix-chain.md`）；
-- CLI/项目级记忆：用户级与项目级 `MEMORY.md` 索引常驻、详情按需工具读写（索引 ≤20 条）（`README.md` 已实现能力表）。
+- CLI/项目级记忆（2026-09-14 历史基线）：用户级与项目级 `MEMORY.md` 索引常驻、详情按需工具读写（索引 ≤20 条）（`README.md` 已实现能力表）。
+- **【2026-12-25 演进回填（已实现：Memory System v2 / 方案 E++）】**：原离线 Dream 构想已正式退场，长期记忆升级为「独立常驻进程 `seelex-memoryd` + `seelex-hub` 调度 + 3 分钟热缓存 `ReplayHistory` 前缀重放 + 项目级 EDF×$c\mu$ 优先串行队列与 AoI 合并 + L1→L2 即时升格（单 FIFO + 32B 16×`uint16` b-bit MinHash 去重）+ Dot 双源管辖隔离 + 2-adic 梅森素数位图与 Stern-Brocot 有理序键 + 自动压实与 stat 校验 64-scope LRU 读缓存」。权威架构见 [`docs/arch/memory-system-v2.md`](../arch/memory-system-v2.md)，论文成稿替换素材与实验表格见 [`docs/2026-11-26-thesis-update-materials/memory-v2-thesis-chapter.md`](../2026-11-26-thesis-update-materials/memory-v2-thesis-chapter.md)。
 
 **内容五：多智能体编排与父子证据承袭/合并**
 每个 DAG 节点获得独立 Session、NodeScope、PromptBlocks、账号绑定与 token 预算；父证据在执行前注入（前缀重放摘要 + 有界记忆块），子节点产出经 `merger.MergeBack` 形成继承上下文块并经有界邮箱在安全边界注入主会话（`seelebridge/node/agent_node.go:44,228`）。研究重点为并行分支的状态隔离与合并结果的来源可追溯性。

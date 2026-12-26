@@ -82,7 +82,8 @@ func (service *Service) registerBuiltinCommands() error {
 			SetPermission: func(value string) (string, string, error) {
 				return service.components.policyApplication.SetPermissionProfile(value)
 			},
-			Dream: service.dreamCommand,
+			Memory: service.resolveMemoryCommand(),
+			Dream:  service.dreamCommand,
 		},
 	}
 	application := applicationcommand.New(service.commands, deps)
@@ -114,4 +115,13 @@ func (service *Service) registerBuiltinCommands() error {
 		},
 	})
 	return nil
+}
+
+// resolveMemoryCommand 返回 `/memory` 斜杠命令的执行回调：优先使用
+// ExternalPorts.MemoryCommand，未显式注入时回退兼容旧 DreamCommand。
+func (service *Service) resolveMemoryCommand() func(context.Context, []string) (string, error) {
+	if service.memoryCommand != nil {
+		return service.memoryCommand
+	}
+	return service.dreamCommand
 }

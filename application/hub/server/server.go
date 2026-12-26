@@ -214,6 +214,9 @@ type Options struct {
 	// 由组合根注入；Dot 工具层不维护第二份名单）。nil = 未装配：跳过存在性校验，
 	// 生效插件名按 dto.EffectiveWorkerPlugin 落账（与 ResolveSubagentRole nil 同口径）。
 	WorkerPlugins apphub.WorkerPluginCatalog
+	// Memory 是记忆系统 v2（memory.* 与 session.composer_activity）的板侧路由端口
+	// （由 boot/hubapp.HubMemoryRouter 结构满足）。nil = 未装配：显式回 CAPABILITY_MISSING。
+	Memory MemoryDispatcher
 }
 
 // Server 是一个监听端 + 若干连接的集合。

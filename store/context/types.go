@@ -46,23 +46,48 @@ type GoalProgress struct {
 	Content string `json:"content"`
 }
 
+// GoalContinuationPolicy 是第五栈帧上持久化的单张 goal 续跑策略覆盖
+// （与 contract/dto.GoalContinuationPolicy 同形；指针三态：nil=继承全局，显式 false/0 落盘保留）。
+type GoalContinuationPolicy struct {
+	Enabled     *bool `json:"enabled,omitempty"`
+	MaxAttempts *int  `json:"max_attempts,omitempty"`
+}
+
+// Clone 深拷贝续跑策略覆盖，避免栈快照与持久化帧共享可变指针。
+func (p *GoalContinuationPolicy) Clone() *GoalContinuationPolicy {
+	if p == nil {
+		return nil
+	}
+	out := &GoalContinuationPolicy{}
+	if p.Enabled != nil {
+		enabled := *p.Enabled
+		out.Enabled = &enabled
+	}
+	if p.MaxAttempts != nil {
+		maxAttempts := *p.MaxAttempts
+		out.MaxAttempts = &maxAttempts
+	}
+	return out
+}
+
 type GoalFrame struct {
-	GoalID        string            `json:"goal_id"`
-	Title         string            `json:"title"`
-	Statement     string            `json:"statement,omitempty"`
-	Acceptance    []string          `json:"acceptance,omitempty"`
-	OutOfScope    []string          `json:"out_of_scope,omitempty"`
-	Budget        GoalBudget        `json:"budget"`
-	Status        string            `json:"status"`
-	Progress      []GoalProgress    `json:"progress,omitempty"`
-	Directives    []string          `json:"tl_directives,omitempty"`
-	Meta          map[string]string `json:"meta,omitempty"`
-	CreatedAt     int64             `json:"created_at,omitempty"`
-	UpdatedAt     int64             `json:"updated_at,omitempty"`
-	FinishedAt    int64             `json:"finished_at,omitempty"`
-	EnteredAt     time.Time         `json:"entered_at,omitempty"`
-	RoleName      string            `json:"role_name,omitempty"`
-	RoleSessionID string            `json:"role_session_id,omitempty"`
+	GoalID        string                  `json:"goal_id"`
+	Title         string                  `json:"title"`
+	Statement     string                  `json:"statement,omitempty"`
+	Acceptance    []string                `json:"acceptance,omitempty"`
+	OutOfScope    []string                `json:"out_of_scope,omitempty"`
+	Budget        GoalBudget              `json:"budget"`
+	Status        string                  `json:"status"`
+	Progress      []GoalProgress          `json:"progress,omitempty"`
+	Directives    []string                `json:"tl_directives,omitempty"`
+	Continuation  *GoalContinuationPolicy `json:"continuation,omitempty"`
+	Meta          map[string]string       `json:"meta,omitempty"`
+	CreatedAt     int64                   `json:"created_at,omitempty"`
+	UpdatedAt     int64                   `json:"updated_at,omitempty"`
+	FinishedAt    int64                   `json:"finished_at,omitempty"`
+	EnteredAt     time.Time               `json:"entered_at,omitempty"`
+	RoleName      string                  `json:"role_name,omitempty"`
+	RoleSessionID string                  `json:"role_session_id,omitempty"`
 }
 
 type GoalAuditEntry struct {

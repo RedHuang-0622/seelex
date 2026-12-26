@@ -183,10 +183,11 @@ func deleteSchema() map[string]interface{} {
 }
 
 func writeDescription() string {
-	return "Write one long-term memory entry into the project scope (<project_root>/.seelex/memory/) or the " +
-		"global scope (the agent's own data root). Entries are an append-only ledger: add refuses a duplicate id, " +
-		"update supersedes the same id while keeping the old row, and MEMORY.md is re-rendered deterministically " +
-		"(no timestamps, sorted by id) so the bytes stay stable.\n\n" +
+	return "Write one long-term memory entry into the project scope (<project_root>/.seelex/memory/), the " +
+		"global scope (the agent's own data root), or the dot scope (<agent_data_root>/dots/<dot_id>/dots_memory/, " +
+		"isolated to Dot conversations and never flowing back to project/global). Entries are an append-only ledger: " +
+		"add refuses a duplicate id, update supersedes the same id while keeping the old row, and MEMORY.md is " +
+		"re-rendered deterministically (no timestamps, sorted by id) so the bytes stay stable.\n\n" +
 		"WRITE WHEN the fact would cost a future session real work to re-derive, and it is not already readable " +
 		"from the code: (1) a decision plus its reason (\"we keep X separate because Y\"), (2) a non-obvious " +
 		"constraint or invariant, (3) a fact established by experiment (command that works, port, quota, " +
@@ -194,8 +195,10 @@ func writeDescription() string {
 		"next session from re-trying it).\n\n" +
 		"CHOOSE THE SCOPE BY SUBJECT, NOT BY CONVENIENCE: project = the fact is about this repository (build/test " +
 		"commands, layering rule, module ownership, known trap); global = the fact belongs to this agent/machine " +
-		"across projects (how this toolchain behaves here, where a credential file lives — never the secret). " +
-		"When in doubt, project: a wrong-scoped global entry follows every unrelated project.\n\n" +
+		"across projects (how this toolchain behaves here, where a credential file lives — never the secret); " +
+		"dot = facts scoped to the active Dot steward conversation (only available in Dot sessions, isolated from " +
+		"project/global). When in doubt in a normal session, use project: a wrong-scoped global entry follows " +
+		"every unrelated project.\n\n" +
 		"DO NOT WRITE what the code or a doc already states, current task state / TODO lists (that is the board, " +
 		"not memory), transient command output, or anything secret (tokens, passwords, private keys).\n\n" +
 		"EXAMPLES: {\"scope\":\"project\",\"id\":\"layer-rule-kernel-no-app\",\"title\":\"kernel 不得 import application\", " +
@@ -208,24 +211,30 @@ func writeDescription() string {
 }
 
 func readDescription() string {
-	return "Read long-term memory. With an id: the full entry. Without: a bounded index of every entry " +
-		"(id, title, tags, byte size) for that scope. Call the no-id form at the START of work on a project " +
-		"(one bounded call, cheap) and after memory_search to open one hit; skip it only when the task is a " +
-		"single self-contained question. Read-only; `.seelex` is excluded from the workspace read tools, so this " +
-		"is the bounded reader for it."
+	return "Read long-term memory across project, global, or dot scope (dot is isolated to Dot sessions). " +
+		"With an id: returns the full entry. With line_from/line_to: returns all entries intersecting the " +
+		"closed logical line range [line_from, line_to] (inclusive) with full body and metadata. Without id or " +
+		"line_from/line_to: returns a bounded index of every entry (id, title, tags, byte size, line range) for " +
+		"that scope. Call the no-id form at the START of work on a project (one bounded call, cheap) and after " +
+		"memory_search to open one hit; skip it only when the task is a single self-contained question. " +
+		"Read-only; `.seelex` is excluded from the workspace read tools, so this is the bounded reader for it."
 }
 
 func searchDescription() string {
-	return "Search long-term memory lexically (ASCII words + CJK bigrams — the same tokenizer the related-memory " +
-		"block uses) and return the top hits with a short snippet. Use it when you need to recall a past decision, " +
-		"constraint or fact but do not know the entry id; then call memory_read with the hit's id for the full text."
+	return "Search long-term memory across project, global, or dot scope (dot is isolated to Dot sessions). " +
+		"Supports both lexical search (query: ASCII words + CJK bigrams — the same tokenizer the related-memory " +
+		"block uses) and 2-adic bitmap range/filtered search via line_from/line_to (closed logical line range), " +
+		"contains (or query fallback), kind (fact|decision|preference|gotcha|pointer), and source_kind " +
+		"(session|l1_promotion|dot_chat|managed_worker). Returns the top hits with a short snippet; call " +
+		"memory_read with a hit's id or line_from/line_to for the full text."
 }
 
 func deleteDescription() string {
-	return "Retire one long-term memory entry by appending a remove row (the ledger keeps the history; nothing is " +
-		"physically deleted). Use it when a recorded fact became wrong or obsolete — e.g. a path moved, a rule was " +
-		"lifted, a decision was reversed — instead of writing a contradicting entry: two entries disagreeing with " +
-		"each other is how a memory store starts lying. The retired row stays auditable."
+	return "Retire one long-term memory entry (in project, global, or dot scope) by appending a remove row " +
+		"(the ledger keeps the history; nothing is physically deleted). Use it when a recorded fact became wrong " +
+		"or obsolete — e.g. a path moved, a rule was lifted, a decision was reversed — instead of writing a " +
+		"contradicting entry: two entries disagreeing with each other is how a memory store starts lying. " +
+		"The retired row stays auditable."
 }
 
 // auditFields 把回执填成模型面 JSON 的公共部分。

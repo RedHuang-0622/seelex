@@ -1,9 +1,9 @@
-# 记忆系统 v2（方案 E+）：独立记忆进程、热缓存优先队列与数论集合索引
+# 记忆系统 v2（方案 E++）：独立记忆进程、热缓存优先队列与数论集合索引
 
-状态：**目标设计（已定稿，暂未施工）**　决策日期：2026-12-25
-适用范围：Seelex 全仓记忆体系重构——正式下线离线 Dream 模式，采用**独立记忆进程（`seelex-memoryd`）+ `seelex-hub` 统一调度**，实现「回合结束 3 分钟无交互异步触发 → `ReplayHistory` 热快照透传 → 项目粒度 EDF×$c\mu$ 优先串行队列 + AoI 同会话队内合并 → L1 整理即升格 L2（单 FIFO + 32B MinHash 同义去重）→ Dot 双源管辖收敛 → 2-adic 梅森素数位图索引 + Stern-Brocot 有理序键 + 并半格左指针水位 + ACT-R 幂律冷归档」。
+状态：**已实现（方案 E++，M0–M5 全量落地并完成 54 场景压测重构与 pprof 调优）**　决策与落地日期：2026-12-25
+适用范围：Seelex 全仓记忆体系重构——正式下线离线 Dream 模式，采用**独立记忆进程（`seelex-memoryd`）+ `seelex-hub` 统一调度**，实现「回合结束 3 分钟无交互异步触发 → `ReplayHistory` 热快照透传 → 项目粒度 EDF×$c\mu$ 优先串行队列 + AoI 同会话队内合并 → L1 整理即升格 L2（单 FIFO + 32B 16×`uint16` b-bit MinHash 同义去重 + L1 `OpAdd` MinHash 防重守门）→ Dot 双源管辖收敛 → 2-adic 梅森素数位图索引 + Stern-Brocot 有理序键 + 并半格左指针水位 + ACT-R 幂律冷归档 + 自动压实与 stat 校验读缓存」。
 
-关联既有事实源：[`store/memory/README.md`](../../store/memory/README.md)、[`kernel/dream/README.md`](../../kernel/dream/README.md)、[`store/dream/README.md`](../../store/dream/README.md)、[`backend/tool/memory/README.md`](../../backend/tool/memory/README.md)、[`docs/arch/dots-storage-jurisdiction.md`](dots-storage-jurisdiction.md)、[`docs/arch/dots-v2-session-centric-im.md`](dots-v2-session-centric-im.md)、[`docs/arch/context-prefix-stability-l1.md`](context-prefix-stability-l1.md)、[`docs/arch/infra-binaries-and-entries.md`](infra-binaries-and-entries.md)。
+关联既有事实源：[`store/memory/README.md`](../../store/memory/README.md)、[`kernel/memory/consolidate/README.md`](../../kernel/memory/consolidate/README.md)、[`boot/memorydapp/README.md`](../../boot/memorydapp/README.md)、[`infra/memoryd/README.md`](../../infra/memoryd/README.md)、[`backend/tool/memory/README.md`](../../backend/tool/memory/README.md)、[`test/memory_eval/README.md`](../../test/memory_eval/README.md)、[`docs/research/memory-sota-comparison-2026.md`](../research/memory-sota-comparison-2026.md)、[`docs/arch/dots-storage-jurisdiction.md`](dots-storage-jurisdiction.md)、[`docs/arch/dots-v2-session-centric-im.md`](dots-v2-session-centric-im.md)、[`docs/arch/context-prefix-stability-l1.md`](context-prefix-stability-l1.md)、[`docs/arch/infra-binaries-and-entries.md`](infra-binaries-and-entries.md)。
 
 ---
 
@@ -86,7 +86,7 @@
 | `source_kind` | `string` | `session` / `l1_promotion` / `dot_chat` / `managed_worker` |
 | **`order_key`** | `RationalKey{P, Q uint64}` | Stern-Brocot 既约正有理数 $p/q$（$\gcd(p,q)=1$），支持 $O(1)$ 拆分与多源插槽 |
 | **`term_mask`** | `uint64` | 梅森素数双哈希生成的 64-bit 词项位图，供 2-adic 树 $O(\log N)$ 剪枝 |
-| **`minhash`** | `[8]uint32` | 32 字节 MinHash 签名，供 L2 单 FIFO 队列 1ms 估算 Jaccard 集合相似度判重 |
+| **`minhash`** | `[8]uint32` | 32 字节 16×`uint16` b-bit MinHash 签名（严格仅哈希 `Title + Body`，杜绝 ID 污染），供 L1 `OpAdd` 与 L2 单 FIFO 队列 1ms 估算 Jaccard 集合相似度判重 |
 | **`activation`** | `Activation{Hits uint32, LastUsedTS int64}` | ACT-R 幂律激活统计，用于容量逼近上限时的冷归档排序 |
 | **`refs` / `needs_recheck`** | `[]string` / `bool` | 跨层溯源指针（如 `project:<ws_hash>:<entry_id>`）与底层改写反向标脏标记 |
 | **项目状态 `left_cursors`** | `map[string]uint64` | 存于 `store/memory` 作用域状态文件，按并半格 $\max$ 单调推进每个会话的左指针 |
@@ -167,17 +167,17 @@ $$
 | $(p_1, q_1), (p_2, q_2)$ | 左右相邻有理序键 | 既约正分数；例如 $1/1$ 与 $2/1$ 间直接插入 $3/2$ |
 | $\gcd$ | 最大公约数 | 恒为 $1$，保证 $O(1)$ 任意拆分与多源插槽零重排；当 $p, q > 2^{56}$ 时在 `CompactLedger` 顺带重平衡 |
 
-##### 公式 ⑥：L2 单 FIFO 队列 1ms 同义判重（MinHash Jaccard）
+##### 公式 ⑥：L1/L2 1ms 同义判重（16×`uint16` b-bit MinHash Jaccard）
 
 $$
-\hat{J}(A, B) = \frac{1}{m} \sum_{r=1}^{m} \mathbb{I}\!\big(\min_{w \in A} h_r(w) = \min_{w \in B} h_r(w)\big), \qquad m = 8
+\hat{J}(A, B) = \frac{1}{m} \sum_{r=1}^{m} \mathbb{I}\!\big((\min_{w \in A} h_r(w) \bmod 2^{16}) = (\min_{w \in B} h_r(w) \bmod 2^{16})\big), \qquad m = 16
 $$
 
 | 符号 | 名称 | 物理意义与取值示例 |
 |---|---|---|
-| $A, B$ | 两条记忆的词项集合 | 经统一分词器生成的 ASCII 词（≥2）+ CJK 2-gram 集合 |
-| $m = 8$ | 签名维度 | 每条仅占 32 字节（`[8]uint32`），1ms 内纯内存完成全 L2 扫描 |
-| $\hat{J}(A, B)$ | Jaccard 相似度估计值 | $\ge 0.85$ 直接 0-LLM 判重合并 `refs`；$[0.35, 0.85)$ 轻量语义合并；$<0.35$ 确定不重复直接写入 |
+| $A, B$ | 两条记忆的纯语义词项集合 | 仅对 `Title + Body` 经统一分词器（过滤轻停用词）生成，**绝不混入 `Entry.ID`** |
+| $m = 16$ | b-bit 签名维度 | 16 组 `uint16` 紧致打包进 `[8]uint32`（仍占 32 字节，契约零破坏），量化步长从 $0.125$ 减半至 $0.0625$、估计方差减半 |
+| $\hat{J}(A, B)$ | Jaccard 相似度估计值 | L2：$\ge 0.85$ 直接 0-LLM 合并 `refs`；$[0.35, 0.85)$ 轻量语义合并；$<0.35$ 确定不重复直写。L1 `OpAdd`：同 `Kind` 命中 $\ge 0.85$ 直接拦截为 `l1_minhash_duplicate` |
 
 ##### 公式 ⑦：ACT-R 幂律激活与 Little's Law 并发槽保护
 
@@ -595,5 +595,49 @@ go test -v ./store/memory/... ./kernel/memory/... ./backend/tool/memory/... ./bo
 go vet ./...
 go build ./...
 go build -tags "gui,desktop,production" ./...
-node --test gui/frontend/dist/composer-input.test.mjs
+node --test gui/frontend/dist/composer-input.test.mjs gui/frontend/dist/settings-memory-consolidation.test.mjs
 ```
+
+---
+
+## 7 方案 E++ 落地升级、54 场景压测重构与量化评测总览（已实现）
+
+M0–M5 全量落地并删除 `kernel/dream`、`store/dream` 后，基于 72→116 条离线基准、真实 `pprof` CPU/Alloc 剖析、54 场景规模/资源压测（`TestMemoryV2ScaleAndResourceBenchmark50Plus`）以及真实 API LoCoMo（`locomo10.json`）评测，系统进一步演进为 **方案 E++（资源有界、零分配热路径、可观测可控）**。
+
+### 7.1 方案 E++ 七项核心工程升级
+
+| 升级项 | 落点文件 / 符号 | 解决的问题与机制 | 量化收益 |
+|---|---|---|---|
+| **1. 16×`uint16` b-bit MinHash + ID 污染修复** | `store/memory/minhash.go` (`ComputeEntryMinHash`)、`index.go`、`store.go`、`l2_queue.go` | 原 `[8]uint32` 步长 0.125 偏粗且 `store/memory` 曾把 `Entry.ID` 混入签名导致 `queue_J != direct_J`；升级为 16×`uint16` 紧致打包进同一 `[8]uint32`（仍为 32B，契约零破坏），严格仅哈希 `Title + Body` 并过滤轻停用词 | 量化步长 $0.125 \to 0.0625$（方差减半）；`queue_J == direct_J` **12/12 完全对齐**；`ded-07` 近义陷阱准确落回 `<0.35`，误合并率 **0.0%** |
+| **2. 自动压实不变式 + `MaxRefsPerEntry=32`** | `store/memory/memory.go` (`MaxRefsPerEntry=32`)、`dream_ops.go` (`autoCompactLedgerUnlocked`)、`store.go` | 高频 `AppendRefOnly` 曾导致单条目 200 行（200× 膨胀、493.9 KB）；建立空间界不变式：批量写 $R \ge \max(64, \lceil 2.5 \cdot \max(N, 1) \rceil)$、`AppendRefOnly` $R \ge \max(3, \lceil 2.5 \cdot \max(N, 1) \rceil)$ 时在写锁内原子压实，并保留最新 `ConsolidationID` 尾段以确保 `RollbackConsolidation` 100% 字节级精确回滚；单条 `Refs` 去重封顶 32 | `l2_fifo_flood_200` 膨胀 **200.0× → 2.0×**、磁盘 **493.9 KB → 4.0 KB (-99.2%)**、P50 **29.5ms → 1.1ms (26.5×↑)** |
+| **3. stat 校验 64-scope LRU 进程内读缓存** | `store/memory/index.go` (`ledgerReadCache`, `maxLedgerCacheEntries=64`)、`store.go` (`Load`, `LoadWithIndex`) | 每次 `LoadWithIndex` 反复全量读盘、反序列化 JSONL 并重建 2-adic 树导致 20 次查询分配 66.5 MB；按规范化 `ledgerPath` 缓存 `(State, *DyadicIndex)`，读时以 `os.Stat(mtime, size)` 校验（同进程写入即刷新/失效，跨进程写入由 `mtime/size` 捕获） | `scale_200_heavy_revise_3x` TotalAlloc **66.0 MB → 15.8 MB (4.2×↓)**（`clean_append` **7.0×↓**），20 次查询 P50 **12.0ms → <1ms**，P99 **20.5×↓** |
+| **4. L1 `OpAdd` MinHash 同义防重守门** | `kernel/memory/consolidate/arbiter.go` (`l1MinHashDuplicateThreshold=0.85`) | `ArbitrateCRUDOps` 原仅按 `ID` 去重，模型为同义事实换新 ID 会导致 L1 堆积 240–678 对近重复；新增 `OpAdd` 同 `Kind` MinHash 校验，$\hat{J} \ge 0.85$ 直接跳过并记录 `l1_minhash_duplicate`（不影响显式 `OpUpdate`/`OpRevise`） | `l1_dup_rate30_t60` 近重复对 **678 → 13 (-98.1%)**、活条目 **46 → 12**、磁盘 **82.1 KB → 21.5 KB** |
+| **5. `pprof` 调用栈扁平化与零分配流式分词** | `store/memory/search.go` (`ForEachToken`, mini-IDF 排序)、`index.go`、`range_ops.go`、`arbiter.go` | `pprof` 显示 `Tokenize` 占 92.99% 分配对象（`[]rune`/`strings.ToLower`/`dedupe` map）；改写为单遍零分配 `ForEachToken` 与栈上 `uint64` 位掩码匹配，并压平 `SearchInRange` 重复校验与中间转发 | `DyadicRangeSearch` **33,411 → 2,732 ns/op (12.2×↑)**、allocs **54 → 7 (-87%)**；`MinHashDedupe` **14,433 → 2,518 ns/op (5.7×↑)**、**0 B / 0 allocs (-100%)** |
+| **6. 热重放输出预算与显式主语/绝对日期规则** | `kernel/memory/consolidate/warm_replay.go` (`defaultReplayMaxOutputTokens=4096`)、`kernel/prompt/assets/assets/memory/consolidate.md` | 避免长对话 JSON 提取被截断；强制提取显式人名/模块主语（禁用裸代词）并将所有相对时间归一化为绝对日期 `YYYY-MM-DD` | 真实 API LoCoMo（`deepseek-chat`）准确率从 **76.7% (23/30)** 跃升至 **92.9% (13/14)**，检索 P50 **5.1ms** |
+| **7. GUI Web 设置开关与运行时覆盖层** | `gui/frontend/dist/index.html` (`#memory-consolidation-enabled-setting`)、`gui/bridge_memory.go`、`backend/limit/overlay/overlay.go` (`runtime-limits.json`) | 用户可在桌面/Web 设置页一键开关异步记忆收敛，持久化至数据根 `runtime-limits.json`（覆盖链：内置默认 ← `seelex.yaml` ← `runtime-limits.json`），关闭后暂停后台自动收敛并保留已有记忆只读 | 前端单测 `settings-memory-consolidation.test.mjs` 与 `gui/bridge_memory_test.go` 全绿 |
+
+### 7.2 量化评测总表
+
+#### A. 离线 116 用例 8 维度基准（`test/memory_eval`，0 外部 DB / 0 LLM 成本）
+
+- **总计**：**110/116 PASS**（4 BORDERLINE，2 FAIL），全套运行约 1.6–2.1s；纯内存索引查询 `<0.05ms`；**0 Dot 管辖违规**、**0 SecretGuard 凭证泄漏**、**100% 字节级无损回滚**。
+
+| 评估维度 | 用例数 | 核心指标 |
+|---|---:|---|
+| Single-Session Recall（含 OM 长噪音 / Hermes / HippoRAG 三跳） | 18 | Recall@K **94.4%** / Precision@K **94.4%** / F1 **94.4%** / MRR **0.944** |
+| Range 2-adic Search（闭区间 + 2-adic 位图剪枝） | 16 | Recall@K **100.0%** / F1 **100.0%** / MRR **1.000** / 平均块剪枝 **62.3%**（128 条噪音日志 >85%） |
+| Temporal Conflict Update（电商局部覆写 + 置信度守门） | 18 | Exact **100.0%** / PartialPreserve **100.0%** / Resolution **100.0%** |
+| L2 MinHash Dedupe（三档裁决 + 10 条近义陷阱） | 20 | FalseMerge **0.0%** / DuplicateLeak **11.1%** |
+| Dot Jurisdiction Isolation（Owner/Guest/越权/反回流） | 12 | Violations **0**（硬门禁 0）/ Pass **100.0%** |
+| ACT-R Retention（幂律冷归档 + `decision`/`gotcha` 保护） | 10 | RetainRecall **100.0%** / ArchivePrecision **100.0%** |
+| Warm-Cache Scheduling（EDF×$c\mu$ + AoI + TTL 降级） | 12 | OrderAcc **100.0%** / AoICoalesce **100.0%** / WarmHit **88.9%** |
+| Adversarial & Rollback（SecretGuard + 重负载回滚） | 10 | Pass **100.0%** / SecretLeaks **0** / RollbackExact **100.0%** |
+
+#### B. 真实 API LoCoMo（`locomo10.json`，`deepseek-chat`）与 9 系统 SOTA 横向定位
+
+| 轮次 / 条件 | 样本数 | 准确率 | 检索延迟 P50 | 平均上下文 |
+|---|---:|---:|---:|---:|
+| **Round 1**（默认提示词） | 30 QA | **76.7%** (23/30) | **5.6 ms** | 3,426 tokens |
+| **Round 2**（显式主语 + 绝对日期提示词修复；第 15 题遇 `402` 余额上限中止） | 14 QA | **92.9%** (13/14) | **5.1 ms** | 6,538 tokens |
+
+完整 9 系统 SOTA 对比矩阵（Seelex Memory v2、Mastra OM、Nous Hermes、Hindsight、HippoRAG、Zep/Graphiti、Mem0、Letta/MemGPT、Claude Code Auto-Dream）及诚实短板分析见 [`docs/research/memory-sota-comparison-2026.md`](../research/memory-sota-comparison-2026.md)。

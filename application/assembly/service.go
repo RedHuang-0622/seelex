@@ -97,7 +97,9 @@ type ExternalPorts struct {
 	// （唯一实现见 backend/limit/policy.ProfileForLegacyTier；应用层不 import backend，
 	// 由组合根注入）。nil = 只接受四模式 id，旧值显式失败。
 	PermissionLegacyProfile func(raw string) (string, bool)
-	// DreamCommand 处理 `/dream` 斜杠命令（由组合根装配，不向主会话 LLM 暴露工具面）。
+	// MemoryCommand 处理 `/memory` 斜杠命令（consolidate|now|status|rollback <id>|pause|resume；由组合根装配）。
+	MemoryCommand func(ctx context.Context, args []string) (string, error)
+	// DreamCommand 处理 `/dream` 斜杠命令（旧离线巩固兼容回调，优先走 MemoryCommand）。
 	DreamCommand func(ctx context.Context, args []string) (string, error)
 	// SessionStatus 是逐会话展示状态事实（未读 / 模型原因失败）的注入面。
 	// 零值 = 未装配（侧栏状态点只按 status 上色）；实现见 store/sessionstatus，

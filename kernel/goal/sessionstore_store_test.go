@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/store"
 )
 
@@ -177,5 +178,104 @@ func TestContextStateStoreNilRejects(t *testing.T) {
 	}
 	if err := st.Save(testCtx, nil); err == nil {
 		t.Fatal("nil session context store Save 应失败")
+	}
+}
+
+// TestContextStateStoreContinuationRoundTrip 验证 per-goal Continuation 策略覆写
+// 经 Save → 磁盘 JSON → 新 SessionContextStore → Load / Controller.Reload 完整往返，
+// 包括三态显式 false、部分字段覆盖、nil 继承以及深拷贝指针隔离。
+func TestContextStateStoreContinuationRoundTrip(t *testing.T) {
+	router := newSessionRouterForGoalTest(t)
+	sessionID := "session-goal-continuation-roundtrip"
+	st := newGoalSessionStore(t, router, sessionID)
+	cs := NewContextStateStore(st)
+
+	explicitFalse := false
+	explicitTrue := true
+	maxOne := 1
+	records := []*GoalRecord{
+		{
+			ID:     "g-1",
+			Title:  "父目标（显式关闭自动续跑 + 上限 1）",
+			Status: StatusPaused,
+			Continuation: &dto.GoalContinuationPolicy{
+				Enabled:     &explicitFalse,
+				MaxAttempts: &maxOne,
+			},
+		},
+		{
+			ID:     "g-2",
+			Title:  "中层目标（继承全局）",
+			Status: StatusPaused,
+		},
+		{
+			ID:     "g-3",
+			Title:  "栈顶目标（仅覆盖 enabled=true）",
+			Status: StatusActive,
+			Continuation: &dto.GoalContinuationPolicy{
+				Enabled: &explicitTrue,
+			},
+		},
+	}
+
+	if err := cs.Save(testCtx, records); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	// 保存后原地篡改入参指针，验证落盘与内存快照已深拷贝隔离。
+	*records[0].Continuation.Enabled = true
+	*records[0].Continuation.MaxAttempts = 99
+	*records[2].Continuation.Enabled = false
+
+	// 模拟进程重启：重新构造 SessionContextStore 与 Controller 并 Reload。
+	reloadedStore := newGoalSessionStore(t, router, sessionID)
+	reloaded := NewController(Options{Depth: 3, Store: NewContextStateStore(reloadedStore)})
+	if err := reloaded.Reload(testCtx); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+
+	stack := reloaded.Status().Stack
+	if len(stack) != 3 {
+		t.Fatalf("reloaded stack len = %d, want 3", len(stack))
+	}
+
+	// g-1: 显式 false 与 max_attempts=1 必须完整保留（不被零值折叠，也不受入参篡改影响）。
+	if stack[0].Continuation == nil {
+		t.Fatalf("g-1 Continuation lost after reload")
+	}
+	if stack[0].Continuation.Enabled == nil || *stack[0].Continuation.Enabled != false {
+		t.Fatalf("g-1 Continuation.Enabled = %v, want *false", stack[0].Continuation.Enabled)
+	}
+	if stack[0].Continuation.MaxAttempts == nil || *stack[0].Continuation.MaxAttempts != 1 {
+		t.Fatalf("g-1 Continuation.MaxAttempts = %v, want *1", stack[0].Continuation.MaxAttempts)
+	}
+
+	// g-2: nil 继承保持 nil。
+	if stack[1].Continuation != nil {
+		t.Fatalf("g-2 Continuation = %+v, want nil", stack[1].Continuation)
+	}
+
+	// g-3: 仅覆盖 Enabled=true，MaxAttempts 保持 nil。
+	if stack[2].Continuation == nil {
+		t.Fatalf("g-3 Continuation lost after reload")
+	}
+	if stack[2].Continuation.Enabled == nil || *stack[2].Continuation.Enabled != true {
+		t.Fatalf("g-3 Continuation.Enabled = %v, want *true", stack[2].Continuation.Enabled)
+	}
+	if stack[2].Continuation.MaxAttempts != nil {
+		t.Fatalf("g-3 Continuation.MaxAttempts = %v, want nil", stack[2].Continuation.MaxAttempts)
+	}
+
+	// 篡改 Reload 出来的副本，再次 Load 仍返回原始持久化值（验证读侧深拷贝）。
+	*stack[0].Continuation.Enabled = true
+	*stack[0].Continuation.MaxAttempts = 42
+	loadedAgain, err := NewContextStateStore(reloadedStore).Load(testCtx)
+	if err != nil {
+		t.Fatalf("Load again: %v", err)
+	}
+	if loadedAgain[0].Continuation == nil ||
+		loadedAgain[0].Continuation.Enabled == nil || *loadedAgain[0].Continuation.Enabled != false ||
+		loadedAgain[0].Continuation.MaxAttempts == nil || *loadedAgain[0].Continuation.MaxAttempts != 1 {
+		t.Fatalf("Load again mutated by caller: %+v", loadedAgain[0].Continuation)
 	}
 }

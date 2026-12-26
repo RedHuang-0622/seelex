@@ -25,9 +25,9 @@ package gui
 
 import (
 	"context"
+	"time"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	contractport "github.com/RedHuang-0622/seelex/contract/port"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -175,6 +175,38 @@ type Prompts = port.Prompts
 // PerfReader 是进程性能读数（owner：`application/observability`）。
 type PerfReader = port.PerfReader
 
+// ViewLeasePort 是 UI 节点按需观察租约的消费方窄端口（view.attach / view.detach / cursor.ack）。
+// 结构上满足 contract/port.ViewLeaseManager（如 *application/hub.ViewLeaseManager），
+// 声明留在 gui 消费方以保持 ./gui 生产闭包仅含契约层与 driver 窄面。
+type ViewLeasePort interface {
+	Attach(observerID, targetNodeID string, ttl time.Duration) dto.ViewLease
+	Renew(observerID, targetNodeID string, appliedSeq uint64, ttl time.Duration) (dto.ViewLease, bool)
+	Detach(observerID, targetNodeID string)
+	IsActive(observerID, targetNodeID string) bool
+	SweepExpired(now time.Time) []dto.ViewLease
+}
+
+// AgentProfileCatalogPort 是子代理 Role 目录的消费方窄端口（出厂 agents/ + <dataRoot>/agents/）。
+// 结构上满足 contract/port.AgentProfileCatalog（如 *backend/engine/agentprofile.Registry）。
+type AgentProfileCatalogPort interface {
+	List() []dto.AgentProfile
+	Save(profile dto.AgentProfile) (dto.AgentProfile, error)
+	Delete(id string) error
+}
+
+// MemoryConsolidationPort 是异步记忆收敛（Memory v2）配置的消费方窄端口。
+// 具体读写 runtime-limits.json 覆盖层与内存 active limits 的实现由组合根注入，
+// 保持 ./gui 生产闭包不直接依赖 backend/limit/overlay 或 kernel/limit。
+type MemoryConsolidationPort interface {
+	MemoryConsolidationSettings(dataRoot string) (dto.MemoryConsolidationConfig, error)
+	SetMemoryConsolidationEnabled(dataRoot string, enabled bool) (dto.MemoryConsolidationConfig, error)
+}
+
+// ComposerActivityPort 是输入框活跃心跳的消费方窄端口（15s 节流上报，供 Memory v2 空闲收敛推迟）。
+type ComposerActivityPort interface {
+	NotifyComposerActivity(ctx context.Context, sessionID string) error
+}
+
 // Dependencies 是 GUI 从这里取应用能力的装配面：一个字段一个 owner 端口。
 //
 // 绑定语句（`boot/frontend_gui.go` 的字段 ← `assembly.Components` 的具体组件指针）
@@ -284,8 +316,12 @@ type Dependencies struct {
 	// owner，逐面迁移是后续工作。接这一格不为渲染，只为"托盘退出 = 唯一真退出"。
 	Residency port.Residency
 	// ViewLeases 是 UI 节点按需观察租约管理面（view.attach / view.detach / cursor.ack）。
-	// nil 时 Bridge 自动使用进程内本地 ViewLeaseManager 兜底，不阻塞前端按需订阅联调。
-	ViewLeases contractport.ViewLeaseManager
+	// nil 时 Bridge 自动使用进程内本地 ViewLease 兜底，不阻塞前端按需订阅联调。
+	ViewLeases ViewLeasePort
 	// AgentProfiles 是子代理 Role 目录单一事实源端口（出厂 agents/ + <dataRoot>/agents/ 读写）。
-	AgentProfiles contractport.AgentProfileCatalog
+	AgentProfiles AgentProfileCatalogPort
+	// MemoryConsolidation 是异步记忆收敛（Memory v2）配置读写端口（由组合根注入）。
+	MemoryConsolidation MemoryConsolidationPort
+	// ComposerActivity 是输入框活跃心跳上报端口（可选；nil 时 Bridge.NotifyComposerActivity 安全 no-op）。
+	ComposerActivity ComposerActivityPort
 }

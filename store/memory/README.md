@@ -1,17 +1,18 @@
-# store/memory — 长期记忆的追加式账本
+# store/memory — 长期记忆账本与数论集合索引（方案 E++）
 
 ## 生态位
 
-`store/memory` 是 **长期记忆**的落点：项目记忆与全局记忆同构的一份追加式账本
-（`memory.jsonl`）+ 一份确定性渲染件（`MEMORY.md`）。
+`store/memory` 是 Seelex 记忆系统 v2（方案 E++，权威架构见 [`docs/arch/memory-system-v2.md`](../../docs/arch/memory-system-v2.md)）的**唯一长期记忆叶子存储包**：项目记忆、全局记忆与 Dot 专属记忆同构的一份追加式账本（`memory.jsonl`）+ 确定性人读渲染件（`MEMORY.md`）+ 纯派生 2-adic 索引（`memory_index.json`）+ 并半格水位状态（`state.json`）+ 审计报告目录。
 
-两个作用域只差 baseDir 那一层（调用方给的是**已经到 `.seelex` 这一层**的目录）：
+主要调用方：`kernel/memory/consolidate`、`backend/tool/memory`、`boot/memorydapp`、`test/memory_eval`。
+
+三个作用域只差 baseDir 与子目录那一层（调用方给的是**已经到 `.seelex` 或 `dots/<dot_id>` 这一层**的目录）：
 
 | 作用域 | baseDir | 实际落点 |
 |---|---|---|
-| `project` | `<项目根>/.seelex` | `<项目根>/.seelex/memory/project/{memory.jsonl,MEMORY.md}` |
-| `global` | agent 数据根（本身就是 agent 自己的 `.seelex`） | `<数据根>/memory/global/{memory.jsonl,MEMORY.md}` |
-| `dot` | `<数据根>/dots/<dot_id>`（由 `DotBaseDir` 构造） | `<数据根>/dots/<dot_id>/dots_memory/{memory.jsonl,MEMORY.md}` |
+| `project` | `<项目根>/.seelex` | `<项目根>/.seelex/memory/project/{memory.jsonl,MEMORY.md,memory_index.json,state.json}` |
+| `global` | agent 数据根（本身就是 agent 自己的 `.seelex`） | `<数据根>/memory/global/{memory.jsonl,MEMORY.md,memory_index.json,state.json}` |
+| `dot` | `<数据根>/dots/<dot_id>`（由 `DotBaseDir` 构造） | `<数据根>/dots/<dot_id>/dots_memory/{memory.jsonl,MEMORY.md,memory_index.json,state.json}` |
 
 **为什么再按作用域分一层目录**：dev 布局下项目根与 agent 数据根可能就是同一个
 `.seelex`（从仓库根直接跑 seelex 时就是这样）。不分目录的话两个作用域会写同一份
@@ -22,23 +23,20 @@
 
 **做**：
 
-1. **追加式账本**：每次改动追加一行（`add` / `update` / `remove`），旧行永远留着；
-   `remove` 只让条目在折叠时消失，不物理删除（记忆是用户数据，写坏一条也得可追溯）；
-2. **折叠规则**：按文件顺序，同 ID 的最后一条有效改动胜出；折叠结果的条目按 ID 升序；
-3. **确定性渲染与 Inbox 分区**：`MEMORY.md` 不写时间戳、不写绝对路径、不写环境信息——同一个折叠
-   状态必得逐字节相同的输出（前缀缓存友好；见下）。`Confidence == "inferred"` 的 Dream 推断条目
-   固定渲染在末尾 `## 待确认（Dream 推断，未生效）` 分区，且 `Search()` 默认过滤这些未确认条目；
-4. **有界读**：行数、条目数、单条正文、检索返回条数全部有上限，超限**显式报错**，
-   绝不静默截断（半句记忆比没有记忆更糟）；
-5. **词法检索**：ASCII 词（≥2 字符）+ CJK 2-gram，与上下文里的「相关记忆」选取
-   （`backend/engine/context/seelectx/memory`）同一套口径；
-6. **Dream 整批回滚与账本压实**：`RollbackDream` 按 `dream_id` 追加反向行（绝不物理删行）并恢复
-   `MEMORY.md` 逐字节原态；`CompactLedger` 在归档旧账本为 `memory.jsonl.<ts>.archive` 后重写紧凑终态，
-   并断言压实前后 `Render()` 逐字节一致。
+1. **追加式账本与 OS 内核短锁**：每次改动追加一行（`add` / `update` / `remove`），旧行保留；所有落盘临界区（`ApplyBatchWithCursors`、`AppendRefOnly`、`MarkNeedsRecheck`、`RollbackConsolidation`、`CompactLedger`）受进程内 `sync.Mutex` + OS 内核短排他文件锁（`store/root.WithFileLock`，Windows `LockFileEx` / Unix `flock`）双重保护；
+2. **折叠规则与向后兼容**：按文件顺序，同 ID 的最后一条有效改动胜出；折叠结果默认按 `OrderKey`（Stern-Brocot 既约正有理数）与 ID 确定性排序，旧 `memory.jsonl` 缺失新字段时在 Fold 时按确定性规则补算默认值；
+3. **确定性渲染与 Inbox 分区**：`MEMORY.md` 不写时间戳、不写绝对路径、不写环境信息——同一个折叠状态必得逐字节相同的输出（前缀缓存友好）。`Confidence == "inferred"` 的推断条目固定渲染在末尾 Inbox 分区，且 `Search()` 默认过滤这些未确认条目；
+4. **2-adic 梅森素数位图索引与行号区间检索**：基于梅森素数 $2^{61}-1$ 双哈希生成 64-bit `term_mask` 与 2-adic 二进块位图树，支持 `ReadLineRange` 与 `SearchInRange` 零假阴性剪枝及最小冲突候选集召回；
+5. **16×`uint16` b-bit MinHash（32 字节）**：将 16 组独立梅森素数哈希低 16 位紧致打包进 `[8]uint32`（步长 $0.0625$，契约零破坏），严格仅对 `Title + Body` 计算（`ComputeEntryMinHash`，杜绝 ID 污染，0 堆分配），支撑 L1/L2 同义判重；
+6. **并半格左指针水位、ACT-R 激活与审计报告**：`state.go` 维护按 $\max$ 单调合并的 `left_cursors`；`index.go` 提供 ACT-R 幂律激活计算；`report.go` 持久化每次收敛的审计报告；
+7. **资源有界自动压实与 stat 校验 64-scope LRU 读缓存（方案 E++）**：
+   - 单条跨层引用 `Refs` 去重封顶 `MaxRefsPerEntry = 32`，`AppendRefOnly` 命中已有引用或达到上限时走零写快速路径；
+   - 写锁临界区内执行原子自动压实（`autoCompactLedgerUnlocked`）：批量写阈值 $R \ge \max(64, \lceil 2.5 \cdot \max(N, 1) \rceil)$、`AppendRefOnly` 阈值 $R \ge \max(3, \lceil 2.5 \cdot \max(N, 1) \rceil)$，保留最新 `ConsolidationID` 尾段以确保 `RollbackConsolidation` 100% 字节级无损回滚；
+   - `Load` / `LoadWithIndex` 内置 64-scope LRU 读缓存（`ledgerReadCache`，`sync.RWMutex` + `atomic.Uint64`），通过 `os.Stat(mtime, size)` 校验跨进程一致性，同进程写入/压实/回滚立即刷新或失效；
+8. **零分配流式分词与 mini-IDF 词法检索**：`ForEachToken` 单遍零分配提取 ASCII 词（≥2）与 CJK 2-gram，配合轻量 EN/ZH 停用词过滤与 mini-IDF 加权排序；
+9. **整批无损回滚与手动账本压实**：`RollbackConsolidation`（兼容别名 `RollbackDream`）按 `consolidation_id` 追加反向行恢复 `MEMORY.md` 逐字节原态；`CompactLedger` 归档旧账本为 `memory.jsonl.<ts>.archive` 后重写紧凑终态并断言 `Render()` 逐字节一致。
 
-**不做**：不做向量检索；不注入 prompt（读面是工具，按需读）；不做跨进程锁——全局
-作用域落在数据根，那里的单写者由数据根独占锁负责；项目作用域在项目目录里，多进程
-同写由人的使用纪律约束（账本是追加式的，最坏结果是两行同 ID 改动，折叠取后一条）。
+**不做**：不做外部向量/图数据库依赖；不直接注入 prompt（读面通过 `backend/tool/memory` 按需消费）；不承载跨领域事务编排或队列调度（归 `kernel/memory/consolidate`）；绝不向根包 `store` 反向依赖或暴露上帝接口。
 
 ## 与「相关记忆」纪元法的关系（2026-10-30 明确）
 
@@ -61,20 +59,51 @@
 ## 数据流
 
 ```text
-memory_write/memory_delete 工具
-  → 校验（scope / id / action / 上限；不合法就在碰磁盘前报错）
-  → 进程内按账本路径加锁
-  → 读账本（读写打开 → 先截崩溃残尾 → 回绕读全量 → 折叠）
-  → 裁决（add 撞 ID / update·remove 目标不存在 / 条目数超限 → 显式报错）
-  → O_APPEND 追加一行 → Sync
-  → 折叠新状态 → 确定性渲染 → WriteAtomic(MEMORY.md)
-  → 回执（scope / id / action / seq / entries / bytes / ledger / markdown）
+写入路径（memory_write / memory_delete / consolidate.RunProjectTask / GlobalFIFOQueue）
+  → 校验（scope / id / action / 上限 / MaxRefsPerEntry=32；不合法就在碰磁盘前报错）
+  → 进程内互斥锁 + OS 内核短排他文件锁（store/root.WithFileLock）
+  → 读账本（截崩溃残尾 → 折叠）
+  → O_APPEND 追加行 + Sync（并按并半格 max 推进 left_cursors）
+  → 检查自动压实阈值（R >= max(64, ceil(2.5*N))，保留最新 ConsolidationID 尾段）→ 必要时原子压实
+  → 确定性渲染 MEMORY.md + 重建并原子落盘 memory_index.json + 刷新 stat 校验读缓存
+
+读取路径（Load / LoadWithIndex / ReadLineRange / SearchInRange）
+  → os.Stat(ledgerPath) 获取 (mtime, size)
+  → 命中 64-scope LRU 读缓存则直接返回浅拷贝 State 与 *DyadicIndex（<1ms）
+  → 未命中则读盘折叠并加载/重建 2-adic 索引后写入缓存
 ```
 
 ## 依赖方向
 
-允许：标准库、`store/root`（原子发布 `WriteAtomic`、JSONL 残尾 `TruncateCrashTail`）。
-不允许：依赖 `backend/` 或 `application/`（存储层不能反过来认识装配与工具面）。
+允许：标准库、`contract/dto`、`store/root`（原子发布 `WriteAtomic`、共享读 `ReadSharedFile`、JSONL 残尾 `TruncateCrashTail`、OS 短排他文件锁 `WithFileLock`）。
+不允许：依赖根 `store`、`kernel/`、`backend/`、`application/` 或 `boot/`。
+
+## 扩展方式与 Review 指南
+
+- 新增条目字段必须在 `Row` / `Entry` / `entryToCompactRow` / `entryToUpdateRow` 同步，且保持零值向后兼容旧 `memory.jsonl`。
+- Review 重点：① `ComputeEntryMinHash` 严禁混入 `Entry.ID` 或 `Tags`；② 自动压实必须保留最新 `ConsolidationID` 尾段，防止破坏 `RollbackConsolidation` 字节级精确回滚；③ 任何写路径必须刷新或失效 `readCache`；④ 禁止在 `store` 根包新增转发方法。
+
+## 测试与验证
+
+```text
+gofmt -l store/memory/
+go vet ./store/memory/...
+go test -race -v ./store/memory/... -count=1
+go test -bench="BenchmarkDyadicSearchInRange|BenchmarkL2MinHashDedupe" -benchmem ./store/memory/...
+```
+
+## 关键文件概览
+
+| 文件 | 职责 |
+|---|---|
+| `memory.go` | 作用域/ID 校验、上限常量（含 `MaxRefsPerEntry=32`）、`Fold` 与确定性 `Render` |
+| `store.go` | `Load`、`Apply`、`ApplyBatch`、`ApplyBatchWithCursors`、`AppendRefOnly`、`MarkNeedsRecheck` |
+| `index.go` | 梅森素数 2-adic 位图树 `DyadicIndex`、Stern-Brocot `RationalKey`、ACT-R 激活、stat 校验 64-scope LRU 读缓存与 `LoadWithIndex` |
+| `minhash.go` | 16×`uint16` b-bit MinHash（`ComputeMinHash`、`ComputeEntryMinHash`、`EstimateJaccard`，0 堆分配） |
+| `range_ops.go` | `ReadLineRange`、`SearchInRange`、零分配栈位掩码匹配 |
+| `search.go` | `ForEachToken` 零分配双语流式分词、轻停用词过滤、mini-IDF 词法排序与 `SearchWithOptions` |
+| `dream_ops.go` | `RollbackConsolidation`（含 `RollbackDream` 兼容）、`CompactLedger` 与自动压实 `autoCompactLedgerUnlocked` |
+| `state.go` / `report.go` | 并半格 `left_cursors` 水位读写与收敛审计报告持久化 |
 
 ## 文件与函数索引
 

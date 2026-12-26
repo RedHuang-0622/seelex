@@ -2,7 +2,9 @@
 
 > 用途：作者做「不新增章节 / 不新增段落 / 不新增字数」的修正性更新时，直接取用本包里的截图与替换文字。
 > 状态：**已于 2026-11-26 按本包口径应用至 `docs/thesis/`**（`src/03-ch3-4.md`、`src/04-ch5.md`、`make_figures.py`、`make_figures_ext.py`、`figures/ui-main.png`、`figures/fig5-2.png` 并已完成重建与全套自检；`docs/thesis/` 本身不入库，本包保留作实拍与依据归档）。
-> 相关长期设计：`docs/2026-11-23-teammate2subagent-refactor/plan.md`、`docs/2026-11-25-narabe-uta-frontend-redesign/plan.md`、`docs/test/2026-11-17-compaction-async-baseline.md`。
+> 相关长期设计：`docs/2026-11-23-teammate2subagent-refactor/plan.md`、`docs/2026-11-25-narabe-uta-frontend-redesign/plan.md`、`docs/test/2026-11-17-compaction-async-baseline.md`、[`docs/arch/memory-system-v2.md`](../arch/memory-system-v2.md)、[`docs/research/memory-sota-comparison-2026.md`](../research/memory-sota-comparison-2026.md)。
+
+> **2026-12-25 增量回填说明**：在原有三项修正性更新之外，已完成 **记忆系统 v2（方案 E++）** 的全量实现、54 场景压测重构、`pprof` 零分配调优、116 用例离线基准与真实 API LoCoMo 评测。完整可发表级论文回填章节、数学公式与 4 组实验对比表已沉淀为独立文档：[`memory-v2-thesis-chapter.md`](memory-v2-thesis-chapter.md)（见下方第 4.5 节摘要）。
 
 ---
 
@@ -197,6 +199,20 @@ Subagent（唯一执行单元）
 
 ---
 
+## 4.5 资料 C：记忆系统 v2（方案 E++）论文回填总览（2026-12-25 新增）
+
+原论文及开题报告（[`2026-09-14-seelex-thesis-proposal-v3.md`](../research/2026-09-14-seelex-thesis-proposal-v3.md)）中关于「无跨会话长期记忆」或早期离线 Dream 构想的表述已由 **Memory System v2（方案 E++）** 正式取代。完整成稿素材、8 组数学公式推导与 4 组实验数据表见 [`memory-v2-thesis-chapter.md`](memory-v2-thesis-chapter.md)，核心结论摘录如下：
+
+1. **核心动机**：离线 Dream 在数小时后冷扫历史导致 Prompt KV-Cache 命中率为 0%（输入成本放大 $10\times$）；外部向量库每轮动态 RAG 破坏前缀稳定性且增加运维负担。Seelex 采用独立常驻进程 `seelex-memoryd` + `seelex-hub` 调度，在回合结束 3 分钟无交互（5 分钟热窗内）透传只读 `ReplayHistory` 快照做无状态前缀重放，主会话 `prefix_key` 零失效。
+2. **数学与算法模型**：EDF×$c\mu$ 项目串行优先队列 + AoI 队内合并 + Little's Law 并发槽；并半格 `left_cursors` 单调水位；2-adic 梅森素数（$2^{61}-1$）64-bit 位图区间索引；Stern-Brocot 有理序键；32 字节 16×`uint16` b-bit MinHash（L1 `OpAdd` 与 L2 单 FIFO 统一判重）；ACT-R 幂律冷归档；自动压实空间界 $R \ge \max(64, \lceil 2.5 \cdot \max(N,1) \rceil)$ + `MaxRefsPerEntry=32` + stat 校验 64-scope LRU 读缓存。
+3. **量化实验证据**：
+   - **54 场景压测重构**：`l2_fifo_flood_200` 膨胀 **200.0× → 2.0×**、磁盘 **493.9 KB → 4.0 KB (-99.2%)**；`scale_200_heavy_revise_3x` TotalAlloc **4.2×–7.0× ↓**、查询 P50 **12.0ms → <1ms**；L1 近重复对 **-98.1%**。
+   - **`pprof` 零分配调优**：`DyadicRangeSearch` **12.2× 提速**（allocs -87%），`MinHashDedupe` **5.7× 提速**且 **0 B / 0 allocs/op**。
+   - **116 用例离线评估**：**110/116 PASS**，**0 Dot 管辖违规**，**0 SecretGuard 凭证泄漏**，**100% 字节级无损回滚**。
+   - **真实 API LoCoMo 与 9 系统 SOTA 对比**：`deepseek-chat` Round 1 **76.7%**（30 QA，P50 5.6ms）→ Round 2 显式主语/绝对日期修复后 **92.9%**（13/14 QA，遇 402 余额上限中止，P50 5.1ms），详见 [`docs/research/memory-sota-comparison-2026.md`](../research/memory-sota-comparison-2026.md)。
+
+---
+
 ## 5. 必须一起改的图源（否则图文互相矛盾）
 
 论文里有两张图仍画着旧模型，属于「机制讲解」的硬伤；只改正文不改图，评审对照图会直接看出矛盾。
@@ -337,5 +353,8 @@ powershell -ExecutionPolicy Bypass -File _tmp/capture-seelex.ps1 -Out <输出路
 | 第一版设计门禁（被取代，缺陷编号仍有效） | `docs/2026-11-23-teamwork-subagent-unification/plan.md` |
 | 前端改版方案 | `docs/2026-11-25-narabe-uta-frontend-redesign/plan.md` |
 | 异步压缩基线 | `docs/test/2026-11-17-compaction-async-baseline.md` |
-| 实现提交 | `1018d1db`（工具改名）、`a3cb8fff` / `9cba89e9`（前端）、`d1aa36ab`（异步压缩） |
+| 记忆系统 v2（方案 E++）论文回填章节与实验表 | [`memory-v2-thesis-chapter.md`](memory-v2-thesis-chapter.md) |
+| 记忆系统 v2（方案 E++）权威架构文档 | [`docs/arch/memory-system-v2.md`](../arch/memory-system-v2.md) |
+| 2026 九大 Agent 记忆系统 SOTA 横向对比 | [`docs/research/memory-sota-comparison-2026.md`](../research/memory-sota-comparison-2026.md) |
+| 实现提交 | `1018d1db`（工具改名）、`a3cb8fff` / `9cba89e9`（前端）、`d1aa36ab`（异步压缩）、`440ddaa6` / `a86e7545`（Memory v2 方案 E++） |
 | 论文图源 | `docs/thesis/make_figures.py`、`docs/thesis/make_figures_ext.py` |

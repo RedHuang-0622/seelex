@@ -670,6 +670,7 @@ func cloneGoalFrames(frames []GoalFrame) []GoalFrame {
 		out[index].OutOfScope = append([]string(nil), frames[index].OutOfScope...)
 		out[index].Progress = append([]GoalProgress(nil), frames[index].Progress...)
 		out[index].Directives = append([]string(nil), frames[index].Directives...)
+		out[index].Continuation = frames[index].Continuation.Clone()
 		if frames[index].Meta != nil {
 			out[index].Meta = make(map[string]string, len(frames[index].Meta))
 			for key, value := range frames[index].Meta {

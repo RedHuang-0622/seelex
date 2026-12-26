@@ -126,6 +126,28 @@ func (bridge *Bridge) SetAllowNet(on bool) (bool, error) {
 	return bridge.deps.Switches.SetAllowNet(bridge.requestContext(), on)
 }
 
+// RoleAccounts 返回所有账号角色（agent / subagent / goalplan / teammate / dot）
+// 的账号分组与当前优先使用账号，供「设置 → 模型与账户」按角色展示与切换。
+func (bridge *Bridge) RoleAccounts() ([]dto.PermissionRoleInfo, error) {
+	snapshot := bridge.viewSnapshot()
+	order, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
+	ctx := bridge.requestContext()
+	out := make([]dto.PermissionRoleInfo, 0, len(order))
+	for _, role := range order {
+		current := ""
+		if bridge.deps.RoleSettings != nil {
+			if account, ok, err := bridge.deps.RoleSettings.RoleAccount(ctx, snapshot.Session.ID, role); err == nil && ok {
+				current = strings.TrimSpace(account)
+			}
+		}
+		if current == "" && role == string(dto.RoleAgent) {
+			current = strings.TrimSpace(snapshot.Runtime.Account)
+		}
+		out = append(out, permissionRoleInfoFor(role, groups[role], current))
+	}
+	return out, nil
+}
+
 // SetRoleAccount 设置某个角色优先使用的账号，并返回落盘后读回的整行。
 // 账号必须来自同名角色组；跨角色账号会让下一次回合使用错误凭据。
 //

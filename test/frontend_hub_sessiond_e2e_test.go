@@ -133,7 +133,7 @@ func TestFrontendHubSessiondE2E(t *testing.T) {
 			if err != nil || !receipt.Accepted {
 				t.Fatalf("StartTurn S1 failed: receipt=%+v err=%v", receipt, err)
 			}
-			fix.waitTurnTerminal(t, parentID, 45*time.Second)
+			fix.waitTurnIDTerminal(t, parentID, receipt.TurnID, 45*time.Second)
 
 			mu.Lock()
 			gotChildID := child1ID
@@ -206,7 +206,7 @@ func TestFrontendHubSessiondE2E(t *testing.T) {
 			if err != nil || !receipt.Accepted {
 				t.Fatalf("StartTurn S2 failed: receipt=%+v err=%v", receipt, err)
 			}
-			fix.waitTurnTerminal(t, parentID, 45*time.Second)
+			fix.waitTurnIDTerminal(t, parentID, receipt.TurnID, 45*time.Second)
 
 			mu.Lock()
 			gotOut2 := s2OutputJSON
@@ -233,7 +233,7 @@ func TestFrontendHubSessiondE2E(t *testing.T) {
 			if err != nil || !turn3.Accepted {
 				t.Fatalf("StartTurn on dormant child failed: receipt=%+v err=%v", turn3, err)
 			}
-			fix.waitTurnTerminal(t, gotChildID, 45*time.Second)
+			fix.waitTurnIDTerminal(t, gotChildID, turn3.TurnID, 45*time.Second)
 
 			wakes := fix.hubApp.Server().WakeRecords()[wakeBefore:]
 			wokenIDs := make([]string, 0, len(wakes))
@@ -394,9 +394,10 @@ func TestFrontendHubSessiondE2E(t *testing.T) {
 		}
 
 		// Start a running turn on the child after restart: parent must again become pending + non-evictable!
-		if _, err := fix.driver.StartTurn(ctx, port.TurnRequest{
+		restartTurn, err := fix.driver.StartTurn(ctx, port.TurnRequest{
 			SessionID: gotChildID, ClientMsgID: "msg-s3-after-restart", Text: "[S3_CHILD_AFTER_RESTART]",
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatalf("StartTurn child after restart: %v", err)
 		}
 		select {
@@ -421,7 +422,7 @@ func TestFrontendHubSessiondE2E(t *testing.T) {
 			t.Fatalf("EvictSession after restart must refuse pending parent with SESSION_BUSY, got %v", evictErr)
 		}
 		close(releaseRestartChild)
-		fix.waitTurnTerminal(t, gotChildID, 30*time.Second)
+		fix.waitTurnIDTerminal(t, gotChildID, restartTurn.TurnID, 30*time.Second)
 	})
 
 	// ---- Scenario 4 ----
@@ -695,15 +696,16 @@ func TestFrontendHubSessiondE2E(t *testing.T) {
 		if err != nil || !feTurn.Accepted {
 			t.Fatalf("frontend turn.on on childA failed: receipt=%+v err=%v", feTurn, err)
 		}
-		fix.waitTurnTerminal(t, gotA, 30*time.Second)
+		fix.waitTurnIDTerminal(t, gotA, feTurn.TurnID, 30*time.Second)
 
 		// 3) job_close(childA) detaches edge and frees quota so childC can be spawned.
-		if _, err := fix.driver.StartTurn(ctx, port.TurnRequest{
+		s5CloseTurn, err := fix.driver.StartTurn(ctx, port.TurnRequest{
 			SessionID: parentID, ClientMsgID: "msg-s5-2", Text: "[S5_CLOSE_A_AND_SPAWN_C]",
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatalf("StartTurn S5_CLOSE_A_AND_SPAWN_C: %v", err)
 		}
-		fix.waitTurnTerminal(t, parentID, 45*time.Second)
+		fix.waitTurnIDTerminal(t, parentID, s5CloseTurn.TurnID, 45*time.Second)
 
 		mu.Lock()
 		gotC := childC
@@ -911,6 +913,12 @@ func writeSSELine(t *testing.T, w http.ResponseWriter, flusher http.Flusher, pay
 	flusher.Flush()
 }
 
+type turnTerminalEvent struct {
+	kind    string
+	turnID  string
+	payload string
+}
+
 type frontendE2EFixture struct {
 	t                      *testing.T
 	binDir                 string
@@ -929,7 +937,7 @@ type frontendE2EFixture struct {
 	pushes                 <-chan port.Push
 
 	obsMu      sync.Mutex
-	turnDoneCh map[string]chan string
+	turnDoneCh map[string]chan turnTerminalEvent
 	turnCounts map[string]int
 	obsStop    chan struct{}
 	obsWG      sync.WaitGroup
@@ -992,7 +1000,7 @@ func newFrontendE2EFixture(
 		childSpawnMaxPerParent: childSpawnMax,
 		hubLogs:                &syncLog{},
 		sessiondLogs:           &syncLog{},
-		turnDoneCh:             map[string]chan string{},
+		turnDoneCh:             map[string]chan turnTerminalEvent{},
 		turnCounts:             map[string]int{},
 	}
 	fix.startHub(t, "boot-e2e-1")
@@ -1158,13 +1166,20 @@ func (f *frontendE2EFixture) runObserverLoop(client *hubclient.Client, pushes <-
 					}
 				}
 			case contracthub.HostEventTurnCompleted, contracthub.HostEventTurnFailed, contracthub.HostEventTurnInterrupted:
+				var meta struct {
+					TurnID string `json:"turn_id"`
+				}
+				_ = json.Unmarshal(ev.Payload, &meta)
 				f.obsMu.Lock()
 				f.turnCounts[push.SessionID]++
-				if ch := f.turnDoneCh[push.SessionID]; ch != nil {
-					select {
-					case ch <- ev.Kind:
-					default:
-					}
+				ch := f.turnDoneCh[push.SessionID]
+				if ch == nil {
+					ch = make(chan turnTerminalEvent, 16)
+					f.turnDoneCh[push.SessionID] = ch
+				}
+				select {
+				case ch <- turnTerminalEvent{kind: ev.Kind, turnID: meta.TurnID, payload: string(ev.Payload)}:
+				default:
 				}
 				f.obsMu.Unlock()
 			}
@@ -1174,25 +1189,37 @@ func (f *frontendE2EFixture) runObserverLoop(client *hubclient.Client, pushes <-
 
 func (f *frontendE2EFixture) waitTurnTerminal(t *testing.T, sessionID string, timeout time.Duration) string {
 	t.Helper()
+	return f.waitTurnIDTerminal(t, sessionID, "", timeout)
+}
+
+func (f *frontendE2EFixture) waitTurnIDTerminal(t *testing.T, sessionID, wantTurnID string, timeout time.Duration) string {
+	t.Helper()
 	f.obsMu.Lock()
 	ch := f.turnDoneCh[sessionID]
 	if ch == nil {
-		ch = make(chan string, 16)
+		ch = make(chan turnTerminalEvent, 16)
 		f.turnDoneCh[sessionID] = ch
 	}
 	f.obsMu.Unlock()
 
-	select {
-	case kind := <-ch:
-		if kind != contracthub.HostEventTurnCompleted {
-			t.Fatalf("session %s turn ended with %s (want turn.completed); sessiondLogs=\n%s",
-				sessionID, kind, tail(f.sessiondLogs.String(), 3000))
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		select {
+		case ev := <-ch:
+			if wantTurnID != "" && ev.turnID != "" && ev.turnID != wantTurnID {
+				continue
+			}
+			if ev.kind != contracthub.HostEventTurnCompleted {
+				t.Fatalf("session %s turn ended with %s (want turn.completed) payload=%s; sessiondLogs=\n%s",
+					sessionID, ev.kind, ev.payload, tail(f.sessiondLogs.String(), 3000))
+			}
+			return ev.kind
+		case <-timer.C:
+			t.Fatalf("session %s turn %q did not finish within %s; hubLogs=\n%s\nsessiondLogs=\n%s",
+				sessionID, wantTurnID, timeout, tail(f.hubLogs.String(), 2000), tail(f.sessiondLogs.String(), 3000))
+			return ""
 		}
-		return kind
-	case <-time.After(timeout):
-		t.Fatalf("session %s turn did not finish within %s; hubLogs=\n%s\nsessiondLogs=\n%s",
-			sessionID, timeout, tail(f.hubLogs.String(), 2000), tail(f.sessiondLogs.String(), 3000))
-		return ""
 	}
 }
 
