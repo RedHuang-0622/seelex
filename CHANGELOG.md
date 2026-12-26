@@ -5,11 +5,39 @@ All notable changes to Seelex are documented in this file.
 The repository is in Developer Alpha. Source builds report <code>dev</code>;
 release builds receive their version from the Git tag through ldflags.
 
-The current release is <code>v0.1.3</code> — the compaction trigger-line fix,
-Dot Worker role/execution-plane fix, realtime board event delivery, GUI layout
-polish and release-packaging batch on top of the <code>v0.1.2</code> defect
-audit. The breaking architectural rewrite is not yet scheduled and will take
-its own version when it lands.
+The current release is <code>v0.2.0</code> — Memory System v2 (Scheme E++),
+DDD <code>domain_swarm</code> orchestration, per-role account &amp; thinking-effort
+configuration in GUI Settings, Antigravity-style Worker sidebar with pre-init
+composer project picker, unified Dot right dock, and full architecture closure
+gate compliance.
+
+## [v0.2.0] — 2026-12-26
+
+### Added
+
+- **Memory System v2（方案 E++）**：正式下线旧版离线 Dream 模式，上线独立常驻进程
+  `seelex-memoryd`、3 分钟输入空闲热缓存无状态重放（`ReplayHistory` 零 `prefix_key` 失效）、
+  项目单写 `EDF×cμ + AoI` 优先队列、Little's Law 全局并发上限、并半格 `left_cursors` 水位、
+  2-adic 梅森素数位图索引、Stern-Brocot 有理序键、32B `16×uint16` b-bit MinHash 去重、
+  ACT-R 冷归档、自动压实（`MaxRefsPerEntry = 32`）与 stat 校验 64-scope LRU 读缓存，
+  以及 Dot 双源管辖单向隔离、`/memory` 命令与 GUI 设置页开关。
+- **设置 → 模型与账户按角色配置**：新增 `Bridge.RoleAccounts()`，设置页按 `agent` /
+  `subagent` / `goalplan` / `teammate` / `dot` 角色分组管理 API Key、模型、供应商、
+  接口地址、思考强度（`reasoning_effort`）及各角色优先账户切换。
+- **Worker 左侧栏与初始化前选项目**：顶部通栏 `+ 新建会话`（零弹窗直建）、可折叠 `已固定`
+  置顶区、`项目` 标题行右侧 `+` 添加项目、闭合/打开文件夹图标切换与相对时间，以及输入框底部
+  未初始化/草稿态直接选择或添加项目。
+- **Dot 右栏 `#dot-dock` 设计语言统一**：复用可关闭 `×` 页签、可搜索起始引导、收起键与
+  现代无箭头细滚动条。
+
+### Fixed
+
+- 补齐 Hub 6 个记忆/心跳契约 RPC（`memory.{enqueue,status,rollback,pause,resume}`、
+  `session.composer_activity`）、`/memory` 装配接线与 GUI 15s 输入心跳上报。
+- 修复 `TestGUIClosureIsContractOnly` 与 `TestSplitEntryFilesStayOutOfOwnerLayers` 架构闭包门禁。
+- 修复 `GoalRecord.Continuation` 在 `store/context.GoalFrame` 持久化丢失问题及多进程 E2E
+  `Scenario2_JobSendAndDormantDFSStart` 后台回合竞态（`ErrHostTurnBusy`）。
+- 修复 `Agent 工作台` 点击右上角设置齿轮无响应、窄栏按钮文字换行与项目弹窗阴影压盖问题。
 
 ## [v0.1.3] — 2026-12-20
 

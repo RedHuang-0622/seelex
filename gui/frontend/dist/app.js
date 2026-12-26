@@ -2747,10 +2747,9 @@ function renderSessionGroups(items, currentID, sessionWorkspaces, workspaceNames
       }
     }
     const collapsed = collapsedWorkspaceGroups.has(key);
-    const openFolderSvg = '<svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3z"/><path d="M2.5 10h19l-1.8 8.2a2 2 0 0 1-1.95 1.8H6.25a2 2 0 0 1-1.95-1.8z"/></svg>';
     const groupIcon = key === DOT_CONVERSATION_GROUP
       ? icon("team", 13)
-      : (key === UNBOUND_WORKSPACE ? icon("message", 13) : (collapsed ? icon("folder", 13) : openFolderSvg));
+      : (key === UNBOUND_WORKSPACE ? icon("message", 13) : icon(collapsed ? "folder" : "folder-open", 13));
     const addButton = key === DOT_CONVERSATION_GROUP
       ? ""
       : (key === UNBOUND_WORKSPACE

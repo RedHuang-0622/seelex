@@ -29,14 +29,16 @@ test("switch loading is one shared pair of helpers, not two inline copies", () =
 });
 
 test("task-session new-session shows the skeleton before the RPC wait", () => {
-  const taskBlock = app.match(/elements\["new-session-task"\]\.addEventListener\("click",[\s\S]*?\n\}\);/)?.[0] || "";
-  const enter = taskBlock.indexOf("enterSessionSwitchLoading()");
-  const begin = taskBlock.indexOf("await beginNewSession()");
-  const exit = taskBlock.indexOf("exitSessionSwitchLoading()");
+  const helperBlock = app.match(/async function startNewTaskSession\(\) \{[\s\S]*?\n\}/)?.[0] || "";
+  const enter = helperBlock.indexOf("enterSessionSwitchLoading()");
+  const begin = helperBlock.indexOf("await beginNewSession()");
+  const exit = helperBlock.indexOf("exitSessionSwitchLoading()");
   assert.ok(enter >= 0, "任务会话路径必须先进入切换在途骨架（现状：点击后旧会话原样挂着）");
   assert.ok(begin > enter, "骨架必须在 BeginNewSession RPC 等待之前出现");
   assert.ok(exit >= 0, "等待结束后必须恢复权威快照渲染（成功与失败同路径）");
   assert.ok(exit > begin, "exit 必须在 beginNewSession 之后收尾");
+  assert.match(app, /elements\["new-session"\]\.addEventListener\("click",.*startNewTaskSession\(\)/);
+  assert.match(app, /elements\["new-session-task"\]\.addEventListener\("click",.*startNewTaskSession\(\)/);
 });
 
 test("workspace bind path shares the same switch-loading helpers", () => {

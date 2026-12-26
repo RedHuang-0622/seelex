@@ -105,7 +105,7 @@ guard-dist:
 guard-dist-layout: guard-dist
 	@for entry in $$(ls -A "$(DIST)" 2>/dev/null || true); do \
 		case "$$entry" in \
-			windows-*|linux-*|darwin-*|seelex-gui-dev|archive|dev|stage-gui|.seelex) ;; \
+			windows-*|linux-*|darwin-*|seelex-gui-dev|archive|dev|stage-gui|bin|.seelex) ;; \
 			*) echo "unexpected entry under dist/ (layout drift): $$entry"; exit 1 ;; \
 		esac; \
 	done
