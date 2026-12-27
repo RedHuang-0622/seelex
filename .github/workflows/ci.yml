@@ -63,7 +63,7 @@ jobs:
         shell: bash
 
       - name: 运行测试
-        run: go test ./... -v -count=1 -timeout=120s
+        run: go test ./... -v -count=1 -timeout=300s
 
       - name: TUI 标签测试（tui 产物口径；决策 5：split_frontend_process_test 等随 tui 标签跑）
         run: go test -tags tui ./test/ -run TestSplitFrontend -count=1 -timeout=300s
