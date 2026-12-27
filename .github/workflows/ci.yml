@@ -72,7 +72,7 @@ jobs:
         run: |
           ! grep -rn '"sk-\|"password"\|"token"\|"secret"' --include="*.go" . \
             | grep -v '_test\.go' \
-            | grep -vE '`json:"[^"]*(password|token|secret)'
+            | grep -vE '`(yaml|json):"[^"]*(password|token|secret)'
         shell: bash
 
       - name: 检查 return nil, nil
