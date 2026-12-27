@@ -1267,6 +1267,8 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	record := model.ContextCompaction{}
 	reason := ""
 	if stateMatched {
+		counterName := c.tasks.TokenCounterName()
+		updatedAt := time.Now()
 		apply := func(locked *task_context.TaskExecutionState) {
 			if locked != state {
 				return
@@ -1278,10 +1280,10 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 				locked.ContextRetainedFrom = compressedTo
 			}
 			locked.TokenAudit = model.TokenAudit{
-				Model: runtimeModel, Counter: c.tasks.TokenCounterName(),
+				Model: runtimeModel, Counter: counterName,
 				Budget: budget.Budget, SoftThreshold: budget.SoftThreshold, HardThreshold: budget.HardThreshold,
 				TargetAfterCompaction: budget.TargetAfterCompaction, EstimatedPromptTokens: estimated,
-				ActualPromptTokens: locked.TokenAudit.ActualPromptTokens, UpdatedAt: time.Now(),
+				ActualPromptTokens: locked.TokenAudit.ActualPromptTokens, UpdatedAt: updatedAt,
 			}
 			// 版本推进在这里落定（上方读数闸把候选版本算好了，但只有这次压缩真的
 			// 发生才写进 state）：拿不到模型读后感的压缩不该在版本史上留痕。
