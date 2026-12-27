@@ -79,7 +79,8 @@ func (application *Application) Suggestions(value string) ([]Suggestion, error) 
 	}
 	trigger, prefix, ok := Parse(value)
 	if !ok || strings.Contains(prefix, " ") {
-		return nil, nil
+		var noSuggestions []Suggestion // 契约要求无匹配时返回 nil 切片（见 suggestions_test.go）
+		return noSuggestions, nil
 	}
 	all := make([]Suggestion, 0)
 	switch trigger {

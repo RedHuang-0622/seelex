@@ -30,7 +30,12 @@ func newGoalCoordinator(provider goalContextStoreProvider) *applicationgoal.Coor
 		StoreFor: func(sessionID string) (goaldomain.Store, goaldomain.AuditAccount) {
 			adapter := goalStoreFor(provider, sessionID)
 			if adapter == nil {
-				return nil, nil
+				// No session context store attached; coordinator treats both as optional.
+				var (
+					noStore goaldomain.Store
+					noAudit goaldomain.AuditAccount
+				)
+				return noStore, noAudit
 			}
 			return adapter, adapter
 		},

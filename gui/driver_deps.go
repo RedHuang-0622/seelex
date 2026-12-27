@@ -1054,7 +1054,7 @@ const subagentListMaxDepth = 3
 // 任一调用失败产出一行 report 文案后继续——已取到的回执原样保留。
 func (a *driverViewSnapshot) collectSubagentLists(ctx context.Context, rootSessionID string) ([]json.RawMessage, []string) {
 	if a.subagents == nil || strings.TrimSpace(rootSessionID) == "" {
-		return nil, nil
+		return []json.RawMessage{}, []string{}
 	}
 	visited := map[string]bool{rootSessionID: true}
 	frontier := []string{rootSessionID}

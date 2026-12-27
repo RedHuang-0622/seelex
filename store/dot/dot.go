@@ -349,7 +349,7 @@ func (s *Store) ReadEvents(dataRoot string) ([]Event, error) {
 	data, err := os.ReadFile(EventsPath(dataRoot))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, nil
+		return []Event{}, nil
 	case err != nil:
 		return nil, err
 	}

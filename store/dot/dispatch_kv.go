@@ -471,7 +471,7 @@ func (s *Store) RecoverInflightDispatches(dataRoot string, isAlive func(workerSe
 	entries, err := os.ReadDir(dotsDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return []string{}, nil
 		}
 		return nil, err
 	}

@@ -543,7 +543,7 @@ func (s *Store) ListMilestones(_ context.Context, sessionID string) ([]dto.Sessi
 		return nil, err
 	}
 	if len(topology.Milestones) == 0 {
-		return nil, nil
+		return []dto.SessionMilestone{}, nil
 	}
 	out := make([]dto.SessionMilestone, len(topology.Milestones))
 	for i, m := range topology.Milestones {

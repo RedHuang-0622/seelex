@@ -73,7 +73,7 @@ func NewMemoryJournal() *MemoryJournal {
 // Append is retained only for legacy-fixture setup.
 func (m *MemoryJournal) Append(_ context.Context, entries []JournalEntry) ([]uint64, error) {
 	if len(entries) == 0 {
-		return nil, nil
+		return []uint64{}, nil
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

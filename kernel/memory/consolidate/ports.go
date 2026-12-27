@@ -168,7 +168,7 @@ func (n *StoreUpperRefNotifier) NotifyRefsModified(
 	modifiedEntryIDs []string,
 ) ([]string, error) {
 	if n == nil || len(modifiedEntryIDs) == 0 {
-		return nil, nil
+		return []string{}, nil
 	}
 	ledger := n.Ledger
 	if ledger == nil {
@@ -189,7 +189,7 @@ func (n *StoreUpperRefNotifier) NotifyRefsModified(
 		}
 	}
 	if len(patterns) == 0 {
-		return nil, nil
+		return []string{}, nil
 	}
 
 	markedSet := make(map[string]struct{})

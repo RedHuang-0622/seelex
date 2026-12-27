@@ -64,7 +64,8 @@ func (p *proxy) forward(payload []byte) ([]byte, error) {
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusAccepted || len(bytes.TrimSpace(body)) == 0 {
-		return nil, nil // notification: no response expected
+		var noResponse []byte
+		return noResponse, nil // notification: no response expected
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("OMEdit MCP returned HTTP %d: %s", resp.StatusCode, truncate(string(body), 300))
@@ -74,7 +75,8 @@ func (p *proxy) forward(payload []byte) ([]byte, error) {
 	if strings.Contains(contentType, "text/event-stream") {
 		body = lastSSEData(body)
 		if body == nil {
-			return nil, nil
+			var noResponse []byte
+			return noResponse, nil // SSE stream carried no data event
 		}
 	}
 	return body, nil

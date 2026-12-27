@@ -25,7 +25,8 @@ var _ apphub.SessionWorkspaceBinder = (*hubWorkspaceBinder)(nil)
 
 func newHubWorkspaceBinder(storePath string) (*hubWorkspaceBinder, error) {
 	if strings.TrimSpace(storePath) == "" {
-		return nil, nil
+		var unwired *hubWorkspaceBinder // 未指定 storePath 时不装配工作区绑定器
+		return unwired, nil
 	}
 	repo, err := storeworkspace.NewRepoWithStore(filepath.Dir(storePath))
 	if err != nil {

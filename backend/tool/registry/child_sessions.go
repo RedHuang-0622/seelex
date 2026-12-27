@@ -419,7 +419,7 @@ func (r *Router) scopedJobSend(ctx context.Context, argsJSON string) (string, er
 // 只在端口存在时动作；端口未装配 = 本角色不管理下级，不是错误。
 func (r *Router) reconcileChildSessions(ctx context.Context) ([]ChildSession, error) {
 	if r == nil || r.deps.ChildSessions == nil {
-		return nil, nil
+		return []ChildSession{}, nil
 	}
 	sessionID := r.sessionKey(ctx)
 	list, err := r.deps.ChildSessions.List(ctx)

@@ -73,7 +73,7 @@ func readRows(path string) ([]Row, error) {
 	handle, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return []Row{}, nil
 		}
 		return nil, fmt.Errorf("memory: 打开账本 %s 失败: %w", path, err)
 	}
@@ -117,7 +117,7 @@ func readRowsForAppend(path string) ([]Row, error) {
 // 报错（静默跳过会让模型读到一份"看起来完整"的错记忆）。
 func decodeRows(path string, data []byte) ([]Row, error) {
 	if len(data) == 0 {
-		return nil, nil
+		return []Row{}, nil
 	}
 	lines := strings.Split(string(data), "\n")
 	rows := make([]Row, 0, len(lines))
@@ -544,7 +544,7 @@ func MarkNeedsRecheck(ctx context.Context, baseDir, scope string, refPrefixOrIDs
 	}
 	patterns := normalizeRefs(refPrefixOrIDs)
 	if len(patterns) == 0 {
-		return nil, nil
+		return []string{}, nil
 	}
 
 	ledger := LedgerPath(base, normalized)

@@ -42,7 +42,8 @@ var _ interface {
 
 func newHubSessionDataDeleter(router hubSessionDeleteRouter, storePath string) (*hubSessionDataDeleter, error) {
 	if router == nil {
-		return nil, nil
+		var unwired *hubSessionDataDeleter // 未开 router 时不装配会话删除器
+		return unwired, nil
 	}
 	workspaces, err := storeworkspace.NewRepoWithStore(filepath.Dir(storePath))
 	if err != nil {

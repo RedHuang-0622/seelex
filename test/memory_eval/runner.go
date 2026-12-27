@@ -826,7 +826,7 @@ func (j *evalJurisdictionChecker) AuthorizedDotsForWorker(_ context.Context, pro
 	if j.isAuthorized(j.dotID, projectID, workerSessionID) {
 		return []consolidate.DotTarget{{DotID: j.dotID, BaseDir: j.dotBaseDir}}, nil
 	}
-	return nil, nil
+	return []consolidate.DotTarget{}, nil
 }
 
 type recordingWarmReplayer struct {

@@ -118,7 +118,8 @@ type transcriptTitleRebuilder struct {
 // 都退回"只读会话头"的旧行为）。
 func newTranscriptTitleRebuilder(router *store.Router, storePath string) (*transcriptTitleRebuilder, error) {
 	if router == nil || strings.TrimSpace(storePath) == "" {
-		return nil, nil
+		var unwired *transcriptTitleRebuilder // 缺少 router 或 storePath 时不装配
+		return unwired, nil
 	}
 	workspaces, err := storeworkspace.NewRepoWithStore(filepath.Dir(storePath))
 	if err != nil {

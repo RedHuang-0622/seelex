@@ -450,7 +450,7 @@ func (s *PointerStore) loadAllLocked(dataRoot string) ([]pointer.Pointer, error)
 	entries, err := os.ReadDir(dotsDir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
+			return []pointer.Pointer{}, nil
 		}
 		return nil, fmt.Errorf("store/dot: scan dots dir: %w", err)
 	}

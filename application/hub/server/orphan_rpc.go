@@ -248,7 +248,7 @@ func (s *Server) openApproval(ctx context.Context, sessionID, decisionID string)
 
 func (s *Server) orphanDispositions(ctx context.Context, sessionID string) ([]apphub.OrphanDisposition, error) {
 	if s == nil || s.opts.OrphanLedger == nil {
-		return nil, nil
+		return []apphub.OrphanDisposition{}, nil
 	}
 	return s.opts.OrphanLedger.ListOrphanDispositions(ctx, sessionID)
 }

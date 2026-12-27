@@ -427,7 +427,7 @@ func (s *Store) append(dataRoot string, row LedgerRow) error {
 func decodeRows(path string) ([]LedgerRow, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return []LedgerRow{}, nil
 	}
 	if err != nil {
 		return nil, err

@@ -302,7 +302,7 @@ func (port SessionPort) Delete(id string) error {
 func (port SessionPort) LoadHistory(id string) ([]contract.EngineMessage, error) {
 	router := port.Manager.Router()
 	if router == nil {
-		return nil, nil
+		return []contract.EngineMessage{}, nil
 	}
 	projectID := port.granular().ResolveProjectForSession(id)
 	history := store.NewDurableHistory(router, id)

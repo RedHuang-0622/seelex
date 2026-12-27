@@ -173,7 +173,8 @@ type registerParent struct {
 // 比拒绝它坏得多（猜错 = 命令路由到别人的会话）。
 func decodeRegisterParent(raw *contracthub.SubsessionIdentity, method string) (*registerParent, *contracthub.ProtocolError) {
 	if raw == nil || raw.IsZero() {
-		return nil, nil
+		var noParent *registerParent // 主宿主无 parent 块
+		return noParent, nil
 	}
 	identity := *raw
 	if strings.TrimSpace(identity.SubID) == "" {

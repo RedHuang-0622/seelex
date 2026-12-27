@@ -128,7 +128,8 @@ func buildLegacyEventReader(storePath string) (apphub.EventLogReader, *store.Sto
 
 func newHubEditForkFromStores(stores *store.Stores, storePath string) (*hubEditFork, error) {
 	if stores == nil || stores.Router == nil {
-		return nil, nil
+		var unwired *hubEditFork // 未开 store 时不装配 edit/fork
+		return unwired, nil
 	}
 	repo, err := storeworkspace.NewRepoWithStore(filepath.Dir(storePath))
 	if err != nil {

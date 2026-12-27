@@ -113,7 +113,8 @@ func (service *Service) assembleConversationTurnComponents() {
 		},
 		AppendNext: func(sessionID string, active bool, promotion applicationconversation.Promotion) (*model.Message, *model.Message) {
 			if !promotion.Promoted {
-				return nil, nil
+				var noUser, noAssistant *model.Message
+				return noUser, noAssistant
 			}
 			userOrigin := model.MessageOriginOf(promotion.UserEvent)
 			mainOrigin := applicationconversation.AssistantMessageOrigin(

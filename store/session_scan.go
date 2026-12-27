@@ -217,7 +217,8 @@ func readSessionTopology(dir string) (json.RawMessage, error) {
 	head, err := storelayout.ReadHeadAt(dir, storelayout.ModuleSessionTopology)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			var absent json.RawMessage // 拓扑表头不存在时返回 nil 载荷，保持 ScannedSession.Topology 为 nil
+			return absent, nil
 		}
 		return nil, err
 	}
@@ -364,7 +365,7 @@ func siblingProjectEventEntries(sessionDir string) ([]EventLogEntry, error) {
 	root := filepath.Dir(projectDir)
 	projects, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return []EventLogEntry{}, nil
 	}
 	if err != nil {
 		return nil, err

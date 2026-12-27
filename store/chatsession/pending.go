@@ -79,7 +79,7 @@ func (s *Store) DrainPendingContext(dataRoot, sessionID string) ([]PendingContex
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return []PendingContextEntry{}, nil
 		}
 		return nil, err
 	}

@@ -176,7 +176,9 @@ func newHubSessionTopology(
 	logf func(format string, args ...any),
 ) (*sessiontopology.Store, *apphub.SessionGraph) {
 	if stores == nil || stores.Layout == nil || rebuilder == nil {
-		return nil, nil
+		var noTopology *sessiontopology.Store
+		var noGraph *apphub.SessionGraph
+		return noTopology, noGraph
 	}
 	// 定位规则不在这里手写：「会话属于哪个项目作用域」由 store 的权威定序回答
 	// （绑定 → 记录自带绑定 → 已知项目里数据实际所在 → 未关联）；目录是否真的
@@ -655,7 +657,8 @@ func resolveLeases(opts HubOptions) (apphub.LeaseArbiter, error) {
 	}
 	storePath := strings.TrimSpace(opts.StorePath)
 	if storePath == "" {
-		return nil, nil
+		var unwired apphub.LeaseArbiter // 未指定 StorePath 时有意保持未装配
+		return unwired, nil
 	}
 	// 与 boot.InitStore 同一口径：epoch 根 = `<filepath.Dir(StorePath)>/sessions-json`，
 	// 即 jsonRepository.root。用 Config.Normalize 求它而不是自己拼字符串：

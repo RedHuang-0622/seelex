@@ -174,12 +174,12 @@ func ComputeHash(p dto.AgentProfile) string {
 // Missing directories return an empty slice without error.
 func LoadDir(dir, origin string) ([]dto.AgentProfile, error) {
 	if strings.TrimSpace(dir) == "" {
-		return nil, nil
+		return []dto.AgentProfile{}, nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return []dto.AgentProfile{}, nil
 		}
 		return nil, err
 	}

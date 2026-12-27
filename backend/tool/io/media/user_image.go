@@ -162,7 +162,9 @@ func (m *SessionMedia) ResolveUserImages(ctx context.Context, sessionID string, 
 		return nil, errors.New("media: 会话存储未装配")
 	}
 	if len(refs) == 0 {
-		return nil, nil
+		// 契约：无图片附件时返回 nil 切片（见 TestResolveUserImagesBuildsMessageMetadata）。
+		var noImages []dto.ComposerImage
+		return noImages, nil
 	}
 	images := make([]dto.ComposerImage, 0, len(refs))
 	seen := make(map[string]struct{}, len(refs))
@@ -194,7 +196,8 @@ func (m *SessionMedia) ResolveUserImages(ctx context.Context, sessionID string, 
 		})
 	}
 	if len(images) == 0 {
-		return nil, nil
+		var noImages []dto.ComposerImage
+		return noImages, nil
 	}
 	return images, nil
 }

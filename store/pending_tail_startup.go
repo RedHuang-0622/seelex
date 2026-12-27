@@ -164,7 +164,7 @@ func flushPendingTails(store *storeEngine) {
 func sessionRootsUnder(root string) ([]string, error) {
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return []string{}, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read data root %q: %w", root, err)

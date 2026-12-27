@@ -182,7 +182,7 @@ func NormalizeGrantOps(ops []string) ([]string, error) {
 // NormalizeGrants 校验并规整整张授权表。
 func NormalizeGrants(owner string, raw map[string][]string) (map[string][]string, error) {
 	if len(raw) == 0 {
-		return nil, nil
+		return map[string][]string{}, nil
 	}
 	owner = strings.TrimSpace(owner)
 	out := make(map[string][]string, len(raw))

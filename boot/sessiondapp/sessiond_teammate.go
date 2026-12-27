@@ -686,7 +686,7 @@ func normalizeTeammatePlugins(names []string) ([]string, error) {
 // （dto.NormalizePermissionGroups 之后仍用同一份）。
 func parsePermissionGroups(raw []string) (map[string]uint8, error) {
 	if len(raw) == 0 {
-		return nil, nil
+		return map[string]uint8{}, nil
 	}
 	groups := make(map[string]uint8, len(raw))
 	for _, item := range raw {

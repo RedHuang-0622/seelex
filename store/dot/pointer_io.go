@@ -13,7 +13,7 @@ import (
 
 func decodePointerRows(path string, data []byte) ([]pointer.Pointer, error) {
 	if len(data) == 0 {
-		return nil, nil
+		return []pointer.Pointer{}, nil
 	}
 	lines := strings.Split(string(data), "\n")
 	rows := make([]pointer.Pointer, 0, len(lines))

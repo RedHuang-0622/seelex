@@ -835,7 +835,9 @@ func (bridge *Bridge) CancelChat(requestID string) (bool, error) {
 // 没有 ref（绝大多数提交）时不做任何媒体调用。
 func (bridge *Bridge) resolveComposerImages(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerImage, error) {
 	if len(refs) == 0 {
-		return nil, nil
+		// 契约：无图提交保持 nil 切片（见 TestBridgeSubmitToSessionResolvesImageRefs）。
+		var noImages []dto.ComposerImage
+		return noImages, nil
 	}
 	media := bridge.composerMedia()
 	if media == nil {
@@ -849,7 +851,9 @@ func (bridge *Bridge) resolveComposerImages(ctx context.Context, sessionID strin
 // 一条指着打不开的文档的消息）；没有 ref 时不做任何媒体调用。
 func (bridge *Bridge) resolveComposerDocuments(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerDocument, error) {
 	if len(refs) == 0 {
-		return nil, nil
+		// 与 resolveComposerImages 同口径：无文档提交保持 nil 切片。
+		var noDocuments []dto.ComposerDocument
+		return noDocuments, nil
 	}
 	media := bridge.composerMedia()
 	if media == nil {

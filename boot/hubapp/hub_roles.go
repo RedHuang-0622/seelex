@@ -61,7 +61,7 @@ func newHubWorkerPluginCatalog(pluginsDir string) *hubWorkerPluginCatalog {
 // InstalledWorkerPlugins 返回当前已安装插件名（空名不参与校验）。
 func (c *hubWorkerPluginCatalog) InstalledWorkerPlugins() ([]string, error) {
 	if c == nil {
-		return nil, nil
+		return []string{}, nil
 	}
 	_, names, _, err := lookupInstalledPlugin(c.pluginsDir, "")
 	if err != nil {

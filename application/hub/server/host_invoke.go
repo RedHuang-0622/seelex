@@ -191,7 +191,8 @@ func hostUnavailableError(err error) bool {
 // encodeInvokeParams 把调用方给的字面参数编成一段 JSON；nil 表示无参。
 func encodeInvokeParams(params any) ([]byte, error) {
 	if params == nil {
-		return nil, nil
+		var noParams []byte // nil 表示无参
+		return noParams, nil
 	}
 	if raw, ok := params.(json.RawMessage); ok {
 		return raw, nil

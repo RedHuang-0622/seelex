@@ -66,7 +66,7 @@ func ListReports(baseDir, scope string, limit int) ([]dto.MemoryConsolidationRep
 	raw, err := storeroot.ReadSharedFile(ReportsPath(baseDir, normalized))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
+			return []dto.MemoryConsolidationReport{}, nil
 		}
 		return nil, fmt.Errorf("memory: 读取收敛报告失败: %w", err)
 	}

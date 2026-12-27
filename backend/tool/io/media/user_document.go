@@ -107,7 +107,9 @@ func (m *SessionMedia) ResolveUserDocuments(ctx context.Context, sessionID strin
 		return nil, errors.New("media: 会话存储未装配")
 	}
 	if len(refs) == 0 {
-		return nil, nil
+		// 契约：无文档附件时返回 nil 切片（见 TestResolveUserDocumentsBuildsMessageMetadata）。
+		var noDocuments []dto.ComposerDocument
+		return noDocuments, nil
 	}
 	documents := make([]dto.ComposerDocument, 0, len(refs))
 	seen := make(map[string]struct{}, len(refs))
@@ -140,7 +142,8 @@ func (m *SessionMedia) ResolveUserDocuments(ctx context.Context, sessionID strin
 		})
 	}
 	if len(documents) == 0 {
-		return nil, nil
+		var noDocuments []dto.ComposerDocument
+		return noDocuments, nil
 	}
 	return documents, nil
 }

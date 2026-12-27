@@ -51,7 +51,7 @@ func (bridge *Bridge) BrowserTabs(sessionID string) ([]dto.BrowserTabSummary, er
 	if bridge.deps.BrowserProjection != nil {
 		return bridge.deps.BrowserProjection.BrowserTabs(bridge.requestContext(), strings.TrimSpace(sessionID))
 	}
-	return nil, nil
+	return []dto.BrowserTabSummary{}, nil
 }
 
 // BrowserFocusExternalWindow 唤起受控浏览器真实窗口到前台供人工接管。

@@ -23,14 +23,14 @@ var _ session_runtime.SessionForkPort = hubForkStore{}
 
 func (store hubForkStore) LoadEventRangeWorkspace(projectID, sessionID string, fromSeq, toSeq uint64) ([]protocol.TranscriptEvent, error) {
 	if store.loadEvents == nil {
-		return nil, nil
+		return []protocol.TranscriptEvent{}, nil
 	}
 	return store.loadEvents(projectID, sessionID, fromSeq, toSeq)
 }
 
 func (store hubForkStore) LoadToolResultsWorkspace(projectID, sessionID string) ([]protocol.ToolResultRecord, error) {
 	if store.loadToolResults == nil {
-		return nil, nil
+		return []protocol.ToolResultRecord{}, nil
 	}
 	return store.loadToolResults(projectID, sessionID)
 }
@@ -44,7 +44,7 @@ func (store hubForkStore) SaveSessionSnapshotWorkspace(projectID, sessionID stri
 
 func (store hubForkStore) LoadContextStateWorkspace(projectID, sessionID string) ([]byte, error) {
 	if store.loadContext == nil {
-		return nil, nil
+		return []byte{}, nil
 	}
 	return store.loadContext(projectID, sessionID)
 }

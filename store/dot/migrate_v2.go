@@ -30,7 +30,7 @@ func MigrateConversationToChatSessions(dataRoot string) ([]string, error) {
 	entries, err := os.ReadDir(dotsRoot)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return []string{}, nil
 		}
 		return nil, err
 	}

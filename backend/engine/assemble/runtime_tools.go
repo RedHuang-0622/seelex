@@ -296,7 +296,7 @@ func (r *Runtime) bumpToolCatalogVersion() {
 // 通过双检版本号保证并发更新不会把旧快照写进缓存。
 func (r *Runtime) allToolsSnapshotReadOnly() ([]Tool, map[string]Tool) {
 	if r == nil || r.registry == nil || r.registry.Registry == nil {
-		return nil, nil
+		return []Tool{}, map[string]Tool{}
 	}
 	ver := r.toolCatalogVersion.Load()
 	r.allToolsCacheMu.RLock()

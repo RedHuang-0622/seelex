@@ -38,7 +38,8 @@ func Search(state State, query string, limit int) ([]Hit, error) {
 func SearchWithOptions(state State, query string, limit int, includeInbox bool) ([]Hit, error) {
 	trimmed := strings.TrimSpace(query)
 	if trimmed == "" {
-		return nil, nil
+		var noHits []Hit // 既有契约：空查询返回 (nil, nil)，见 search_test.go
+		return noHits, nil
 	}
 	if len(trimmed) > MaxQueryBytes {
 		return nil, fmt.Errorf("memory: 检索词太长（%d > %d 字节）", len(trimmed), MaxQueryBytes)
@@ -51,7 +52,8 @@ func SearchWithOptions(state State, query string, limit int, includeInbox bool) 
 	}
 	rawTerms := Tokenize(trimmed)
 	if len(rawTerms) == 0 {
-		return nil, nil
+		var noHits []Hit // 既有契约：无有效词项返回 nil 切片
+		return noHits, nil
 	}
 
 	// 过滤 EN/ZH 轻量停用词；若查询全为停用词则回退原始词项，确保不丢失合法查询。
@@ -87,7 +89,8 @@ func SearchWithOptions(state State, query string, limit int, includeInbox bool) 
 		}
 	}
 	if eligibleCount == 0 {
-		return nil, nil
+		var noHits []Hit // 既有契约：无候选条目返回 nil 切片
+		return noHits, nil
 	}
 
 	var idfStack [32]float64
@@ -115,7 +118,8 @@ func SearchWithOptions(state State, query string, limit int, includeInbox bool) 
 		hits = append(hits, Hit{Entry: *e, Score: score})
 	}
 	if len(hits) == 0 {
-		return nil, nil
+		var noHits []Hit // 既有契约：无命中返回 nil 切片
+		return noHits, nil
 	}
 
 	// 分数降序；同分按 ID 升序——同一个查询在任何一次调用里都得到同一个顺序。
