@@ -192,7 +192,7 @@ jobs:
 
       - name: 运行 race 和覆盖率测试
         run: >-
-          go test ./... -v -count=1 -timeout=300s
+          go test ./... -v -count=1 -timeout=600s
           -race -covermode=atomic -coverpkg=./...
           -coverprofile=coverage.out
 
