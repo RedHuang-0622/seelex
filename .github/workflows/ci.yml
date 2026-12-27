@@ -87,6 +87,7 @@ jobs:
           expected="$(printf '%s\n' \
             'config/README.md' \
             'config/accounts.example.yaml' \
+            'config/im.example.yaml' \
             'config/mcp.example.yaml' \
             'config/search_engine.example.yaml' \
             'config/seele.yaml' \

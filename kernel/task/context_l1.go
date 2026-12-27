@@ -247,6 +247,23 @@ func (coordinator *Coordinator) ForgetContextL1For(sessionID string) {
 	runtime.l1Stats = ContextL1Stats{}
 }
 
+// MutateTaskExecutionFor 在 stateMu 写锁内原地更新指定会话的当前执行纪元字段，
+// 与 ContextUsageFactsFor 等只读快照口保持同一锁同步（调用方如持有 ViewMu，
+// 锁序恒为 ViewMu → stateMu，无反转）。
+func (coordinator *Coordinator) MutateTaskExecutionFor(sessionID string, fn func(*TaskExecutionState)) bool {
+	if fn == nil {
+		return false
+	}
+	coordinator.stateMu.Lock()
+	defer coordinator.stateMu.Unlock()
+	runtime := coordinator.sessionStateLocked(sessionID)
+	if runtime.taskExecution == nil {
+		return false
+	}
+	fn(runtime.taskExecution)
+	return true
+}
+
 // ContextUsageFactsFor 返回上下文用量读面需要的执行态事实（compact seq 与
 // 最近一次真实 usage 的 prompt tokens）。锁内拷贝，活状态指针不外借——与
 // LastContextCompactionFor 同一锁纪律（ports.go 注释：读"最后一次记录"这类

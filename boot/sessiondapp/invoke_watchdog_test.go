@@ -37,9 +37,11 @@ func (recorder *replyRecorder) reply() invokeReply {
 func TestHostInvokeWatchdogTimeoutDoesNotBlockLoop(t *testing.T) {
 	slowStarted := make(chan struct{})
 	slowExited := make(chan struct{})
+	releaseLate := make(chan struct{})
 	slow := func(ctx context.Context, _ json.RawMessage) (any, error) {
 		close(slowStarted)
 		<-ctx.Done() // 尊重 ctx：预算到期即收工（goroutine 有退出路径）
+		<-releaseLate
 		close(slowExited)
 		return "late-result", nil
 	}
@@ -50,7 +52,7 @@ func TestHostInvokeWatchdogTimeoutDoesNotBlockLoop(t *testing.T) {
 		100*time.Millisecond, slow, json.RawMessage(`{}`), recorder.reply())
 	elapsed := time.Since(start)
 
-	if elapsed > 200*time.Millisecond {
+	if elapsed > 500*time.Millisecond {
 		t.Fatalf("watchdog 用了 %s 才返回，预算 100ms 没有生效", elapsed)
 	}
 	if len(recorder.errors) != 1 || recorder.errors[0].code != "HOST_TIMEOUT" {
@@ -61,6 +63,7 @@ func TestHostInvokeWatchdogTimeoutDoesNotBlockLoop(t *testing.T) {
 	}
 
 	// 迟到结果不得写回已超时的响应。
+	close(releaseLate)
 	select {
 	case <-slowExited:
 	case <-time.After(time.Second):

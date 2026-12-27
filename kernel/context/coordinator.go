@@ -1267,31 +1267,45 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	record := model.ContextCompaction{}
 	reason := ""
 	if stateMatched {
-		// 本次压缩后累积上下文的起点前移到新的保留窗口/checkpoint 边界；
-		// 未压缩不动（保留窗口没有变化）。跨回合由 continuationTaskExecutionState
-		// 继承，避免下一回合从 transcript 头部重新累积。
-		if compacting || autonomous {
-			state.ContextRetainedFrom = compressedTo
+		apply := func(locked *task_context.TaskExecutionState) {
+			if locked != state {
+				return
+			}
+			// 本次压缩后累积上下文的起点前移到新的保留窗口/checkpoint 边界；
+			// 未压缩不动（保留窗口没有变化）。跨回合由 continuationTaskExecutionState
+			// 继承，避免下一回合从 transcript 头部重新累积。
+			if compacting || autonomous {
+				locked.ContextRetainedFrom = compressedTo
+			}
+			locked.TokenAudit = model.TokenAudit{
+				Model: runtimeModel, Counter: c.tasks.TokenCounterName(),
+				Budget: budget.Budget, SoftThreshold: budget.SoftThreshold, HardThreshold: budget.HardThreshold,
+				TargetAfterCompaction: budget.TargetAfterCompaction, EstimatedPromptTokens: estimated,
+				ActualPromptTokens: locked.TokenAudit.ActualPromptTokens, UpdatedAt: time.Now(),
+			}
+			// 版本推进在这里落定（上方读数闸把候选版本算好了，但只有这次压缩真的
+			// 发生才写进 state）：拿不到模型读后感的压缩不该在版本史上留痕。
+			if newCheckpoint {
+				locked.ContextVersion = candidateVersion
+				locked.CompactedEpoch = locked.ProgressEpoch
+				checkpoint.Version = candidateVersion
+			}
+			// 自主压缩也开启一个新压缩纪元：checkpoint 版本前进，下一轮达峰判定
+			// 与压缩记录不重复（压缩帧本身是动态尾部，不参与保留前缀）。
+			if autonomous && !newCheckpoint {
+				locked.ContextVersion++
+				locked.CompactedEpoch = locked.ProgressEpoch
+				checkpoint.Version = locked.ContextVersion
+			}
 		}
-		state.TokenAudit = model.TokenAudit{
-			Model: runtimeModel, Counter: c.tasks.TokenCounterName(),
-			Budget: budget.Budget, SoftThreshold: budget.SoftThreshold, HardThreshold: budget.HardThreshold,
-			TargetAfterCompaction: budget.TargetAfterCompaction, EstimatedPromptTokens: estimated,
-			ActualPromptTokens: state.TokenAudit.ActualPromptTokens, UpdatedAt: time.Now(),
+		if mutator, ok := c.tasks.(interface {
+			MutateTaskExecutionFor(string, func(*task_context.TaskExecutionState)) bool
+		}); ok {
+			mutator.MutateTaskExecutionFor(sessionID, apply)
+		} else {
+			apply(state)
 		}
-		// 版本推进在这里落定（上方读数闸把候选版本算好了，但只有这次压缩真的
-		// 发生才写进 state）：拿不到模型读后感的压缩不该在版本史上留痕。
-		if newCheckpoint {
-			state.ContextVersion = candidateVersion
-			state.CompactedEpoch = state.ProgressEpoch
-			checkpoint.Version = candidateVersion
-		}
-		// 自主压缩也开启一个新压缩纪元：checkpoint 版本前进，下一轮达峰判定
-		// 与压缩记录不重复（压缩帧本身是动态尾部，不参与保留前缀）。
 		if autonomous && !newCheckpoint {
-			state.ContextVersion++
-			state.CompactedEpoch = state.ProgressEpoch
-			checkpoint.Version = state.ContextVersion
 			// 进度面跟随同一个版本：判定关取数时自主压缩还没发生，不校正就会
 			// 把进度条对到上一条压缩记录上。
 			progress.setVersion(checkpoint.Version)
