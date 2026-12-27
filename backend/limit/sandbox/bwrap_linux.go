@@ -90,7 +90,11 @@ func (p *bwrapProvider) Start(ctx context.Context, spec dto.SandboxSpec, command
 	// unshare 后共享 net（--share-net 与 unshare-all 冲突），显式拒绝而不是
 	// 静默给一个断网的"all"。
 	if spec.Network == dto.NetworkAll {
-		return nil, fmt.Errorf("sandbox bwrap: 本 provider 不支持 network=all（需要宿主网络的命令请显式关闭 strict）")
+		return nil, &dto.CapabilityError{
+			Provider: string(dto.SandboxProviderBwrap),
+			Required: string(dto.SandboxStrict),
+			Missing:  []string{"network=all（需要宿主网络的命令请显式关闭 strict）"},
+		}
 	}
 	// 环境：clearenv 后按清洗契约重建（基础变量透传 + 凭据清洗 / 显式白名单）。
 	argv = append(argv, "--clearenv")

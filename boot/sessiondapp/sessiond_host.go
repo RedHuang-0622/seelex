@@ -700,7 +700,7 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 	turnCtx, err := h.turnContext(ctx, params)
 	if err == nil {
 		err = h.opts.Turn.RunTurn(turnCtx,
-			h.upid.SessionID, turnID, params.Input.Text,
+			h.Upid().SessionID, turnID, params.Input.Text,
 			func(event contracthub.HostEvent) {
 				if event.At.IsZero() {
 					event.At = h.opts.Now()
@@ -742,7 +742,7 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 		_ = h.publishLive(contracthub.HostEventTurnCompleted, map[string]any{"turn_id": turnID}, 0)
 	}
 	if h.opts.Inflight != nil {
-		if clearErr := h.opts.Inflight.Clear(context.Background(), h.upid.SessionID, turnID); clearErr != nil {
+		if clearErr := h.opts.Inflight.Clear(context.Background(), h.Upid().SessionID, turnID); clearErr != nil {
 			_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] in-flight 标记清理失败: %v\n", clearErr)
 		}
 	}

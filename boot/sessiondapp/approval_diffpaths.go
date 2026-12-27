@@ -100,7 +100,7 @@ func workspaceRelativePathShape(raw string) (string, bool) {
 	if strings.ContainsAny(path, "\x00\n\r") {
 		return "", false
 	}
-	if filepath.IsAbs(path) || strings.HasPrefix(path, "/") {
+	if isAbsolutePathCrossPlatform(path) {
 		return "", false
 	}
 	if strings.Contains(path, "://") {
@@ -113,4 +113,19 @@ func workspaceRelativePathShape(raw string) (string, bool) {
 		}
 	}
 	return path, true
+}
+
+// isAbsolutePathCrossPlatform 跨平台识别绝对路径（Linux 下 filepath.IsAbs 不识别
+// Windows 盘符路径如 `C:\Windows\win.ini` 或 UNC 路径 `\\server\share`）。
+func isAbsolutePathCrossPlatform(path string) bool {
+	if filepath.IsAbs(path) || strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\`) {
+		return true
+	}
+	if len(path) >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/') {
+		c := path[0]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			return true
+		}
+	}
+	return false
 }

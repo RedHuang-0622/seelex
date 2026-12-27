@@ -67,6 +67,16 @@ func writeArtifactPhase(repository *jsonRepository, key Key, results []ToolResul
 	if err := ensureCommitSession(repository, key); err != nil {
 		return err
 	}
+	// 先落盘全部结果文件，再读/发布 metadata-index/toolresult.json（保证 Linux 下
+	// metadata-index 被毒化成普通文件时返回 ENOTDIR 也发生在结果文件写出之后）。
+	for _, result := range results {
+		if err := repository.writeToolResultLocked(key, result); err != nil {
+			return err
+		}
+	}
+	if len(results) == 0 {
+		return nil
+	}
 	refs, err := repository.layout.readToolResultRefs(key)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -76,9 +86,6 @@ func writeArtifactPhase(repository *jsonRepository, key Key, results []ToolResul
 	}
 	changed := false
 	for _, result := range results {
-		if err := repository.writeToolResultLocked(key, result); err != nil {
-			return err
-		}
 		if !containsValue(refs, result.Ref) {
 			refs = append(refs, result.Ref)
 			changed = true
