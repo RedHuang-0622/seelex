@@ -543,6 +543,18 @@ func TestGUIDraftFirstTurnEventsArriveLive(t *testing.T) {
 		if snapshot.Chat.Running {
 			return false, nil
 		}
+		// 显式等待第一回合的 turn.completed 到达渲染层：仅看 snapshot.Chat.Running
+		// 可能早于宿主/板侧清除 busy 位，在 Linux -race 下会导致第二句被 busy 拒收。
+		hasTurnCompleted := false
+		for _, item := range rig.eventsAfter(time.Time{}) {
+			if item.kind == contracthub.HostEventTurnCompleted {
+				hasTurnCompleted = true
+				break
+			}
+		}
+		if !hasTurnCompleted {
+			return false, nil
+		}
 		for _, message := range snapshot.Conversation {
 			if strings.Contains(message.Content, "草稿第一句") {
 				return true, nil

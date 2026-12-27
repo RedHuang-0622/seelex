@@ -204,15 +204,29 @@ func sortStrings(values []string) {
 	}
 }
 
-// sameRoot 比较两个目录是否是同一个工作树根（Windows 大小写不敏感、分隔符归一）。
+// canonicalRoot 规范化目录路径：存在时通过 filepath.EvalSymlinks 解析符号链接与
+// Windows 8.3 短路径（如 RUNNER~1 → runneradmin），否则回退到 filepath.Clean。
+func canonicalRoot(path string) string {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(trimmed); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(trimmed)
+}
+
+// sameRoot 比较两个目录是否是同一个工作树根（解析 8.3 短路径与符号链接，
+// Windows 大小写不敏感、分隔符归一）。
 func sameRoot(a, b string) bool {
-	left := filepath.Clean(strings.TrimSpace(a))
-	right := filepath.Clean(strings.TrimSpace(b))
+	left := canonicalRoot(a)
+	right := canonicalRoot(b)
 	if left == "" || right == "" {
 		return false
 	}
 	if filepath.Separator == '\\' {
-		return strings.EqualFold(left, right)
+		return strings.EqualFold(filepath.ToSlash(left), filepath.ToSlash(right))
 	}
 	return left == right
 }

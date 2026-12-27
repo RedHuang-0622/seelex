@@ -298,10 +298,34 @@ func worktreePathEqual(a, b string) bool {
 	if sameFileIdentity(a, b) {
 		return true
 	}
-	norm := func(p string) string {
-		return strings.TrimRight(filepath.ToSlash(filepath.Clean(p)), "/")
+	return strings.EqualFold(canonicalWorktreePath(a), canonicalWorktreePath(b))
+}
+
+// canonicalWorktreePath 归一化路径并尽可能解析已存在前缀的符号链接与
+// Windows 8.3 短路径（如 RUNNER~1 → runneradmin）。即使叶子目录已被 Prune 删除，
+// 仍可通过父目录解析出一致的长路径。
+func canonicalWorktreePath(p string) string {
+	cleaned := filepath.Clean(p)
+	if cleaned == "" || cleaned == "." {
+		return cleaned
 	}
-	return strings.EqualFold(norm(a), norm(b))
+	cur := cleaned
+	var tail []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return strings.TrimRight(filepath.ToSlash(filepath.Clean(resolved)), "/")
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+	return strings.TrimRight(filepath.ToSlash(cleaned), "/")
 }
 
 // sameFileIdentity 报告两个路径是否指向同一个文件系统对象（任一不存在 → false，

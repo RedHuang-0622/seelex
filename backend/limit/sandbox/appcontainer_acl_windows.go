@@ -24,9 +24,7 @@ var (
 
 	modadvapi32acl            = windows.NewLazySystemDLL("advapi32.dll")
 	procGetNamedSecurityInfoW = modadvapi32acl.NewProc("GetNamedSecurityInfoW")
-	procSetNamedSecurityInfoW = modadvapi32acl.NewProc("SetNamedSecurityInfoW")
 	procConvertSDToStringSDW  = modadvapi32acl.NewProc("ConvertSecurityDescriptorToStringSecurityDescriptorW")
-	procConvertStringSDToSDW  = modadvapi32acl.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
 )
 
 // Win32 常量（ACL 侧；SDK 同值）。
@@ -117,14 +115,15 @@ func grantWorkspaceACE(root string, sid *windows.SID) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer windows.LocalFree(windows.Handle(newSD))
-
-	hr, _, callErr = procSetNamedSecurityInfoW.Call(
-		uintptr(unsafe.Pointer(rootPtr)), uintptr(seFileObject), uintptr(daclSecurityInformation),
-		0, 0, uintptr(unsafe.Pointer(&newSD)), 0,
-	)
-	if hr != 0 {
-		return "", fmt.Errorf("sandbox appcontainer: SetNamedSecurityInfo: hr=0x%x %v", hr, callErr)
+	dacl, _, err := newSD.DACL()
+	if err != nil {
+		return "", fmt.Errorf("sandbox appcontainer: 读取 DACL 失败: %w", err)
+	}
+	if err := windows.SetNamedSecurityInfo(
+		root, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION,
+		nil, nil, dacl, nil,
+	); err != nil {
+		return "", fmt.Errorf("sandbox appcontainer: SetNamedSecurityInfo: %w", err)
 	}
 	return prevSDDL, nil
 }
@@ -135,20 +134,18 @@ func revertWorkspaceACE(root, prevSDDL string) {
 	if prevSDDL == "" {
 		return
 	}
-	rootPtr, err := windows.UTF16PtrFromString(root)
-	if err != nil {
-		return
-	}
 	newSD, sdErr := sddlToSecurityDescriptor(prevSDDL)
 	if sdErr != nil {
 		return
 	}
-	defer windows.LocalFree(windows.Handle(newSD))
-	hr, _, _ := procSetNamedSecurityInfoW.Call(
-		uintptr(unsafe.Pointer(rootPtr)), uintptr(seFileObject), uintptr(daclSecurityInformation),
-		0, 0, uintptr(unsafe.Pointer(&newSD)), 0,
+	dacl, _, err := newSD.DACL()
+	if err != nil {
+		return
+	}
+	_ = windows.SetNamedSecurityInfo(
+		root, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION,
+		nil, nil, dacl, nil,
 	)
-	_ = hr
 }
 
 // insertSDDLACE 把一条 ACE 插进 SDDL 的 DACL 段头部（D:flags 之后、第一个 ACE 之前）。
@@ -165,19 +162,14 @@ func insertSDDLACE(sddl, ace string) (string, bool) {
 	return sddl[:daclIndex+2] + ace + sddl[daclIndex+2:], true
 }
 
-// sddlToSecurityDescriptor 把 SDDL 字符串转回 SD（SetNamedSecurityInfo 的入参）。
-func sddlToSecurityDescriptor(sddl string) (uintptr, error) {
-	sddlPtr, err := windows.UTF16PtrFromString(sddl)
+// sddlToSecurityDescriptor 把 SDDL 字符串转回 Go 堆上的自相对 SD。
+// 原实现调用 ConvertStringSecurityDescriptorToSecurityDescriptorW 时误传了 5 个参数
+// （第 3 个参数 daclSecurityInformation=0x4 被当作 PSECURITY_DESCRIPTOR* 解引用导致崩溃），
+// 且 SetNamedSecurityInfoW 误传了 &newSD 而非 PACL；改用 x/sys/windows 封装。
+func sddlToSecurityDescriptor(sddl string) (*windows.SECURITY_DESCRIPTOR, error) {
+	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
-		return 0, fmt.Errorf("sandbox appcontainer: SDDL 编码失败: %w", err)
-	}
-	var sd uintptr
-	var sdLen uint32
-	if ok, _, callErr := procConvertStringSDToSDW.Call(
-		uintptr(unsafe.Pointer(sddlPtr)), 1, uintptr(daclSecurityInformation),
-		uintptr(unsafe.Pointer(&sd)), uintptr(unsafe.Pointer(&sdLen)),
-	); ok == 0 {
-		return 0, fmt.Errorf("sandbox appcontainer: SDDL→SD: %v", callErr)
+		return nil, fmt.Errorf("sandbox appcontainer: SDDL→SD: %w", err)
 	}
 	return sd, nil
 }

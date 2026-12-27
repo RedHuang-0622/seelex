@@ -15,6 +15,7 @@ package test
 //	GUI_CONTRACT_WIRE_GOLDEN_UPDATE=1 go test ./test -run TestGUIContractWireGolden
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -164,6 +165,7 @@ func assertGoldenJSON(t *testing.T, name string, value any) {
 		t.Fatalf("读 golden %s: %v（再生：GUI_CONTRACT_WIRE_GOLDEN_UPDATE=1 go test ./test -run TestGUIContractWireGolden）",
 			path, readErr)
 	}
+	want = bytes.ReplaceAll(want, []byte("\r\n"), []byte("\n"))
 	if string(want) != string(got) {
 		t.Fatalf("%s 的 wire JSON 与 golden 不一致（M4 迁移必须字节级保形，golden 不许随手再生）：\n--- golden ---\n%s--- 实际 ---\n%s",
 			path, want, got)

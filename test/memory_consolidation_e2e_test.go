@@ -547,12 +547,16 @@ func TestMemoryConsolidationEndToEndPipeline(t *testing.T) {
 		if err != nil {
 			return false
 		}
+		var hasM003, m001Revised bool
 		for _, e := range st.Entries {
-			if e.ID == "m-003" {
-				return true
+			if e.ID == "m-003" && e.ConsolidationID != "" {
+				hasM003 = true
+			}
+			if e.ID == "m-001" && e.Revision >= 1 && e.RevisedBy == "m-003" && strings.Contains(e.Body, "Unix timestamp") {
+				m001Revised = true
 			}
 		}
-		return false
+		return hasM003 && m001Revised
 	}, "phase 3 surgical partial conflict rewrite (m-003 + m-001 revise)")
 
 	ecomAfterRevise, _, err := storememory.LoadWithIndex(projEcomDir, storememory.ScopeProject)
