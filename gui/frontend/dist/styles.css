@@ -6052,6 +6052,26 @@ input[type="checkbox"].ui-switch:disabled {
 @media (max-width: 1160px) {
   .app-shell { grid-template-columns: var(--nav-w, 112px) var(--left-w, 238px) minmax(0, 1fr); }
   .right-panel, #right-divider { display: none; }
+  /* 窄屏（≤1160px，如 862×770）下打开右栏/设置页时降级为覆盖抽屉浮层，避免设置按钮点击后不可见。 */
+  html[data-right-mode="docked"] .right-panel,
+  html[data-right-mode="max"] .right-panel {
+    display: flex !important;
+    position: fixed;
+    top: var(--topbar-h, 48px);
+    right: 0;
+    bottom: 0;
+    width: min(560px, 100vw);
+    max-width: 100vw;
+    z-index: var(--layer-menu);
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+    box-shadow: var(--shadow-lg, -8px 0 32px rgba(0, 0, 0, 0.22));
+  }
+  html[data-right-mode="max"] .right-panel {
+    left: 0;
+    width: 100vw;
+    border-left: 0;
+  }
 }
 
 @media (max-width: 780px) {
@@ -11672,6 +11692,8 @@ html[data-workspace-mode="dots"] .empty-state-dots { display: flex; }
   border-bottom: 1px solid var(--border-hairline);
 }
 .dot-workbench-picker:empty { display: none; }
+/* 切回聊天/任务列表时立即隐藏 Dot 工作台面板，防止退场动画期间「新建 Dot 开始工作台对话」残影。 */
+html:not([data-left-page="dots"]):not([data-left-page="contacts"]) #left-page-dots { display: none !important; }
 .dot-workbench-pill {
   display: inline-flex;
   align-items: center;

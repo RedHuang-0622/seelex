@@ -28,6 +28,7 @@ package registry
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
@@ -168,6 +169,18 @@ func (state *PermissionGate) judgeEnv(sessionID string, delegated bool) defaultp
 				// 路径解析失败（越界 / 无法落到项目根）就是宿主的逃逸证据：
 				// 不猜"大概在里面"，直接交给 Judge 的 escapes 分支拒绝。
 				env.Escapes = true
+			} else if decl.Effect&defaultpolicy.FSWrite != 0 && len(targets) > 0 && state.allowsUnboundAbsolute(ctx) {
+				// 无工作区（仅 fallback 沙箱）会话的显式绝对路径写操作：
+				// 将各目标的父目录纳入本次判定根，交由正常审批策略（confirm 弹窗/auto_high/plan）裁决，
+				// 避免在 Judge 阶段误报 outside_roots；显式绑定项目不会进入本分支。
+				roots := make([]string, 0, len(env.Roots)+len(targets))
+				roots = append(roots, env.Roots...)
+				for _, target := range targets {
+					if filepath.IsAbs(target) {
+						roots = append(roots, filepath.Dir(target))
+					}
+				}
+				env.Roots = roots
 			}
 		}
 		return env
@@ -279,6 +292,19 @@ func (state *PermissionGate) knobsFor(ctx context.Context, sessionID string, del
 //
 // 未接线（Paths == nil）时返回空：Judge 对"声明了写目标但没有任何可写根"的调用
 // fail-closed（deny），绝不把"不知道根在哪"读成"随便写"。
+func (state *PermissionGate) allowsUnboundAbsolute(ctx context.Context) bool {
+	if state == nil {
+		return false
+	}
+	state.mu.RLock()
+	paths := state.Paths
+	state.mu.RUnlock()
+	if paths == nil || paths.AllowUnboundAbsolute == nil {
+		return false
+	}
+	return paths.AllowUnboundAbsolute(ctx)
+}
+
 func (state *PermissionGate) writableRoots(ctx context.Context) []string {
 	state.mu.RLock()
 	paths := state.Paths

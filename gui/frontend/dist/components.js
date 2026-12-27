@@ -445,11 +445,26 @@ export function buildConversationItems(messages = [], options = {}) {
         continue;
       }
     }
+    const isAssistantLead = !isOutput &&
+      String(message.role || "").trim().toLowerCase() === "assistant" &&
+      String(message.content || "").trim() !== "";
     // tool.id 是框架调用身份。旧快照可能同时含 live start 与冷加载 start；
     // 同身份只保留第一条可见行，等待 result 合并，不把重复 start 计入工具域。
     if (!isOutput && tool.id && pendingByID.has(tool.id)) {
       const existing = pendingByID.get(tool.id);
       existing.input = existing.input || tool.arguments || "";
+      if (isAssistantLead && !existing._leadEmitted) {
+        const idx = items.indexOf(existing);
+        const leadItem = {
+          kind: "message",
+          key: `message:${message.id || messageIndex}:lead`,
+          messageID: String(message.id || ""),
+          message: { ...message, tool: undefined }
+        };
+        if (idx >= 0) items.splice(idx, 0, leadItem);
+        else items.push(leadItem);
+        existing._leadEmitted = true;
+      }
       if (!existing.outputAttached) {
         existing.status = tool.status || "pending";
         existing.duration = tool.duration || existing.duration;
@@ -474,8 +489,17 @@ export function buildConversationItems(messages = [], options = {}) {
       outputAttached: isOutput || Boolean(tool.result || tool.error),
       resultRef: tool.result_ref || "",
       truncated: Boolean(tool.truncated),
-      totalChars: Number(tool.total_chars) || 0
+      totalChars: Number(tool.total_chars) || 0,
+      _leadEmitted: isAssistantLead
     };
+    if (isAssistantLead) {
+      items.push({
+        kind: "message",
+        key: `message:${message.id || messageIndex}:lead`,
+        messageID: String(message.id || ""),
+        message: { ...message, tool: undefined }
+      });
+    }
     items.push(item);
     if (item.id) pendingByID.set(item.id, item);
   }

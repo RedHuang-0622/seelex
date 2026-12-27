@@ -152,6 +152,11 @@ func (view *View) AppendAssistantDelta(
 
 	for index := len(view.Conversation) - 1; index >= 0; index-- {
 		msg := &view.Conversation[index]
+		// 工具边界或用户行之后的新一轮 LLM 文本不得倒灌合并进工具前的旧 assistant 行；
+		// 返回空 messageID 由调用方在尾部新建一条独立的 assistant 消息行。
+		if msg.Tool != nil || msg.Role == "tool" || msg.Role == "tool_result" || msg.Role == "user" {
+			break
+		}
 		if msg.Role == "assistant" && msg.Tool == nil {
 			if msg.ID == view.streamMsgID &&
 				len(view.streamBuf) > 0 &&

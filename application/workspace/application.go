@@ -116,7 +116,7 @@ func (application *Application) Diff(repo string, query dto.WorkspaceDiffQuery) 
 	if !ok {
 		return dto.WorkspaceDiffResult{
 			Diffs: []dto.WorkspaceDiffFile{},
-			Error: "worktree: workspace backend does not support diff",
+			Error: "当前工作区未启用 Git 仓库 diff，暂无法生成补丁预览（仍可正常编辑文件）",
 		}, nil
 	}
 	return diffPort.GitDiff(root, query)

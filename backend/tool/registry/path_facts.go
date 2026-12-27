@@ -88,6 +88,9 @@ type PathFacts struct {
 	Roots func(ctx context.Context) []string
 	// Resolve 把一个入参路径解析成绝对路径（与工具 handler 同一实现）。
 	Resolve func(ctx context.Context, path string, forWrite bool) (string, error)
+	// AllowUnboundAbsolute 报告当前调用是否处于「未显式绑定用户项目（仅 fallback 沙箱）」的会话中，
+	// 允许显式绝对路径进入正常权限审批流程（confirm 弹窗 / 拒绝），不报 outside_roots。
+	AllowUnboundAbsolute func(ctx context.Context) bool
 }
 
 // PathFactsFor 从工具 Deps 构造权限门的路径事实（唯一构造入口）。
@@ -107,6 +110,12 @@ func PathFactsFor(deps Deps) *PathFacts {
 				return "", fmt.Errorf("权限判定：路径解析未装配 ProjectScope")
 			}
 			return resolveScopedPath(deps, ctx, path, forWrite)
+		},
+		AllowUnboundAbsolute: func(ctx context.Context) bool {
+			if scope, ok := dto.SceneScopeFromContext(ctx); ok && scope.SceneID != "" && scope.WorkspaceID != "" {
+				return false
+			}
+			return deps.ProjectScope != nil && deps.ProjectScope.IsFallbackFor(scopeKeyFor(deps, ctx))
 		},
 	}
 }

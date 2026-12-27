@@ -19,6 +19,19 @@ func TestProjectScopeResolvesOnlyInsideBoundRoot(t *testing.T) {
 	if _, err := scope.ResolveRead("marker.txt"); err == nil {
 		t.Fatal("unbound scope must fail closed")
 	}
+	if _, err := scope.ResolveWrite("marker.txt"); err == nil {
+		t.Fatal("unbound scope write with relative path must fail closed")
+	}
+	absOutside := filepath.Join(t.TempDir(), "global-edit.txt")
+	if resolved, err := scope.ResolveWrite(absOutside); err != nil || resolved != filepath.Clean(absOutside) {
+		t.Fatalf("unbound scope write with absolute path should succeed: resolved=%q err=%v", resolved, err)
+	}
+	if err := os.WriteFile(absOutside, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if resolved, err := scope.ResolveRead(absOutside); err != nil || resolved != filepath.Clean(absOutside) {
+		t.Fatalf("unbound scope read with absolute path should succeed: resolved=%q err=%v", resolved, err)
+	}
 	if err := scope.Bind(root); err != nil {
 		t.Fatal(err)
 	}

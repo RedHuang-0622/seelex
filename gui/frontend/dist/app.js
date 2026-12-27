@@ -6073,7 +6073,8 @@ async function onInteractionOptionClick(event) {
   setInteractionOptionsDisabled(true);
   try {
     await invoke("ResolveInteraction", interaction.id, button.dataset.option);
-    await refresh({ scroll: false });
+    // 审批通过后允许跟随尾部（mode="auto"）：用户未主动上滑锁定历史时自动滚到底部看新回复。
+    await refresh({ scroll: true });
     // 成功不在这里解锁：快照尚未收走同一张卡时再点会重复提交；锁随
     // renderInteraction 收到不同 id / null 释放。但"卡永远不结案"不能变成永久
     // 死锁——兜底时钟到点仍在同一张卡上，就解锁并如实写"已提交，尚未结案"。

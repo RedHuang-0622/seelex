@@ -167,6 +167,21 @@ func (runtime *StreamRuntime) AppendVisibleDelta(requestID, chunk string) {
 		runtime.deps.Core.ViewMu.Unlock()
 		return
 	}
+	if messageID == "" {
+		origin := protocol.MessageOrigin{
+			RoleName:      runtime.deps.View.TurnRoleNameLocked(sessionID),
+			RoleSessionID: sessionID,
+			RoundID:       runtime.deps.RoleRoundFor(sessionID),
+			TurnID:        requestID,
+		}
+		created := runtime.deps.View.AppendMessageWithOriginLockedFor(sessionID, "assistant", chunk, nil, origin)
+		revision := runtime.deps.View.BumpLocked()
+		runtime.deps.Core.ViewMu.Unlock()
+		if created != nil {
+			runtime.deps.PublishSessionEvent(event.EventMessageAdded, revision, requestID, sessionID, *created)
+		}
+		return
+	}
 	runtime.deps.View.MirrorActiveMessageContentLocked(sessionID, messageID, updatedContent)
 	revision := runtime.deps.View.BumpLocked()
 	runtime.deps.Core.ViewMu.Unlock()
@@ -186,7 +201,23 @@ func (runtime *StreamRuntime) appendVisibleDeltaBackground(unit *sessionstate.Se
 		viewstate.DurableConversationCount,
 		true,
 	)
-	if browsing || messageID == "" {
+	if browsing {
+		return
+	}
+	if messageID == "" {
+		runtime.deps.Core.ViewMu.Lock()
+		origin := protocol.MessageOrigin{
+			RoleName:      runtime.deps.View.TurnRoleNameLocked(sessionID),
+			RoleSessionID: sessionID,
+			RoundID:       runtime.deps.RoleRoundFor(sessionID),
+			TurnID:        requestID,
+		}
+		created := runtime.deps.View.AppendMessageWithOriginLockedFor(sessionID, "assistant", chunk, nil, origin)
+		revision = runtime.deps.View.BumpLocked()
+		runtime.deps.Core.ViewMu.Unlock()
+		if created != nil {
+			runtime.deps.PublishSessionEvent(event.EventMessageAdded, revision, requestID, sessionID, *created)
+		}
 		return
 	}
 	runtime.deps.PublishSessionEvent(event.EventMessageDelta, revision, requestID, sessionID, event.MessageDelta{MessageID: messageID, Delta: chunk})

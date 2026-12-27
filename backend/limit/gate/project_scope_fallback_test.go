@@ -101,3 +101,32 @@ func TestUnboundFallbackSourceErrorFailsClosed(t *testing.T) {
 		t.Fatalf("错误应带回退上下文，实际 %v", err)
 	}
 }
+
+// 无工作区（仅 fallback 沙箱）的会话允许显式绝对路径读写；
+// 已显式 BindFor 的项目根仍严格拦截越界绝对路径。
+func TestUnboundFallbackAllowsAbsolutePathsAndExplicitBindStillBlocks(t *testing.T) {
+	sandboxRoot := t.TempDir()
+	explicitRoot := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "unbound_test.txt")
+
+	scope := NewProjectScope()
+	scope.SetUnboundFallback(func(sessionKey string) (string, error) {
+		dir := filepath.Join(sandboxRoot, sessionKey)
+		return dir, os.MkdirAll(dir, 0o755)
+	})
+	if err := scope.BindFor("s-explicit", explicitRoot); err != nil {
+		t.Fatalf("BindFor s-explicit: %v", err)
+	}
+	if _, err := scope.ResolveWriteFor("s-explicit", outside); err == nil {
+		t.Fatalf("explicitly bound project must reject outside absolute write")
+	}
+	if resolved, err := scope.ResolveWriteFor("s-unbound", outside); err != nil || resolved != filepath.Clean(outside) {
+		t.Fatalf("unbound fallback session should allow absolute write: resolved=%q err=%v", resolved, err)
+	}
+	if err := os.WriteFile(outside, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if resolved, err := scope.ResolveReadFor("s-unbound", outside); err != nil || resolved != filepath.Clean(outside) {
+		t.Fatalf("unbound fallback session should allow absolute read: resolved=%q err=%v", resolved, err)
+	}
+}

@@ -439,3 +439,25 @@ func TestViewDurableCountCacheAndAppendAssistantDelta(t *testing.T) {
 		t.Fatalf("previous snapshot string corrupted after fresh append: len=%d", len(prevContent))
 	}
 }
+
+func TestAppendAssistantDeltaStopsAtToolBoundary(t *testing.T) {
+	view := &View{
+		Conversation: []model.Message{
+			{ID: "u-1", Role: "user", Content: "check"},
+			{ID: "a-1", Role: "assistant", Content: "checking first"},
+			{ID: "t-1", Role: "tool", Tool: &model.ToolCall{ID: "c1", Name: "bash"}},
+			{ID: "r-1", Role: "tool_result", Content: "ok", Tool: &model.ToolCall{ID: "c1", Name: "bash"}},
+		},
+		TotalMessages: 2,
+	}
+	msgID, content, _, browsing := view.AppendAssistantDelta("final summary", model.DurableConversationCount, false)
+	if browsing {
+		t.Fatalf("unexpected browsing=true")
+	}
+	if msgID != "" {
+		t.Fatalf("expected AppendAssistantDelta to stop at tool boundary (msgID=\"\"), got msgID=%q content=%q", msgID, content)
+	}
+	if view.Conversation[1].Content != "checking first" {
+		t.Fatalf("pre-tool assistant row was corrupted: %q", view.Conversation[1].Content)
+	}
+}

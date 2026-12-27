@@ -31,10 +31,12 @@ type ProjectScope struct {
 }
 
 // scopeRoot 是一个已解析的项目根（原始绝对路径 + 真实路径，后者用于
-// symlink 越界判定）。
+// symlink 越界判定）。isFallback 标记该根是由 UnboundFallback 惰性绑定的
+// 无工作区沙箱目录（用户未显式绑定项目）。
 type scopeRoot struct {
-	root     string
-	realRoot string
+	root       string
+	realRoot   string
+	isFallback bool
 }
 
 // DefaultScopeKey 是进程默认根（当前视图会话）的会话键。
@@ -61,6 +63,10 @@ func (scope *ProjectScope) Bind(rootPath string) error {
 // 覆盖（切项目/恢复会话），不同键互不影响——这是"后台会话不再借用视图会话
 // 项目根"的落点。
 func (scope *ProjectScope) BindFor(sessionKey, rootPath string) error {
+	return scope.bindFor(sessionKey, rootPath, false)
+}
+
+func (scope *ProjectScope) bindFor(sessionKey, rootPath string, isFallback bool) error {
 	rootPath = strings.TrimSpace(rootPath)
 	if rootPath == "" {
 		return fmt.Errorf("project scope: root path is required")
@@ -80,7 +86,7 @@ func (scope *ProjectScope) BindFor(sessionKey, rootPath string) error {
 	if err != nil {
 		return fmt.Errorf("project scope: resolve root links: %w", err)
 	}
-	resolved := scopeRoot{root: filepath.Clean(absPath), realRoot: filepath.Clean(realRoot)}
+	resolved := scopeRoot{root: filepath.Clean(absPath), realRoot: filepath.Clean(realRoot), isFallback: isFallback}
 	scope.mu.Lock()
 	if scope.roots == nil {
 		scope.roots = make(map[string]scopeRoot)
@@ -123,6 +129,20 @@ func (scope *ProjectScope) UnbindFor(sessionKey string) {
 
 func (scope *ProjectScope) Root() string {
 	return scope.RootFor(DefaultScopeKey)
+}
+
+// IsFallbackFor 报告指定会话键当前是否仅绑定在 UnboundFallback 沙箱根上（未显式绑定用户项目）。
+func (scope *ProjectScope) IsFallbackFor(sessionKey string) bool {
+	if scope == nil {
+		return false
+	}
+	scope.mu.RLock()
+	defer scope.mu.RUnlock()
+	resolved, ok := scope.roots[sessionKey]
+	if !ok {
+		resolved, ok = scope.roots[DefaultScopeKey]
+	}
+	return ok && resolved.isFallback
 }
 
 // RootFor 返回指定会话键的项目根；该键未绑定时回退进程默认根（未绑定同样
@@ -193,9 +213,17 @@ func (scope *ProjectScope) ResolveRead(path string) (string, error) {
 // junction（mount point），读路径过去只是被 EvalSymlinks 的解析错误"歪打正着"拦下；
 // 现在读/写共用同一份逐段检测，junction 的拦截理由与 symlink 一致（形态不一致 = 逃逸面）。
 func (scope *ProjectScope) ResolveReadFor(sessionKey, path string) (string, error) {
-	root, realRoot, err := scope.rootsFor(sessionKey)
+	root, realRoot, isFallback, err := scope.rootsForWithFallback(sessionKey)
 	if err != nil {
-		return "", err
+		if resolved, handled, absErr := resolveUnboundAbsolutePath(err, path, false); handled {
+			return resolved, absErr
+		}
+		return "", explainUnboundRelativePath(err, path)
+	}
+	if isFallback {
+		if resolved, handled, absErr := resolveUnboundAbsolutePath(errUnboundSession, path, false); handled {
+			return resolved, absErr
+		}
 	}
 	candidate, err := resolveInside(root, path)
 	if err != nil {
@@ -227,9 +255,17 @@ func (scope *ProjectScope) ResolveWrite(path string) (string, error) {
 // junction，过去"最近存在祖先 = junction 本身"会原样通过 withinRoot——工具可经
 // junction 写越界文件（红测 project_scope_junction_test.go 抓到）。
 func (scope *ProjectScope) ResolveWriteFor(sessionKey, path string) (string, error) {
-	root, realRoot, err := scope.rootsFor(sessionKey)
+	root, realRoot, isFallback, err := scope.rootsForWithFallback(sessionKey)
 	if err != nil {
-		return "", err
+		if resolved, handled, absErr := resolveUnboundAbsolutePath(err, path, true); handled {
+			return resolved, absErr
+		}
+		return "", explainUnboundRelativePath(err, path)
+	}
+	if isFallback {
+		if resolved, handled, absErr := resolveUnboundAbsolutePath(errUnboundSession, path, true); handled {
+			return resolved, absErr
+		}
 	}
 	candidate, err := resolveInside(root, path)
 	if err != nil {
@@ -277,7 +313,14 @@ func (scope *ProjectScope) ResolveWorkdirFor(sessionKey, path string) (string, e
 // 与未声明会话键的调用面保持原语义）；两者都没有时若装配层注册了未绑定回退
 // 来源，则解析该会话的沙箱工作目录并自动绑定（惰性一次，此后走正常绑定读数）；
 // 来源未注册或解析失败维持 fail closed。
+var errUnboundSession = fmt.Errorf("project scope: no project is bound to this session")
+
 func (scope *ProjectScope) rootsFor(sessionKey string) (string, string, error) {
+	root, realRoot, _, err := scope.rootsForWithFallback(sessionKey)
+	return root, realRoot, err
+}
+
+func (scope *ProjectScope) rootsForWithFallback(sessionKey string) (string, string, bool, error) {
 	scope.mu.RLock()
 	resolved, ok := scope.roots[sessionKey]
 	if !ok {
@@ -285,26 +328,58 @@ func (scope *ProjectScope) rootsFor(sessionKey string) (string, string, error) {
 	}
 	scope.mu.RUnlock()
 	if ok {
-		return resolved.root, resolved.realRoot, nil
+		return resolved.root, resolved.realRoot, resolved.isFallback, nil
 	}
 	// 未绑定：回退来源（权限允许即可用；回退根 = 会话级沙箱，保持路径围栏）
 	if scope.unboundFallback != nil {
 		path, err := scope.unboundFallback(sessionKey)
 		if err != nil {
-			return "", "", fmt.Errorf("project scope: resolve unbound fallback root: %w", err)
+			return "", "", false, fmt.Errorf("project scope: resolve unbound fallback root: %w", err)
 		}
-		if err := scope.BindFor(sessionKey, path); err != nil {
-			return "", "", fmt.Errorf("project scope: bind unbound fallback root: %w", err)
+		if err := scope.bindFor(sessionKey, path, true); err != nil {
+			return "", "", false, fmt.Errorf("project scope: bind unbound fallback root: %w", err)
 		}
 		scope.mu.RLock()
 		defer scope.mu.RUnlock()
 		resolved, ok = scope.roots[sessionKey]
 		if !ok {
-			return "", "", fmt.Errorf("project scope: unbound fallback root did not bind for %q", sessionKey)
+			return "", "", false, fmt.Errorf("project scope: unbound fallback root did not bind for %q", sessionKey)
 		}
-		return resolved.root, resolved.realRoot, nil
+		return resolved.root, resolved.realRoot, resolved.isFallback, nil
 	}
-	return "", "", fmt.Errorf("project scope: no project is bound to this session")
+	return "", "", false, errUnboundSession
+}
+
+// resolveUnboundAbsolutePath 按产品裁决放行「无工作区任务」下的显式绝对路径读写：
+// 仍保留基础存在性与规范化校验；相对路径继续拒绝并提示改用绝对路径。
+// 已绑定工作区的会话不会进入本分支（withinRoot / symlink / junction 防逃逸不变）。
+func resolveUnboundAbsolutePath(err error, rawPath string, forWrite bool) (string, bool, error) {
+	if err == nil || !strings.Contains(err.Error(), "no project is bound to this session") {
+		return "", false, nil
+	}
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" || !filepath.IsAbs(trimmed) {
+		return "", false, nil
+	}
+	absPath, absErr := filepath.Abs(trimmed)
+	if absErr != nil {
+		return "", true, fmt.Errorf("project scope: resolve absolute path %q: %w", rawPath, absErr)
+	}
+	absPath = filepath.Clean(absPath)
+	if !forWrite {
+		if _, evalErr := filepath.EvalSymlinks(absPath); evalErr != nil {
+			return "", true, fmt.Errorf("project scope: resolve %q: %w", rawPath, evalErr)
+		}
+	}
+	return absPath, true, nil
+}
+
+func explainUnboundRelativePath(err error, rawPath string) error {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed != "" && !filepath.IsAbs(trimmed) && strings.Contains(err.Error(), "no project is bound to this session") {
+		return fmt.Errorf("无工作区任务请使用绝对路径（当前收到相对路径 %q）: %w", rawPath, err)
+	}
+	return err
 }
 
 func resolveInside(root, rawPath string) (string, error) {

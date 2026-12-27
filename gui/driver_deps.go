@@ -1740,6 +1740,14 @@ func findPrecedingEmptyAssistantSlot(merged []protocol.Message, unmatchedEmpty m
 
 func mergeMatchedProjectedRow(rich, page protocol.Message) protocol.Message {
 	out := withProjectedIdentity(rich, page)
+	// 富视图的空占位行不得覆盖已落盘的非空正文/思考（同进程刷新时若 ID 对上空占位，
+	// 会把最终 assistant 回复抹成空串并被前端与轨迹页过滤掉）。
+	if strings.TrimSpace(out.Content) == "" && strings.TrimSpace(page.Content) != "" {
+		out.Content = page.Content
+	}
+	if strings.TrimSpace(out.ReasoningContent) == "" && strings.TrimSpace(page.ReasoningContent) != "" {
+		out.ReasoningContent = page.ReasoningContent
+	}
 	if page.Tool != nil && page.Tool.Arguments != "" && (out.Tool == nil || out.Tool.Arguments == "") {
 		if out.Tool == nil {
 			toolCopy := *page.Tool
