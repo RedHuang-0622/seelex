@@ -13,6 +13,7 @@
 #   hub       → dist/bin/seelex-hub.exe       ./infra/hub
 #   sessiond  → dist/bin/seelex-sessiond.exe  ./infra/sessiond
 #   dot-sessiond → dist/bin/seelex-dot-sessiond.exe  ./infra/dot-sessiond（v30 D8）
+#   memoryd      → dist/bin/seelex-memoryd.exe       ./infra/memoryd（Memory System v2）
 #   gui       → dist/bin/seelex_gui.exe       ./infra/gui（回滚：SEELEX_GUI_BUILD_PACKAGE=.），tags=gui,desktop,production
 #   gui-web   → dist/bin/seelex_gui_web.exe   ./infra/gui-web（纯 Go Web Dev Host，零 CGO）
 #   startup   → dist/bin/seelex_{gui,tui}_split.exe
@@ -136,6 +137,7 @@ declare -A JOB_PKG=(
   [hub]="./infra/hub"
   [sessiond]="./infra/sessiond"
   [dot-sessiond]="./infra/dot-sessiond"
+  [memoryd]="./infra/memoryd"
   [gui]="./infra/gui"
   [gui-web]="./infra/gui-web"
   [startup]="./infra/startup-launcher"
@@ -146,6 +148,7 @@ declare -A JOB_TAGS=(
   [hub]=""
   [sessiond]=""
   [dot-sessiond]=""
+  [memoryd]=""
   [gui]="gui,desktop,production"
   [gui-web]=""
   [startup]=""
@@ -165,7 +168,7 @@ fallback_jobs() {
     esac
   done <<<"$changed"
   if ((has_other)); then
-    printf "launcher tui hub sessiond dot-sessiond gui gui-web startup"
+    printf "launcher tui hub sessiond dot-sessiond memoryd gui gui-web startup"
     return
   fi
   local out=""
@@ -178,7 +181,7 @@ fallback_jobs() {
 affected=""
 
 if ((need_all)); then
-  affected="launcher tui hub sessiond dot-sessiond gui gui-web startup"
+  affected="launcher tui hub sessiond dot-sessiond memoryd gui gui-web startup"
 elif [[ -z "$GO_BIN" ]]; then
   echo "[build-jobs] 没有 go，退化为按路径判定（判不准就判全部）" >&2
   affected="$(fallback_jobs)"
@@ -225,10 +228,10 @@ elif [[ -n "$go_files" ]]; then
 
   if ((unmapped)); then
     echo "[build-jobs] 有改动文件落在非 Go 包目录，按全部产物处理" >&2
-    affected="launcher tui hub sessiond dot-sessiond gui gui-web startup"
+    affected="launcher tui hub sessiond dot-sessiond memoryd gui gui-web startup"
   else
     # 每个 job 的依赖集合 ∩ 改动包
-    for job in launcher tui hub sessiond dot-sessiond gui gui-web startup; do
+    for job in launcher tui hub sessiond dot-sessiond memoryd gui gui-web startup; do
       pkg="${JOB_PKG[$job]}"
       tags="${JOB_TAGS[$job]}"
       deps="$("$GO_BIN" list -deps -e -tags "$tags" -f '{{.ImportPath}}' "$pkg" 2>/dev/null || true)"
@@ -298,7 +301,7 @@ sync_guidev() {
   fi
   mkdir -p "$dest/bin"
   local name src target
-  for name in seelex_tui seelex-hub seelex-sessiond seelex-dot-sessiond seelex_gui seelex_gui_web; do
+  for name in seelex_tui seelex-hub seelex-sessiond seelex-dot-sessiond seelex-memoryd seelex_gui seelex_gui_web; do
     src="$ROOT/dist/bin/$name.exe"
     [[ -f "$src" ]] || continue
     target="$dest/bin/$name.exe"

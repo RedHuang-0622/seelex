@@ -58,6 +58,10 @@ func run() error {
 			Out:     os.Stdout,
 		})
 	}
+	if _, err := startup.ParsePermissionProfile(launchFlags.PermissionMode); err != nil {
+		fmt.Fprintf(os.Stderr, "✖ 非法 -permission=%s\n", err)
+		os.Exit(2)
+	}
 	// P2 修复：TUI 终端循环跑在 tea.WithAltScreen() 下，日志 Out 直写 stderr 会
 	// 与已画帧共用终端缓冲，流式回合期间帧底被滚动日志持续冲掉。TUI 产物链路
 	// 的全部日志 Out（驱动帧日志 + hub/sessiond 子进程输出）落数据根下的

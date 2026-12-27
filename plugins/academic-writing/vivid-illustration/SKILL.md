@@ -1,6 +1,7 @@
 ---
 name: vivid-illustration-skill
 description: 科研与数学建模绘图总入口，按任务分派到独立的数据图或架构图子 Skill；支持完整图集规划、数据模板适配、SVG 架构设计及可编辑 PPTX 交付。
+runtime: prompt
 ---
 
 # Vivid Illustration Skill · 绘图总入口

@@ -22,7 +22,7 @@ func TestAssembleHubTopologyPersistsAndRestoresRoutes(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = stores.Router.Close() })
 
-	router, logReader, viewLeases := assembleHubTopology(storePath, stores, time.Now)
+	router, logReader, viewLeases := assembleHubTopology(storePath, newHubEventRangeBackend(stores), time.Now)
 	if router == nil || logReader == nil || viewLeases == nil {
 		t.Fatal("assembleHubTopology must wire router, logReader, and viewLeases")
 	}
@@ -47,7 +47,7 @@ func TestAssembleHubTopologyPersistsAndRestoresRoutes(t *testing.T) {
 	}
 
 	// 模拟重启冷恢复：重新装配应从磁盘还原 DomainSwarm 与边。
-	router2, _, leases2 := assembleHubTopology(storePath, stores, time.Now)
+	router2, _, leases2 := assembleHubTopology(storePath, newHubEventRangeBackend(stores), time.Now)
 	ego := router2.ProjectEgo("worker-gw")
 	if len(ego.Outbound) != 1 || ego.Outbound[0].ToNodeID != "sub-1" {
 		t.Fatalf("cold-restored ego outbound = %+v, want [worker-gw->sub-1]", ego.Outbound)

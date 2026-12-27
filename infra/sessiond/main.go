@@ -190,10 +190,7 @@ func usage(fs *flag.FlagSet) func() {
   --spec=<path>              以上全部的打包形式（JSON）；与单参数同时出现时以它为准
 
 退出码:
-  0 正常 / 2 参数或装配错误 / 3 运行时未接线（P0 骨架期）
-
-说明:
-  P0 只交付入口骨架；宿主主循环与 subsession 装配随 P2（wi-p2-host / wi-p2-sub）接线。
+  0 正常 / 2 参数或装配错误 / 3 运行时未接线
 `)
 	}
 }

@@ -144,7 +144,7 @@ func usage(fs *flag.FlagSet) func() {
 
 自检:
   --version        打印两行：Version（与 seelex_tui/seelex_gui 同源）与协议版本
-  --health         打印本进程自检 JSON（不抢锁、不写 endpoint；P1 仍 status=degraded）
+  --health         打印本进程自检 JSON（不抢锁、不写 endpoint）
   --help           打印本帮助后退出
 
 运行:
@@ -163,10 +163,9 @@ func usage(fs *flag.FlagSet) func() {
   0 正常 / 2 参数或装配错误 / 3 运行时未接线 / 4 本机已有另一个 hub（未改动 endpoint）
 
 说明:
-  P1 已接线：单实例锁、endpoint 发现、hello 握手、session.list / session.create /
-  board.state，以及 host.register / host.heartbeat / host.event.publish / host.deregister
-  （写权租约：LEASE_HELD / EPOCH_STALE / host.lease_revoked）。
-  其余契约方法显式回 METHOD_NOT_IMPLEMENTED。
+  已接线：单实例锁、endpoint 发现、hello 握手、session.*、board.*、host.*、
+  observer.*、dot.* 及 memory.*（惰性拉起 seelex-memoryd）。
+  未传 --store-path 时写权租约与磁盘会话历史不启用（仅控制面与内存索引）。
 `)
 	}
 }

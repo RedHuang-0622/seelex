@@ -13,6 +13,7 @@
 #   seelex-hub.exe       常驻 hub
 #   seelex-sessiond.exe  会话执行体（WorkerAgent / 工程会话）
 #   seelex-dot-sessiond.exe  Dot 纯聊天管家宿主（v30 D8：工具面零代码读写）
+#   seelex-memoryd.exe   异步记忆收敛守护进程（Memory System v2）
 #   seelex_gui_split.exe / seelex_tui_split.exe
 #                        guidev 根目录 split 启动项的源产物（同一份
 #                        infra/startup-launcher 编译两次）
@@ -81,11 +82,11 @@ parse_parts() {
       all)
         # P3：launcher 进 all —— seelex.exe 是 supervisor 入口，缺了它"逐产物
         # 逐字同版"这条判据就永远只看得到四个。
-        PARTS=(launcher tui hub sessiond dot-sessiond gui gui-web startup)
+        PARTS=(launcher tui hub sessiond dot-sessiond memoryd gui gui-web startup)
         return 0
         ;;
-      launcher | tui | hub | sessiond | dot-sessiond | gui | gui-web | startup) ;;
-      *) die "未知产物组：$p（可用：all|launcher|tui|hub|sessiond|dot-sessiond|services|gui|gui-web|startup）" ;;
+      launcher | tui | hub | sessiond | dot-sessiond | memoryd | gui | gui-web | startup) ;;
+      *) die "未知产物组：$p（可用：all|launcher|tui|hub|sessiond|dot-sessiond|memoryd|services|gui|gui-web|startup）" ;;
     esac
     seen=0
     if ((${#PARTS[@]})); then
@@ -402,6 +403,12 @@ if want dot-sessiond; then
   # v30 D8：Dot 纯聊天管家的独立进程名产物（同一份 sessiondapp 内核，薄壳入口）。
   build_stage "seelex-dot-sessiond" "$BIN_DIR/seelex-dot-sessiond.exe" "$LDFLAGS_BASE" ./infra/dot-sessiond
   BUILT+=("seelex-dot-sessiond")
+fi
+
+if want memoryd; then
+  # Memory System v2：独立异步记忆收敛守护进程。
+  build_stage "seelex-memoryd" "$BIN_DIR/seelex-memoryd.exe" "$LDFLAGS_BASE" ./infra/memoryd
+  BUILT+=("seelex-memoryd")
 fi
 
 if want gui; then

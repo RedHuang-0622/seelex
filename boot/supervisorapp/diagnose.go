@@ -24,12 +24,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/RedHuang-0622/seelex/boot/frontendapp"
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
 // DiagnoseOptions 是一次诊断的输入（全部可省：缺省就是"本机默认安装 + 标准输出"）。
@@ -82,16 +84,17 @@ func Diagnose(ctx context.Context, options DiagnoseOptions) error {
 	endpoint, endpointErr := ReadHubEndpoint(stateDir)
 	if endpointErr != nil {
 		var next string
+		startHint := diagnoseStartBoardHint()
 		switch {
 		case errors.Is(endpointErr, ErrHubEndpointMissing):
 			fmt.Fprintf(out, "  板状态：没起过 —— %v\n", endpointErr)
-			next = "板子还没起：bash scripts/start.sh --board-only"
+			next = "板子还没起：" + startHint
 		case errors.Is(endpointErr, contracthub.ErrProtoVersionMismatch):
 			fmt.Fprintf(out, "  板状态：旧板子留下的残档 —— %v\n", endpointErr)
 			next = "有旧板子（或旧产物）留下的 endpoint：先停掉它，再用**同一份** release 里的 seelex-hub 重起"
 		default:
 			fmt.Fprintf(out, "  板状态：发现文件不可用 —— %v\n", endpointErr)
-			next = "endpoint 文件不可用：先删掉它，再 bash scripts/start.sh --board-only"
+			next = "endpoint 文件不可用：先删掉它，再" + startHint
 		}
 		printPortTable(out, DriverPorts{}, diagnoseUnverified)
 		return fmt.Errorf("诊断未完成（state_dir=%s）。\n  下一步：%s", stateDir, next)
@@ -106,6 +109,14 @@ func Diagnose(ctx context.Context, options DiagnoseOptions) error {
 			return compatErr
 		}
 		fmt.Fprintf(out, "  兼容：板 v%d = 本进程 v%d\n", endpoint.ProtoVersion, contracthub.ProtoVersion)
+		// 先探测 PID 存活态：对已退出的残留 endpoint 文件立即快速失败，避免白等管道拨号超时。
+		if endpoint.PID > 0 && !storeroot.ProcessAlive(endpoint.PID) {
+			fmt.Fprintf(out, "  板状态：发现文件残留（pid=%d 已退出）\n", endpoint.PID)
+			printPortTable(out, DriverPorts{}, diagnoseUnverified)
+			return fmt.Errorf("诊断未完成：发现文件残留（pid=%d 已退出，state_dir=%s）。\n"+
+				"  下一步：删除 %s，再 %s",
+				endpoint.PID, stateDir, HubEndpointPath(stateDir), diagnoseStartBoardHint())
+		}
 	}
 
 	// 第二步：真拨一次，把端口折出来。拨不上就是拨不上，清单标未验证。
@@ -130,7 +141,7 @@ func Diagnose(ctx context.Context, options DiagnoseOptions) error {
 		// 进程已被回收/换了数据根，所以下一步要同时给出"等一等"和"清残档"两条。
 		return fmt.Errorf("诊断未完成：板子不可达（state_dir=%s）。\n"+
 			"  下一步：①稍等几秒重试（板可能还在启动，endpoint 文件先于 pipe 就绪）；"+
-			"②仍不通就删掉这个 endpoint 文件，再 bash scripts/start.sh --board-only", stateDir)
+			"②仍不通就删掉这个 endpoint 文件，再 %s", stateDir, diagnoseStartBoardHint())
 	}
 	defer func() { _ = client.Close() }()
 	fmt.Fprintln(out, "  板状态：已连上（hello 完成）")
@@ -186,6 +197,13 @@ func printPortTable(out io.Writer, ports DriverPorts, fallback string) []string 
 		}
 	}
 	return missingCritical
+}
+
+func diagnoseStartBoardHint() string {
+	if runtime.GOOS == "windows" {
+		return "运行 .\\seelex-hub.exe（或直接启动 .\\seelex.exe / .\\seelex_gui.exe 自动拉起）"
+	}
+	return "bash scripts/start.sh --board-only"
 }
 
 // orUnknown 让"没传版本"看起来是没传，而不是一个空字符串（boot/proposal.go 已有

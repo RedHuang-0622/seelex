@@ -312,11 +312,13 @@ var facadeClosureAllowList = []string{
 // 等量登记：上限 4 → 5，条目写清它是什么。**这条需要 leader 复核**——若坚持
 // "字面意义的删依赖"，唯一路径是把 contract/hub 并回 contract/protocol（约 90 处
 // import 重写 + 包名冲突），我判断不该在门禁修复轮里做（见本轮报告）。
-const contractClosureAllowListMax = 5
+// 2026-12-26 Memory System v2 新增 `contract/port`（契约自身子包，仅依赖 context/time/contract/dto）。
+const contractClosureAllowListMax = 6
 
 var contractClosureAllowList = []string{
 	"github.com/RedHuang-0622/seelex/contract",
 	"github.com/RedHuang-0622/seelex/contract/dto",
+	"github.com/RedHuang-0622/seelex/contract/port",
 	"github.com/RedHuang-0622/seelex/contract/protocol",
 	// 控制板/驱动/宿主的线协议词汇（UPID、方法名、帧、读面、孤儿处置）：
 	// 纯形状包，闭包 = 标准库 + contract/dto，不 import 任何实现包。

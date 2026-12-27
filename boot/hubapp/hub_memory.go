@@ -129,7 +129,9 @@ func newHubMemoryRouterFromOptions(opts HubOptions) *HubMemoryRouter {
 		dataRoot = filepath.Dir(opts.StorePath)
 	}
 	var supervisor *MemorydSupervisor
-	if opts.MemoryBackend == nil && (strings.TrimSpace(opts.MemorydBinary) != "" || strings.TrimSpace(opts.MemorydAddr) != "" || dataRoot != "") {
+	if opts.MemoryBackend == nil {
+		// 即使未传 --store-path，也默认挂接 seelex-memoryd 惰性监督器与 RPC 客户端，
+		// 避免 memory.status 等控制面方法误报 CAPABILITY_MISSING。
 		supervisor = NewMemorydSupervisor(MemorydSupervisorOptions{
 			Binary:   opts.MemorydBinary,
 			DataRoot: dataRoot,
@@ -741,6 +743,10 @@ func (s *MemorydSupervisor) EnsureStarted(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("%w: start memoryd hook: %v", ErrMemorydUnavailable, err)
 		}
+		if err := waitMemorydReady(ctx, targetAddr, s.opts.DialTimeout, nil); err != nil {
+			_ = proc.Close()
+			return "", fmt.Errorf("%w: wait memoryd ready on %s: %v", ErrMemorydUnavailable, targetAddr, err)
+		}
 		s.proc = proc
 		s.addr = targetAddr
 		s.running = true
@@ -774,10 +780,67 @@ func (s *MemorydSupervisor) EnsureStarted(ctx context.Context) (string, error) {
 		}
 		s.mu.Unlock()
 	}()
-	s.proc = &supervisedCmd{cmd: cmd, done: done}
+	proc := &supervisedCmd{cmd: cmd, done: done}
+	if err := waitMemorydReady(ctx, targetAddr, s.opts.DialTimeout, done); err != nil {
+		_ = proc.Close()
+		return "", fmt.Errorf("%w: wait memoryd ready on %s: %v", ErrMemorydUnavailable, targetAddr, err)
+	}
+	s.proc = proc
 	s.addr = targetAddr
 	s.running = true
 	return s.addr, nil
+}
+
+// waitMemorydReady 轮询目标 TCP 地址直到就绪、进程提前退出或超时，
+// 避免首次 RPC 与 seelex-memoryd 异步启动监听产生竞态拒绝连接。
+func waitMemorydReady(ctx context.Context, addr string, timeout time.Duration, exited <-chan struct{}) error {
+	if timeout <= 0 {
+		timeout = defaultMemorydDialTimeout
+	}
+	deadline := time.Now().Add(timeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		select {
+		case <-exited:
+			return errors.New("process exited before listening")
+		default:
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return fmt.Errorf("timed out after %v", timeout)
+		}
+		probeTimeout := 100 * time.Millisecond
+		if remaining < probeTimeout {
+			probeTimeout = remaining
+		}
+		conn, err := net.DialTimeout("tcp", addr, probeTimeout)
+		if err == nil {
+			_ = conn.Close()
+			return nil
+		}
+		sleep := 25 * time.Millisecond
+		if rem := time.Until(deadline); rem < sleep {
+			sleep = rem
+		}
+		if sleep <= 0 {
+			return fmt.Errorf("timed out after %v: %v", timeout, err)
+		}
+		timer := time.NewTimer(sleep)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-exited:
+			timer.Stop()
+			return errors.New("process exited before listening")
+		case <-timer.C:
+		}
+	}
 }
 
 // MarkUnhealthy 在检测到传输故障/崩溃时标记当前实例失效，便于下次请求惰性重启。

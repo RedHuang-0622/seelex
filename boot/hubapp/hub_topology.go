@@ -12,7 +12,6 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/internal/startup"
-	"github.com/RedHuang-0622/seelex/store"
 	"github.com/RedHuang-0622/seelex/store/topologyroute"
 )
 
@@ -41,47 +40,11 @@ func (s *hubTopologyRouteStore) AppendMailbox(ctx context.Context, targetNodeID 
 	return s.inner.AppendMailbox(ctx, targetNodeID, env)
 }
 
-type hubEventRangeBackend struct {
-	router *store.Router
-}
-
-func (b *hubEventRangeBackend) ReadEventRange(ctx context.Context, sessionID string, seqFrom, seqTo uint64) ([]dto.TopologyLogLine, uint64, error) {
-	if b.router == nil {
-		return []dto.TopologyLogLine{}, 0, nil
-	}
-	events, err := b.router.LoadEventTail(sessionID, 1<<20, 4096)
-	if err != nil {
-		return nil, 0, err
-	}
-	var watermark uint64
-	if len(events) > 0 {
-		watermark = events[0].Seq
-	}
-	lines := make([]dto.TopologyLogLine, 0)
-	for _, ev := range events {
-		if ev.Seq < seqFrom {
-			continue
-		}
-		if seqTo > 0 && ev.Seq > seqTo {
-			continue
-		}
-		lines = append(lines, dto.TopologyLogLine{
-			Seq:       ev.Seq,
-			CommitID:  ev.CommitID,
-			Role:      ev.Role,
-			Kind:      string(ev.Kind),
-			Content:   ev.Content,
-			CreatedAt: ev.CreatedAt,
-		})
-	}
-	return lines, watermark, nil
-}
-
 // assembleHubTopology 在 Hub 组合根统一装配 ViewLeaseManager、TopologyRouter 与 TopologyLogReader，
 // 并从 <dataRoot>/topology_route/routes.json 冷恢复已有拓扑边与 DomainSwarm。
 func assembleHubTopology(
 	storePath string,
-	eventStores *store.Stores,
+	rangeBackend apphub.EventRangeBackend,
 	now func() time.Time,
 ) (*apphub.TopologyRouter, *apphub.TopologyLogReader, *apphub.ViewLeaseManager) {
 	viewLeases := apphub.NewViewLeaseManager(now, nil)
@@ -108,10 +71,6 @@ func assembleHubTopology(
 				_ = router.UpsertEdge(context.Background(), edge)
 			}
 		}
-	}
-	var rangeBackend apphub.EventRangeBackend
-	if eventStores != nil && eventStores.Router != nil {
-		rangeBackend = &hubEventRangeBackend{router: eventStores.Router}
 	}
 	logReader := apphub.NewTopologyLogReader(router.CanRead, rangeBackend)
 	return router, logReader, viewLeases

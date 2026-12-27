@@ -21,6 +21,10 @@ func ServeTUI(ctx context.Context, flags *startup.Flags, version string, topolog
 	if flags == nil {
 		return fmt.Errorf("boot: ServeTUI 的启动项不能为空")
 	}
+	// 参数解析后的前置校验：非法 -permission 必须在起板前立即失败，避免空等 10s 误报起板超时。
+	if _, err := startup.ParsePermissionProfile(flags.PermissionMode); err != nil {
+		return fmt.Errorf("非法 -permission=%s", err)
+	}
 	// 前端放行面是**标签互斥的产物语义**（product_frontends_{default,im}.go）：
 	// 缺省产物只装 TUI；`-tags im` 产物只装 im 驱动。显式给别的形态 = 明确拒绝，
 	// 并给出能跑的那条命令——D7 的"说清缺什么 + 下一步"。

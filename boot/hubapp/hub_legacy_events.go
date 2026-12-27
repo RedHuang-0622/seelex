@@ -11,6 +11,7 @@ import (
 	applicationconversation "github.com/RedHuang-0622/seelex/application/conversation"
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/contract"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/store"
@@ -187,4 +188,47 @@ func resolveLegacyEvents(opts HubOptions) (apphub.EventLogReader, *store.Stores,
 		return nil, nil, nil
 	}
 	return buildLegacyEventReader(opts.StorePath)
+}
+
+type hubEventRangeBackend struct {
+	router *store.Router
+}
+
+func newHubEventRangeBackend(eventStores *store.Stores) apphub.EventRangeBackend {
+	if eventStores == nil || eventStores.Router == nil {
+		return nil
+	}
+	return &hubEventRangeBackend{router: eventStores.Router}
+}
+
+func (b *hubEventRangeBackend) ReadEventRange(ctx context.Context, sessionID string, seqFrom, seqTo uint64) ([]dto.TopologyLogLine, uint64, error) {
+	if b.router == nil {
+		return []dto.TopologyLogLine{}, 0, nil
+	}
+	events, err := b.router.LoadEventTail(sessionID, 1<<20, 4096)
+	if err != nil {
+		return nil, 0, err
+	}
+	var watermark uint64
+	if len(events) > 0 {
+		watermark = events[0].Seq
+	}
+	lines := make([]dto.TopologyLogLine, 0)
+	for _, ev := range events {
+		if ev.Seq < seqFrom {
+			continue
+		}
+		if seqTo > 0 && ev.Seq > seqTo {
+			continue
+		}
+		lines = append(lines, dto.TopologyLogLine{
+			Seq:       ev.Seq,
+			CommitID:  ev.CommitID,
+			Role:      ev.Role,
+			Kind:      string(ev.Kind),
+			Content:   ev.Content,
+			CreatedAt: ev.CreatedAt,
+		})
+	}
+	return lines, watermark, nil
 }

@@ -490,7 +490,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	if opts.StorePath != "" {
 		roleResolver = newHubRoleResolver(filepath.Dir(opts.StorePath))
 	}
-	topologyRouter, topologyLogs, viewLeases := assembleHubTopology(opts.StorePath, eventHistoryStores, opts.Now)
+	topologyRouter, topologyLogs, viewLeases := assembleHubTopology(opts.StorePath, newHubEventRangeBackend(eventHistoryStores), opts.Now)
 	memoryRouter := newHubMemoryRouterFromOptions(opts)
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:                      hubUPID,
@@ -858,9 +858,9 @@ func HubSelfCheck(opts HubOptions) (Health, error) {
 
 // Health 返回本进程自检读数：不依赖外部服务，只描述自己。
 func (a *HubApp) Health() Health {
-	return shared.NewHealth("seelex-hub", a.opts.Version, false,
-		"P1 已接线：单实例锁 / endpoint 发现 / hello 握手 / session.list·session.create·board.state / host.register·heartbeat·append·deregister（写权租约） / observer.register·ack·unregister + 逐连接推送（event·gap·replay·synced）",
-		"未接线：会话宿主 P2——宿主面事件落盘与 turn.* 会显式回 METHOD_NOT_IMPLEMENTED；hub 未给 --store-path 时租约也不仲裁",
+	return shared.NewHealth("seelex-hub", a.opts.Version, true,
+		"已接线：单实例锁 / endpoint 发现 / hello 握手 / session.* / board.* / host.* / observer.* / dot.* / memory.*（惰性拉起 seelex-memoryd）",
+		"未传 --store-path 时写权租约与磁盘会话历史不启用（仅控制面与内存索引）",
 		"--health 只做自检，不抢单实例锁、不发布 endpoint",
 		"pipe="+a.endpoint.Pipe+" pid="+fmt.Sprint(a.endpoint.PID)+" boot_id="+a.endpoint.BootID)
 }

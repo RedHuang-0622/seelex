@@ -509,3 +509,78 @@ func TestMemorydRPCClientLazyLaunchAndCrashRecovery(t *testing.T) {
 		t.Fatalf("expected 2 launches after crash recovery, got %d", launches.Load())
 	}
 }
+
+func TestNewHubMemoryRouterFromOptionsWiresDefaultBackendWithoutStorePath(t *testing.T) {
+	router := newHubMemoryRouterFromOptions(HubOptions{
+		StateDir: t.TempDir(),
+		Out:      io.Discard,
+	})
+	if router == nil {
+		t.Fatalf("expected non-nil router")
+	}
+	if router.supervisor == nil {
+		t.Fatalf("expected supervisor to be wired even when StorePath is empty")
+	}
+	if router.backend == nil {
+		t.Fatalf("expected backend to be wired even when StorePath is empty")
+	}
+}
+
+func TestMemorydSupervisorWaitsForListenerReady(t *testing.T) {
+	sup := NewMemorydSupervisor(MemorydSupervisorOptions{
+		DataRoot:    t.TempDir(),
+		DialTimeout: 500 * time.Millisecond,
+		CallTimeout: 2 * time.Second,
+		Out:         io.Discard,
+		StartProcess: func(_ context.Context, addr string) (io.Closer, error) {
+			var mu sync.Mutex
+			var ln net.Listener
+			stopped := make(chan struct{})
+			go func() {
+				timer := time.NewTimer(150 * time.Millisecond)
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-stopped:
+					return
+				}
+				l, err := net.Listen("tcp", addr)
+				if err != nil {
+					return
+				}
+				mu.Lock()
+				select {
+				case <-stopped:
+					_ = l.Close()
+				default:
+					ln = l
+				}
+				mu.Unlock()
+			}()
+			return closerFunc(func() error {
+				close(stopped)
+				mu.Lock()
+				defer mu.Unlock()
+				if ln != nil {
+					return ln.Close()
+				}
+				return nil
+			}), nil
+		},
+	})
+	defer sup.Close()
+
+	addr, err := sup.EnsureStarted(context.Background())
+	if err != nil {
+		t.Fatalf("EnsureStarted failed: %v", err)
+	}
+	conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
+	if err != nil {
+		t.Fatalf("expected listener to be ready when EnsureStarted returns, got dial error: %v", err)
+	}
+	_ = conn.Close()
+}
+
+type closerFunc func() error
+
+func (f closerFunc) Close() error { return f() }

@@ -27,7 +27,7 @@
 # ============================================================================
 set -uo pipefail
 
-ARTIFACTS=(seelex seelex_tui seelex_gui seelex-hub seelex-sessiond seelex-dot-sessiond)
+ARTIFACTS=(seelex seelex_tui seelex_gui seelex-hub seelex-sessiond seelex-dot-sessiond seelex-memoryd)
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 2

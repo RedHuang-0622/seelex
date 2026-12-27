@@ -91,3 +91,20 @@ func TestServeTUIPlacesFlagsBeforeSplitServe(t *testing.T) {
 		t.Fatalf("Topology 没按 tui 的 split 缺省归位：%q", flags.Topology)
 	}
 }
+
+func TestServeTUIRejectsInvalidPermissionBeforeSplitServe(t *testing.T) {
+	t.Setenv("SEELEX_HUB_STATE_DIR", t.TempDir())
+	flags := &startup.Flags{
+		FrontendMode:   "tui",
+		Topology:       "split",
+		PermissionMode: "bogus",
+	}
+	err := ServeTUI(context.Background(), flags, "test", true, io.Discard)
+	if err == nil {
+		t.Fatalf("expected ServeTUI to reject invalid -permission=bogus")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "permission") && !strings.Contains(msg, "confirm") {
+		t.Fatalf("expected clear invalid permission error, got: %v", err)
+	}
+}

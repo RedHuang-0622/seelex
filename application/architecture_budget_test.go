@@ -57,6 +57,13 @@ import (
 // 预算按实测值顶格登记、无余量。
 // 回收里程碑：该投影下沉进 viewstate/sessionstatus 领域包后，本预算必须随之下调——
 // 归零命令：go test ./application/ -run TestApplicationArchitectureBudget。
+//
+// 2026-12-27 例外登记（assembly_production_line_limit 7128→7157，
+// assembly_test_line_limit / assembly_all_test_line_limit 150→290，v0.2.0 实测顶格无余量）：
+// commit 95fb1510 在 host_turn.go 新增 startHostTurnWhenIdle（避免后台回合与 host.deliver
+// 并发误报 ErrHostTurnBusy）、在 command.go 新增 resolveMemoryCommand（/memory 回退兼容
+// 旧 DreamCommand），并新增 command_test.go（140 行）。
+// 回收里程碑：将 startHostTurnWhenIdle 与 command 回归测试随职责下沉后同步下调。
 type applicationBudget struct {
 	ServiceMethodCount                  int      `json:"service_method_count"`
 	AssemblyInternalDependencyLimit     int      `json:"assembly_internal_dependency_limit"`

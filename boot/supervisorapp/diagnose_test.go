@@ -9,10 +9,16 @@ package supervisorapp
 
 import (
 	"bytes"
+	"context"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/RedHuang-0622/seelex/boot/frontendapp"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/localhub"
 )
 
 // TestDiagnoseTableCoversEveryGrade 钉"清单 = 分级卡"：行数、名字集合两处都必须相等。
@@ -89,5 +95,47 @@ func TestDiagnoseUnverifiedNeverReadsAsOK(t *testing.T) {
 	}
 	if got := strings.Count(text, diagnoseUnverified); got != len(grades) {
 		t.Errorf("%s 出现 %d 次，want %d", diagnoseUnverified, got, len(grades))
+	}
+}
+
+func TestDiagnoseFailsFastOnDeadPIDEndpoint(t *testing.T) {
+	stateDir := t.TempDir()
+	// Use a PID that is guaranteed not to exist on this host.
+	deadPID := 9999999
+	ep := localhub.HubEndpoint{
+		Pipe:         `\\.\pipe\seelex-nonexistent-diagnose-test`,
+		PID:          deadPID,
+		StartedAt:    time.Now().Add(-time.Hour).UTC(),
+		BootID:       "test-boot",
+		ProtoVersion: contracthub.ProtoVersion,
+	}
+	if runtime.GOOS != "windows" {
+		ep.Pipe = os.TempDir() + "/seelex-nonexistent-diagnose-test.sock"
+	}
+	if err := localhub.WriteHubEndpoint(stateDir, ep); err != nil {
+		t.Fatalf("WriteHubEndpoint: %v", err)
+	}
+
+	var out bytes.Buffer
+	start := time.Now()
+	err := Diagnose(context.Background(), DiagnoseOptions{
+		StateDir:       stateDir,
+		Out:            &out,
+		Version:        "test",
+		ConnectTimeout: 5 * time.Second,
+	})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatalf("expected error for dead PID endpoint")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("Diagnose waited %v instead of failing fast on dead PID", elapsed)
+	}
+	combined := out.String() + "\n" + err.Error()
+	if !strings.Contains(combined, "已退出") && !strings.Contains(combined, "残留") {
+		t.Fatalf("expected dead PID message mentioning 已退出/残留, got:\n%s", combined)
+	}
+	if runtime.GOOS == "windows" && strings.Contains(combined, "bash scripts/start.sh") {
+		t.Fatalf("Windows diagnose should not tell user to run bash scripts/start.sh, got:\n%s", combined)
 	}
 }
